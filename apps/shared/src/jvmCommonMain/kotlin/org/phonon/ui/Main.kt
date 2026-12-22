@@ -172,8 +172,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 set { it.copy(recordingsLimitGb = v) } }
             // the PC: where things go (two folders; Default = the app's own)
             UiHooks.pickFolder?.let { pick ->
-                FolderRow(tr("Received pictures and files"), RxModel.receivedDir.path, s.receivedFolder.isNotBlank(), { set { it.copy(receivedFolder = "") } }) {
-                    pick(RxModel.receivedDir.path) { p -> if (p != null) set { it.copy(receivedFolder = p) } }
+                FolderRow(tr("Received pictures and files"), RxModel.receivedDir.path, s.receivedFolder.isNotBlank(), { set { it.copy(receivedFolder = "") }; RxModel.saveAgain() }) {
+                    pick(RxModel.receivedDir.path) { p -> if (p != null) { set { it.copy(receivedFolder = p) }; RxModel.saveAgain() } }
                 }
                 FolderRow(tr("WAV files (recordings, Save WAV)"), RxModel.recordDir.path, s.wavFolder.isNotBlank(), { set { it.copy(wavFolder = "") } }) {
                     pick(RxModel.recordDir.path) { p -> if (p != null) set { it.copy(wavFolder = p) } }

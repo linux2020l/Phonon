@@ -71,7 +71,13 @@ struct RxApp {
     /// fills the rows below it (the line between them on screen); None: nothing to mark
     av1_front: Option<usize>,
     file: Option<FileData>,
+    /// where the file was saved ("": not yet), and why the last try failed. One not saved is
+    /// tried again at every look at it ([`Receiver::file_info`]): when the same file is heard
+    /// again, or another folder was chosen
     saved: String,
+    save_error: Option<String>,
+    /// a save runs just now (outside the lock)
+    saving: bool,
     /// the received content's number: +1 with every new layout (an open that ran without
     /// the lock keeps its result only for the content it started from, C6c)
     content: u64,
@@ -309,6 +315,9 @@ pub struct FileInfo {
     /// complete: where it was saved ("": not saved)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved: Option<String>,
+    /// complete, but it could not be saved: why
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save_error: Option<String>,
     /// parts received
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parts: Option<usize>,
@@ -330,7 +339,7 @@ impl Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
         Receiver { station, state: Locked::new(RxApp {
             rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), codec: 0, partial_known: BTreeMap::new(), strips: None, av1_preview: None, av1_front: None, file: None,
-            saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
+            saved: String::new(), save_error: None, saving: false, content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
                                                      constellation: Default::default(), live_map: None }) }
     }
@@ -576,7 +585,12 @@ impl Receiver {
     pub fn file_info(&self, dir: &Path, passphrase: &str) -> FileInfo {
         if let Some((joined, content)) = self.with(|r| r.open_job(passphrase)) {
             let result = ic::filedata::unwrap(&joined, Some(passphrase));
-            self.with(|r| r.opened(content, passphrase, result, dir));
+            self.with(|r| r.opened(content, passphrase, result));
+        }
+        // written without the lock too (a slow disk, a folder in a network)
+        if let Some((name, data, content)) = self.with(|r| r.save_job()) {
+            let saved = save(dir, &name, &data);
+            self.with(|r| r.save_done(content, saved));
         }
         let info = self.with(|r| r.file_info(passphrase));
         // the signature against the station's trusted keys (read without the receiver's lock)
@@ -784,6 +798,8 @@ impl RxApp {
                         self.av1_front = None;
                         self.file = None;
                         self.saved.clear();
+                        self.save_error = None;
+                        self.saving = false;
                         self.content += 1;
                         self.failed.clear();
                         RxEvent::Layout { n: ic::receiver::n_objects(&l), file: l.mode == ic::picture::LAYOUT_FILE,
@@ -865,17 +881,33 @@ impl RxApp {
     }
 
     /// What opening content number `content` gave: kept if it is still this content and no
-    /// other call opened it meanwhile; an opened file is saved into dir.
-    fn opened(&mut self, content: u64, passphrase: &str, result: std::result::Result<FileData, OpenError>, dir: &Path) {
+    /// other call opened it meanwhile.
+    fn opened(&mut self, content: u64, passphrase: &str, result: std::result::Result<FileData, OpenError>) {
         if content != self.content || self.file.is_some() {
             return;
         }
         match result {
-            Ok(f) => {
-                self.saved = save(dir, &f).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                self.file = Some(f);
-            }
+            Ok(f) => self.file = Some(f),
             Err(e) => self.failed.push((digest(passphrase), e)),
+        }
+    }
+
+    /// The opened file's (name, bytes) while it is not saved anywhere; None: saved, or
+    /// another call is saving it now.
+    fn save_job(&mut self) -> Option<(String, Vec<u8>, u64)> {
+        let f = self.file.as_ref().filter(|_| self.saved.is_empty() && !self.saving)?;
+        self.saving = true;
+        Some((f.name.clone(), f.data.clone(), self.content))
+    }
+
+    fn save_done(&mut self, content: u64, saved: std::io::Result<PathBuf>) {
+        if content != self.content {
+            return; // (another content came meanwhile)
+        }
+        self.saving = false;
+        match saved {
+            Ok(p) => (self.saved, self.save_error) = (p.to_string_lossy().into_owned(), None),
+            Err(e) => self.save_error = Some(e.to_string()),
         }
     }
 
@@ -914,7 +946,8 @@ impl RxApp {
         (FileInfo { complete: Some(true), name: Some(f.name.clone()), size: Some(f.data.len()), text: Some(f.text),
                     voice: Some(f.voice), image: Some(f.image), sealed: Some(f.sealed), signature: Some(None),
                     message: Some(if f.text { String::from_utf8_lossy(&f.data).into_owned() } else { String::new() }),
-                    crc_ok: Some(f.crc_ok), saved: Some(self.saved.clone()), ..FileInfo::default() },
+                    crc_ok: Some(f.crc_ok), saved: Some(self.saved.clone()), save_error: self.save_error.clone(),
+                    ..FileInfo::default() },
          f.signature.clone())
     }
 }
@@ -925,9 +958,9 @@ fn digest(passphrase: &str) -> Option<[u8; 32]> {
 }
 
 /// Into dir under its clean name, never overwriting ("name (1).ext").
-fn save(dir: &Path, f: &FileData) -> std::io::Result<PathBuf> {
+fn save(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let name = ic::filedata::safe_name(&f.name);
+    let name = ic::filedata::safe_name(name);
     let (stem, ext) = match name.rfind('.') {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name.as_str(), ""),
@@ -938,7 +971,7 @@ fn save(dir: &Path, f: &FileData) -> std::io::Result<PathBuf> {
         path = dir.join(format!("{stem} ({i}){ext}"));
         i += 1;
     }
-    std::fs::write(&path, &f.data)?;
+    crate::write_whole(&path, data)?;
     Ok(path)
 }
 
@@ -964,6 +997,60 @@ mod tests {
         let v = r.file_info(&dir, pw);
         let _ = std::fs::remove_dir_all(&dir);
         v
+    }
+
+    /// Another file received by `r`: `name` with `data`, its CRC damaged on request.
+    fn hold(r: &Receiver, name: &str, data: &[u8], wrong_crc: bool) {
+        let mut w = ic::filedata::wrap(data, name, false, false, false);
+        if wrong_crc {
+            *w.last_mut().unwrap() ^= 1; // (the file's bytes stand last)
+        }
+        r.with(|r| {
+            r.apply(StreamEvent::Rx(Event::Layout(Layout { mode: ic::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 })));
+            r.objects.insert(0, w);
+        });
+    }
+
+    /// Audit a5-10: a file never replaces another of its name, a new one is never shown as the
+    /// one before, a wrong CRC is shown as wrong, and nothing half-written stays.
+    #[test]
+    fn received_files_are_saved_side_by_side() {
+        let dir = std::env::temp_dir().join(format!("phonon_saved_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Station::new().receiver();
+        for (data, name, crc_ok) in [(&b"one"[..], "a.bin", true), (b"two!", "a (1).bin", true), (b"three", "a (2).bin", false)] {
+            hold(&r, "a.bin", data, !crc_ok);
+            for _ in 0..2 {
+                let f = r.file_info(&dir, ""); // (asked again: saved once)
+                assert_eq!((f.size, f.crc_ok, f.save_error), (Some(data.len()), Some(crc_ok), None));
+                assert_eq!(f.saved.as_deref(), Some(&*dir.join(name).to_string_lossy()));
+            }
+            assert_eq!(std::fs::read(dir.join(name)).unwrap() == data, crc_ok);
+        }
+        assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), b"one");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit a4-4: the folder is gone (a stick pulled out): said, the bytes stay at hand, and the
+    /// next look, with a folder that works, saves the file.
+    #[test]
+    fn a_file_that_could_not_be_saved_is_told_and_tried_again() {
+        let dir = std::env::temp_dir().join(format!("phonon_unsaved_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let in_the_way = dir.join("folder");
+        std::fs::write(&in_the_way, "a file where the folder should be").unwrap();
+        let r = Station::new().receiver();
+        hold(&r, "a.bin", b"one", false);
+        let f = r.file_info(&in_the_way, "");
+        assert_eq!((f.complete, f.saved.as_deref()), (Some(true), Some("")));
+        assert!(f.save_error.is_some_and(|e| !e.is_empty()));
+        assert_eq!(r.file_bytes(), b"one");
+        std::fs::remove_file(&in_the_way).unwrap();
+        let f = r.file_info(&in_the_way, "");
+        assert_eq!((f.saved, f.save_error), (Some(in_the_way.join("a.bin").to_string_lossy().into_owned()), None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A text message still arriving: its text so far (from object 0's start received in

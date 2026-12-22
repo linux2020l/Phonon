@@ -216,6 +216,7 @@ impl Session {
             "trust_key" => self.station.trust_key(&a.str(0)?)?.into(),
             "untrust_key" => self.station.untrust_key(&a.str(0)?)?.into(),
             "trusted_keys" => js(&self.station.trusted_keys()),
+            "key_problem" => js(&self.station.key_problem()),
             "object_limit" => modems::object_limit(&a.str(0)?)?.to_string().into(),
             "net_rate" => format!("{:.1}", modems::net_rate(&a.str(0)?)?).into(),
             "probe_pcm16" => Out::Bytes(probe::probe_pcm16(&a.str(0)?, a.f64(1)?)),

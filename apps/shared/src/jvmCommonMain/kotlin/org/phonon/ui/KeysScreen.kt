@@ -41,11 +41,12 @@ fun KeysScreen(wide: Boolean) {
     var version by remember { mutableStateOf(0) }
     val mine = remember(version) { TxModel.keyInfo() }
     val trusted = remember(version) { runCatching { CoreKeys.trusted() }.getOrDefault(emptyList()) }
-    Panes(wide, { MyKey(mine) { version++ } }, { Trusted(trusted) { version++ } })
+    val problem = remember(version) { runCatching { CoreKeys.problem() }.getOrDefault(org.phonon.app.KeyProblem()) }
+    Panes(wide, { MyKey(mine, problem.ownKey) { version++ } }, { Trusted(trusted, problem) { version++ } })
 }
 
 @Composable
-private fun MyKey(info: KeyInfo?, changed: () -> Unit) {
+private fun MyKey(info: KeyInfo?, unreadable: Boolean, changed: () -> Unit) {
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     Section(tr("My key")) {
@@ -67,10 +68,12 @@ private fun MyKey(info: KeyInfo?, changed: () -> Unit) {
         } else {
             var newCall by remember { mutableStateOf("") }
             var error by remember { mutableStateOf("") }
-            Text(tr("No key yet."), fontWeight = FontWeight.SemiBold)
+            if (unreadable) Text(tr("The key file signing_key is damaged: put back a copy of it, or move it away to make a new key."),
+                color = LocalSignal.current.bad)
+            else Text(tr("No key yet."), fontWeight = FontWeight.SemiBold)
             OutlinedTextField(newCall, { newCall = it.uppercase().take(16); error = "" }, fieldHeight.fillMaxWidth(),
                 label = { Text(tr("Callsign")) }, singleLine = true)
-            AppButton(enabled = newCall.isNotBlank(), onClick = {
+            AppButton(enabled = newCall.isNotBlank() && !unreadable, onClick = {
                 runCatching { CoreKeys.make(newCall.trim()) }
                     .onSuccess { changed() }.onFailure { error = it.message ?: "cannot make the key" }
             }) { Text(tr("Make key")) }
@@ -81,13 +84,17 @@ private fun MyKey(info: KeyInfo?, changed: () -> Unit) {
 }
 
 @Composable
-private fun Trusted(keys: List<KeyInfo>, changed: () -> Unit) {
+private fun Trusted(keys: List<KeyInfo>, problem: org.phonon.app.KeyProblem, changed: () -> Unit) {
     val sig = LocalSignal.current
     var line by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var noteBad by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<String?>(null) }    // the line asked about
     Section(tr("Trusted keys")) {
+        // (the good keys of the file count, whatever is wrong with the others)
+        if (problem.error.isNotEmpty()) Text(trf("The trusted keys cannot be read: %s", problem.error), color = sig.bad, fontSize = 13.sp)
+        if (problem.badLines.isNotEmpty()) Text(trf("trusted_keys.txt: not a key, skipped: line %s",
+            problem.badLines.take(10).joinToString(", ") + if (problem.badLines.size > 10) ", …" else ""), color = sig.bad, fontSize = 13.sp)
         if (keys.isEmpty()) Hint(tr("None yet. A signed transmission from someone you trust shows their callsign in green."))
         keys.forEach { k ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

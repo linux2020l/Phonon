@@ -272,6 +272,7 @@ private fun ResultCard() {
             Text(r.title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 25.sp)
         }
         r.lines.forEach { Text(it, style = monoStyle(12, color = t.muted)) }
+        if (r.bad.isNotEmpty()) Notice(r.bad, bad = true)
         if (RxModel.picture != null) Btn2(tr("Save picture as…"), { RxModel.savePictureAs() }, Modifier.fillMaxWidth(),
             BtnKind.Primary, Ico.Save)
         if (!r.ok && RxModel.listening) Sub(tr("Still listening: the next transmission of this picture (again, Send more, a beacon) fills in what is missing."))
@@ -336,7 +337,7 @@ private fun FileCard() {
     val f = m.file ?: return
     // a text message shown in the panel with nothing to go with it: no empty card
     if (f.text == true && f.complete == true && f.locked != true && f.bad.isNullOrEmpty()
-        && m.savedFile == null && f.signature == null) return
+        && m.savedFile == null && f.saveError == null && f.signature == null) return
     val t = tok()
     val size = f.size ?: 0
     val sizeText = when {
@@ -381,11 +382,11 @@ private fun FileCard() {
                 if (f.voice == true) {
                     val p = m.voicePath
                     if (p != null) Btn2(tr("Play voice message"), { UiHooks.playAudio(p) }, Modifier.fillMaxWidth(), BtnKind.Primary, Ico.Play)
-                    else Sub(tr("Voice message: in the received folder."))
+                    else if (f.saveError == null) Sub(tr("Voice message: in the received folder."))
                 }
             }
         }
-        if (f.complete == true && m.savedFile != null) Btn2(tr(if (f.text == true) "Save message as…" else "Save file as…"),
+        if (f.complete == true && (m.savedFile != null || f.saveError != null)) Btn2(tr(if (f.text == true) "Save message as…" else "Save file as…"),
             { m.saveFileAs() }, Modifier.fillMaxWidth(), BtnKind.Plain, Ico.Save)
         f.signature?.let { Signature(it) }
     }

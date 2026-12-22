@@ -173,6 +173,20 @@ impl KeyRing {
         Ok(r)
     }
 
+    /// The same for a file a person may have edited: a line that is not a key is left out, its
+    /// number (from 1) told; the other keys count. (One bad line used to lose them all, and
+    /// a false key for a known callsign then read "unknown" instead of "mismatch".)
+    pub fn read(text: &str) -> (KeyRing, Vec<usize>) {
+        let (mut r, mut bad) = (KeyRing::default(), vec![]);
+        for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+            let line = line.split('#').next().unwrap().trim();
+            if !line.is_empty() && r.add(line).is_err() {
+                bad.push(i + 1);
+            }
+        }
+        (r, bad)
+    }
+
     /// Add "CALLSIGN KEY"; returns (callsign, the line to append to the file).
     pub fn add(&mut self, line: &str) -> Result<(String, String), String> {
         let parts: Vec<&str> = line.split_whitespace().collect();

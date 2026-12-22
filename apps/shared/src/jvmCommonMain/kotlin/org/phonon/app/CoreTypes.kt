@@ -104,6 +104,8 @@ data class FileInfo(
     @SerialName("crc_ok") val crcOk: Boolean? = null,
     /** complete: where it was saved ("": not saved) */
     val saved: String? = null,
+    /** complete, but it could not be saved: why (each later look tries again) */
+    @SerialName("save_error") val saveError: String? = null,
     /** parts received of [n] */
     val parts: Int? = null,
     val n: Int? = null,
@@ -309,6 +311,17 @@ data class KeyInfo(
     val fingerprint: String = "",
     /** "CALLSIGN KEY": what another station pastes to trust it */
     val line: String = "",
+)
+
+/** What is wrong with the key files (phonon-api station.rs KeyProblem); nothing: the defaults. */
+@Serializable
+data class KeyProblem(
+    /** the file signing_key is there, but there is no key in it */
+    @SerialName("own_key") val ownKey: Boolean = false,
+    /** the lines (from 1) of trusted_keys.txt that are not keys; the others count */
+    @SerialName("bad_lines") val badLines: List<Int> = emptyList(),
+    /** trusted_keys.txt cannot be read: why */
+    val error: String = "",
 )
 
 // --- the channel test (phonon-api probe.rs) --------------------------------------------------

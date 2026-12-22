@@ -105,8 +105,8 @@ data class SavedItem(val name: String, val ok: Boolean)
  *  needs, and how many slots to draw (the highest packet number seen + 1, at least K). */
 data class MapRowRx(val obj: Int, val label: String, val k: Int, val n: Int)
 
-/** The result card after a transmission. */
-data class RxResult(val title: String, val ok: Boolean, val lines: List<String>)
+/** The result card after a transmission; [bad]: received, but it could not be saved (in red). */
+data class RxResult(val title: String, val ok: Boolean, val lines: List<String>, val bad: String = "")
 
 /**
  * The receive side of the new UI: Recorder (its thread) -> queue -> decoder thread ->
@@ -523,9 +523,55 @@ object RxModel : RxListener {
     fun loadSaved() {
         if (savedLoaded) return
         savedLoaded = true
-        val names = receivedDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
+        val names = receivedDir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") }?.sortedByDescending { it.lastModified() }
             ?.map { it.name } ?: return
         saved.addAll(names.take(30).map { SavedItem(it, !it.contains("_partial")) })
+    }
+
+    /** Something received that could not be saved: [picture] = its name and bytes (null: a file,
+     *  which the core still holds), what Storage would show of it. One only: the next
+     *  transmission's end replaces it. */
+    private class Unsaved(val r: CoreReceiver, val picture: Pair<String, ByteArray>?, val what: String, val meta: ItemMeta)
+    private var unsaved: Unsaved? = null                 // (UI thread)
+    private val savingAgain = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun notSaved(why: String): String = trf("Not saved: %s", why.trim().trimEnd('.')) + ". " +
+        (if (UiHooks.pickFolder != null) tr("Choose another folder in Settings, or save it by hand.")
+         else tr("Free some space and save it by hand."))
+
+    /** An item saved as [name] in the received folder: the list, Storage's line, Play, Save as. */
+    private fun savedAs(name: String, what: String, meta: ItemMeta) {
+        saved.add(0, SavedItem(name, meta.complete))
+        StorageModel.writeMeta(receivedDir, name, meta)
+        val path = File(receivedDir, name).path
+        voicePath = if (what == "Voice message") path else null
+        savedFile = if (what != "Picture") path else null
+    }
+
+    /** What could not be saved is tried again: the same transmission was heard once more, or
+     *  another folder was chosen. (Before, a file that was not saved stayed so: a repeat only
+     *  said "Already received".) Called on the UI thread. */
+    fun saveAgain() {
+        val u = unsaved ?: return
+        if (!savingAgain.compareAndSet(false, true)) return
+        job("save-again", onRefused = { savingAgain.set(false) }) {
+            val name = runCatching {
+                if (u.picture != null) save(u.picture.first, u.picture.second)
+                else u.r.fileInfo(receivedDir.path, "").let { i ->
+                    dated(i.saved?.takeIf { it.isNotEmpty() } ?: throw java.io.IOException(i.saveError ?: "?"))
+                }
+            }
+            savingAgain.set(false)
+            post {
+                if (unsaved !== u) return@post
+                name.onSuccess { n ->
+                    unsaved = null
+                    savedAs(n, u.what, u.meta)
+                    file = file?.copy(saveError = null)
+                    result = result?.let { it.copy(lines = it.lines + trf("Saved: %s", n), bad = "") }
+                }.onFailure { e -> result = result?.copy(bad = notSaved(e.message ?: e.toString())) }
+            }
+        }
     }
 
     /** Try the passphrase on encrypted content (key derivation takes a moment: off the UI thread). */
@@ -540,24 +586,31 @@ object RxModel : RxListener {
                 if (info != null) file = info
                 if (pic != null) picture = pic
                 opening = false
-                info?.saved?.takeIf { it.isNotEmpty() }?.let {
-                    val name = dated(it)
-                    savedFile = File(receivedDir, name).path
-                    saved.add(0, SavedItem(name, true))
+                if (info?.complete == true) {
                     val what = if (info.text == true) "Message" else "File"
-                    StorageModel.writeMeta(receivedDir, name, ItemMeta(what.lowercase(), true,
-                        signer = info.signature?.callsign ?: "", signature = info.signature?.status ?: ""))
-                    result = result?.copy(title = trf("%s opened", tr(what)), ok = true, lines = result!!.lines + trf("Saved: %s", name))
+                    val meta = ItemMeta(what.lowercase(), true,
+                        signer = info.signature?.callsign ?: "", signature = info.signature?.status ?: "")
+                    val name = info.saved?.takeIf { it.isNotEmpty() }?.let { dated(it) }
+                    if (name != null) savedAs(name, what, meta) else unsaved = Unsaved(r, null, what, meta)
+                    result = result?.let { it.copy(title = trf("%s opened", tr(what)), ok = true,
+                        lines = if (name != null) it.lines + trf("Saved: %s", name) else it.lines,
+                        bad = if (name == null) notSaved(info.saveError ?: "?") else "") }
                 }
             }
         }
     }
 
-    /** Add the signer's key to the trusted keys, then show the new status. */
+    /** Add the signer's key to the trusted keys, then show the new status. (The file itself was
+     *  opened and saved before: only its signature is asked again.) */
     fun trustSigner(line: String) {
+        val r = receiver ?: return
         job("trust") {
-            runCatching { org.phonon.app.CoreKeys.trust(line) }
-            openSealed()
+            val failed = runCatching { org.phonon.app.CoreKeys.trust(line) }.exceptionOrNull()
+            val info = runCatching { r.fileInfo(receivedDir.path, passphrase) }.getOrNull()
+            post {
+                if (failed != null) statusLine = trf("Not added: %s", failed.message)
+                if (info != null) file = info
+            }
         }
     }
 
@@ -590,13 +643,18 @@ object RxModel : RxListener {
     /** The received file or message (already in the received folder) to where the user
      *  chooses, under its own name (the author, 2026-12-02: files had no save button). */
     fun saveFileAs() {
-        val path = savedFile ?: return
+        val path = savedFile
+        val held = file?.takeIf { it.complete == true }
+        val r = receiver
+        if (path == null && held == null) return
         job("save-file-as") {
-            val f = File(path)
-            val bytes = runCatching { f.readBytes() }.getOrNull()
+            // (not saved, or its folder is gone since: the receiver still holds the file)
+            val bytes = path?.let { runCatching { File(it).readBytes() }.getOrNull() }
+                ?: held?.let { runCatching { r?.fileBytes() }.getOrNull() }?.takeIf { it.isNotEmpty() }
             if (bytes == null) { post { statusLine = tr("Nothing to save yet") }; return@job }
             // the name without the date the received folder put in front of it
-            val name = f.name.replaceFirst(Regex("""^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_"""), "")
+            val name = path?.let { File(it).name.replaceFirst(Regex("""^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_"""), "") }
+                ?: StorageModel.safeName(held?.name ?: "")
             val mime = java.net.URLConnection.guessContentTypeFromName(name) ?: "application/octet-stream"
             post { UiHooks.saveFile(name, mime, bytes) { msg -> post { statusLine = msg } } }
         }
@@ -611,6 +669,7 @@ object RxModel : RxListener {
         clearMap()
         file = null
         savedFile = null
+        unsaved = null
         picture = null
         fronts = emptyMap()
         caption = ""
@@ -643,15 +702,17 @@ object RxModel : RxListener {
 
     private fun stamp(): String = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
 
-    /** Into the received folder, never over an existing file. */
-    private fun save(name: String, bytes: ByteArray): String? = runCatching {
+    /** Into the received folder, never over an existing file: its name. Throws when it cannot. */
+    internal fun save(name: String, bytes: ByteArray): String {
         receivedDir.mkdirs()
-        var f = File(receivedDir, name)
-        var i = 1
-        while (f.exists()) { f = File(receivedDir, name.replaceFirst(".", " ($i).")); i++ }
-        f.writeBytes(bytes)
-        f.name
-    }.getOrNull()
+        val f = StorageModel.freeFile(receivedDir, name)
+        org.phonon.app.writeWhole(f, bytes)
+        return f.name
+    }
+
+    /** [save], or null and what was to be saved with the reason, for the card and a second try. */
+    private fun trySave(name: String, bytes: ByteArray): Pair<String?, String> =
+        runCatching { save(name, bytes) to "" }.getOrElse { null to (it.message ?: it.toString()) }
 
     /** From the core, on the decoder thread. */
     override fun onEvent(kind: String, json: String) {
@@ -682,12 +743,18 @@ object RxModel : RxListener {
             r.fileInfo(receivedDir.path, "").takeIf { !it.isEmpty() }
         }.getOrNull() else null
         var savedName: String? = null
+        var pictureLeft: Pair<String, ByteArray>? = null   // a picture that could not be saved, and why
+        var why = file?.saveError ?: ""
         if (e is org.phonon.app.RxEvent.Done && SettingsStore.current.autoSave && file == null) {
             runCatching { r.savePicture() }.getOrNull()?.let { (bytes, ext) ->
                 // the modem THIS transmission came by: the end's text starts with it (the first
                 // preamble's used to name every later file of the same listening)
                 val modem = e.text.substringBefore(",").trim()
-                savedName = save("${stamp()}_${size}_$modem" + (if (e.ok) "_complete" else "_partial_${e.complete}of${e.n}") + ".$ext", bytes)
+                val name = "${stamp()}_${size}_$modem" + (if (e.ok) "_complete" else "_partial_${e.complete}of${e.n}") + ".$ext"
+                val (done, error) = trySave(name, bytes)
+                savedName = done
+                why = error
+                if (done == null) pictureLeft = name to bytes
             }
         }
         post {
@@ -695,7 +762,8 @@ object RxModel : RxListener {
             when (e) {
                 // the core skips a picture it has (a beacon, "send again"): said, or nothing
                 // at all showed (live 2026-12-05); every segment says it, the card stays the same
-                is org.phonon.app.RxEvent.Repeat -> result = RxResult(tr("Already received"), true,
+                // (received but not saved: the repeat is the chance to save it)
+                is org.phonon.app.RxEvent.Repeat -> if (unsaved != null) saveAgain() else result = RxResult(tr("Already received"), true,
                     listOf(tr("The same picture again: it was received complete before, nothing new in it")))
                 is org.phonon.app.RxEvent.Preamble -> {
                     val h = e.header ?: "header not decoded"
@@ -727,6 +795,7 @@ object RxModel : RxListener {
                     caption = receivingCaption(size)
                     result = null
                     savedFile = null
+                    unsaved = null
                 }
                 is org.phonon.app.RxEvent.Done -> {
                     val ok = e.ok
@@ -744,18 +813,20 @@ object RxModel : RxListener {
                     // not again here; the author, 2026-12-02: it was shown twice)
                     val saveName = file?.saved?.takeIf { it.isNotEmpty() }
                         ?.let { dated(it) } ?: savedName
+                    // what Storage shows about it (the line, the SNR, who signed it)
+                    val meta = ItemMeta(what.substringBefore(' ').lowercase(), ok, e.complete, n, humanFec(e.text),
+                        status?.snrDb, file?.signature?.callsign ?: "", file?.signature?.status ?: "")
+                    voicePath = null
+                    savedFile = null
                     if (saveName != null) {
-                        lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok))
-                        // what Storage shows about it (the line, the SNR, who signed it)
-                        StorageModel.writeMeta(receivedDir, saveName, ItemMeta(
-                            what.substringBefore(' ').lowercase(), ok, e.complete, n, humanFec(e.text),
-                            status?.snrDb, file?.signature?.callsign ?: "", file?.signature?.status ?: ""))
+                        lines.add(trf("Saved: %s", saveName))
+                        savedAs(saveName, what, meta)
                     }
-                    voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
-                    savedFile = if (file != null && saveName != null) File(receivedDir, saveName).path else null
+                    unsaved = if (saveName == null && why.isNotEmpty()) Unsaved(r, pictureLeft, what, meta) else null
+                    if (unsaved != null) org.phonon.app.AppLog.error("save received", why)
                     // (no file name: a name can be personal; the modem line is technical)
                     org.phonon.app.AppLog.event("received: $what, ${if (ok) "complete" else "${e.complete} of $n parts"}; ${e.text}")
-                    result = RxResult(title, ok, lines)
+                    result = RxResult(title, ok, lines, if (unsaved != null) notSaved(why) else "")
                     if (ok || e.complete > 0) Notices.received(Notices.Got(what,
                         saveName ?: status?.progress?.substringBefore(" — ")?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }, ok,
                         saveName?.let { File(receivedDir, it).path }))
@@ -946,10 +1017,16 @@ object RxModel : RxListener {
         // (one found by its sync pulses only may be noise: it counts when it is whole)
         if (d.vis || (phase == "done" && d.complete)) receivedSomething(whole = phase == "done")
         var savedName: String? = null
+        var pictureLeft: Pair<String, ByteArray>? = null
+        var why = ""
         if (phase == "done" && SettingsStore.current.autoSave) {
             val bytes = r.sstvPng()
-            if (bytes.isNotEmpty()) savedName = save("${stamp()}_sstv-${d.mode}" +
-                (if (rows >= height) "" else "_partial_${rows}of$height") + ".png", bytes)
+            val file = "${stamp()}_sstv-${d.mode}" + (if (rows >= height) "" else "_partial_${rows}of$height") + ".png"
+            if (bytes.isNotEmpty()) trySave(file, bytes).let { (done, error) ->
+                savedName = done
+                why = error
+                if (done == null) pictureLeft = file to bytes
+            }
         }
         post {
             when (phase) {
@@ -958,6 +1035,7 @@ object RxModel : RxListener {
                     fronts = emptyMap()
                     file = null
                     result = null
+                    unsaved = null
                     caption = trf("SSTV %s · RECEIVING", name)
                     log.add(0, "%s  SSTV %s%s".format(clock(), name,
                         if (d.vis) " (VIS)" else " (found by its sync pulses, no VIS)"))
@@ -967,12 +1045,13 @@ object RxModel : RxListener {
                     val ok = rows >= height
                     val lines = mutableListOf("SSTV $name" + (snr?.let { String.format(Locale.US, ", SNR %.0f dB", it) } ?: "") +
                         String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d.offsetHz, d.clockPpm))
-                    if (savedName != null) {
-                        lines.add(trf("Saved: %s", savedName)); saved.add(0, SavedItem(savedName!!, ok))
-                        StorageModel.writeMeta(receivedDir, savedName!!, ItemMeta("picture", ok, rows, height, "SSTV $name", snr))
-                    }
+                    val meta = ItemMeta("picture", ok, rows, height, "SSTV $name", snr)
+                    savedName?.let { lines.add(trf("Saved: %s", it)); savedAs(it, "Picture", meta) }
+                    unsaved = pictureLeft?.let { Unsaved(r, it, "Picture", meta) }
+                    if (unsaved != null) org.phonon.app.AppLog.error("save received", why)
                     org.phonon.app.AppLog.event("received: SSTV $name, $rows of $height rows; ${lines[0]}")
-                    result = RxResult(if (ok) tr("SSTV picture complete") else trf("SSTV: %d of %d rows", rows, height), ok, lines)
+                    result = RxResult(if (ok) tr("SSTV picture complete") else trf("SSTV: %d of %d rows", rows, height), ok, lines,
+                        if (unsaved != null) notSaved(why) else "")
                     if (rows > 0) Notices.received(Notices.Got("Picture", savedName ?: "SSTV $name", ok,
                         savedName?.let { File(receivedDir, it).path }))
                     caption = "SSTV $name"

@@ -106,6 +106,22 @@ fn io(e: impl std::fmt::Display) -> Error {
     Error::Io(e.to_string())
 }
 
+/// A file written so that it is never there by halves: under a hidden name beside it (the
+/// apps' lists skip a dot in front), then renamed over it. A full disk or a power loss
+/// leaves the old file, or none, not a cut one.
+fn write_whole(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let part = path.with_file_name(format!(".{name}.part"));
+    let written = std::fs::File::create(&part)
+        .and_then(|mut f| f.write_all(data).and_then(|_| f.sync_all()))
+        .and_then(|_| std::fs::rename(&part, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part); // (the error that matters is the write's)
+    }
+    written
+}
+
 /// 16-bit mono little-endian PCM -> samples.
 pub fn pcm16(data: &[u8]) -> Vec<f64> {
     data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0).collect()

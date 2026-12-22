@@ -418,6 +418,8 @@ val UK: Map<String, String> = mapOf(
     "%s deleted" to "%s видалено",
     "Cannot delete %s" to "Не вдалося видалити %s",
     "Not saved: %s" to "Не збережено: %s",
+    "Choose another folder in Settings, or save it by hand." to "Виберіть іншу теку в налаштуваннях або збережіть вручну.",
+    "Free some space and save it by hand." to "Звільніть місце й збережіть вручну.",
     "Busy: wait for the last action to finish" to "Зайнято: дочекайтеся кінця попередньої дії",
     "%d recordings · %s of %s" to "Записів: %d · %s із %s",
     "%d recordings · %s · no limit" to "Записів: %d · %s · без обмеження",
@@ -464,6 +466,10 @@ val UK: Map<String, String> = mapOf(
     "Trust" to "Довіряти",
     "%s trusted" to "%s тепер довірений",
     "Not added: %s" to "Не додано: %s",
+    "The key file signing_key is damaged: put back a copy of it, or move it away to make a new key." to
+        "Файл ключа signing_key пошкоджено: поверніть його копію або приберіть його, щоб створити новий ключ.",
+    "The trusted keys cannot be read: %s" to "Довірені ключі не читаються: %s",
+    "trusted_keys.txt: not a key, skipped: line %s" to "trusted_keys.txt: не ключ, пропущено: рядок %s",
     "Only add a key you got from its owner directly (in person, a call you recognise): anyone can make a key with any callsign. A received signed message also offers \"Trust this key\"." to
         "Додавайте лише ключ, отриманий безпосередньо від власника (особисто чи на зв'язку, де ви його впізнали): ключ з будь-яким позивним може створити будь-хто. Прийняте підписане повідомлення теж пропонує «Довіряти цьому ключу».",
 

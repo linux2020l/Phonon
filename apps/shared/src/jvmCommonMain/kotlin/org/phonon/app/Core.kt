@@ -177,6 +177,9 @@ object CoreKeys {
 
     fun trusted(): List<KeyInfo> = CoreJson.decodeFromString(Core.str("trusted_keys"))
 
+    /** What is wrong with the key files (a line that is not a key, a file that cannot be read). */
+    fun problem(): KeyProblem = CoreJson.decodeFromString(Core.str("key_problem"))
+
     /** Trust a key ("CALLSIGN KEY"); returns the callsign. One already trusted is not added twice. */
     fun trust(line: String): String = Core.str("trust_key", line)
 

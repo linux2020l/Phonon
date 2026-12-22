@@ -56,7 +56,7 @@ class CoreContractTest {
     /** A text message built and received through a fresh receiver: its statuses, its file
      *  info (once per passphrase) and its parts, as the core's JSON. */
     private class Reception(val status: List<String>, val files: List<String>, val parts: String, val points: String,
-                            val events: List<Pair<String, String>>)
+                            val events: List<Pair<String, String>>, val unsaved: String)
 
     private fun receive(sign: Boolean, sealWith: String, passphrases: List<String>): Reception {
         tx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
@@ -78,10 +78,13 @@ class CoreContractTest {
             repeat(20) { rx.feedPcm16(ByteArray(step)) }       // 2 s of quiet: the end
             rx.flush()
             statuses += Core.rxCallStr(rx.handle, "status_json", "[-20.0]")
+            // first into a "folder" that is a file: not saved, said why; then where it can be
+            val noFolder = java.io.File(home, "not a folder").apply { writeText("x") }
+            val unsaved = Core.rxCallStr(rx.handle, "file_info", Core.json(arrayOf(noFolder.path, passphrases[0])))
             val files = passphrases.map { pw ->
                 Core.rxCallStr(rx.handle, "file_info", Core.json(arrayOf(dir.path, pw))) }
             return Reception(statuses, files, Core.rxCallStr(rx.handle, "parts", "[]"),
-                Core.rxCallStr(rx.handle, "constellation", "[]"), events.toList())
+                Core.rxCallStr(rx.handle, "constellation", "[]"), events.toList(), unsaved)
         } finally {
             rx.close()
         }
@@ -157,6 +160,7 @@ class CoreContractTest {
         val made = txAnswer(KeyInfo.serializer(), Core.str("make_key", "N0KEY"), KeyInfo())
         assertEquals(made, txAnswer(KeyInfo.serializer(), Core.str("key_info"), KeyInfo()))
         assertEquals("N0KEY", Core.str("trust_key", made.line))
+        assertEquals(KeyProblem(), txAnswer(KeyProblem.serializer(), Core.str("key_problem"), KeyProblem()))
         val list = Json.parseToJsonElement(Core.str("trusted_keys")) as kotlinx.serialization.json.JsonArray
         assertEquals(1, list.size)
         assertEquals(made, txAnswer(KeyInfo.serializer(), list[0].toString(), KeyInfo()))
@@ -181,7 +185,10 @@ class CoreContractTest {
         // the file card: complete + signed, locked, wrong passphrase
         val fileKeys = mutableSetOf<String>()
         val sigKeys = mutableSetOf<String>()
+        val unsaved = strictly(FileInfo.serializer(), signed.unsaved, fileKeys)
+        assertTrue(unsaved.saved == "" && !unsaved.saveError.isNullOrEmpty(), unsaved.toString())
         val done = strictly(FileInfo.serializer(), signed.files[0], fileKeys)
+        assertTrue(java.io.File(done.saved!!).isFile && done.saveError == null, done.toString())
         assertTrue(done.complete == true && done.text == true && done.message == "CQ de N0CALL", done.toString())
         val sig = assertNotNull(done.signature, "no signature: $done")
         strictly(SignatureInfo.serializer(),

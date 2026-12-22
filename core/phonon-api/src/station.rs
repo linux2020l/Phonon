@@ -10,7 +10,10 @@ use phonon_core as ic;
 use ic::rx::Locked;
 use serde::Serialize;
 
-use crate::{invalid, io, state, Error, Receiver, Result};
+use crate::{invalid, io, state, write_whole, Error, Receiver, Result};
+
+const SIGNING_KEY: &str = "signing_key";
+const TRUSTED_KEYS: &str = "trusted_keys.txt";
 
 /// A clone is the same station (one more owner, not a copy): its receivers hold one to
 /// check a received signature against the station's trusted keys.
@@ -28,6 +31,17 @@ pub struct KeyInfo {
     pub fingerprint: String,
     /// "CALLSIGN KEY": what another station pastes to trust it
     pub line: String,
+}
+
+/// What is wrong with the key files, for the Keys screen (nothing: false, no lines, "").
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct KeyProblem {
+    /// the file signing_key is there, but there is no key in it
+    pub own_key: bool,
+    /// the lines (from 1) of trusted_keys.txt that are not keys; the others count
+    pub bad_lines: Vec<usize>,
+    /// trusted_keys.txt cannot be read: why
+    pub error: String,
 }
 
 /// A received signature, checked against the trusted keys.
@@ -77,32 +91,57 @@ impl Station {
     /// Our signing key; None: none made yet (or no home).
     pub fn key(&self) -> Option<KeyInfo> {
         let h = self.home().ok()?;
-        let s = std::fs::read_to_string(h.join("signing_key")).ok().and_then(|t| ic::signing::Signer::parse(&t).ok())?;
+        let s = std::fs::read_to_string(h.join(SIGNING_KEY)).ok().and_then(|t| ic::signing::Signer::parse(&t).ok())?;
         Some(KeyInfo { callsign: s.callsign.clone(), fingerprint: ic::signing::fingerprint(&s.public_key()), line: s.line() })
     }
 
-    /// Make our signing key (once: an existing key is never replaced).
+    /// Make our signing key (once: an existing key file is never replaced, not even one that
+    /// cannot be read: it may be mended, its secret exists nowhere else).
     pub fn make_key(&self, callsign: &str) -> Result<KeyInfo> {
         if self.key().is_some() {
             return Err(state("there is a key already"));
         }
         let s = ic::signing::Signer::new(callsign).map_err(invalid)?;
-        let h = self.home()?;
-        std::fs::create_dir_all(&h).map_err(io)?;
-        std::fs::write(h.join("signing_key"), s.file_text()).map_err(io)?;
+        let path = self.home()?.join(SIGNING_KEY);
+        if path.exists() {
+            return Err(state("the file signing_key is there, but it cannot be read as a key: move it away first"));
+        }
+        std::fs::create_dir_all(self.home()?).map_err(io)?;
+        write_whole(&path, s.file_text().as_bytes()).map_err(io)?;
         self.key().ok_or_else(|| Error::Io("the key file could not be read back".into()))
     }
 
     /// The signer of our key.
     pub fn signer(&self) -> Result<ic::signing::Signer> {
-        let t = std::fs::read_to_string(self.home()?.join("signing_key"))
+        let t = std::fs::read_to_string(self.home()?.join(SIGNING_KEY))
             .map_err(|_| state("no signing key yet: make one first"))?;
         ic::signing::Signer::parse(&t).map_err(Error::Core)
     }
 
+    /// The trusted keys' file: its bytes (none: no such file yet), the keys in it, the numbers
+    /// of the lines that are not keys. (Bytes: a comment may be in any encoding.)
+    fn ring_file(&self) -> Result<(Vec<u8>, ic::signing::KeyRing, Vec<usize>)> {
+        let bytes = match std::fs::read(self.home()?.join(TRUSTED_KEYS)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+            r => r.map_err(|e| io(format!("{TRUSTED_KEYS}: {e}")))?,
+        };
+        let (ring, bad) = ic::signing::KeyRing::read(&String::from_utf8_lossy(&bytes));
+        Ok((bytes, ring, bad))
+    }
+
+    /// The keys to check a signature with; what cannot be read is told by [`Self::key_problem`].
     fn keyring(&self) -> ic::signing::KeyRing {
-        self.home().ok().and_then(|h| std::fs::read_to_string(h.join("trusted_keys.txt")).ok())
-            .and_then(|t| ic::signing::KeyRing::parse(&t).ok()).unwrap_or_default()
+        self.ring_file().map(|(_, ring, _)| ring).unwrap_or_default()
+    }
+
+    /// What is wrong with the key files, for the Keys screen.
+    pub fn key_problem(&self) -> KeyProblem {
+        let own_key = self.key().is_none() && self.home().is_ok_and(|h| h.join(SIGNING_KEY).exists());
+        match self.ring_file() {
+            Ok((_, _, bad_lines)) => KeyProblem { own_key, bad_lines, error: String::new() },
+            Err(Error::Io(error)) => KeyProblem { own_key, error, ..Default::default() },
+            Err(_) => KeyProblem::default(), // (no home yet: nothing to read)
+        }
     }
 
     /// The trusted keys, by callsign.
@@ -115,7 +154,7 @@ impl Station {
     /// Trust a key ("CALLSIGN KEY"); one already trusted is not written twice. The callsign.
     pub fn trust_key(&self, line: &str) -> Result<String> {
         use std::io::Write;
-        let mut ring = self.keyring();
+        let (bytes, mut ring, _) = self.ring_file()?;
         let before = ring.keys.values().map(|v| v.len()).sum::<usize>();
         let (call, text) = ring.add(line).map_err(invalid)?;
         if ring.keys.values().map(|v| v.len()).sum::<usize>() == before {
@@ -123,8 +162,10 @@ impl Station {
         }
         let h = self.home()?;
         std::fs::create_dir_all(&h).map_err(io)?;
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(h.join("trusted_keys.txt")).map_err(io)?;
-        f.write_all(text.as_bytes()).map_err(io)?;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(h.join(TRUSTED_KEYS)).map_err(io)?;
+        // (a line of its own, whatever a person's editor left at the end of the file)
+        let new_line = if bytes.last().is_some_and(|&b| b != b'\n') { "\n" } else { "" };
+        f.write_all(format!("{new_line}{text}").as_bytes()).map_err(io)?;
         Ok(call)
     }
 
@@ -133,18 +174,14 @@ impl Station {
     pub fn untrust_key(&self, line: &str) -> Result<String> {
         let mut one = ic::signing::KeyRing::default();
         let (call, text) = one.add(line).map_err(invalid)?;
-        let path = self.home()?.join("trusted_keys.txt");
-        let old = std::fs::read_to_string(&path).map_err(io)?;
-        let kept: Vec<&str> = old.lines().filter(|l| {
-            let body = l.split('#').next().unwrap().trim();
+        let (old, _, _) = self.ring_file()?;
+        let kept: Vec<u8> = old.split_inclusive(|&b| b == b'\n').filter(|l| {
+            let l = String::from_utf8_lossy(l);
+            let body = l.trim_start_matches('\u{feff}').split('#').next().unwrap().trim();
             // the same key in any spelling of the line (case of the callsign, spaces)
             ic::signing::KeyRing::default().add(body).map_or(true, |(_, t)| t != text)
-        }).collect();
-        let mut out = kept.join("\n");
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        std::fs::write(&path, out).map_err(io)?;
+        }).flatten().copied().collect();
+        write_whole(&self.home()?.join(TRUSTED_KEYS), &kept).map_err(io)?;
         Ok(call)
     }
 
@@ -156,3 +193,80 @@ impl Station {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A station in a temporary folder of its own (never the user's keys); the folder goes
+    /// with the guard.
+    struct Home(PathBuf, Station);
+
+    impl Home {
+        fn new(name: &str) -> Home {
+            let dir = std::env::temp_dir().join(format!("phonon_keys_{name}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Home(dir.clone(), Station::with_home(dir))
+        }
+
+        fn trusted(&self) -> Vec<String> {
+            self.1.trusted_keys().into_iter().map(|k| k.callsign).collect()
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn line(call: &str) -> String {
+        ic::signing::Signer::new(call).unwrap().line()
+    }
+
+    /// Audit a4-5: a trusted_keys.txt as people leave it: no new line at the end, a word
+    /// without '#', a letter lost, a BOM, Windows line ends. The good keys still count, a new
+    /// one is not glued to the last line, and the bad line is told.
+    #[test]
+    fn a_bad_line_does_not_lose_the_other_keys() {
+        let h = Home::new("ring");
+        let file = h.0.join(TRUSTED_KEYS);
+        let (one, two, three) = (line("AA1AA"), line("BB2BB"), line("CC3CC"));
+        for (text, bad) in [(format!("# my friends\r\n{one}\r\n{two}"), vec![]), (format!("\u{feff}{one}\n{two}"), vec![]),
+                            (format!("my friends\n{one}\n{two}"), vec![1]),
+                            (format!("{one}\n{}\n{two}", &line("DD4DD")[..30]), vec![2])] {
+            std::fs::write(&file, &text).unwrap();
+            assert_eq!(h.trusted(), ["AA1AA", "BB2BB"], "{text:?}");
+            assert_eq!(h.1.key_problem(), KeyProblem { bad_lines: bad, ..Default::default() });
+            assert_eq!(h.1.trust_key(&three).unwrap(), "CC3CC");
+            assert_eq!(h.trusted(), ["AA1AA", "BB2BB", "CC3CC"], "{text:?}");
+            // removing one leaves the other lines byte for byte
+            h.1.untrust_key(&three).unwrap();
+            let now = String::from_utf8(std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(now, if text.ends_with('\n') { text } else { text + "\n" });
+            h.1.untrust_key(&format!("aa1aa   {}", &one[6..])).unwrap(); // (another spelling of the line)
+            assert_eq!(h.trusted(), ["BB2BB"]);
+        }
+    }
+
+    /// Our key's file cut short: said, and never written over (its secret is nowhere else).
+    #[test]
+    fn a_key_is_never_made_over_an_old_file() {
+        let h = Home::new("own");
+        assert!(h.1.key_problem() == KeyProblem::default() && h.1.key().is_none());
+        h.1.make_key("AA1AA").unwrap();
+        assert!(h.1.make_key("BB2BB").is_err());
+        let file = h.0.join(SIGNING_KEY);
+        let whole = std::fs::read(&file).unwrap();
+        for cut in [&whole[..whole.len() - 6], &[]] {
+            std::fs::write(&file, cut).unwrap();
+            assert!(h.1.key().is_none());
+            assert!(h.1.key_problem().own_key);
+            let e = h.1.make_key("AA1AA").unwrap_err().to_string();
+            assert!(e.contains("signing_key"), "{e}");
+            assert_eq!(std::fs::read(&file).unwrap(), cut);
+        }
+        assert!(std::fs::read_dir(&h.0).unwrap().count() == 1, "a half-written file stayed");
+    }
+}
