@@ -4,7 +4,7 @@ core's stream receiver (the apps' receiver; DECISIONS I4). Used by abtest.py and
 The regression check of the receiver on live sound is core/examples/stream_regress.rs
 (docs/COMMANDS.md); this module is for tools that need the per-block details in Python.
 
-    files(GLOBS)            the recordings under out/live/ (the played test files left out)
+    files(GLOBS)            the recordings under out/live/ and out/hwtest/ (the played test files left out)
     transmissions(x)        one dict per transmission the receiver finished (see below)
 """
 from __future__ import annotations
@@ -23,8 +23,9 @@ CHUNK = SR // 10            # fed in 100 ms pieces, as a microphone gives them
 # files that were PLAYED; probe recordings have no transmission in them.
 DEFAULT_GLOBS = ["out/live/live_*.wav", "out/live/phone/*live_*.wav",
                  "out/live/morning/rec*.wav", "out/live/ab_pilot/rec*.wav",
-                 "out/live/ab_pilot/*_rec.wav"]
-SKIP = ("probe", "_ir.wav")
+                 "out/live/ab_pilot/*_rec.wav", "out/hwtest/run*/live_*.wav"]
+# (as stream_regress.rs: "_C_" = cuts of a recording that is there whole)
+SKIP = ("probe", "_ir.wav", "_C_")
 
 
 def files(globs=DEFAULT_GLOBS) -> list[Path]:

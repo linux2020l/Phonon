@@ -12,6 +12,7 @@
 //!
 //!   cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/stream_NAME.json
 //!   cargo run --release -p phonon-core --example stream_regress -- run OUT.json out/live/live_2026*.wav
+//!   cargo run --release -p phonon-core --example stream_regress -- run --whole OUT.json out/live/phone/live_LONG.wav
 //!   cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
 //!   cargo run --release -p phonon-core --example stream_regress -- sim ../out/regress/sim_NAME.json [SECONDS] [SEEDS]
 //!
@@ -24,13 +25,25 @@
 //! and the channel's own share of the process).
 //!
 //! `sim`: simulated transmissions instead of recordings (channel.rs): every modem of
-//! MODEMS at SNRs around its need_db mark, clean / with short bursts / with long fades
-//! (whole preambles lost), 30 ppm clock error, random bytes of about SECONDS of airtime;
+//! MODEMS at SNRs around its need_db mark, clean / with short bursts / with one hole of
+//! 1.5 s at a chosen place (odd seeds: the second segment's header, even seeds: inside the
+//! first segment) / with an echo, 30 ppm clock error, random bytes of about SECONDS of airtime;
 //! "payload_ok" checks the received bytes against the sent ones. Nothing in memory grows
 //! with SECONDS except the receiver itself (the transmitter and the channel stream).
 //!
 //! The default recordings are python/phonon/recordings.py's DEFAULT_GLOBS: the recordings in
-//! out/live, not the files that were played. ~1-3 min on 16 cores for the 84 recordings.
+//! out/live and out/hwtest/runN, not the files that were played; one file under two names is
+//! taken once. 126 of the 290 give no transmission (a room's background, SSTV on short waves,
+//! formats of November 2026, false starts): they stay as a check for false alarms.
+//!
+//! A recording longer than half an hour goes in parts of 20 minutes, each to its own receiver
+//! ("NAME.wav@20min"): one of 2.7 h alone held the whole run at 9 min, the others ready after 4.
+//! --whole: in one piece, for hours of listening without a break (before a change of the stream
+//! receiver's buffers, clocks or memory).
+//!
+//! `compare` prints every transmission whose outcome differs, the codewords lost and the SNR
+//! per modem, and a verdict (exit code 1 = FAIL): the fountain code hides a small loss of
+//! sensitivity from the outcomes, the counters show it. What it fails on: see `verdict`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -79,8 +92,12 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 static ALLOC: Counting = Counting;
 /// "send more" fraction (the apps' MORE_FRACTION; unused here: round 0)
 const MORE: f64 = 0.3;
-const DEFAULT_GLOBS: [&str; 5] = ["out/live/live_*.wav", "out/live/phone/*live_*.wav", "out/live/morning/rec*.wav",
-                                  "out/live/ab_pilot/rec*.wav", "out/live/ab_pilot/*_rec.wav"];
+const DEFAULT_GLOBS: [&str; 6] = ["out/live/live_*.wav", "out/live/phone/*live_*.wav", "out/live/morning/rec*.wav",
+                                  "out/live/ab_pilot/rec*.wav", "out/live/ab_pilot/*_rec.wav",
+                                  "out/hwtest/run*/live_*.wav"];
+/// Not recordings to receive: channel probes, their impulse responses, and the cuts "_C_" of
+/// run 34's recording 181917 (it is there whole: its transmissions would count twice).
+const SKIP: [&str; 3] = ["probe", "_ir.wav", "_C_"];
 
 fn root() -> PathBuf {
     // examples run with the crate's folder (core/phonon-core) as CARGO_MANIFEST_DIR
@@ -97,18 +114,36 @@ fn matches(pat: &str, name: &str) -> bool {
     }
 }
 
-/// "dir/name-pattern" -> the files of dir whose name matches (no '*' in dir).
+/// The files matching a pattern relative to the project root ('*' allowed in every part),
+/// sorted, without those of SKIP.
 fn glob(pattern: &str) -> Vec<PathBuf> {
-    let p = root().join(pattern);
-    let (dir, name) = (p.parent().unwrap().to_path_buf(), p.file_name().unwrap().to_string_lossy().to_string());
-    let Ok(rd) = std::fs::read_dir(&dir) else { return vec![] };
-    let mut out: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path())
-        .filter(|f| {
-            let n = f.file_name().unwrap().to_string_lossy();
-            f.is_file() && matches(&name, &n) && !n.contains("probe") && !n.ends_with("_ir.wav")
-        })
-        .collect();
-    out.sort();
+    let mut found = vec![root()];
+    for part in pattern.split('/') {
+        found = if part.contains('*') {
+            found.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().filter_map(|e| e.ok()).map(|e| e.path())
+                .filter(|f| matches(part, &f.file_name().unwrap().to_string_lossy())).collect()
+        } else {
+            found.iter().map(|d| d.join(part)).collect()
+        };
+    }
+    found.retain(|f| f.is_file() && !SKIP.iter().any(|k| f.file_name().unwrap().to_string_lossy().contains(k)));
+    found.sort();
+    found
+}
+
+/// Every file once: of those with the very same bytes only the first stays (a recording filed
+/// in out/hwtest may also lie in out/live). Only files of equal size are read.
+fn without_copies(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut by_size: BTreeMap<u64, Vec<PathBuf>> = BTreeMap::new();
+    let mut out = vec![];
+    for f in files {
+        let same = by_size.entry(std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0)).or_default();
+        if same.iter().any(|g| *g == f || std::fs::read(g).ok() == std::fs::read(&f).ok()) {
+            continue;
+        }
+        same.push(f.clone());
+        out.push(f);
+    }
     out
 }
 
@@ -147,11 +182,17 @@ fn file_pieces(path: &Path) -> Result<impl Iterator<Item = Vec<f64>>, String> {
     }))
 }
 
-/// One recording through the stream receiver: its "done"s and the time it took.
-fn one(path: &Path) -> Value {
+/// Recordings longer than this go in parts of PART_S.
+const LONG_S: f64 = 1800.0;
+const PART_S: usize = 1200;
+
+/// One recording through the stream receiver (`part`: only its PART_S seconds number n): its
+/// "done"s and the time it took.
+fn one(path: &Path, part: Option<usize>) -> Value {
     let t0 = Instant::now();
     let pieces = match file_pieces(path) {
-        Ok(p) => p,
+        // (pieces of 100 ms)
+        Ok(p) => p.skip(part.unwrap_or(0) * PART_S * 10).take(part.map_or(usize::MAX, |_| PART_S * 10)),
         Err(e) => return json!({"error": e}),
     };
     let mut n = 0usize;
@@ -262,6 +303,7 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) ->
                 StreamEvent::Rx(Event::AnalogProgress { .. }) => previews.set(previews.get() + 1),
                 StreamEvent::Done(d) => {
                     let first_fail: usize = blocks.iter().map(|b| b.1 - b.0).sum();
+                    let first_total: usize = blocks.iter().map(|b| b.1).sum();
                     let mut snr: Vec<f64> = blocks.iter().filter_map(|b| b.2).collect();
                     snr.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     let snr_med = snr.get(snr.len() / 2).map(|v| (v * 10.0).round() / 10.0);
@@ -273,9 +315,10 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) ->
                             "total": r.codewords_total, "lost": r.codewords_failed,
                             // how close to complete: distinct symbols vs the source symbols needed
                             "symbols": r.symbols_received, "k": r.k,
-                            "first_fail": first_fail, "snr_med": snr_med, "batch": d.batch,
+                            "first_fail": first_fail, "first_total": first_total, "snr_med": snr_med, "batch": d.batch,
                         }),
-                        None => json!({"ok": false, "reason": d.reason, "first_fail": first_fail, "batch": d.batch}),
+                        None => json!({"ok": false, "reason": d.reason, "first_fail": first_fail, "first_total": first_total,
+                                       "batch": d.batch}),
                     };
                     let r2 = |x: f64| (x * 100.0).round() / 100.0;
                     v["post"] = json!({"windows": d.post.windows, "skipped": d.post.skipped,
@@ -376,9 +419,57 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) ->
 
 // ------------------------------------------------------------------ simulated transmissions
 
-/// Dropout profiles: none; short bursts (flutter, clicks); long fades that can take a
-/// whole preamble or header (1.5 s every 45 s on average).
-const DROPS: [(&str, Option<(f64, f64)>); 3] = [("clean", None), ("bursts", Some((1.0, 0.02))), ("fades", Some((1.0 / 45.0, 1.5)))];
+/// What the path does to the signal besides the noise and the clock error. The hole's place is
+/// chosen, not drawn: drawn ones (1.5 s every 45 s on average) missed 58 of 80 cases of 60 s.
+#[derive(Clone, Copy, PartialEq)]
+enum SimPath { Clean, Bursts, Hole, Echo }
+const PATHS: [(&str, SimPath); 4] = [("clean", SimPath::Clean), ("bursts", SimPath::Bursts), ("hole", SimPath::Hole), ("echo", SimPath::Echo)];
+/// Bursts: (a second on average, seconds each): flutter, clicks.
+const BURSTS: (f64, f64) = (1.0, 0.02);
+const HOLE_S: f64 = 1.5;
+/// The echo: a weaker arrival, the strongest one 3 ms (144 samples) after it (DESIGN E79: the
+/// preamble is found at the strongest, so air's FFT window must move). Total power 1.
+const ECHO: (f64, f64, usize) = (0.514_495_755, 0.857_492_926, 144);
+
+/// The path, fed in pieces: the hole and the echo (the bursts are channel.rs's own dropouts).
+struct PathState { hole: std::ops::Range<usize>, echo: Option<std::collections::VecDeque<f64>>, at: usize }
+
+impl PathState {
+    /// `s`: the transmission, `lead`: samples of silence before it.
+    fn new(c: &Case, s: &TxStream, lead: usize) -> PathState {
+        let len = (HOLE_S * SR as f64) as usize;
+        let t = s.timeline();
+        let hole = match c.path {
+            SimPath::Hole => {
+                let second = t.iter().find(|b| b.segment == 1).map(|b| b.start);
+                let start = match second {
+                    // the end of the second segment's header, just before its first block
+                    Some(start) if c.seed / 1000 % 2 == 1 => start.saturating_sub(len),
+                    // 40 % into the first segment
+                    _ => {
+                        let end = t.iter().rfind(|b| b.segment == 0).map_or(0, |b| b.end);
+                        t[0].start + (end - t[0].start) * 2 / 5
+                    }
+                };
+                lead + start..lead + start + len
+            }
+            _ => 0..0,
+        };
+        PathState { hole, echo: (c.path == SimPath::Echo).then(|| vec![0.0; ECHO.2].into()), at: 0 }
+    }
+
+    fn process(&mut self, x: &[f64]) -> Vec<f64> {
+        x.iter().map(|&v| {
+            let mut y = if self.hole.contains(&self.at) { 0.0 } else { v };
+            if let Some(late) = &mut self.echo {
+                late.push_back(v);
+                y = ECHO.0 * v + ECHO.1 * late.pop_front().unwrap();
+            }
+            self.at += 1;
+            y
+        }).collect()
+    }
+}
 /// SNR relative to the modem's need_db mark IN ITS OWN BAND: below, at, above, well above.
 /// (need_db is an in-band SNR; the channel's SNR is in 3 kHz, the project's reference:
 /// a modem B Hz wide gets 10 log10(B / 3000) dB more in 3 kHz terms.)
@@ -391,7 +482,7 @@ struct Case {
     name: String,
     modem: String,
     snr_db: f64,
-    drops: Option<(f64, f64)>,
+    path: SimPath,
     seed: u64,
     seconds: f64,
     /// the tiles of an 8K picture (None: one raw object, or tiles when it does not fit)
@@ -461,23 +552,24 @@ fn sim_one(c: &Case) -> Value {
         }
     }
     let power = e_last / (last + 1 - first.unwrap_or(0)) as f64;
-    let mut ch = Channel::new(ChannelParams { snr_db: Some(c.snr_db), signal_power: power, dropouts: c.drops,
-                                              clock_ppm: CLOCK_PPM, clock_wander: None, seed: c.seed });
+    let mut ch = Channel::new(ChannelParams { snr_db: Some(c.snr_db), signal_power: power,
+                                              dropouts: (c.path == SimPath::Bursts).then_some(BURSTS), clock_ppm: CLOCK_PPM, clock_wander: None, seed: c.seed });
     // the receiver hears 2 s of noise before and after (it must find the start itself)
     let lead = vec![0.0; 2 * SR as usize];
     let mut s = stream();
+    let mut path = PathState::new(c, &s, lead.len());
     let mut audio = 0usize;
     let mut tail_done = false;
     let pieces = std::iter::from_fn(|| {
         if audio == 0 {
             audio += lead.len();
-            return Some(ch.process(&lead));
+            return Some(ch.process(&path.process(&lead)));
         }
         match s.read(SR as usize / 10) {
-            Ok(x) if !x.is_empty() => { audio += x.len(); Some(ch.process(&x)) }
+            Ok(x) if !x.is_empty() => { audio += x.len(); Some(ch.process(&path.process(&x))) }
             _ if !tail_done => {
                 tail_done = true;
-                let mut y = ch.process(&lead);
+                let mut y = ch.process(&path.process(&lead));
                 y.extend(ch.flush());
                 Some(y)
             }
@@ -521,7 +613,7 @@ fn trace(name: &str, seconds: f64, seeds: u64) {
     if name.ends_with(".wav") {
         // a recording: every event of it
         TRACE.store(true, Ordering::Relaxed);
-        let v = one(&root().join(name));
+        let v = one(&root().join(name), None);
         println!("{}", serde_json::to_string_pretty(&v["done"]).unwrap());
         return;
     }
@@ -547,11 +639,11 @@ fn sim_cases(seconds: f64, seeds: u64, modems: &[&str]) -> Vec<Case> {
         };
         let need = need + 10.0 * (bw / 3000.0).log10();
         for off in SNR_OFFSETS {
-            for (dname, drops) in DROPS {
+            for (pname, path) in PATHS {
                 for seed in 1..=seeds {
                     let snr_db = ((need + off) * 10.0).round() / 10.0;
-                    cases.push(Case { name: format!("{m} snr{off:+} {dname} s{seed}"), modem: m.to_string(), snr_db,
-                                      drops, seed: seed * 1000 + (off * 10.0) as u64, seconds, grid: None });
+                    cases.push(Case { name: format!("{m} snr{off:+} {pname} s{seed}"), modem: m.to_string(), snr_db,
+                                      path, seed: seed * 1000 + (off * 10.0) as u64, seconds, grid: None });
                 }
             }
         }
@@ -625,30 +717,101 @@ fn write_results(out: &str, all: BTreeMap<String, Value>, t0: Instant) {
     println!("-> {out}");
 }
 
-fn run(out: &str, patterns: &[String]) {
+fn run(out: &str, patterns: &[String], whole: bool) {
     let pats: Vec<String> = if patterns.is_empty() { DEFAULT_GLOBS.iter().map(|s| s.to_string()).collect() }
                             else { patterns.to_vec() };
-    let mut files: Vec<PathBuf> = pats.iter().flat_map(|p| glob(p)).collect();
-    files.sort();
-    files.dedup();
+    // (in the patterns' order: of two copies the one in out/live stays, with its name)
+    let mut files = without_copies(pats.iter().flat_map(|p| glob(p)).collect());
     // the biggest first: the threads finish together
     files.sort_by_key(|f| std::cmp::Reverse(std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)));
-    let live = root().join("out/live");
-    run_cases(out, files.len(), |i| {
-        let f = &files[i];
-        (f.strip_prefix(&live).unwrap_or(f).to_string_lossy().replace('\\', "/"), one(f))
+    // (16-bit mono at 48 kHz, as the apps save: 96 kB a second; close enough for others)
+    let seconds = |f: &PathBuf| std::fs::metadata(f).map_or(0.0, |m| m.len() as f64 / 96_000.0);
+    let jobs: Vec<(PathBuf, Option<usize>)> = files.into_iter().flat_map(|f| {
+        let s = seconds(&f);
+        if whole || s <= LONG_S { vec![(f, None)] }
+        else { (0..(s / PART_S as f64).ceil() as usize).map(|n| (f.clone(), Some(n))).collect() }
+    }).collect();
+    let out_dir = root().join("out");
+    run_cases(out, jobs.len(), |i| {
+        let (f, part) = &jobs[i];
+        // "phone/live_X.wav" of out/live, "hwtest/run24/live_X.wav"; never a path of this machine
+        let name = f.strip_prefix(out_dir.join("live")).or_else(|_| f.strip_prefix(&out_dir))
+            .map_or_else(|_| f.file_name().unwrap().to_string_lossy(), |n| n.to_string_lossy());
+        let at = part.map_or(String::new(), |n| format!("@{}min", n * PART_S / 60));
+        (name.replace('\\', "/") + &at, one(f, *part))
     });
 }
 
-/// What a change of the receiver did: every transmission whose outcome differs.
-fn compare(a: &str, b: &str) {
+/// The counters of the transmissions of one modem (or of all) in the two runs.
+#[derive(Default, Clone)]
+struct Tally { n: usize, first: [u64; 2], lost: [u64; 2], snr: Vec<f64> }
+
+impl Tally {
+    fn add(&mut self, a: &Value, b: &Value) {
+        self.n += 1;
+        for (i, d) in [a, b].iter().enumerate() {
+            self.first[i] += d["first_fail"].as_u64().unwrap_or(0);
+            self.lost[i] += d["lost"].as_u64().unwrap_or(0);
+        }
+        if let (Some(x), Some(y)) = (a["snr_med"].as_f64(), b["snr_med"].as_f64()) {
+            self.snr.push(y - x);
+        }
+    }
+
+    /// Mean change of the transmissions' median SNR, dB.
+    fn snr_change(&self) -> f64 {
+        self.snr.iter().sum::<f64>() / self.snr.len().max(1) as f64
+    }
+
+    fn line(&self) -> String {
+        let pct = |v: [u64; 2]| if v[0] == v[1] { String::new() }
+                                else { format!(" ({:+.1} %)", 100.0 * (v[1] as f64 / v[0].max(1) as f64 - 1.0)) };
+        format!("{:>4} transmissions, first pass lost {} -> {}{}, after the second {} -> {}{}, SNR {:+.2} dB", self.n,
+                self.first[0], self.first[1], pct(self.first), self.lost[0], self.lost[1], pct(self.lost), self.snr_change())
+    }
+}
+
+/// More codewords lost by this share, and by at least this many, is a loss (a change that does
+/// nothing moves them by under 1 %, 0.5 dB by 15-26 %: notes of 2026-12-22, DESIGN E82).
+const LOSS_LIMIT: f64 = 0.03;
+const LOSS_LEAST: u64 = 20;
+const SNR_LIMIT_DB: f64 = 0.1;
+
+/// Why B is not as good as A (empty: it is).
+fn verdict(all: &Tally, hopeless: &Tally, diff: usize, ok: [usize; 2], wrong_bytes: usize) -> Vec<String> {
+    let mut why = vec![];
+    if ok[1] < ok[0] {
+        why.push(format!("fewer complete ({} -> {})", ok[0], ok[1]));
+    }
+    if wrong_bytes > 0 {
+        why.push(format!("{wrong_bytes} complete with wrong bytes"));
+    }
+    for (what, [a, b]) in [("first pass", all.first), ("after the second pass", all.lost),
+                           ("after the second pass where the first lost over half", hopeless.lost)] {
+        let limit = LOSS_LEAST.max((LOSS_LIMIT * a as f64) as u64);
+        if b > a + limit {
+            why.push(format!("more codewords lost, {what} ({a} -> {b})"));
+        } else if diff == 0 && a > b + limit {
+            // the same packets out of fewer lost codewords: the counter is wrong, not the receiver better
+            why.push(format!("lost codewords, {what}, fell with nothing received differently ({a} -> {b})"));
+        }
+    }
+    if all.snr_change().abs() > SNR_LIMIT_DB {
+        why.push(format!("the SNR reads {:+.2} dB", all.snr_change()));
+    }
+    why
+}
+
+/// What a change of the receiver did: every transmission whose outcome differs, the counters
+/// per modem, the verdict. False: FAIL.
+fn compare(a: &str, b: &str) -> bool {
     let load = |p: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
     let (ja, jb) = (load(a), load(b));
     println!("A {} {}  ->  B {} {}", a, ja["commit"], b, jb["commit"]);
     let empty = serde_json::Map::new();
     let (ra, rb) = (ja["results"].as_object().unwrap_or(&empty), jb["results"].as_object().unwrap_or(&empty));
     // the outcome: complete, objects, fountain symbols collected (the counters of codewords
-    // and the batch flag are shown, but they are bookkeeping, not what was received)
+    // are judged as sums, below; the batch flag is bookkeeping)
     let key = |d: &Value| format!("ok={} objects={} symbols={}/{}{}", d["ok"], d["objects"], d["symbols"], d["k"],
                                   d.get("reason").map_or(String::new(), |r| format!(" {r}")));
     let info = |d: &Value| format!("   (lost={} first_fail={} batch={}{})", d["lost"], d["first_fail"], d["batch"],
@@ -656,15 +819,23 @@ fn compare(a: &str, b: &str) {
                                                                                      d["analog_snr"], d["previews"])));
     // an analog picture differs when both runs recorded its hash and they disagree
     let picture = |d: &Value| d.get("picture").cloned();
-    let (mut same, mut diff, mut ok_a, mut ok_b) = (0, 0, 0, 0);
-    let mut names: Vec<&String> = ra.keys().chain(rb.keys()).collect();
-    names.sort();
-    names.dedup();
-    for name in names {
-        let da = ra.get(name).and_then(|v| v["done"].as_array()).cloned().unwrap_or_default();
-        let db = rb.get(name).and_then(|v| v["done"].as_array()).cloned().unwrap_or_default();
-        ok_a += da.iter().filter(|d| d["ok"] == true).count();
-        ok_b += db.iter().filter(|d| d["ok"] == true).count();
+    let (mut same, mut diff, mut ok, mut wrong_bytes) = (0, 0, [0, 0], 0);
+    let mut modems: BTreeMap<String, Tally> = BTreeMap::new();
+    let (mut all, mut hopeless) = (Tally::default(), Tally::default());
+    for (which, x, y) in [("A", ra, rb), ("B", rb, ra)] {
+        let only: Vec<&String> = x.keys().filter(|n| !y.contains_key(*n)).collect();
+        if !only.is_empty() {
+            println!("not compared, only in {which}: {} ({} ...)", only.len(), only[0]);
+        }
+    }
+    for (name, va) in ra {
+        let Some(vb) = rb.get(name) else { continue };
+        let done = |v: &Value| v["done"].as_array().cloned().unwrap_or_default();
+        let (da, db) = (done(va), done(vb));
+        for (i, d) in [&da, &db].iter().enumerate() {
+            ok[i] += d.iter().filter(|d| d["ok"] == true).count();
+        }
+        wrong_bytes += db.iter().filter(|d| d["ok"] == true && d.get("payload_ok").is_some_and(|p| p == false)).count();
         for i in 0..da.len().max(db.len()) {
             let (x, y) = (da.get(i).map(key), db.get(i).map(key));
             let (pa, pb) = (da.get(i).and_then(picture), db.get(i).and_then(picture));
@@ -678,16 +849,45 @@ fn compare(a: &str, b: &str) {
    B {}{}", x.unwrap_or("-".into()), da.get(i).map(info).unwrap_or_default(),
                          y.unwrap_or("-".into()), db.get(i).map(info).unwrap_or_default());
             }
+            // the counters, where the two runs heard the same transmissions
+            if da.len() == db.len() {
+                let (x, y) = (&da[i], &db[i]);
+                // one whose first pass lost over half says little of the margin, and a dozen such
+                // hold two thirds of all the lost codewords: apart
+                let total = x["first_total"].as_u64().or(x["total"].as_u64()).unwrap_or(0);
+                if x["modem"].is_null() || 2 * x["first_fail"].as_u64().unwrap_or(0) > total {
+                    hopeless.add(x, y);
+                } else {
+                    all.add(x, y);
+                    modems.entry(x["modem"].as_str().unwrap_or("?").to_string()).or_default().add(x, y);
+                }
+            }
         }
     }
-    println!("{same} the same, {diff} different; complete: A {ok_a}, B {ok_b}");
+    println!("\ncodewords and SNR (modems with a change):");
+    for (m, t) in &modems {
+        if t.first[0] != t.first[1] || t.lost[0] != t.lost[1] || t.snr.iter().any(|d| *d != 0.0) {
+            println!("  {m:<18} {}", t.line());
+        }
+    }
+    println!("  {:<18} {}", "ALL", all.line());
+    println!("  {:<18} {}", "over half lost", hopeless.line());
+    println!("{same} the same, {diff} different; complete: A {}, B {}", ok[0], ok[1]);
+    let why = verdict(&all, &hopeless, diff, ok, wrong_bytes);
+    println!("verdict: {}", if why.is_empty() { "OK, no loss seen".to_string() } else { format!("FAIL: {}", why.join("; ")) });
+    why.is_empty()
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
-        Some("run") if args.len() >= 2 => run(&args[1], &args[2..]),
-        Some("compare") if args.len() == 3 => compare(&args[1], &args[2]),
+        Some("run") if args.len() >= 3 && args[1] == "--whole" => run(&args[2], &args[3..], true),
+        Some("run") if args.len() >= 2 => run(&args[1], &args[2..], false),
+        Some("compare") if args.len() == 3 => {
+            if !compare(&args[1], &args[2]) {
+                std::process::exit(1);
+            }
+        }
         // trace "air-qpsk snr+2 clean s1" [SECONDS] [SEEDS]: one sim case, every event;
         // trace out/live/REC.wav: one recording, every event
         Some("trace") if args.len() >= 2 => {
@@ -722,7 +922,7 @@ fn main() {
             }
             sim(&args[1], seconds, seeds, &only, grid)
         }
-        _ => eprintln!("usage: stream_regress run OUT.json [GLOB ...] | sim OUT.json [SECONDS] [SEEDS] [--only CASE]... [--grid CxR] | compare A.json B.json"),
+        _ => eprintln!("usage: stream_regress run [--whole] OUT.json [GLOB ...] | sim OUT.json [SECONDS] [SEEDS] [--only CASE]... [--grid CxR] | compare A.json B.json"),
     }
 }
 
