@@ -63,7 +63,7 @@ fn an_analog_picture_of_no_size() {
         let mut x = vec![0.0; 12_000];
         x.extend(ic::signals::preamble(true));
         x.extend(vec![0.0; 960]);
-        x.extend(ic::header::modulate(&header, kind).unwrap());
+        x.extend(modulate_coded(&ic::header::pack(&header).unwrap(), kind));
         x.extend(vec![0.0; 960]);
         x.extend(modulate_coded(&ic::analog::meta_coded(&meta), kind));
         x.extend(vec![0.0; 48_000 + (n + 3) * m.profile.symbol()]);

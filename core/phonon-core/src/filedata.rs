@@ -409,8 +409,13 @@ pub fn seal_wrapped(data: &[u8], name: &str, text: bool, voice: bool, image: boo
 
 /// The second half of [`encode`]: the wrapped bytes cut into objects for symbol_size.
 pub fn cut(wrapped: &[u8], symbol_size: usize) -> Result<Vec<Vec<u8>>, EncodeError> {
-    let n = wrapped.len();
-    split(wrapped, symbol_size).ok_or(EncodeError::TooManyObjects { bytes: n, most: capacity(symbol_size) })
+    Ok(cut_refs(wrapped, symbol_size)?.into_iter().map(|c| c.to_vec()).collect())
+}
+
+/// [`cut`] without copying (the airtime of a file asks only for the sizes, for every modem).
+pub fn cut_refs(wrapped: &[u8], symbol_size: usize) -> Result<Vec<&[u8]>, EncodeError> {
+    split_refs(wrapped, symbol_size)
+        .ok_or(EncodeError::TooManyObjects { bytes: wrapped.len(), most: capacity(symbol_size) })
 }
 
 /// filedata.describe_size
@@ -422,16 +427,21 @@ pub fn describe_size(n: usize) -> String {
 /// Wrapped bytes -> objects of at most MAX_OBJECT_SYMBOLS symbols, nearly equal
 /// (n = ceil(len / (2048 symbol bytes)), step = ceil(len / n)). None: more than 255.
 pub fn split(wrapped: &[u8], symbol_size: usize) -> Option<Vec<Vec<u8>>> {
+    Some(split_refs(wrapped, symbol_size)?.into_iter().map(|c| c.to_vec()).collect())
+}
+
+/// [`split`] without copying.
+pub fn split_refs(wrapped: &[u8], symbol_size: usize) -> Option<Vec<&[u8]>> {
     let per = MAX_OBJECT_SYMBOLS * symbol_size;
     let n = wrapped.len().div_ceil(per).max(1);
     if n > MAX_OBJECTS {
         return None;
     }
     if wrapped.is_empty() {
-        return Some(vec![vec![]]);
+        return Some(vec![wrapped]);
     }
     let step = wrapped.len().div_ceil(n);
-    Some(wrapped.chunks(step).map(|c| c.to_vec()).collect())
+    Some(wrapped.chunks(step).collect())
 }
 
 #[cfg(test)]

@@ -300,8 +300,12 @@ impl TxParams {
 pub enum TxError {
     TooManySymbols { obj: usize, size: usize, k: usize },
     EsiOverflow,
-    /// an M-FSK round of more blocks than its 16-bit block number counts
+    /// more blocks than the 16-bit block numbers count ([`MAX_BLOCKS`])
     TooManyBlocks(usize),
+    /// a depth over the header's byte
+    Depth(usize),
+    /// a layout every receiver refuses (Layout::problem)
+    Layout(String),
     NotForUltra(&'static str),
     BadModem(String),
 }
@@ -313,11 +317,31 @@ impl std::fmt::Display for TxError {
                 f, "object {obj} of {size} bytes needs {k} fountain symbols (at most {MAX_K}): send it as tiles, \
                     at a lower quality, or as a file"),
             TxError::EsiOverflow => write!(f, "Object too large for 16-bit symbol IDs"),
-            TxError::TooManyBlocks(n) => write!(f, "{n} blocks (at most 65535 a round on an M-FSK modem): send less"),
+            TxError::TooManyBlocks(n) => write!(f, "{n} blocks, at most {MAX_BLOCKS} in one transmission: choose a longer \
+                                                    block or less repair, or send it in parts"),
+            TxError::Depth(d) => write!(f, "{d} codewords in a block (at most {})", u8::MAX),
+            TxError::Layout(why) => write!(f, "nobody could receive this: {why}"),
             TxError::NotForUltra(w) => write!(f, "{w}"),
             TxError::BadModem(m) => write!(f, "unknown modem {m:?}"),
         }
     }
+}
+
+/// The most blocks of one transmission or "send more" round: first_block and total_blocks of the
+/// header (PROTOCOL 5.1) and the M-FSK block number (19.3) have 16 bits.
+pub const MAX_BLOCKS: usize = u16::MAX as usize;
+
+/// What does not fit the header is refused, for the airtime and for the signal alike (PROTOCOL
+/// 16.3). Until TX-28 a count over 65535 wrapped: who heard the start got the file, who came later
+/// refused every header and got nothing (audit a3-4). `n_blocks`: of all parts together.
+pub(crate) fn check_limits(l: &Layout, parts: &[TxPart], n_blocks: usize) -> Result<(), TxError> {
+    if let Some(why) = l.problem() {
+        return Err(TxError::Layout(why));
+    }
+    if let Some(p) = parts.iter().find(|p| p.params.depth > u8::MAX as usize) {
+        return Err(TxError::Depth(p.params.depth));
+    }
+    if n_blocks > MAX_BLOCKS { Err(TxError::TooManyBlocks(n_blocks)) } else { Ok(()) }
 }
 
 /// The (object, esi) order on air (PROTOCOL 10: sequential or interleaved objects).
@@ -687,10 +711,12 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
     // end: a sum of seconds per piece drifts in the last digits (6.9399999 s, not 6.94).
     let lead = if p.lead_in_s != 0.0 { p.lead_in_samples() + (GAP_S * SR) as usize } else { 0 };
     let mut total = (LEAD_SILENCE_S * SR) as usize + (TAIL_SILENCE_S * SR) as usize + lead;
+    let mut all_blocks = 0;
     for (i, part) in part_list.iter().enumerate() {
         let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
         let pp = &part.params;
         let n_blocks = schedule(&sizes, &part.repairs, pp, part.first_esi.as_deref(), part.n_packets.as_deref(), None)?.len() / pp.depth;
+        all_blocks += n_blocks;
         if pp.mfsk_sf().is_some() {
             total += n_blocks * mfsk_block_samples(objects, l, pp);
             continue;
@@ -700,6 +726,7 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
         let sync = |k| sync_samples(k) as usize; // a sync signal's length (never negative)
         total += n_segments * sync(pp.header_kind()) + kind.map_or(0, sync) + n_blocks * pp.block_samples();
     }
+    check_limits(l, &part_list, all_blocks)?;
     // (after the last part, as TxStream)
     total += part_list.last().map_or(0, |q| q.params.end_sound_samples());
     Ok(total as f64 / SR)

@@ -490,3 +490,66 @@ fn mfsk_text_through_the_api() {
     assert_eq!((info.complete, info.text), (Some(true), Some(true)), "{info:?}");
     assert_eq!(r.file_bytes(), data);
 }
+
+/// Bytes zlib cannot shorten.
+fn noise(n: usize) -> Vec<u8> {
+    let mut x = 0x2545_F491u32;
+    (0..n).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect()
+}
+
+/// Audit a3-R1: a plain file is cut for the error correction chosen (PROTOCOL 11.1: at most 2048
+/// symbols in an object), as a sealed one; the airtime list counts that same cut, before and after
+/// a build with another code; the file is received whole.
+#[test]
+fn a_file_is_cut_for_the_code_chosen() {
+    let t = Transmitter::new();
+    let data = noise(280_000);
+    file(&t, "data.bin", "air-4096qam", &data);
+    // (symbols of 156, 113 and 209 bytes; the default, a stronger and a weaker code)
+    for (fec, parts) in [("ldpc12", 2), ("auto", 1), ("ldpc", 1), ("ldpc12", 2)] {
+        let listed = t.airtime_with("air-4096qam", fec, 0, -1.0).unwrap();
+        let r = build(&t, BuildOptions { fec: fec.into(), ..plain("air-4096qam") });
+        assert!((listed - r.airtime).abs() < 1e-3, "{fec}: listed {listed} s, built {} s", r.airtime);
+        assert_eq!(r.rows.len(), parts, "{fec}");
+        assert!(r.rows.iter().all(|row| row.2 <= ic::filedata::MAX_OBJECT_SYMBOLS), "{fec}: {:?}", r.rows);
+        assert_eq!(t.tx().layout.width as usize, parts, "{fec}");
+    }
+    let mut x: Vec<f64> = t.signal_pcm16("both", 0.8, false).unwrap().chunks_exact(4)
+        .map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    x.extend(vec![0.0; 48_000]);
+    let r = Station::new().receiver();
+    r.feed(&x);
+    r.flush();
+    while r.next_event().is_some() {}
+    // (file_info opens the file and saves it: into a folder of this test's own)
+    let dir = std::env::temp_dir().join(format!("phonon_cut_{}", std::process::id()));
+    r.file_info(&dir, "");
+    let saved = std::fs::read(dir.join("data.bin"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(r.file_bytes() == data && saved.unwrap() == data, "the file came whole");
+}
+
+/// Audit a3-4: a file of more blocks than the header counts is refused with words, by the build and
+/// by the airtime list; a longer block carries it.
+#[test]
+fn too_many_blocks_are_refused_with_words() {
+    let t = Transmitter::new();
+    file(&t, "data.bin", "room-4096qam", &noise(3_800_000));
+    let o = |depth| BuildOptions { fec: "ldpc12".into(), depth, repair_pct: 100.0, ..plain("room-4096qam") };
+    let e = t.build(&o(1), &Station::new()).unwrap_err().to_string();
+    assert!(e.contains("at most 65535") && e.contains("longer block"), "{e}");
+    assert_eq!(t.airtime_with("room-4096qam", "ldpc12", 1, 100.0).unwrap_err().to_string(), e);
+    assert!(build(&t, o(4)).airtime > 3600.0);
+}
+
+/// Audit a3-4: pictures no receiver takes (PROTOCOL 16.3) are refused when they are chosen.
+#[test]
+fn impossible_pictures_are_refused() {
+    let t = Transmitter::new();
+    let tile = |width, height| Layout { mode: 1, width, height, cols: 1, rows: 1 };
+    for l in [tile(8193, 10), tile(8000, 8000), tile(0, 0), Layout { mode: 9, ..tile(64, 48) }] {
+        assert!(t.set_picture(l, vec![vec![1; 50]], vec![1; 50]).is_err(), "{l:?}");
+    }
+    assert!(t.set_picture(tile(64, 48), vec![vec![1; 50]], vec![1; 50]).is_ok());
+    assert!(t.set_analog(vec![0; 8193 * 16 * 3], 8193, 16, true, 50).is_err());
+}

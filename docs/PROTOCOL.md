@@ -724,8 +724,9 @@ Reserved method numbers are given after the measurements (ROADMAP 19: LZMA, Zsta
 Brotli, a dictionary for short messages, neural).
 
 Objects: the wrapped (or signed / sealed) bytes cut into `n = ceil(len / (2048 *
-symbol bytes))` nearly equal pieces (`step = ceil(len / n)`), at most 255. Header:
-layout_mode 3, width = n.
+symbol bytes))` nearly equal pieces (`step = ceil(len / n)`), at most 255. The symbol bytes are
+those of the FEC the transmission is sent with (7.1), not of the modem's default one (until TX-28
+the apps cut a plain file for the default). Header: layout_mode 3, width = n.
 
 Transmitter policy: compress only when smaller; a name over 120 characters or 200 bytes is
 cut before its extension; text = name `message.txt`, bit 1;
@@ -1014,7 +1015,9 @@ cannot open; a transmitter refuses to send it.
 | picture (layout 1, 2; analog) width, height | 1 .. 8192 each, width x height <= 2^25 | header |
 | file (layout 3) | 1 .. 255 objects, height 0 | header, M-FSK description (19.3) |
 | picture stream (layout 4) | width, height as pictures; 1 .. 15 objects; 1 .. 15 strips with (N - 1) S < height (10.1) | header |
-| source symbols K of one object | <= 8192 (files: objects of <= 2048) | packet (obj_len) |
+| source symbols K of one object | <= 8192; a transmitter cuts a file into objects of <= 2048 (11.1), a receiver takes a file's object up to 8192 as well | packet (obj_len) |
+| blocks of one transmission (or "send more" round) | <= 65535: first_block, total_blocks and the M-FSK block number have 16 bits | header, M-FSK block (19.3) |
+| depth D | 1 .. 255 (a receiver's memory for a block grows with it) | header |
 | file content after decompression | <= 100 000 000 bytes | wrapped file |
 | analog n_sym | exactly the value 12 computes from (width, height, grey, keep), <= 65535 | meta frame |
 | sealed KDF | ops 1..8, mem_log2 13..26 | sealed blob |

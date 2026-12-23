@@ -1425,6 +1425,16 @@ warning in the core's text (a UI choice, so it lives in the UI with its setting)
 **Cost**: a receiver of a big file holds it while it arrives (fountain decoders: about 1 kB
 per symbol with K = 2048, ~250 MB for the largest file; the protocol allowed a sender that
 much before too).
+**The block counter (TX-28, 2026-12-23, audit a3-4)**: 16 bits, so a transmission has at most 65535
+blocks; more is refused with words, in the airtime list and at the build. Before, the count wrapped
+silently: who heard the start got the file, who joined later refused every header. The 59 / 81 MB above
+need a depth of 8 or more; the smallest file refused: 3.7 MB (LDPC 1/2, depth 1, 100 % repair,
+1.9-2.7 h on air), 37 MB with LDPC 2/3 at depth 4 and 10 %. **Rejected**: a deeper block chosen by itself when the
+count overflows (the block length was the user's own choice). A wider counter: the next format.
+**A file's cut (TX-28, a3-R1)**: for the FEC chosen, as sealed files always were. A plain file kept the
+cut of the modem's default FEC: LDPC 1/2 on 16QAM and denser gave objects of up to 2828 symbols.
+Receivers go on taking a file's object up to 8192 symbols (the author, 2026-12-23): refusing over 2048 would
+protect nothing (a picture may have 8192) and would lose files v0.6.0 sends.
 
 ### E8. AV1 pictures decoded by dav1d with Phonon's keep-partial patch (2026-12-14)
 **Decision** (the author): AV1 pictures (stage 1 of the new picture codecs; codec 3 comes

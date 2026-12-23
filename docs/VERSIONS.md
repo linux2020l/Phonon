@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.6.0** (2026-12-23: TX-27 / RX-54: M-FSK modems for weak signals and for a room, short texts two to three times shorter, black-and-white documents, the Storage tab, one UI, the fixes of the audit's steps 1-4; v0.5.0 2026-12-15: AV1 pictures with a preview first by default (TX-16 / RX-30), the modem section and Transmit / Listen redone on the phone, Send more on the packet strip; v0.4.1 2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
-| transmitter | **TX-27** | `TX_VERSION` |
+| transmitter | **TX-28** | `TX_VERSION` |
 | receiver | **RX-57** | `RX_VERSION` |
 | baselines | RX-55 / TX-27, 2026-12-23 (RX-56 and RX-57 give the same; fsk4: `db_rx56.json`): `out/regress/live_rx55.json` (290 recordings, 515 transmissions, 412 complete: the old corpus and `out/hwtest/runN`), `sim_rx55.json` (320 simulations, 239 complete; `sim ... 60 2`), `margin_rx55.json` (codewords at every modem's threshold: 2786 OFDM, 222 M-FSK), `db_rx55.json` (thresholds in dB of the 9 modems RX-55 touches, DESIGN E83; the others: `db_rx51.json`, E82). Before: `live_rx54.json`, `sim_rx52.json`, `margin_rx52.json`; `live_rx52.json` (RX-52 and RX-53; 3 transmissions of one recording have 8-16 packets less), the same names with `rx51` (`live_rx51b.json`: equal in complete and codewords), `live_rx51.json` (the old corpus alone, equal to the codeword), `sim_rx35.json` (other cases: not comparable). A change of the transmitter needs new `sim_`, `margin_` and `db_` files | `stream_regress`, `margin` |
 
-Both apps show it as **Phonon v0.6.0 · TX-27 · RX-57 · Rust core**. Full name of a setup:
-**Phonon TX-27 / RX-57 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.6.0 · TX-28 · RX-57 · Rust core**. Full name of a setup:
+**Phonon TX-28 / RX-57 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -85,6 +85,7 @@ Waiting: a checkpoint for TX-10 / RX-20 after the live room tests with the next 
 | TX-25 | the commit after eff237f | v8 | the M-FSK end sound (DECISIONS B19, PROTOCOL 19.4, DESIGN E72): an audible M-FSK transmission ends, 0.1 s after its last block, with 1800 Hz 120 ms, 20 ms quiet, 1200 Hz 160 ms at the tones' level (+0.4 s on air), so a person hears it is over; a switch in the apps' settings, on by default; none on the ultra modems; every other modem's audio unchanged | `tx_check hash` vs TX-24: 427 / 445 identical, the 18 changed lines are fsk16 / fsk64 / fsk256 (`out/regress/tx_hash_tx25.txt`); no vector changed (the vectors are blocks); no detector takes the sound for a start (test); not tested live |
 | TX-26 | fd86fdb | v8 | new experimental modems room-fsk64 / room-fsk256 (PROTOCOL 19.7, DECISIONS B20, DESIGN E74): the room block (data symbols hopping over 4 contiguous tone groups, SF - 2 bits a symbol, its own Costas arrays), every content in room blocks; ids 206 / 207 (not on air); every other modem's audio unchanged | `tx_check hash` vs TX-25: 445 / 445 identical, 12 new lines (room-fsk*; `out/regress/tx_hash_tx26.txt`); vectors `room-fsk64_symbols`, `room-fsk256_symbols`, `room_fsk64_block` (new, the only vector changes; test_spec rebuilds them from the text); not tested live |
 | TX-27 | 385d3a0 | v8 | new experimental modems ultra-room-bpsk / -qpsk / -16qam (ids 42-44: ultra with 80 + 32 ms symbols, PROTOCOL 6, 13) and ultra-room-fsk64 (id 208, not on air: the room block in the ultra band, PROTOCOL 19.7); DECISIONS B24, DESIGN E80; every older modem's audio the same bit for bit (`tx_check hash`, 457 cases) |
+| TX-28 | the commit after fd2d5df | v8 | a plain file is cut for the FEC chosen, not for the modem's default one (at most 2048 symbols in an object, PROTOCOL 11.1): other audio only for files with a FEC set by hand; over 65535 blocks, a depth over 255 and layouts no receiver takes are refused (PROTOCOL 16.3, DECISIONS E7) | `tx_check hash` vs TX-27: 491 / 491 identical (`out/regress/tx_hash_tx27.txt`) |
 
 ## Receiver
 

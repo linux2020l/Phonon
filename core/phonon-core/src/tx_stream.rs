@@ -116,10 +116,12 @@ impl TxStream {
             plans.push(tx::PartPlan::new(objects, part, &rank)?);
         }
         let total_blocks: usize = plans.iter().map(|b| b.n_blocks()).sum();
+        // (from here on the header's `as u8` / `as u16` cut nothing)
+        tx::check_limits(l, &part_list, total_blocks)?;
         let mut s = TxStream {
             pieces: Vec::new(), parts: Vec::new(), codec, image_id, lengths: Vec::new(), total: 0, timeline: Vec::new(),
             fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None,
-            mfsk_desc: crate::mfsk::description(l, total_blocks.min(u16::MAX as usize) as u16), round: more, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
+            mfsk_desc: crate::mfsk::description(l, total_blocks as u16), round: more, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
             produced: 0, fm_state: (0.0, 0.0),
         };
         // sync lengths per kind (preamble + gaps + header; the header's length is fixed per kind)
@@ -134,9 +136,6 @@ impl TxStream {
                 // short text: short blocks, each its record (PROTOCOL 19.5)
                 let short = tx::short_record(objects, l, pp);
                 let (bs, n) = (tx::mfsk_block_samples(objects, l, pp), plan.n_blocks());
-                if n > u16::MAX as usize {
-                    return Err(TxError::TooManyBlocks(n));
-                }
                 for b in 0..n {
                     let pk = plan.packets(b);
                     let ks = vec![(pk[0].0, crate::packet::n_source(objects[pk[0].0].len(), pp.packet_size()))];
@@ -553,6 +552,43 @@ mod tests {
         assert!(a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()));
         p.fm_emphasis_comp = false;
         assert_eq!(TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap().fm_scale(), None);
+    }
+
+    /// Audit a3-4 (PROTOCOL 5.1, 16.3): what the header's fields cannot hold is refused, by the signal
+    /// and by the airtime alike: 65535 blocks go out and are numbered right, one more does not.
+    #[test]
+    fn what_no_header_holds_is_refused() {
+        let file = |n: usize| Layout { mode: 3, width: n as u16, height: 0, cols: 1, rows: 1 };
+        let both = |objs: &[&[u8]], l: &Layout, p: &TxParams| {
+            let (s, a) = (TxStream::new(objs, l, 2, p, 0, 0.3), tx::airtime_objects(objs, l, p, 0, 0.3));
+            assert_eq!(s.as_ref().err(), a.as_ref().err(), "{} {l:?}", p.modem);
+            s
+        };
+        for (modem, depth) in [("room-4096qam", 1), ("ultra-4096qam", 4), ("fsk16", 1)] {
+            let p = TxParams::new(modem, None, Some(depth), Some(0.0)).unwrap();
+            let one = vec![7u8; 2048 * p.symbol_size()];
+            // 32 objects of 2048 packets at depth 1: 65536 blocks; the last a packet shorter: 65535
+            let mut objs: Vec<&[u8]> = vec![&one; 32 * depth];
+            assert_eq!(both(&objs, &file(objs.len()), &p).err(), Some(TxError::TooManyBlocks(65536)), "{modem}");
+            *objs.last_mut().unwrap() = &one[..(2048 - depth) * p.symbol_size()];
+            let s = both(&objs, &file(objs.len()), &p).unwrap();
+            assert_eq!(s.timeline().len(), 65535, "{modem}");
+            let last = s.pieces.iter().rev().find_map(|q| match q { Piece::Sync(h, _) if !h.postamble => Some(h), _ => None });
+            if let Some(h) = last {
+                assert_eq!((h.first_block as usize + h.n_blocks as usize, h.total_blocks), (65535, 65535), "{modem}");
+            }
+        }
+        let data = [7u8; 300];
+        for modem in ["air-16qam", "narrow-bpsk", "fsk16"] {
+            let p = TxParams::new(modem, None, None, None).unwrap();
+            let picture = |width, height| Layout { mode: 1, width, height, cols: 1, rows: 1 };
+            for l in [picture(8193, 10), picture(8000, 8000), picture(0, 0), file(300), Layout { mode: 7, ..picture(64, 48) }] {
+                assert!(matches!(both(&[&data], &l, &p).err(), Some(TxError::Layout(_))), "{modem} {l:?}");
+            }
+            assert!(both(&[&data], &picture(64, 48), &p).is_ok(), "{modem}");
+        }
+        let deep = |d| both(&[&data], &file(1), &TxParams::new("room-16qam", None, Some(d), None).unwrap()).err();
+        assert_eq!((deep(255), deep(256)), (None, Some(TxError::Depth(256))));
     }
 
     /// tx::airtime_objects (the plan only, no encoding: what the apps' modem list shows,

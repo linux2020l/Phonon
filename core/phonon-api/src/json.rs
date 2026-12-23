@@ -69,6 +69,11 @@ impl Args<'_> {
     pub fn i64(&self, i: usize) -> Result<i64, String> {
         self.f64(i).map(|v| v as i64)
     }
+    /// A number that fits the field it goes into (a width of 70000 went out as 4464).
+    pub fn field<T: TryFrom<i64>>(&self, i: usize) -> Result<T, String> {
+        let v = self.i64(i)?;
+        T::try_from(v).map_err(|_| format!("argument {i}: {v} is out of range"))
+    }
     pub fn bool(&self, i: usize) -> bool {
         match self.0.get(i) {
             Some(Value::Bool(b)) => *b,
@@ -252,8 +257,7 @@ impl Session {
             // set_picture(mode, width, height, cols, rows; blobs = the objects in object
             // order, then the whole picture as one WebP)
             "set_picture" => {
-                let l = Layout { mode: a.i64(0)? as u8, width: a.i64(1)? as u16, height: a.i64(2)? as u16,
-                                 cols: a.i64(3)? as u8, rows: a.i64(4)? as u8 };
+                let l = Layout { mode: a.field(0)?, width: a.field(1)?, height: a.field(2)?, cols: a.field(3)?, rows: a.field(4)? };
                 let n = ic::receiver::n_objects(&l);
                 if blobs.len() != n + 1 {
                     return Err(format!("{n} objects + the whole picture expected, got {}", blobs.len()));

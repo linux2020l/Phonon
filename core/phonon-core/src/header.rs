@@ -57,6 +57,22 @@ pub struct Layout {
     pub rows: u8,
 }
 
+impl Layout {
+    /// Why a receiver would refuse this layout ([`check_layout`]), so nobody sends it (PROTOCOL
+    /// 16.3); None: fine.
+    pub fn problem(&self) -> Option<String> {
+        // 4 bits each on air: 15 x 17 tiles went out as 15 x 1 without a word
+        if self.cols > 15 || self.rows > 15 {
+            return Some(format!("{} x {} tiles (at most 15 x 15)", self.cols, self.rows));
+        }
+        match check_layout(self.mode, self.width, self.height, (self.cols << 4) | self.rows) {
+            Ok(_) => None,
+            Err(LayoutError::Newer(m)) => Some(format!("unknown picture layout {m}")),
+            Err(LayoutError::Bad(why)) => Some(why),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     pub modem: String,
@@ -117,24 +133,33 @@ pub fn check_layout(mode: u8, width: u16, height: u16, grid: u8) -> Result<Layou
     Ok(Layout { mode, width, height, cols: cols.max(1), rows: rows.max(1) })
 }
 
-/// 40 coded bytes. Err if the modem or FEC name is not in the tables.
+/// 40 coded bytes. Err: a modem or FEC name not in the tables, or fields every receiver refuses
+/// (PROTOCOL 5.1, 16.3): a transmitter does not send what nobody can read (audit a3-4).
 pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
-    let base = h.modem.as_str();
-    let modem_id = MODEM_IDS.iter().position(|m| *m == Some(base)).ok_or(format!("unknown modem {base:?}"))?;
-    let fec_id = FEC_IDS.iter().position(|f| *f == Some(h.fec.as_str())).ok_or(format!("unknown FEC {:?}", h.fec))?;
-    let l = &h.layout;
-    // 4 bits each on air: 15 x 17 tiles went out as 15 x 1 without a word (picture.rs
-    // checks the apps' layouts before; this keeps every other caller honest)
-    if l.cols > 15 || l.rows > 15 {
-        return Err(format!("{} x {} tiles (at most 15 x 15)", l.cols, l.rows));
+    if let Some(why) = h.layout.problem() {
+        return Err(why);
     }
-    if crate::picture::is_stream(l.mode) && (l.cols == 0 || !crate::av1_picture::strips_valid(l.height as usize, l.rows as usize)) {
-        return Err(format!("{} strips in {} objects do not fit {} rows", l.rows, l.cols, l.height));
+    if crate::analog::is_analog(&h.modem) && h.layout.mode != crate::picture::LAYOUT_IMAGE {
+        return Err(format!("{} carries one picture, not layout {}", h.modem, h.layout.mode));
     }
     // only the 5G NR codes have redundancy versions (the regular ones send rv 0)
     if h.rv > 3 || (h.rv != 0 && crate::ldpc::full_of(&h.fec).is_none()) {
         return Err(format!("redundancy version {} with {}", h.rv, h.fec));
     }
+    let end = h.first_block as u32 + h.n_blocks as u32;
+    if h.depth == 0 || (h.total_blocks != 0 && end > h.total_blocks as u32) {
+        return Err(format!("blocks up to {end} of {}, depth {}", h.total_blocks, h.depth));
+    }
+    pack(h)
+}
+
+/// The 40 coded bytes of any fields, also of a header [`encode`] refuses: what anybody can send
+/// (the receiver's tests). Our own transmitters call `encode`.
+pub fn pack(h: &Header) -> Result<Vec<u8>, String> {
+    let base = h.modem.as_str();
+    let modem_id = MODEM_IDS.iter().position(|m| *m == Some(base)).ok_or(format!("unknown modem {base:?}"))?;
+    let fec_id = FEC_IDS.iter().position(|f| *f == Some(h.fec.as_str())).ok_or(format!("unknown FEC {:?}", h.fec))?;
+    let l = &h.layout;
     let mut f = Vec::with_capacity(PAYLOAD_SIZE);
     // byte 3: the redundancy version (since 2026-12-12; the RS parity until 2026-12-10)
     f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, h.rv, h.depth, h.n_blocks]);
@@ -310,10 +335,15 @@ mod tests {
     }
 
     /// A header with a right CRC but impossible numbers (blocks after the end, a picture of no
-    /// or too many pixels, a file of no parts) is refused: they size the receiver's memory.
+    /// or too many pixels, a file of no parts) is refused: they size the receiver's memory. The
+    /// transmitter refuses to send exactly those (audit a3-4).
     #[test]
     fn impossible_headers_refused() {
-        let seen = |h: &Header| decode(&encode(h).unwrap(), None, &mut vec![]).is_some();
+        let seen = |h: &Header| {
+            let read = decode(&pack(h).unwrap(), None, &mut vec![]).is_some();
+            assert_eq!(encode(h).is_ok(), read, "sent = received: {h:?}");
+            read
+        };
         let with = |f: &dyn Fn(&mut Header)| { let mut h = sample(); f(&mut h); h };
         assert!(seen(&sample()));
         assert!(seen(&with(&|h| (h.first_block, h.n_blocks, h.total_blocks) = (23, 7, 30))));
@@ -325,6 +355,10 @@ mod tests {
         for (w, h_) in [(0, 0), (256, 0), (5, 1)] {
             assert!(!seen(&with(&|h| h.layout = Layout { mode: 3, width: w, height: h_, cols: 1, rows: 1 })), "file {w} {h_}");
         }
+        for l in [Layout { mode: 6, ..sample().layout }, Layout { mode: 4, rows: 0, ..sample().layout }] {
+            assert!(!seen(&with(&|h| h.layout = l)), "{l:?}");
+        }
+        assert!(!seen(&with(&|h| h.depth = 0)));
     }
 
     /// The one check of the layout fields, for headers and M-FSK descriptions; an analog modem
@@ -343,7 +377,8 @@ mod tests {
                                     ("air-jscc-c16-ml", 1, true), ("air-jscc-c16-ml", 0, false), ("air-16qam", 0, true)] {
             let layout = Layout { mode, width: 64, height: if mode == 3 { 0 } else { 48 }, cols: 1, rows: 1 };
             let h = Header { modem: modem.into(), rv: 0, fec: "ldpc".into(), layout, ..sample() };
-            assert_eq!(decode(&encode(&h).unwrap(), None, &mut vec![]).is_some(), want, "{modem}, layout {mode}");
+            assert_eq!(decode(&pack(&h).unwrap(), None, &mut vec![]).is_some(), want, "{modem}, layout {mode}");
+            assert_eq!(encode(&h).is_ok(), want, "{modem}, layout {mode}");
         }
     }
 

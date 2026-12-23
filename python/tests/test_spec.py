@@ -314,8 +314,9 @@ def test_header_from_spec():
             lay = (4 + i, 64, 48, 1, 2)
         fec, depth = rng.choice([f for f in fecs if f]), rng.randrange(1, 256)
         rv = 0 if fec.endswith("-reg") else rng.randrange(4)  # 5G NR codes only (7.2)
-        n_blocks, first, image_id, total = (rng.randrange(256), rng.randrange(65536),
-                                            rng.randrange(65536), rng.randrange(65536))
+        # (the blocks lie inside the total, 0 = not known: others are not sent, 16.3)
+        n_blocks, first, image_id = rng.randrange(256), rng.randrange(65280), rng.randrange(65536)
+        total = rng.choice([0, rng.randrange(first + n_blocks, 65536)])
         coded = core.header_encode(modem, fec, depth, n_blocks, first, image_id, lay, total, rv=rv)
         mode, width, height, cols, rows = lay
         fields = struct.pack(">BBBBBBHHBHHBBBHH", TABLES["header_version"], ids.index(modem),

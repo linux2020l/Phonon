@@ -55,6 +55,12 @@ struct Tx {
     jb2: Option<Arc<Vec<u8>>>,
     /// a file: (data, name, text, voice)
     file_src: Option<(Vec<u8>, String, bool, bool)>,
+    /// the same file wrapped, as it goes out when neither sealed nor signed
+    file_plain: Option<Arc<Vec<u8>>>,
+    /// what goes out as a file (the wrapped file; after a sealed or signed build that build's
+    /// bytes, a picture's too), None: a picture's own objects go out. Uncut: the cut belongs to the
+    /// modem and the error correction chosen ([`file_objects`]), so it is made at build
+    file_on_air: Option<Arc<Vec<u8>>>,
     /// an analog picture, encoded once when chosen (E5)
     analog: Option<AnalogSrc>,
     /// the last build was this analog picture: its signal is made while read (E5)
@@ -351,6 +357,18 @@ fn strip_objects(stream: &[u8], l: Layout, preview: Option<&[u8]>, symbol_size: 
     Ok((l, preview.map(|p| p.to_vec()).into_iter().chain(objects).collect()))
 }
 
+/// A file's bytes (wrapped, maybe signed or sealed) cut into objects for `symbol_size`
+/// (PROTOCOL 11.1: at most 2048 symbols each), and the layout.
+fn file_objects(bytes: &[u8], symbol_size: usize) -> Result<(Layout, Vec<Vec<u8>>)> {
+    let objects = ic::filedata::cut(bytes, symbol_size).map_err(|e| e.to_string())?;
+    Ok((file_layout(objects.len()), objects))
+}
+
+/// The layout of a file of `n` objects (filedata::cut gives at most 255).
+fn file_layout(n: usize) -> Layout {
+    Layout { mode: ic::picture::LAYOUT_FILE, width: n as u16, height: 0, cols: 1, rows: 1 }
+}
+
 impl Transmitter {
     pub fn new() -> Transmitter {
         Transmitter::default()
@@ -369,6 +387,9 @@ impl Transmitter {
     /// A picture to send: `layout` (from picture_plan), its objects in object order, the
     /// whole picture as one WebP (sent as a file when sealed or signed).
     pub fn set_picture(&self, l: Layout, objects: Vec<Vec<u8>>, whole_webp: Vec<u8>) -> Result<ContentSet> {
+        if let Some(why) = l.problem() {
+            return Err(invalid(why));
+        }
         let n = ic::receiver::n_objects(&l);
         if objects.len() != n {
             return Err(invalid(format!("{n} objects + the whole picture expected, got {}", objects.len() + 1)));
@@ -464,6 +485,10 @@ impl Transmitter {
     pub fn set_analog(&self, rgb: Vec<u8>, w: usize, h: usize, grey: bool, quality: u32) -> Result<ContentSet> {
         if rgb.len() != w * h * 3 {
             return Err(invalid("RGB size does not match"));
+        }
+        let problem = ic::header::layout_problem(ic::picture::LAYOUT_IMAGE, w as u32, h as u32);
+        if !problem.is_empty() {
+            return Err(invalid(problem));
         }
         // encoded once, here (a build only streams it out: E5)
         let mut enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, quality)
@@ -562,21 +587,22 @@ impl Transmitter {
         use ic::filedata::describe_size;
         let data = if is_voice { ic::ogg::compact_ogg(data) } else { data.to_vec() }; // Android's recorder: one Ogg page per packet
         let p = params(if is_analog(modem) { "air-16qam" } else { modem })?;
-        let objects = ic::filedata::encode(&data, name, p.symbol_size(), is_text, is_voice, false,
-                                           &ic::filedata::Seal { passphrase: None, signer: None })
-            .map_err(|e| e.to_string())?;
-        let on_air: usize = objects.iter().map(|o| o.len()).sum();
+        let wrapped = Arc::new(ic::filedata::seal_wrapped(&data, name, is_text, is_voice, false,
+                                                          &ic::filedata::Seal { passphrase: None, signer: None })
+            .map_err(|e| e.to_string())?);
+        // (the parts with this modem's own code; a build cuts for the code chosen then)
+        let n_parts = ic::filedata::cut_refs(&wrapped, p.symbol_size()).map_err(|e| e.to_string())?.len();
+        let on_air = wrapped.len();
         let what = if is_text { "Text message".to_string() } else if is_voice { "Voice message".to_string() }
                    else { ic::filedata::safe_name(name) };
         let mut text = format!("{what}: {}, on air {}{}, {} part(s)", describe_size(data.len()), describe_size(on_air),
-                               if on_air < data.len() { " (zlib)" } else { "" }, objects.len());
+                               if on_air < data.len() { " (zlib)" } else { "" }, n_parts);
         // (no size limit by modem speed any more, E1: the app warns of a long airtime itself)
         if is_analog(modem) {
             text += "\nThe analog modems carry pictures only: choose a digital modem.";
         }
-        let l = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
-        self.tx().replace(Tx { layout: l, objects: objects.clone(), codec: ic::packet::CODEC_FILE,
-                               plain: Some((l, objects, ic::packet::CODEC_FILE)),
+        self.tx().replace(Tx { layout: file_layout(n_parts), codec: ic::packet::CODEC_FILE,
+                               file_plain: Some(wrapped.clone()), file_on_air: Some(wrapped),
                                file_src: Some((data, name.to_string(), is_text, is_voice)), ..Tx::default() });
         Ok(ContentSet { orig: Some([0, 0]), sent: Some([0, 0]), bytes: on_air, size_text: Some(text), preview: Some(vec![]),
                         ..ContentSet::default() })
@@ -622,14 +648,18 @@ impl Transmitter {
             Some((stream, l, pre, _)) => Some(strip_objects(stream, *l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?),
             None => None,
         };
-        let (layout, objects) = match &strips {
-            Some((l, o)) => (*l, o),
-            None => (t.layout, &t.objects),
+        let (layout, refs): (Layout, Vec<&[u8]>) = match (&strips, &t.file_on_air) {
+            (Some((l, o)), _) => (*l, o.iter().map(|v| v.as_slice()).collect()),
+            // a file: cut for this modem and code, as build cuts it (slices: nothing copied)
+            (None, Some(bytes)) => {
+                let refs = ic::filedata::cut_refs(bytes, p.symbol_size()).map_err(|e| e.to_string())?;
+                (file_layout(refs.len()), refs)
+            }
+            (None, None) => (t.layout, t.objects.iter().map(|v| v.as_slice()).collect()),
         };
-        if objects.is_empty() {
+        if refs.is_empty() {
             return Err(state("nothing to send yet"));
         }
-        let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
         // from the plan only (the packet order), nothing coded: milliseconds, where the whole
         // signal's plan took seconds for a big picture, for every modem of the list, under the
         // lock (stability plan C5a; equal to the signal's length: tx_stream's test)
@@ -644,10 +674,10 @@ impl Transmitter {
         // The content, copied: the work below (coding every packet, sealing, an analog or SSTV
         // signal) runs without the lock; `store` keeps the result only if the content is still
         // the same (stability plan C5a).
-        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before, strips, av1_rgb, jb2) = {
+        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, file_plain, sealed_before, strips, av1_rgb, jb2) = {
             let t = self.tx();
             (t.generation, t.sstv.clone(), t.neural.clone(), t.analog.clone(), t.plain.clone(), t.whole_webp.clone(),
-             t.file_src.clone(), t.sealed.clone(), t.strips.clone(), t.av1_rgb.clone(), t.jb2.clone())
+             t.file_src.clone(), t.file_plain.clone(), t.sealed.clone(), t.strips.clone(), t.av1_rgb.clone(), t.jb2.clone())
         };
         let store = |f: &mut dyn FnMut(&mut Tx)| -> Result<()> {
             let mut t = self.tx();
@@ -719,15 +749,23 @@ impl Transmitter {
         p.end_sound = o.end_sound;
         p.set_rv(o.rv).map_err(invalid)?;
         let s = if o.sign { Some(station.signer()?) } else { None };
-        let plain = match strips {
-            Some((stream, l, pre, codec)) => {
+        // a picture in strips and a file: cut here, for the symbol size of the code chosen (until
+        // TX-28 a plain file kept the cut for the modem's own code: with a stronger one its objects
+        // had up to 2828 symbols, over the 2048 of PROTOCOL 11.1; audit a3-R1)
+        let plain = match (strips, &file_plain) {
+            (Some((stream, l, pre, codec)), _) => {
                 let (l, objects) = strip_objects(&stream, l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?;
                 Some((l, objects, codec))
             }
-            None => plain,
+            (None, Some(bytes)) => {
+                let (l, objects) = file_objects(bytes, p.symbol_size())?;
+                Some((l, objects, ic::packet::CODEC_FILE))
+            }
+            (None, None) => plain,
         };
         let (mut layout, mut objects, mut codec) = plain.ok_or_else(|| state("nothing to send: choose a picture or a file"))?;
         let mut sealed_now = None;
+        let mut file_on_air = file_plain;
         let passphrase = o.passphrase.as_str();
         if !passphrase.is_empty() || s.is_some() {
             // always from the plain content (a build without encryption after one with); the
@@ -759,9 +797,9 @@ impl Transmitter {
                     }.map_err(|e| e.to_string())?)
                 }
             };
-            objects = ic::filedata::cut(&blob, p.symbol_size()).map_err(|e| e.to_string())?;
-            layout = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
+            (layout, objects) = file_objects(&blob, p.symbol_size())?;
             codec = ic::packet::CODEC_FILE;
+            file_on_air = Some(blob.clone());
             sealed_now = Some((key, blob));
         }
         let payload: usize = objects.iter().map(|o| o.len()).sum();
@@ -798,14 +836,15 @@ impl Transmitter {
         let fm_scale = stream.fm_scale();
         let depth = sent.depth;
         drop(stream);
-        let mut kept = Some((layout, objects, codec, p, sealed_now));
+        let mut kept = Some((layout, objects, codec, p, sealed_now, file_on_air));
         store(&mut |t: &mut Tx| {
-            let (layout, objects, codec, p, sealed_now) = kept.take().expect("stored once");
+            let (layout, objects, codec, p, sealed_now, file_on_air) = kept.take().expect("stored once");
             if sealed_now.is_some() {
                 t.sealed = sealed_now; // (a plain build keeps it: sealing again later reuses it)
             }
             t.layout = layout;
             t.objects = objects;
+            t.file_on_air = file_on_air;
             t.codec = codec;
             t.analog_signal = Arc::default();
             t.params = Some(p);

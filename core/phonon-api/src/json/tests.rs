@@ -127,3 +127,14 @@ fn transmitters_by_handle() {
     assert_eq!(run(a, "airtime", serde_json::json!(["air-16qam"]), &[]).err().unwrap(), "this transmitter was closed");
     assert!(air(b) > before);
 }
+
+/// Audit a3-4: a number too big for its field is an error (a width of 70000 went out as 4464).
+#[test]
+fn numbers_out_of_range_are_refused() {
+    let s = Session::new();
+    let set = |w: i64, mode: i64| s.call("set_picture", &Args(serde_json::json!([mode, w, 48, 1, 1]).as_array().unwrap()),
+                                         &[vec![1; 50], vec![1; 50]]).err();
+    assert!(set(64, 1).is_none());
+    assert!(set(70_000, 1).unwrap().contains("70000"));
+    assert!(set(-1, 1).is_some() && set(64, 257).is_some());
+}
