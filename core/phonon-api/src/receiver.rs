@@ -120,8 +120,8 @@ pub enum RxEvent {
     /// a new picture or file: its number of objects, file or picture, its size
     Layout { n: usize, file: bool, size: [u16; 2] },
     /// a packet decoded; margin: 0 decoded easily, 1 with some margin, 2 at the edge
-    /// (phonon_core::rx::margin_class)
-    Packet { obj: u8, esi: u16, k: usize, block: i64, label: String, margin: u8 },
+    /// (phonon_core::rx::margin_class, mfsk_margin_class), -1 not known
+    Packet { obj: u8, esi: u16, k: usize, block: i64, label: String, margin: i8 },
     CodewordFailed { block: i64 },
     /// what is kept of these objects, in place of what was shown of them: at the start what
     /// earlier transmissions left, later one object whose packets are cut otherwise (another FEC)
@@ -811,7 +811,8 @@ impl RxApp {
                     }
                     Event::Packet { obj, esi, k, block, codec, margin } => {
                         self.codec = codec;
-                        RxEvent::Packet { obj, esi, k, block, label: self.label(obj as usize), margin }
+                        RxEvent::Packet { obj, esi, k, block, label: self.label(obj as usize),
+                                          margin: margin.map_or(-1, |m| m as i8) }
                     }
                     Event::CodewordFailed { block, .. } => RxEvent::CodewordFailed { block },
                     Event::Memory { note, .. } => RxEvent::Memory {

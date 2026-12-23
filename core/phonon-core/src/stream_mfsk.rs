@@ -378,7 +378,7 @@ impl MfskListener {
                 if s.objects.get(&0).is_some_and(|o| o.complete()) && f.block == Block::Short {
                     break;
                 }
-                s.add_mfsk_packet(pkt, h.block_no as i64);
+                s.add_mfsk_packet(pkt, f.iterations, h.block_no as i64);
             }
             // no points: the block's symbol map in their place (the apps' view of the last block)
             s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: None, modem, fec: fec.into(),
@@ -1051,6 +1051,27 @@ mod tests {
         let r = done[0].result.as_ref().unwrap();
         assert!(r.ok());
         assert_eq!(r.objects[&0].as_deref(), Some(file.as_slice()));
+    }
+
+    /// The packets' colours (rx::mfsk_margin_class, DESIGN E86): a strong fsk16 file decodes
+    /// "easily"; 0.5 dB over the threshold (-6 dB in 3 kHz) not one of its packets does. Until
+    /// 2026-12-23 every M-FSK packet was "easily", so the apps advised a faster modem.
+    #[test]
+    fn a_packet_tells_how_easily_its_block_decoded() {
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let bytes: Vec<u8> = (0..600u32).map(|i| (i * i * 7919 >> 5) as u8).collect();
+        let file = crate::filedata::wrap(&bytes, "data.bin", false, false, false);
+        let x = signal(&[&file], &l, CODEC_FILE, "fsk16");
+        let margins = |snr_db: f64| -> Vec<Option<u8>> {
+            let sigma = crate::channel::noise_sigma(crate::channel::active_power(&x), snr_db);
+            let mut rng = crate::channel::Rng::new(86);
+            let y: Vec<f64> = x.iter().map(|v| v + sigma * rng.normal()).collect();
+            receive(&y).0.iter().filter_map(|e| match e {
+                StreamEvent::Rx(Event::Packet { margin, .. }) => Some(*margin), _ => None }).collect()
+        };
+        let (strong, weak) = (margins(10.0), margins(-5.5));
+        assert!(strong.len() >= 6 && strong.iter().all(|&m| m == Some(0)), "{strong:?}");
+        assert!(weak.len() >= 3 && weak.iter().all(|&m| m >= Some(1)), "{weak:?}");
     }
 
     /// A moving phone: the sound read at t - d(t), d = amp_m / 343 m/s x sin(2 pi hz t)

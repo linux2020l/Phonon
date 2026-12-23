@@ -242,7 +242,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
 | **third-party licence texts in the apps** (the author 2026-12-14, found with dav1d) | open: MIT / BSD / Apache require their notice with every binary; the apps name the technologies only (About). A generated list of every Rust crate (`cargo about` or `cargo-deny`'s data, S2), the Kotlin / Compose libraries, dav1d (`core/third_party/dav1d/COPYING`), the fonts (OFL), shown under About and shipped beside the MSI / APK |
-| **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34), one line of advice after a reception; not yet seen live |
+| **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34; M-FSK by its LDPC's iterations since 2026-12-23, E86), one line of advice after a reception; not yet seen live |
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | **installers in GitHub Releases** (the author 2026-12-05: no paid code signing; they must install normally from a release) | open: the Windows MSI (`:desktop:packageMsi`, WiX 3) unsigned, so SmartScreen asks once ("More info -> Run anyway"): said in the README and the release notes; the Android release APK signed with our own key (free; the keystore outside git and backed up: a lost key means no update can install over the app); a release checklist: install, update over the previous version, uninstall, on a clean Windows and on a phone |
 | PC app's slow first start after an update (the author noticed; later starts 1.7 s) | measured 2026-12-09 (section 1, bug 5): ~2.8 s is the first open of 192 new files (most likely Defender); open: a ProGuard release build with fewer jars |
@@ -646,6 +646,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   **The room modems redone** (the author 2026-12-20, after the echo item: "no use from them
   now"): room-bpsk / -qpsk / -16qam ... rebuilt on what the echo measurements and the
   hopping / RAKE experiment show; design first.
+  **The order, agreed 2026-12-23** (after live run 44): (1) air on a moving phone: the channel
+  followed faster (run 44: a hand costs 10-20 dB); (2) this item: DSSS + RAKE, OTFS and a new
+  OFDM (Doppler, shorter symbols) against today's room-fsk in one comparison, prior art first,
+  then a simulation at equal rate on the measured rooms and with a moving hand: the winner is
+  the new room modem; (3) FT8's a-priori header decoding for every modem (section 1, stage 2
+  item 2), the slow FSK itself after it.
   **M-FSK: impulses erased** (the author 2026-12-19, open, with the echo item): a symbol
   whose whole energy is far over its neighbours' (a click, a knock: E71's kitchen / washing
   machine) gets its bits' LLRs lowered (a soft erasure); the symbol's bounds are known.

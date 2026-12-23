@@ -110,7 +110,7 @@ a radio through a cable; SSB.
   on the phone.
 - The constellation on the receive panel, live on the PC (the phone: run 19); the round
   cloud of a BPSK modem since TX-8 (ultra-bpsk).
-- The packet map's FEC-margin colours and the advice line (DESIGN E34), on both apps.
+- The packet map's FEC-margin colours and the advice line (DESIGN E34; M-FSK: E86), on both apps.
 - Transmit's recent-modem grid (3 x 2, a modem keeps its place) on the phone.
 - The neural modems live on the phone: reception and decode time.
 - The PC's loopback input ("Loopback: <output>" in Settings -> Input): receive a WebSDR
@@ -398,8 +398,8 @@ device there, ~14 dB under the noise of the FSK's band, harmless.
 With the doors open the ultra band had about +2 dB: closed doors take at least ~17 dB of it.
 
 **Open**: why ultra-room-qpsk is not even noticed (cut out of the recording alone: the same); air's
-channel average for a moving phone; the packet map's colours say "easily" for every M-FSK block
-(`RxState::add_mfsk_packet` gives 0), so the advice line proposes a faster modem at any margin.
+channel average for a moving phone; the packet map's colours said "easily" for every M-FSK block, so
+the advice line proposed a faster modem at any margin (cured after the run: DESIGN E86, not yet seen live).
 
 ### Run 43 (2026-12-21 23:09): two files, audible, PC -> phone (TX-26 / RX-47)
 

@@ -143,6 +143,7 @@ How to read:
 | E83 | 12-23 | The soft bits' weights | six faults of the weights, none on air: loud input, two modulations in one codeword, a repeat at another volume, a whistle in narrow, a slightly wrong clock, a short room-64qam block; three independent noise sets: 91 cases of 104 better, none worse; live 411 -> 412 complete, lost codewords -18 % (RX-55, B26) |
 | E84 | 12-23 | A foreign tone near 7 kHz | taken for the air pilot, it stretched narrow, room and fsk4: 0 of 4 transmissions at 20 dB under the signal; the delay stands still for a modem without a pilot, the stretched second is made again: 4 of 4 (RX-57, B28) |
 | E85 | 12-23 | room-256 / 1024 / 4096qam with blocks of 8 codewords | 4 codewords are 3-4 symbols, no longer than the pilots' period: nothing received in an echo of 13.3 ms, with 8 all of it; thresholds 1.1 / 1.5 / 3.7 dB lower in noise, 0.8 / 2.2 / 8.3 with a short echo; the price is dropouts, 35 -> 28 of 75 (TX-28, D3) |
+| E86 | 12-23 | Which number shows an M-FSK block's margin | every M-FSK packet was coloured "easily"; the LDPC's iterations (<= 2 / <= 4 / more) tell the margin class right in 73 % for all blocks and paths with one pair of limits, wrong symbols 67 %: a room's echo makes about twice as many of them at the same margin |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5945,3 +5946,38 @@ trials: the direction agrees with D3, the size is not exact.
 
 **room-64qam**, measured too: depth 8 is 9 % shorter and ~0.5 dB better, but 14 -> 8 of 25 with the same dropouts, and
 since RX-55 it works in the late echo at depth 4: left at 4.
+
+### E86 Which number shows an M-FSK block's margin
+
+(2026-12-23; found by the author in live run 44: "the blocks' colour does not show how hard the LDPC worked".) Every
+M-FSK packet was given margin class 0 since the modems came (26e395d), so the strip was all green and the advice line
+said "100 % easily: a faster modem would do" at any noise. E34 answered the question for the OFDM modems only.
+
+Every M-FSK block (fsk16 / 64 / 256 long and short, room-fsk64 / 256) through `mfsk::Live`, 9 noises each, three paths
+(white noise; a mild room, RT60 0.3 s with 30 % of the energy late; a strong one, 0.6 s with 60 %). One noise, scaled in
+0.5-1 dB steps: a block's margin = its SNR less the lowest SNR it still decodes at. Classes: under 1 dB, 1 - 3.5, 4 and
+more; "right" = the mean of the three classes' shares.
+
+| rule | right | two classes wrong |
+|---|---|---|
+| **LDPC iterations <= 2 / <= 4 / more** | **73 %** | 4 % |
+| wrong hard bits <= 4 % / <= 11 % | 69 % | 4 % |
+| wrong symbols <= 10 % / <= 21 % | 67 % | 5 % |
+| wrong hard bits, limits of its own for each of the 8 blocks | 74 % | 2.5 % |
+
+| margin left (iterations rule) | told easily | some margin | at the edge |
+|---|---|---|---|
+| under 1 dB | 0 | 8 % | 92 % |
+| 1 - 3.5 dB | 30 % | 50 % | 20 % |
+| 4 dB and more | 78 % | 15 % | 8 % |
+
+1. Wrong symbols, the number on the symbol map, mislead: at 1 - 1.5 dB of margin a long or room block has 11 - 13 % of
+   them in white noise and 20 - 31 % in the strong room. The iterations stay at 3 - 8.
+2. OFDM is the other way round (E34: corrected bytes better than iterations, which knew three states only): its rule stays.
+3. Real recordings (runs 40 and 44, white noise added): under 1 dB left, 72 receptions: none "easily", 90 % "at the edge".
+4. "At the edge" may also be the echo's doing: ultra-fsk64 through three rooms (run 44) needed 4 - 36 iterations though it
+   stood 3 - 6 dB more noise; ultra-room-fsk64 in the same place 2 iterations, 5.5 - 8 dB.
+
+Done: `rx::mfsk_margin_class`; a packet found by the look back (`RxState::merge_from`) tells no margin, as the packets
+kept from an earlier transmission do not: green in the strip, not counted in the advice. Display only: nothing on air, nothing in
+what is decoded.

@@ -416,7 +416,7 @@ sealed interface RxEvent {
     /** a new picture or file: its number of objects, file or picture, its size [w, h] */
     @Serializable data class Layout(val n: Int = 0, val file: Boolean = false, val size: List<Int> = emptyList()) : RxEvent
     /** a packet decoded; margin: how easily its codeword decoded, 0 easily, 1 with some
-     *  margin, 2 at the edge (the core's rx::margin_class; -1 = not told) */
+     *  margin, 2 at the edge (the core's rx::margin_class, mfsk_margin_class; -1 = not told) */
     @Serializable data class Packet(val obj: Int = 0, val esi: Int = 0, val k: Int = 0, val block: Long = 0,
                                     val label: String = "", val margin: Int = -1) : RxEvent
     @Serializable data class CodewordFailed(val block: Long = 0) : RxEvent

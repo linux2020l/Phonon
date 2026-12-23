@@ -306,13 +306,22 @@ pub fn margin_class(n_fixed: i64, p: &BlockParams) -> u8 {
     if n <= easy { 0 } else if n <= some { 1 } else { 2 }
 }
 
+/// [`margin_class`] of an M-FSK block, from its LDPC's iterations: <= 2 / <= 4 / more, the
+/// same for every block. Measured (DESIGN E86, every M-FSK block in white noise and two
+/// rooms): with < 1 dB left 92 % are told "at the edge" and none "easily", at >= 4 dB 78 %
+/// "easily". Not from the wrong symbols: at the same margin a room's echo makes about twice
+/// as many of them as noise does. (OFDM is the other way round: E34.)
+pub fn mfsk_margin_class(iterations: u32) -> u8 {
+    match iterations { 0..=2 => 0, 3..=4 => 1, _ => 2 }
+}
+
 /// What the live display is told (pipeline's emit kinds "packet", "object", "partial",
 /// "block", "codeword_failed").
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// a packet decoded; `codec` = its content codec (PROTOCOL 8.1), `margin` = how easily
-    /// its codeword decoded ([`margin_class`])
-    Packet { obj: u8, esi: u16, k: usize, block: i64, codec: u8, margin: u8 },
+    /// its codeword decoded ([`margin_class`], [`mfsk_margin_class`]; None: not known here)
+    Packet { obj: u8, esi: u16, k: usize, block: i64, codec: u8, margin: Option<u8> },
     Object { obj: u8, data: Vec<u8> },
     /// part of an object. known None: `data` = its first bytes without a gap (WebP, a
     /// file's name); Some: `data` = the whole object (`length` bytes, unknown ones 0) and
@@ -428,12 +437,13 @@ impl RxState {
             return true;
         }
         self.corrected += n_fixed;
-        self.add_packet(pkt, p.symbol_size(), margin_class(n_fixed, p), block)
+        self.add_packet(pkt, p.symbol_size(), Some(margin_class(n_fixed, p)), block)
     }
 
     /// A packet of an M-FSK block (mfsk.rs: 108-byte symbols behind the block header; the
-    /// codeword's own check and the CRC-32 already passed). false as add_codeword.
-    pub fn add_mfsk_packet(&mut self, pkt: Packet, block: i64) -> bool {
+    /// codeword's own check and the CRC-32 already passed), decoded in `iterations` of the
+    /// LDPC. false as add_codeword.
+    pub fn add_mfsk_packet(&mut self, pkt: Packet, iterations: u32, block: i64) -> bool {
         let _p = crate::profile::span(crate::profile::Stage::Fountain);
         let size = crate::mfsk::SYMBOL_BYTES;
         if (pkt.obj_len as usize).div_ceil(size).max(1) > MAX_K {
@@ -443,7 +453,7 @@ impl RxState {
             self.unknown_codec = Some(pkt.codec);
             return true;
         }
-        self.add_packet(pkt, size, 0, block)
+        self.add_packet(pkt, size, Some(mfsk_margin_class(iterations)), block)
     }
 
     /// Packets another decoding of the same picture found (stream.rs: the look back over
@@ -466,8 +476,8 @@ impl RxState {
                 self.tag = base + tag;
                 let pkt = Packet { codec: o.first.codec, image_id, obj, obj_len: o.first.obj_len, esi,
                                    data: data.clone() };
-                // (margin 0: how easily it decoded is not known here; block -1: no live block)
-                if self.add_packet(pkt, o.symbol_size, 0, -1) {
+                // (no margin: how easily it decoded is not known here; block -1: no live block)
+                if self.add_packet(pkt, o.symbol_size, None, -1) {
                     new += 1;
                 }
             }
@@ -482,7 +492,7 @@ impl RxState {
     /// One packet (already checked: this picture, a known codec, K within the limit) into
     /// its own set's fountain decoder, with its events (a packet of a set that is not in
     /// front gives none: the displays count the front ones).
-    fn add_packet(&mut self, pkt: Packet, symbol_size: usize, margin: u8, block: i64) -> bool {
+    fn add_packet(&mut self, pkt: Packet, symbol_size: usize, margin: Option<u8>, block: i64) -> bool {
         let obj = pkt.obj;
         if !self.own_set(&pkt, symbol_size) {
             return false;
@@ -742,7 +752,7 @@ mod tests {
             let mut data = w[(i * size).min(w.len())..((i + 1) * size).min(w.len())].to_vec();
             data.resize(size, 0);
             let pkt = Packet { codec: CODEC_FILE, image_id, obj: 0, obj_len: w.len() as u32, esi: i as u16, data };
-            assert!(st.add_mfsk_packet(pkt, n as i64));
+            assert!(st.add_mfsk_packet(pkt, 1, n as i64));
             assert_eq!(st.all_complete(1), n == k - 1, "block {n}"); // (as the listener asks after a block)
             for e in st.events.drain(..) {
                 match e {
@@ -773,5 +783,7 @@ mod tests {
         let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0 };
         let c: Vec<u8> = [0, 2, 3, 20, 21, 127].iter().map(|&n| margin_class(n, &p)).collect();
         assert_eq!(c, [0, 0, 1, 1, 2, 2]);
+        // M-FSK: the LDPC's iterations (DESIGN E86)
+        assert_eq!([0, 1, 2, 3, 4, 5, 36].map(mfsk_margin_class), [0, 0, 0, 1, 1, 2, 2]);
     }
 }

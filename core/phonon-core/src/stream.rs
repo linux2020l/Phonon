@@ -2392,6 +2392,8 @@ mod tests {
         let events = rx.take_events();
         let back = events.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Packet { block: -1, .. }))).count();
         assert!(back > 0, "no packet from the look back");
+        // how easily those decoded is not known, and not told as "easily"
+        assert!(events.iter().all(|e| !matches!(e, StreamEvent::Rx(Event::Packet { block: -1, margin: Some(_), .. }))));
         let r = dones(events).into_iter().find_map(|d| d.result).expect("a result");
         assert!(r.ok(), "{} symbols, {whole} heard whole", r.symbols_received);
     }
