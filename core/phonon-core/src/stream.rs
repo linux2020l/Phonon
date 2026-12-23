@@ -292,6 +292,21 @@ struct AnalogSession {
     /// a neural picture's decoder network, on its own thread "phonon-neural" (stability
     /// plan C2a: seconds at 480p on a phone; the feed does not wait for it): its RGB
     neural: Option<std::thread::JoinHandle<Vec<u8>>>,
+    /// a new transmission was looked for up to here (analog_cut_off; absolute)
+    cut_searched: i64,
+}
+
+/// So many times the kept audio may be looked back at again, at once (look_from).
+const LOOK_AGAIN: i64 = 4;
+
+/// Where a look back over [a, b) begins. Headers that each say "60 000 blocks before me" made the
+/// receiver decode the same minute again for each (audit a2-13: 139 s for 36 s of sound). An honest
+/// transmission may need the same sound twice (of two that overlap, the one whose header came later),
+/// so that is allowed while all look backs together (`looked`) are at most twice as long as what was
+/// heard, and then only the sound since the last one (`looked_to`). (For one transmission lost and
+/// found again that is the better look anyway: live, ultra, 8-16 packets more.)
+fn look_from(a: i64, b: i64, looked: i64, looked_to: i64, keep: i64) -> i64 {
+    if looked.max(2 * b - LOOK_AGAIN * keep) + b - a > 2 * b { a.max(looked_to) } else { a }
 }
 
 struct BandReceiver {
@@ -320,6 +335,9 @@ struct BandReceiver {
     /// stability plan 5.4): a late join looks back to here (the post-processing reads the
     /// raw store, not the band), so trimming the band changes nothing it decodes.
     floor: i64,
+    /// all look backs together (samples), and the end of the last one (look_from)
+    looked: i64,
+    looked_to: i64,
 }
 
 /// A receiver closed (or replaced) with a post-processing window running: the window
@@ -339,7 +357,7 @@ impl BandReceiver {
         BandReceiver {
             analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
-            at_end: false, done_image: None, done_last: None, session: None, newer: None, post: None, closing: None, floor: 0,
+            at_end: false, done_image: None, done_last: None, session: None, newer: None, post: None, closing: None, floor: 0, looked: 0, looked_to: 0,
         }
     }
 
@@ -388,6 +406,8 @@ impl BandReceiver {
             // over all of it again)
             let Some(from) = a.rx.as_ref().and_then(|rx| rx.needed_from()) else { return };
             let base = self.buf.base;
+            // (and a header heard meanwhile, while it is not known whose sound it is: analog_cut_off)
+            let from = from.min(a.cut_searched - base);
             let keep_from = from + base - (LIVE_MARGIN_S * SR) as i64;
             if keep_from - base < (LIVE_SLACK_S * SR) as i64 {
                 return;
@@ -439,7 +459,13 @@ impl BandReceiver {
                     let d = Done { result: None, reason: "analog picture cut off".into(), batch: false,
                                    post: PostStats::default() };
                     report(d, sh, results);
-                    self.analog = None;
+                    // (a header heard after its signal, still waiting for analog_cut_off to know)
+                    self.searched_to = self.analog.take().map_or(self.searched_to, |a| a.cut_searched);
+                    self.last_search_end = i64::MIN / 2;
+                    self.at_end = true;
+                    self.process(sh, results);
+                    self.at_end = false;
+                    continue; // (what it began, if anything, ends here too)
                 }
                 break;
             }
@@ -662,8 +688,8 @@ impl BandReceiver {
             return;
         }
         let segments = (h.first_block as u64).div_ceil(part.bps as u64) as i64;
-        let a = (s.start - segments * part.seg_len - pre_len).max(floor);
         let b = s.start + sync_samples(blip_kind(s));
+        let a = look_from((s.start - segments * part.seg_len - pre_len).max(floor), b, self.looked, self.looked_to, self.keep);
         if b - a <= part.seg_len / 2 {
             return; // (the band kept less than half a segment before it: nothing whole)
         }
@@ -671,6 +697,10 @@ impl BandReceiver {
         if (raw.len() as i64) < pre_len {
             return; // (the store no longer has this stretch)
         }
+        #[cfg(test)]
+        tests::LOOKED.with(|n| n.set(n.get() + raw.len() as i64));
+        self.looked = self.looked.max(2 * b - LOOK_AGAIN * self.keep) + b - a;
+        self.looked_to = b;
         let (image_id, layout) = (sess.image_id, sess.layout);
         // a fresh state, not a copy of the picture's: the live pass adds to that one
         // meanwhile; the two are joined packet by packet when this ends (merge_from)
@@ -710,7 +740,7 @@ impl BandReceiver {
         self.post_cancel(sh, results);
         if analog::is_analog(&h.modem) {
             // an analog picture: one header + body; decoded while the body arrives
-            self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None, base0: 0, neural: None });
+            self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None, base0: 0, neural: None, cut_searched: s.start + self.pre_len });
             Self::emit(sh, Event::Layout(h.layout));
             return;
         }
@@ -858,7 +888,7 @@ impl BandReceiver {
         let r = match step {
             receiver::AnalogStep::More => {
                 self.analog = Some(session);
-                return false;
+                return self.analog_cut_off(sh, results);
             }
             receiver::AnalogStep::Neural => unreachable!(),
             receiver::AnalogStep::Lost => None,
@@ -879,7 +909,48 @@ impl BandReceiver {
         let d = Done { result: r, reason, batch: false, post: PostStats::default() };
         report(d, sh, results);
         self.searched_to = start + self.pre_len;
+        self.last_search_end = i64::MIN / 2;
         true
+    }
+
+    /// An analog picture whose sender stopped, and a new transmission after it: a decodable header, and
+    /// the picture's own signal gone since (a fade, or another sender beside it: the picture goes on).
+    /// The picture's header says how long it is, up to 5 minutes, and the band waited for all of it,
+    /// whatever came instead (audit a2-R3). true = the picture was ended.
+    fn analog_cut_off(&mut self, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
+        let end = self.buf.end();
+        if ((end - self.last_search_end) as f64) < HOP_S * SR {
+            return false;
+        }
+        self.last_search_end = end;
+        let mut searched = end - self.pre_len + 1;
+        for s in self.search(self.analog.as_ref().unwrap().cut_searched, searched) {
+            if !self.header_ready(&s) {
+                searched = s.start; // look at it again with more audio
+                break;
+            }
+            if self.read_header(&s).0.is_none() {
+                continue;
+            }
+            let rx = self.analog.as_ref().unwrap().rx.as_ref().unwrap();
+            match rx.goes_on_after(&self.buf.data, s.start - self.buf.base) {
+                Some(true) => continue,
+                None => {
+                    searched = s.start;
+                    break;
+                }
+                Some(false) => {}
+            }
+            let d = Done { result: None, reason: "analog picture cut off".into(), batch: false, post: PostStats::default() };
+            report(d, sh, results);
+            self.analog = None;
+            self.searched_to = s.start; // (idle reads it again and begins its reception)
+            self.last_search_end = i64::MIN / 2;
+            return true;
+        }
+        let a = self.analog.as_mut().unwrap();
+        a.cut_searched = a.cut_searched.max(searched);
+        false
     }
 
     /// Advance the open transmission. true = state changed (call again).
@@ -1605,6 +1676,58 @@ mod tests {
     use crate::packet::CODEC_WEBP;
     use crate::picture::LAYOUT_RAW;
     use crate::tx::{transmit_objects, TxParams};
+
+    thread_local! {
+        /// samples the look backs of this test (its thread feeds) decoded again
+        pub(super) static LOOKED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Look backs of a minute, a header a second: the first few whole, then only what is new, however
+    /// long it was quiet before.
+    #[test]
+    fn looking_back_again_has_a_limit() {
+        let keep = 60 * SR as i64;
+        for quiet in [1, 2, 10, 600] {
+            let (mut looked, mut to, mut whole) = (0, 0, 0);
+            for i in 0..10 {
+                let b = quiet * keep + i * SR as i64; // (a header a second)
+                let a = look_from(b - keep, b, looked, to, keep);
+                assert!(a == b - keep || a == to);
+                whole += (a == b - keep) as i64;
+                looked = looked.max(2 * b - LOOK_AGAIN * keep) + b - a;
+                to = b;
+            }
+            assert_eq!(whole, (2 * quiet).min(LOOK_AGAIN), "after {quiet} minutes");
+        }
+    }
+
+    /// Audit a2-13: headers that each say "60 000 blocks came before me" (1.3 s of sound each): the
+    /// minute before them is decoded once, not for each of them.
+    #[test]
+    fn nothing_is_looked_back_at_twice() {
+        let mut x = vec![0.0; 20 * SR as usize];
+        for id in 1..=5 {
+            let h = Header { modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 1, n_blocks: 1, first_block: 60_000, image_id: id,
+                             layout: Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 }, total_blocks: 0,
+                             postamble: false, round: 0, rv: 0 };
+            x.extend(crate::signals::preamble(true));
+            x.extend(vec![0.0; (crate::tx::GAP_S * SR) as usize]);
+            x.extend(crate::header::modulate(&h, header_kind(&h.modem)).unwrap());
+            x.extend(vec![0.0; 2 * SR as usize]);
+        }
+        let mut rx = StreamReceiver::new(true, false, None);
+        rx.set_wait(true);
+        LOOKED.with(|n| n.set(0));
+        for piece in x.chunks(4800) {
+            rx.feed(piece);
+            rx.settle(); // (a file: the look back's thread is waited for)
+        }
+        rx.flush();
+        let sessions = rx.take_events().iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Layout(_)))).count();
+        let looked = LOOKED.with(|n| n.get());
+        assert!(sessions == 5 && looked > 15 * SR as i64, "{sessions} transmissions, {looked} samples");
+        assert!(looked <= 2 * x.len() as i64, "{:.1} s decoded again of {:.1} s", looked as f64 / SR, x.len() as f64 / SR);
+    }
 
     fn feed_all(rx: &mut StreamReceiver, x: &[f64]) {
         for piece in x.chunks(4800) {

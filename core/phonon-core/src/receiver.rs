@@ -711,11 +711,6 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
 pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: usize, headers_ok: usize, anchor: &Sync,
                main: &PartParams) -> ReceiveResult {
     let whole = st.settle(n_objects(layout));
-    for o in st.objects.values_mut() {
-        if !o.complete() {
-            o.solved = Some(o.decoder.solve());
-        }
-    }
     let objects: BTreeMap<usize, Option<Vec<u8>>> = (0..n_objects(layout))
         .map(|o| (o, st.objects.get(&(o as u8)).and_then(|s| s.data()))).collect();
     // every object put together, but not this picture: nothing of it can be trusted
@@ -725,22 +720,34 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
     // (values of object 0 taken first: the loop below changes the objects)
     let obj0 = st.objects.get(&0);
     let payload_len = obj0.map_or(0, |o| o.first.obj_len);
-    let source_missing = obj0.map_or(vec![], |o| {
-        o.solved.as_ref().unwrap().1.iter().enumerate().filter(|(_, &k)| !k).map(|(i, _)| i).collect()
-    });
+    let mut source_missing = vec![];
     let mut partial = BTreeMap::new();
     let mut partial_known = BTreeMap::new();
     for (&o, s) in st.objects.iter_mut() {
+        // An unfinished object is solved for this result only, one at a time: all its K symbols are
+        // made for it, also when one packet of it came, and they stayed with the picture (audit
+        // a2-12: 89 s of sound kept 4 GB)
+        let unfinished = !s.complete();
+        if unfinished {
+            s.solved = Some(s.decoder.solve());
+        }
+        if o == 0 {
+            let known = &s.solved.as_ref().unwrap().1;
+            source_missing = known.iter().enumerate().filter(|(_, &k)| !k).map(|(i, _)| i).collect();
+        }
         if objects.get(&(o as usize)).is_some_and(|v| v.is_some()) {
             continue;
         }
-        if crate::packet::is_strip_codec(s.first.codec) {
-            // (solved above) every known byte, holes included: the strips are decoded around them
+        if crate::packet::is_strip_codec(s.first.codec) && crate::picture::is_stream(layout.mode) {
+            // every known byte, holes included: the strips are decoded around them
             let (data, known) = s.masked(true);
             partial.insert(o as usize, (data, s.first.obj_len));
             partial_known.insert(o as usize, known);
         } else if let Some(p) = s.prefix() {
             partial.insert(o as usize, (p, s.first.obj_len));
+        }
+        if unfinished {
+            s.solved = None;
         }
     }
     ReceiveResult {

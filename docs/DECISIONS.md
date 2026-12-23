@@ -153,6 +153,14 @@ app for a gigabyte (its size must now be its box's, PROTOCOL 10); an M-FSK descr
 as a header is; a callsign with a space showed another person's key as merely "unknown"; a voice
 message could be named as a script, and "Play" opened it (now only .opus / .ogg by name). Tests:
 `tests/from_the_air.rs` (sounds our transmitter never makes, each followed by an honest text).
+**Memory and time (RX-54)**: each number was within its cap, but the caps multiply. 11 s of sound
+with 256 packets, each for another object of the largest size, kept 578 MB, eight such 4 GB: the
+fountain's table is now 2 bytes a symbol (was 56), an unfinished object is solved for the result
+only, and the pictures kept beside the one being received hold at most 64 MB
+(`rx::MAX_KEPT_BYTES`: few packets first, then the oldest; the one being received is never cut).
+An analog header holds the band for as long as it says, up to 5 minutes: PROTOCOL 12.1. A time
+limit was rejected: a fade is no reason to end a picture. Test: `tests/kept_memory.rs`;
+`examples/fuzz.rs` damages the input of every parser (COMMANDS 3). Open: depth 255 (a2-R2).
 
 ### A6. Names: Phonon, AFT, PHY profiles (2026-11-28)
 **Decision** (the author's): the program is **Phonon**; the shared digital transport
@@ -967,6 +975,13 @@ another reason; the author chose both, the better wins.
 **Cost**: the look back ~1 s of CPU on the PC per 70 s of ultra-bpsk, once per late-joined
 transmission; one extra demodulation of a first block, only when the two offsets differ by
 >= 1 Hz and the block failed. `finalize` waits for a look back still running.
+The same sound again only within a budget (RX-54, audit a2-13): headers that each say "60 000
+blocks before me" made the receiver decode the kept minute again for each (139 s for 36 s of
+sound). Now all look backs together are at most twice as long as what was heard, and at most 4
+minutes of them at once; beyond that only the sound since the last one. "Never twice" (simpler)
+was rejected: of two overlapping transmissions joined late the second would lose its early
+segments. For one transmission lost and found again the shorter look is the better one: a live
+ultra recording gives 8-16 packets more.
 **Evidence**: E55: first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; `stream_regress`
 live 185: 8 different, none worse; sim 240 identical; stream.rs test
 the_segments_before_the_first_header_heard_are_decoded fails without (1).

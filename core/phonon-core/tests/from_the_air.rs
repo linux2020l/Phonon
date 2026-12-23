@@ -72,6 +72,66 @@ fn an_analog_picture_of_no_size() {
     })).map(|t| t.join().unwrap()));
 }
 
+/// A colour picture of 960 x 640: 24 s.
+fn analog_picture() -> Vec<f64> {
+    let (w, h) = (960, 640);
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| [(i % w * 255 / w) as u8, (i / w) as u8, ((i / 8) % 256) as u8]).collect();
+    let enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, false), w, h, false, 50).unwrap();
+    ic::analog::transmit(enc, w, h, 77).0
+}
+
+/// An analog picture stopped by its sender, then a text: the picture's header says how long it is, and
+/// the band waited for all of it (audit a2-R3: a header of 3 s could close the band for 5 minutes, and
+/// the texts sent meanwhile were lost).
+#[test]
+fn an_analog_picture_cut_off_does_not_hide_the_next() {
+    let x = analog_picture();
+    let s = |t: f64| (t * 48_000.0) as usize;
+    assert!(x.len() > s(24.0), "{} s", x.len() as f64 / 48_000.0);
+    // (stopped after its header, in the first block, in a later one; the text at once, or later; the
+    // last: the recording ends with the text)
+    let x = &x;
+    std::thread::scope(|sc| [(2.4, 0.0, 4.0), (3.0, 1.5, 4.0), (5.0, 0.3, 4.0), (12.0, 0.0, 4.0), (8.0, 0.0, -1.9)].map(|(stop, pause, tail)| sc.spawn(move || {
+        let mut text = honest(); // (with 2 s of silence)
+        text.resize((text.len() as f64 + tail * 48_000.0) as usize, 0.0);
+        let mut sounds = vec![x[..s(stop)].to_vec(), vec![0.0; s(pause)], text];
+        sounds.iter_mut().flatten().zip((0u64..).map(noise)).for_each(|(v, n)| *v += n);
+        let (_, done) = hear(&sounds);
+        let what = format!("stopped after {stop} s, {pause} s of quiet");
+        assert_eq!(done.len(), 2, "{what}: {:?}", done.iter().map(|d| &d.reason).collect::<Vec<_>>());
+        assert!(done[0].result.is_none() && done[0].reason == "analog picture cut off", "{what}: {}", done[0].reason);
+        text_came(&done, &what);
+    })).map(|t| t.join().unwrap()));
+}
+
+/// The same picture through a fade of 6 s, with a text of another sender in it or over the picture
+/// itself: no end of the picture.
+#[test]
+fn an_analog_picture_goes_on_after_a_fade() {
+    std::thread::scope(|sc| [(true, false), (false, true)].map(|(fade, text)| sc.spawn(move || {
+        let mut x = analog_picture();
+        if fade {
+            x[8 * 48_000..14 * 48_000].fill(0.0);
+        }
+        if text {
+            // (as loud as the picture: neither can be read well, the picture was first)
+            x[8 * 48_000..].iter_mut().zip(honest()).for_each(|(v, t)| *v += 0.5 * t);
+        }
+        x.extend(vec![0.0; 48_000]);
+        let (_, done) = hear(&[x, honest()]);
+        let r = done[0].result.as_ref().expect("the picture");
+        assert!(r.ok() && r.analog_snr_db.is_some(), "fade {fade}, text {text}: {}", done[0].reason);
+        text_came(&done, "the picture");
+    })).map(|t| t.join().unwrap()));
+}
+
+/// A little noise, the same at every run.
+fn noise(i: u64) -> f64 {
+    let mut v = i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    v = (v ^ (v >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    ((v ^ (v >> 27)) >> 40) as f64 / (1u64 << 24) as f64 * 0.002 - 0.001
+}
+
 /// Three fsk16 blocks as PROTOCOL 19.3 says, with any description: one object of 300 bytes.
 fn mfsk_blocks(l: &Layout, codec: u8, body: &[u8; 300]) -> Vec<f64> {
     use ic::mfsk::{build_message, description, modulate_block, Block, BlockHeader, SYMBOL_BYTES};

@@ -67,6 +67,7 @@ Notes for writing tests:
 | one case / long | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min |
 | memory | `PHONON_HEAP=1` with `run` / `sim` (steps over 64 MB); `PHONON_NO_RX=1` = TX + channel only | as the run |
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length |
+| damaged and hostile input | `cargo run --release -p phonon-core --example fuzz -- all --secs 60` (or one target: `fuzz -- packets`; `fuzz -- TARGET --seed N` = that input again): panics, the slowest input, the largest memory; exit code 1 = a panic. After a change of a parser | a minute per target (14) |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT.txt` (also `bench`, `analog OUT.txt [WAV]`) | a few min |
 
 The current baselines are named in [VERSIONS.md](VERSIONS.md).

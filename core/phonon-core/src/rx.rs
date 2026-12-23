@@ -26,6 +26,11 @@ pub const MAX_IMAGES: usize = 8;
 /// stray transmissions of one packet must not push out a picture nearly received.
 const FEW_PACKETS: usize = 8;
 
+/// Memory all kept pictures may hold together, besides the one being received (audit a2-12: each
+/// number from the air has its cap, but the caps multiply). About 400 000 packets, hours of sound:
+/// no honest listening comes near it.
+pub const MAX_KEPT_BYTES: usize = 64 << 20;
+
 /// What the receiver needs of ProtocolParams for one block: the LDPC code (its name, one
 /// of ldpc::NAMES), the interleaving depth and the codewords' redundancy version (the
 /// header's rv, PROTOCOL 7.2; 0 with the regular codes). (Packet Reed-Solomon, with its
@@ -202,6 +207,12 @@ impl ObjectState {
 
     pub fn k(&self) -> usize {
         self.decoder.k()
+    }
+
+    /// Memory this set holds, about.
+    pub(crate) fn bytes(&self) -> usize {
+        let solved = self.solved.as_ref().map_or(0, |(source, _)| source.len() * (self.symbol_size + 25));
+        self.decoder.bytes() + solved + self.alts.len() * (self.symbol_size + 64) + self.tags.len() * 16
     }
 
     /// true = every source symbol known. Solves once, when the decoder's rank reaches K
@@ -646,10 +657,13 @@ impl RxMemory {
             s.listening = listening;
         }
         self.states.push((image_id, st.clone()));
-        while self.states.len() > MAX_IMAGES {
+        // too many, or too much memory (MAX_KEPT_BYTES; soft bits have their own cap, below)
+        let held = |s: &SharedState| s.lock().sets().map(|(_, o)| o.bytes()).sum::<usize>();
+        let mut bytes: usize = self.states[..self.states.len() - 1].iter().map(|(_, s)| held(s)).sum();
+        while self.states.len() > MAX_IMAGES || (bytes > MAX_KEPT_BYTES && self.states.len() > 1) {
             let earlier = &self.states[..self.states.len() - 1];
             let few = earlier.iter().position(|(_, s)| s.lock().packets() < FEW_PACKETS);
-            self.states.remove(few.unwrap_or(0));
+            bytes -= held(&self.states.remove(few.unwrap_or(0)).1);
         }
         // kept soft bits, all pictures together, within chase::MAX_CODEWORDS: the oldest
         // pictures' go first (the newest, this one, last)

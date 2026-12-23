@@ -421,6 +421,7 @@ object RxModel {
                 post { statusLine = trf("Receiver error: %s", e.message) }
             }
             var heard = 0.0
+            var failedAt = -1.0         // (in seconds heard) the receiver's last error, still in the status line
             var lagShown = 0            // whole seconds shown in the status line, 0 = none
             var inputSeen = ""          // the recorder's input last put in the status line
             while (decoding || queue.isNotEmpty()) {
@@ -437,7 +438,13 @@ object RxModel {
                 try {
                     rx?.feedPcm16(block)
                     rx?.let { pollStatus(it, levelDb ?: -120.0, force = false) }
+                    // (it goes on after an error: said long enough to be read, not to the end)
+                    if (failedAt >= 0 && heard - failedAt > 5.0) {
+                        failedAt = -1.0
+                        post { if (listening && !stopping) statusLine = listeningLine() }
+                    }
                 } catch (e: Exception) {
+                    failedAt = heard
                     org.phonon.app.AppLog.error("receiver", e)
                     post { statusLine = trf("Receiver error: %s", e.message) }
                 }
@@ -580,15 +587,8 @@ object RxModel {
                     return@use
                 }
                 try {
-                    val buf = ByteArray(65536)
-                    var read = 0L
                     var shown = -1
-                    while (true) {
-                        val n = inp.read(buf)
-                        if (n < 0) break
-                        if (n == 0) continue
-                        r.feedWavChunk(if (n == buf.size) buf else buf.copyOf(n))
-                        read += n
+                    val failed = feedAll(inp, { r.feedWavChunk(it) }, { current(me) }) { read ->
                         val pct = if (size > 0) (100 * read / size).toInt().coerceAtMost(100) else -1
                         if (pct >= 0 && pct != shown) {
                             shown = pct
@@ -597,7 +597,7 @@ object RxModel {
                     }
                     r.feedWavEnd()
                     pollStatus(r, -130.0)
-                    post(r) { statusLine = tr("Recording decoded") }
+                    post(r) { statusLine = if (failed == null) tr("Recording decoded") else trf("Recording decoded, a part of it failed: %s", failed) }
                 } catch (e: Exception) {
                     org.phonon.app.AppLog.error("decode file", e)
                     // (replaced by a new one: Listen or another file; that one speaks now)
@@ -606,6 +606,38 @@ object RxModel {
             }
         }
     }
+
+    /**
+     * The bytes of an opened recording into the receiver, piece by piece; [read] = bytes so far.
+     * An error in one piece (a fault of the receiver) loses that piece and the file goes on: what
+     * comes after may be whole (audit a4-8: one bad transmission hid the rest of the recording).
+     * Thrown on: the first piece's error (no WAV file), FAILS_IN_A_ROW, or another session began.
+     * Returns the last error said, null = none.
+     */
+    internal fun feedAll(inp: java.io.InputStream, feed: (ByteArray) -> Unit, ours: () -> Boolean, read: (Long) -> Unit): String? {
+        val buf = ByteArray(65536)
+        var total = 0L
+        var good = false
+        var inARow = 0
+        var failed: String? = null
+        while (true) {
+            val n = inp.read(buf)
+            if (n < 0) return failed
+            if (n == 0) continue
+            try {
+                feed(if (n == buf.size) buf else buf.copyOf(n))
+                good = true
+                inARow = 0
+            } catch (e: Exception) {
+                if (!good || !ours() || ++inARow >= FAILS_IN_A_ROW) throw e
+                org.phonon.app.AppLog.error("decode file, going on", e)
+                failed = e.message
+            }
+            total += n
+            read(total)
+        }
+    }
+    private const val FAILS_IN_A_ROW = 20
 
     /** The received folder's newest files (dated names sort by time): the list survives a
      *  restart of the app. */

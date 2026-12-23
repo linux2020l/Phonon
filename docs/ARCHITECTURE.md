@@ -104,7 +104,8 @@ PCM >= 100 ms per feed -> front end: preamble search (sync.rs), Doppler / ultra
 (doppler.rs, ultra.rs), header (header.rs)
  -> segment decoder (segment.rs: ofdm_rx.rs, demap.rs, echo.rs, second pass)
  -> FEC -> packets -> fountain objects (rx.rs), whole? (whole.rs) -> events (StreamEvent)
- -> RxMemory: unfinished pictures, kept across transmissions while the app runs
+ -> RxMemory: unfinished pictures, kept across transmissions while the app runs (at most 8,
+    64 MB beside the one being received)
  -> after Stop: post-processing in windows over the stored audio (store.rs)
 ```
 

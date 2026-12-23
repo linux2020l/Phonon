@@ -805,7 +805,10 @@ No packets, no FEC: the picture's values ride on the air profile's OFDM carriers
 
 Receiver behaviour: LLSE per coefficient with noise per carrier from the training
 symbols; a channel below 0 dB SNR is dropped and its groups are interpolated from the
-neighbouring groups; decodes block by block while the body arrives ("analog_progress").
+neighbouring groups; decodes block by block while the body arrives ("analog_progress"). A
+decodable header inside the body ends the picture ("cut off") and is received, if the picture's
+own signal is gone since: two training symbols after it correlate below 0.15 with their known
+values. Else it is another sender's, or the picture had a fade, and the picture goes on (RX-54).
 
 ### 12.2 Neural pictures (`jscc.rs`, `air-jscc-h16-ml` id 31, `air-jscc-c16-ml` id 30, experimental)
 

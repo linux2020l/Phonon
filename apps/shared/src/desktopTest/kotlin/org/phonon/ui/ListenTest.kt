@@ -10,6 +10,25 @@ import kotlin.test.assertTrue
 
 /** Listening, with a sound of the test's own in the microphone's place (audit a4-2, a4-3, S8). */
 class ListenTest : RxRig() {
+    /** Audit a4-8: an error in one piece of an opened recording ended its decoding there. */
+    @Test
+    fun anErrorInOnePieceDoesNotEndTheRecording() {
+        val size = 40 * 65536 + 7
+        fun run(bad: (Int) -> Boolean): Pair<Result<String?>, Int> {
+            var i = 0
+            var fed = 0
+            val r = runCatching {
+                RxModel.feedAll(java.io.ByteArrayInputStream(ByteArray(size)), { b -> if (bad(i++)) error("core panic") else fed += b.size }, { true }) {}
+            }
+            return r to fed
+        }
+        assertEquals(Result.success(null) to size, run { false })
+        assertEquals(Result.success("core panic") to size - 2 * 65536, run { it == 3 || it == 9 })
+        // not a WAV file (its first piece says so), or nothing but errors: ended, and said
+        assertEquals(0, run { true }.also { assertTrue(it.first.isFailure) }.second)
+        assertEquals(65536, run { it > 0 }.also { assertTrue(it.first.isFailure) }.second)
+    }
+
     @AfterTest
     fun quietAgain() {
         if (RxModel.listening) stopListening()

@@ -800,6 +800,12 @@ pub struct Receiver {
     pub keep_groups: bool,
 }
 
+/// Receiver::goes_on_after: the least correlation of the training symbols with what was sent. A
+/// picture at -10 dB, which shows nothing, still has 0.3; another sound 0 +- 0.05.
+const MIN_FIT: f64 = 0.15;
+/// ... and the training symbols it needs (one is sent every 1.7 s).
+const FIT_SYMBOLS: usize = 2;
+
 impl Receiver {
     pub fn new(header: Header, data_start: i64, df: f64) -> Receiver {
         let kind = crate::receiver::header_kind(&header.modem);
@@ -829,6 +835,43 @@ impl Receiver {
     pub fn shift(&mut self, k: i64) {
         self.data_start -= k;
         self.pos -= k;
+    }
+
+    /// The body symbols whose audio is there: all, or up to 2 symbols before its end (drift, timing
+    /// steps; div_euclid: rounds toward minus infinity).
+    fn available(&self, n_samples: usize) -> usize {
+        let (sym, n_sym) = (self.m.profile.symbol() as i64, self.meta.as_ref().map_or(0, |m| m.n_sym as usize));
+        if self.pos + (n_sym - self.done_sym) as i64 * sym + 2 * sym <= n_samples as i64 {
+            n_sym // the body is all here
+        } else {
+            n_sym.min(self.done_sym + ((n_samples as i64 - self.pos).div_euclid(sym) - 2).max(0) as usize)
+        }
+    }
+
+    /// Whether the picture's signal goes on after `from` (an index into the samples given to step), by
+    /// the training symbols sent since: their values are known (PROTOCOL 12), so how much they
+    /// correlate with what came says whether it is this picture, whatever else sounds. None: too few
+    /// of them yet.
+    pub fn goes_on_after(&self, samples: &[f64], from: i64) -> Option<bool> {
+        let sym = self.m.profile.symbol() as i64;
+        let part = self.available(samples.len()) - self.done_sym; // (of the block not finished yet)
+        let (z, h2) = if part >= 4 { self.values(samples, self.pos, part, self.ratio).map(|v| (v.0, v.1))? } else { (vec![], vec![]) };
+        let first = (self.done_sym as i64 + (from - self.pos + sym - 1).div_euclid(sym)).max(0) as usize;
+        let (mut both, mut got, mut sent, mut n) = (0.0, 0.0, 0.0, 0);
+        for s in (first..self.done_sym + z.len() / self.nd).filter(|&s| is_training(s)) {
+            for c in 0..self.nd {
+                let (re, im) = training_value(s, c);
+                let i = s * self.nd + c;
+                let (v, w) = if s < self.done_sym { (self.z[i], self.h2[i]) } else { (z[i - self.z.len()], h2[i - self.z.len()]) };
+                // (weighted by the channel's power: z = received / channel)
+                both += (v.re * re + v.im * im) * w;
+                got += v.norm_sqr() * w;
+                sent += (re * re + im * im) * w;
+            }
+            n += 1;
+        }
+        // (silence: 0 or no number at all, so not "goes on")
+        (n >= FIT_SYMBOLS).then(|| both / (got * sent).sqrt() >= MIN_FIT)
     }
 
     fn values(&self, samples: &[f64], pos: i64, nb: usize, ratio: Option<f64>)
@@ -916,12 +959,7 @@ impl Receiver {
             self.meta = Some(mt);
         }
         let n_sym = self.meta.as_ref().unwrap().n_sym as usize;
-        let avail = if self.pos + (n_sym - self.done_sym) as i64 * sym + 2 * sym <= samples.len() as i64 {
-            n_sym // the body is all here
-        } else {
-            // 2 symbols of margin: drift, timing steps (div_euclid: rounds toward minus infinity)
-            n_sym.min(self.done_sym + ((samples.len() as i64 - self.pos).div_euclid(sym) - 2).max(0) as usize)
-        };
+        let avail = self.available(samples.len());
         if self.ratio.is_none() {
             let nc = self.blocks[0].min(CLOCK_SYMBOLS);
             if avail < nc {

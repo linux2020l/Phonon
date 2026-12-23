@@ -30,6 +30,7 @@ val UK: Map<String, String> = mapOf(
     "Decoding the recording…" to "Декодую запис…",
     "Decoding the recording… %d %%" to "Декодую запис… %d %%",
     "Recording decoded" to "Запис декодовано",
+    "Recording decoded, a part of it failed: %s" to "Запис декодовано, частину не вдалося: %s",
     "Cannot decode: %s" to "Не вдалося декодувати: %s",
     "Receiver error: %s" to "Помилка приймача: %s",
     "Microphone lost: %s" to "Мікрофон втрачено: %s",

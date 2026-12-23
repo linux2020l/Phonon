@@ -87,16 +87,21 @@ pub enum DecoderError {
     BadK(usize),
 }
 
-/// One kept row of the decoder's echelon form, stored at its column `c` (its lowest coefficient).
+/// A reduced row of the decoder's echelon form: its coefficients from word `from` = c / 64 on
+/// (c = its column, its lowest coefficient: the bits below c are zero, the words before `from` are
+/// not stored) and its reduced data.
 #[derive(Clone)]
-enum Pivot {
-    /// Source symbol c itself, as received: the coefficient row is the unit row c and the
-    /// data is `symbols[c]` (not copied: most kept rows are these).
-    Unit,
-    /// A reduced row: its coefficients from word `from` = c / 64 on (the bits below c are
-    /// zero, the words before `from` are not stored) and its reduced data.
-    Dense { from: usize, words: Vec<u64>, data: Vec<u8> },
+struct Row {
+    from: usize,
+    words: Vec<u64>,
+    data: Vec<u8>,
 }
+
+/// Decoder::place of a column that has no row yet.
+const FREE: u16 = u16::MAX;
+/// ... of source symbol c itself, as received: the coefficient row is the unit row c and the data is
+/// `symbols[c]` (not copied: most kept rows are these).
+const UNIT: u16 = u16::MAX - 1;
 
 /// Collects the received symbols of one object and solves for its source symbols.
 ///
@@ -119,8 +124,11 @@ pub struct Decoder {
     image_id: u16,
     /// esi -> data. A BTreeMap is kept sorted by esi: the solver takes the symbols in that order.
     symbols: BTreeMap<u16, Vec<u8>>,
-    /// pivots[c] = the kept row whose lowest coefficient is column c
-    pivots: Vec<Option<Pivot>>,
+    /// place[c] = where the kept row with lowest coefficient c is: in `rows`, UNIT, or FREE. Two
+    /// bytes a column: the table is made for K columns at the first packet, whose K the sender
+    /// chose (56 bytes a column were 459 kB for a packet of 156, audit a2-12).
+    place: Vec<u16>,
+    rows: Vec<Row>,
     rank: usize,
 }
 
@@ -133,9 +141,7 @@ impl Decoder {
         if k == 0 || k > MAX_K {
             return Err(DecoderError::BadK(k));
         }
-        let mut pivots = Vec::with_capacity(k);
-        pivots.resize_with(k, || None);
-        Ok(Decoder { k, symbol_size, image_id, symbols: BTreeMap::new(), pivots, rank: 0 })
+        Ok(Decoder { k, symbol_size, image_id, symbols: BTreeMap::new(), place: vec![FREE; k], rows: vec![], rank: 0 })
     }
 
     /// Add a received symbol; a duplicate esi is ignored (the first one counts).
@@ -147,9 +153,9 @@ impl Decoder {
         let mut d = data.to_vec();
         d.resize(self.symbol_size, 0);
         let e = esi as usize;
-        if e < self.k && self.pivots[e].is_none() {
+        if e < self.k && self.place[e] == FREE {
             // a source symbol whose column is still free: kept as it is (no copy, no XOR)
-            self.pivots[e] = Some(Pivot::Unit);
+            self.place[e] = UNIT;
             self.rank += 1;
             self.symbols.insert(esi, d);
             return;
@@ -172,20 +178,22 @@ impl Decoder {
                 return; // nothing new
             }
             let c = w * 64 + row[w].trailing_zeros() as usize;
-            match &self.pivots[c] {
-                None => {
-                    self.pivots[c] = Some(Pivot::Dense { from: w, words: row[w..].to_vec(), data: data.to_vec() });
+            match self.place[c] {
+                FREE => {
+                    self.place[c] = self.rows.len() as u16; // (at most K rows, K <= MAX_K = 8192)
+                    self.rows.push(Row { from: w, words: row[w..].to_vec(), data: data.to_vec() });
                     self.rank += 1;
                     return;
                 }
-                Some(Pivot::Unit) => {
+                UNIT => {
                     row[w] &= !(1u64 << (c % 64));
                     xor_into(data, &self.symbols[&(c as u16)]);
                 }
-                Some(Pivot::Dense { from, words, data: kept }) => {
+                i => {
                     // the kept row has bit c and nothing below it: this clears bit c
-                    row[*from..].iter_mut().zip(words).for_each(|(x, y)| *x ^= y);
-                    xor_into(data, kept);
+                    let kept = &self.rows[i as usize];
+                    row[kept.from..].iter_mut().zip(&kept.words).for_each(|(x, y)| *x ^= y);
+                    xor_into(data, &kept.data);
                 }
             }
         }
@@ -203,6 +211,12 @@ impl Decoder {
     /// Independent rows kept so far; = K when every source symbol can be solved.
     pub fn rank(&self) -> usize {
         self.rank
+    }
+
+    /// Memory it holds, about (each Vec and map entry counted as 48 bytes more than its content).
+    pub fn bytes(&self) -> usize {
+        2 * self.k + self.symbols.len() * (self.symbol_size + 48)
+            + self.rows.iter().map(|r| 8 * r.words.len() + r.data.len() + 2 * 48).sum::<usize>()
     }
 
     /// The received symbols by esi (sorted).
@@ -228,13 +242,14 @@ impl Decoder {
         // undetermined rows: (reduced coefficients, full width; reduced data), by column
         let mut open: BTreeMap<usize, (Vec<u64>, Vec<u8>)> = BTreeMap::new();
         for c in (0..k).rev() {
-            match &self.pivots[c] {
-                None => {}
-                Some(Pivot::Unit) => {
+            match self.place[c] {
+                FREE => {}
+                UNIT => {
                     source[c] = self.symbols[&(c as u16)].clone();
                     known[c] = true;
                 }
-                Some(Pivot::Dense { from, words, data }) => {
+                i => {
+                    let Row { from, words, data } = &self.rows[i as usize];
                     let mut row = vec![0u64; n_words];
                     row[*from..].copy_from_slice(words);
                     let mut acc = data.clone();
@@ -245,7 +260,7 @@ impl Decoder {
                         while bits != 0 {
                             let j = wi * 64 + bits.trailing_zeros() as usize;
                             bits &= bits - 1;
-                            if j > c && self.pivots[j].is_some() {
+                            if j > c && self.place[j] != FREE {
                                 above.push(j);
                             }
                         }
