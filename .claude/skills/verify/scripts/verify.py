@@ -98,7 +98,8 @@ def run(name: str, cmd: list[str], cwd: Path, env: dict | None = None) -> tuple[
 def cargo_tests(only_jni: bool) -> dict:
     # (phonon-api with the jni: the apps' calls live there; quick, a few seconds)
     pkgs = ["-p", "phonon-api", "-p", "phonon-jni"] if only_jni else ["-p", "phonon-core", "-p", "phonon-api", "-p", "phonon-jni"]
-    rc, out, s = run("cargo", ["cargo", "test", "--release", *pkgs], ROOT / "core")
+    # (--no-fail-fast: without it a failing test in one crate or test file hides those after it)
+    rc, out, s = run("cargo", ["cargo", "test", "--release", "--no-fail-fast", *pkgs], ROOT / "core")
     passed = sum(int(m) for m in re.findall(r"test result: \w+\. (\d+) passed", out))
     failed = sum(int(m) for m in re.findall(r"test result: \w+\. \d+ passed; (\d+) failed", out))
     return {"ok": rc == 0, "s": s, "text": f"{passed} passed, {failed} failed"}
