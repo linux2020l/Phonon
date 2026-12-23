@@ -834,6 +834,19 @@ the Doppler track (+0.1-0.2 dB for air-qpsk, but 1.1 dB lost by air-1024qam on a
 **Cost**: one more demodulation + LDPC for a failing block that had an estimate.
 **Evidence**: DESIGN E83; `tests/receptions.rs`, `ldpc::tests::volume_does_not_matter`.
 
+### B27. The clock: an impossible one is not believed; fsk4 follows the drift (receiver only, 2026-12-23, RX-56)
+**Decision** (the author; audit a1-6, a1-9): (1) a clock ratio from the places of the preambles is used only within
+300 ppm (`receiver::believable_clock`), as the one from the postamble already was; beyond it there is no estimate, and
+the block is searched for its clock as usual. (2) fsk4's timing loop is of second order: half of each segment's error is
+taken at once, a quarter goes into the drift per segment; the search is +-16 samples (was +-8).
+**Why**: (1) in a live recording two false preambles gave -265 880 ppm, and 63 block decodings used it. (2) a clock error
+is a steady drift, and a loop without a drift term lags behind it: fsk4, the modem of last resort, lost blocks from ~100
+ppm on, though the receiver accepts 300.
+**Cost**: none in time. At 300 ppm and 0 dB one block in three was still lost in the audit's trial.
+**Evidence**: a block of 1020 bytes at 5 dB: 540 wrong bytes at +300 ppm -> 0, 12 at +150 -> 0 (`signals::tests::
+fsk4_follows_the_clock`); at the threshold, 30 ppm: +0.02 dB still, +0.03 with an echo; at 150 ppm, -4 dB: 24 -> 0 of 72
+codewords lost (audit).
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

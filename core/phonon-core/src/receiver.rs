@@ -226,6 +226,13 @@ fn place_postambles(syncs: &mut [Sync], headers: &mut [(Option<Header>, f64)]) {
     }
 }
 
+/// A clock ratio measured from the preambles' places, if two sound cards can differ by so much
+/// (MAX_CLOCK_PPM). Beyond it a preamble was false or stood elsewhere: live, -265 880 ppm was used
+/// for a segment's 63 block decodings (audit a1-6).
+pub(crate) fn believable_clock(ratio: f64) -> Option<f64> {
+    ((ratio - 1.0).abs() * 1e6 <= MAX_CLOCK_PPM).then_some(ratio)
+}
+
 /// The clock ratio from a segment's preamble and its postamble (PROTOCOL 3.5), if within
 /// MAX_CLOCK_PPM.
 fn postamble_clock(pre: &Sync, post: Option<&Sync>) -> Option<f64> {
@@ -234,8 +241,7 @@ fn postamble_clock(pre: &Sync, post: Option<&Sync>) -> Option<f64> {
     if pre.span.is_some() || span == 0 {
         return None;
     }
-    let ratio = (post.start + span - pre.start) as f64 / span as f64;
-    ((ratio - 1.0).abs() * 1e6 <= MAX_CLOCK_PPM).then_some(ratio)
+    believable_clock((post.start + span - pre.start) as f64 / span as f64)
 }
 
 /// (slope, intercept) of the least-squares line (np.polyfit(x, y, 1)).
@@ -646,7 +652,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
     let starts: Vec<f64> = js.iter().map(|j| syncs[found[j]].start as f64).collect();
     let (a, b, clock_ratio) = if js.len() >= 2 {
         let (b, a) = line(&js.iter().map(|&j| j as f64).collect::<Vec<_>>(), &starts);
-        (a, b, Some(b / seg_len as f64))
+        (a, b, believable_clock(b / seg_len as f64))
     } else {
         (starts[0] - (js[0] * seg_len) as f64, seg_len as f64, None)
     };
@@ -850,6 +856,15 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_impossible_clock_is_not_believed() {
+        assert_eq!(believable_clock(1.0 + 30e-6), Some(1.0 + 30e-6));
+        assert_eq!(believable_clock(1.0 - 299e-6), Some(1.0 - 299e-6));
+        for r in [1.0 + 301e-6, 1.0 - 0.265880, f64::NAN, f64::INFINITY] {
+            assert_eq!(believable_clock(r), None, "{r}");
+        }
+    }
     use crate::channel::Rng;
     use crate::packet::CODEC_WEBP;
     use crate::tx::{self, TxParams};

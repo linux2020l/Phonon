@@ -892,7 +892,7 @@ Not normative, but what the reference receiver relies on:
    too, and the offset decoding more codewords is kept (RX-33, DECISIONS C11).
 3. Per block: OFDM channel estimate from pilots, timing slope, common phase; LLRs
    weighted by |H|^2 / per-carrier noise, all constellations of one codeword in one unit; LDPC, the
-   filler bits (7.2) surer than any soft bit at any input level (RX-55, DECISIONS B26). Clock drift from the preambles' spacing or a search
+   filler bits (7.2) surer than any soft bit at any input level (RX-55, DECISIONS B26). Clock drift from the preambles' spacing (within 300 ppm) or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
    OFDM block of a segment: the preamble's offset, that + the pilots' residual, and (RX-13,
    when the block is not all decoded) that + the cyclic prefixes' turn (each prefix's second

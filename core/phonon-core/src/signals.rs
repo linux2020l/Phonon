@@ -260,9 +260,14 @@ pub fn fsk_decide(mags: &[[f64; 4]]) -> (Vec<u8>, Vec<f64>, Vec<f64>) {
 
 pub const SEGMENT_BYTES: usize = 64;
 const TRACK_GAIN: f64 = 0.5;
+/// The share of a segment's timing error that goes into the drift per segment.
+const DRIFT_GAIN: f64 = 0.25;
 
 /// The 4-FSK block receiver (FskModem.demodulate_block): segments of 64 bytes, the first
-/// searched +-48 samples (step 4), the next +-8 (step 2) around the previous, half-way.
+/// searched +-48 samples (step 4), the next +-16 (step 2) around the place the timing so far
+/// predicts: half of each error is taken at once, a quarter goes into the drift per segment. A clock
+/// error is a steady drift (300 ppm: 15 samples a segment); without that second part the loop
+/// lagged behind it and lost the block's end from ~100 ppm on (audit a1-9, DECISIONS B27).
 /// Returns (data, quality, timing offset, llr) or None if the audio ends too early.
 pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &FskParams,
                             freq_offset_hz: f64) -> Option<(Vec<u8>, Vec<f64>, f64, Vec<f64>)> {
@@ -286,7 +291,8 @@ pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &F
         best_off
     };
     let first_search: Vec<i64> = (-48..=48).step_by(4).collect();
-    let track_search: Vec<i64> = (-8..=8).step_by(2).collect();
+    let track_search: Vec<i64> = (-16..=16).step_by(2).collect();
+    let mut drift = 0.0;
     let (mut data, mut quality, mut llr) = (Vec::new(), Vec::new(), Vec::new());
     let mut off: Option<i64> = None;
     let mut first = 0;
@@ -297,8 +303,10 @@ pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &F
         off = Some(match off {
             None => best(seg_start, n, 0, &first_search, k0)?,
             Some(o) => {
-                let b = best(seg_start, n, o, &track_search, k0)?;
-                o + (TRACK_GAIN * (b - o) as f64).round_ties_even() as i64
+                let o = o + f64::round_ties_even(drift) as i64;
+                let error = (best(seg_start, n, o, &track_search, k0)? - o) as f64;
+                drift += DRIFT_GAIN * error;
+                o + (TRACK_GAIN * error).round_ties_even() as i64
             }
         });
         let s = (seg_start as i64 + off.unwrap()) as usize;
@@ -331,6 +339,25 @@ pub fn fsk_demodulate_data(samples: &[f64], start: usize, n_bytes: usize, p: &Fs
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// fsk4 follows a clock error up to what the receiver accepts (MAX_CLOCK_PPM), at 5 dB: one
+    /// block of 16 segments; before the drift was followed, 300 ppm lost its second half.
+    #[test]
+    fn fsk4_follows_the_clock() {
+        let p = FskParams::data();
+        let data: Vec<u8> = (0..1020u32).map(|i| (i * 37 + 11) as u8).collect();
+        for ppm in [0.0, 150.0, -150.0, 300.0, -300.0] {
+            let mut x = vec![0.0; 4800];
+            x.extend(fsk_modulate_blocks(&[data.clone()], &p));
+            x.extend(vec![0.0; 9600]);
+            let y = crate::channel::Channel::run(crate::channel::ChannelParams {
+                snr_db: Some(5.0), signal_power: crate::channel::active_power(&x), clock_ppm: ppm, seed: 4, ..Default::default() }, &x);
+            let start = (4800.0 * (1.0 - ppm * 1e-6)).round() as usize;
+            let got = fsk_demodulate_data(&y, start, data.len(), &p, 0.0).unwrap().0;
+            let wrong = got.iter().zip(&data).filter(|(a, b)| a != b).count();
+            assert!(wrong < 10, "{ppm} ppm: {wrong} of {} bytes wrong", data.len());
+        }
+    }
 
     /// A block of zeros is no steady tone, and the LLRs' signs agree with the bytes.
     #[test]

@@ -792,7 +792,7 @@ impl BandReceiver {
             let my = part.syncs.iter().map(|p| p.1 as f64).sum::<f64>() / n;
             let sxy: f64 = part.syncs.iter().map(|p| (p.0 as f64 - mx) * (p.1 as f64 - my)).sum();
             let sxx: f64 = part.syncs.iter().map(|p| (p.0 as f64 - mx).powi(2)).sum();
-            Some(sxy / sxx / part.seg_len as f64)
+            receiver::believable_clock(sxy / sxx / part.seg_len as f64)
         } else {
             None
         };
