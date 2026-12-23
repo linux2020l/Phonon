@@ -236,7 +236,9 @@ object TxModel {
 
     /** This screen's transmitter (the queue has its own); for the app's life. */
     val tx by lazy { org.phonon.app.CoreTransmitter() }
-    val player by lazy { SignalPlayback(tx, Player(), File(appDataDir(), "cache").apply { mkdirs() }) }
+    val player by lazy { SignalPlayback(tx, Player(), signalDir().apply { mkdirs() }) }
+    /** Where a signal too long for the memory is built (SignalPlayback). */
+    internal fun signalDir() = File(appDataDir(), "cache")
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     /** Run on the UI thread (callbacks from pickers arrive on other threads). */
     fun post(f: () -> Unit) { ui.launch { f() } }

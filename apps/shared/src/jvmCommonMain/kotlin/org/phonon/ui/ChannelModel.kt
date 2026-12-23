@@ -53,8 +53,9 @@ object ChannelModel {
 
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private fun post(f: () -> Unit) { ui.launch { f() } }
-    private val player by lazy { Player() }
-    private val recorder by lazy { Recorder() }
+    // (a test puts silent ones here)
+    internal var player: org.phonon.app.PcmSink = Player()
+    internal var recorder: org.phonon.app.PcmSource = Recorder()
     private val pcm = ByteArrayOutputStream()
 
     /** Play the probe here (the other device records it). */
@@ -67,12 +68,26 @@ object ChannelModel {
         if (state == "idle") state = "playing"
         note = tr("Playing the probe (12.8 s)…")
         val dev = AudioDevices.outputs().firstOrNull { it.label == s.outputDevice }
-        player.play(pcmFeed(bytes), dev) {
-            post {
-                if (state == "playing") { state = "idle"; note = tr("Probe played. The other device analyses its recording.") }
-                onEnd()
+        try {
+            player.play(pcmFeed(bytes), dev) { error ->
+                post {
+                    if (error != null) return@post notPlayed(error)
+                    if (state == "playing") { state = "idle"; note = tr("Probe played. The other device analyses its recording.") }
+                    onEnd()
+                }
             }
+        } catch (e: Exception) {                // the output is in use, or gone: it cannot be opened
+            notPlayed(e.message ?: e.toString())
         }
+    }
+
+    /** The probe did not sound: said (Play used to stay "playing", with no sound and no word), and a
+     *  self-test ends, its recording holds nothing to analyse. */
+    private fun notPlayed(why: String) {
+        org.phonon.app.AppLog.error("probe output", why)
+        if (state == "self") recorder.stop()
+        if (state == "self" || state == "playing") state = "idle"
+        note = trf("Cannot play the probe: %s", why)
     }
 
     /** Record (the other device plays the probe within ~10 s); analysed when it is in. */
@@ -141,22 +156,49 @@ object ChannelModel {
 
     /** A recording of the probe from a file. */
     fun openRecording() {
-        UiHooks.openFile("audio/*") { bytes, _ ->
-            if (bytes == null) return@openFile
+        UiHooks.openStream("audio/*") { input, _, size ->
+            if (input == null) return@openStream
             post { state = "analysing"; note = tr("Analysing the recording…"); report = null }
-            job("probe-analyse") {
-                val r = runCatching { withRates(org.phonon.app.CoreProbe.analyzeWav(bytes)) }
-                post { finish(r) }
+            val taken = job("probe-analyse") {
+                val r = runCatching {
+                    val bytes = input.use { if (size > MAX_FILE) null else limited(it) }
+                    bytes?.let { withRates(org.phonon.app.CoreProbe.analyzeWav(it)) }
+                }
+                post {
+                    if (r.isSuccess && r.getOrNull() == null) {
+                        state = "idle"
+                        note = trf("The recording is too big (over %d MB): cut it to a minute or two around the probe.", MAX_FILE shr 20)
+                    } else finish(r.map { it!! })
+                }
             }
+            if (!taken) runCatching { input.close() }
+        }
+    }
+
+    /** The analysis holds a whole recording in memory, several times its size: about 2 minutes of stereo. The
+     *  probe is 12.8 s. (A bigger file ran out of memory, and nothing was said.) */
+    internal const val MAX_FILE = 24L shl 20
+
+    /** The stream's bytes; null: more than [MAX_FILE] (its size is not always known before). */
+    private fun limited(s: java.io.InputStream): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(65536)
+        while (true) {
+            val n = s.read(buf)
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > MAX_FILE) return null
+            out.write(buf, 0, n)
         }
     }
 
     /** A one-shot job on the shared bounded pool (DECISIONS I8); refused when it is full. */
-    private fun job(name: String, f: () -> Unit) {
-        if (!org.phonon.app.Jobs.submit(name, f)) post {
+    private fun job(name: String, f: () -> Unit): Boolean {
+        val taken = org.phonon.app.Jobs.submit(name, f)
+        if (!taken) post {
             if (state == "analysing") state = "idle"
             note = tr("Busy, try again")
         }
+        return taken
     }
 
     fun cancel() {

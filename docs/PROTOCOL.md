@@ -727,7 +727,8 @@ Objects: the wrapped (or signed / sealed) bytes cut into `n = ceil(len / (2048 *
 symbol bytes))` nearly equal pieces (`step = ceil(len / n)`), at most 255. Header:
 layout_mode 3, width = n.
 
-Transmitter policy: compress only when smaller; text = name `message.txt`, bit 1;
+Transmitter policy: compress only when smaller; a name over 120 characters or 200 bytes is
+cut before its extension; text = name `message.txt`, bit 1;
 voice = Opus 6 kbit/s, 16 kHz mono in Ogg (`ogg.rs` repacks the pages), name
 `voice_<time>.opus`, bit 2. A file: the apps send `file.<extension>` (or `file`) in place of
 its own name unless the user allows it (Settings, "Send file names", off by default;

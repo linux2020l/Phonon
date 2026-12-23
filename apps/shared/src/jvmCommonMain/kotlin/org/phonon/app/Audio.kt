@@ -54,19 +54,36 @@ const val SYSTEM_DEFAULT = "System default"
  * Plays 16-bit stereo PCM, 48 kHz, taken piece by piece from [PcmFeed] (SignalPlayback feeds
  * it from the core while it builds the signal), and tells how far it got ([framesPlayed])
  * for the packet map. [onEnd] runs once the sound card has played the last piece, or after
- * [stop].
+ * [stop]; its argument says why the sound broke off (the output is gone, an error), null: it did not.
  */
 interface PcmSink {
     val playing: Boolean
     val framesPlayed: Long
-    fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit)
+    fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit)
     fun stop()
 }
+
+/**
+ * Gives all of [data] to an output through its [write] (from which byte, how many -> how many it took).
+ * Returns the bytes taken: fewer only when [stopped]. An output that takes nothing is gone (a USB sound
+ * card unplugged): an error. Before, the rest of the signal was read past it and counted as sent.
+ */
+internal fun writeAll(data: ByteArray, stopped: () -> Boolean, write: (from: Int, count: Int) -> Int): Int {
+    var off = 0
+    while (off < data.size && !stopped()) {
+        val n = write(off, data.size - off)
+        if (n > 0) off += n
+        else if (!stopped()) throw java.io.IOException(outputGone())
+    }
+    return off
+}
+
+internal fun outputGone() = org.phonon.ui.tr("The output stopped taking sound (unplugged?)")
 
 expect class Player() : PcmSink {
     override val playing: Boolean
     override val framesPlayed: Long
-    override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit)
+    override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit)
     override fun stop()
 }
 

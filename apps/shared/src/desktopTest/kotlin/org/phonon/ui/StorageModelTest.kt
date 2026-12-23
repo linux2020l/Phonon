@@ -160,6 +160,11 @@ class StorageModelTest {
         assertEquals("evil.txt", StorageModel.safeName("C:\\x\\evil.txt"))
         assertEquals("a_b.txt", StorageModel.safeName("a:b.txt"))
         assertEquals("file", StorageModel.safeName("..."))
+        // long names keep their extension and fit 200 bytes (Android: 255 with a date in front)
+        assertEquals("ї".repeat(98) + ".pdf", StorageModel.safeName("ї".repeat(130) + ".pdf"))
+        assertEquals("x".repeat(115) + ".jpeg", StorageModel.safeName("x".repeat(300) + ".jpeg"))
+        assertEquals("\uD83D\uDE00".repeat(50), StorageModel.safeName("\uD83D\uDE00".repeat(80)))
+        assertEquals("ї".repeat(98) + ".pdf", StorageModel.safeName("ї".repeat(98) + ".pdf"))
     }
 
     @Test

@@ -21,7 +21,7 @@ class PlaybackTest {
         @Volatile private var stop = false
         @Volatile override var playing = false
         override val framesPlayed: Long get() = out.size() / 4L
-        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
+        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit) {
             stop = false
             playing = true
             thread {
@@ -32,7 +32,7 @@ class PlaybackTest {
                     n++
                 }
                 playing = false
-                onEnd()
+                onEnd(null)
             }
         }
         override fun stop() { stop = true }
@@ -94,7 +94,7 @@ class PlaybackTest {
         @Volatile private var cur = Run()
         @Volatile override var playing = false
         override val framesPlayed: Long get() = cur.out.size() / 4L
-        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
+        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit) {
             val r = Run()
             cur = r
             val slow = runs.isEmpty()
@@ -107,7 +107,7 @@ class PlaybackTest {
                     if (slow) Thread.sleep(2)
                 }
                 playing = false
-                onEnd()
+                onEnd(null)
             }
         }
         override fun stop() { cur.stop = true }
@@ -131,6 +131,67 @@ class PlaybackTest {
         assertTrue(done.await(120, TimeUnit.SECONDS), "the second playback did not end")
         assertTrue(error == null, "error: $error")
         assertContentEquals(whole, sink.runs.last().out.toByteArray())
+    }
+
+    /** An output that cannot be opened, or that is gone after [pieces] pieces. */
+    private class BadSink(private val pieces: Int) : PcmSink {
+        override val playing = false
+        override val framesPlayed = 0L
+        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit) {
+            if (pieces == 0) throw javax.sound.sampled.LineUnavailableException("the output is in use")
+            thread { repeat(pieces) { feed.next() }; onEnd("the output went away") }
+        }
+        override fun stop() {}
+    }
+
+    /** Audit a4-9, S10: the thread that builds the signal, and the file it was built into, stayed when the
+     *  output could not be opened; one that broke off counted as an ordinary end. */
+    @Test
+    fun aBadOutputLeavesNothingBehind() {
+        fun building() = Thread.getAllStackTraces().keys.filter { it.name == "signal-build" }.toSet()
+        build("narrow-qpsk")
+        val before = building()                 // (another test's, just ending)
+        for ((pieces, why) in listOf(0 to "the output is in use", 5 to "the output went away")) for (cap in listOf(512L shl 20, 0L)) {
+            val dir = Files.createTempDirectory("phonon").toFile()
+            val done = CountDownLatch(1)
+            val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+            SignalPlayback(tx, BadSink(pieces), dir, cap).start("both", 0.8, false, null, loop = true,
+                onEnd = { done.countDown() }, onError = { errors += it })
+            assertTrue(done.await(60, TimeUnit.SECONDS), "no end: $why, cap $cap")
+            kotlin.test.assertEquals(listOf(why), errors.toList())
+            val t0 = System.nanoTime()
+            while ((building() - before).isNotEmpty() && System.nanoTime() - t0 < 3e9) Thread.sleep(20)
+            kotlin.test.assertEquals(emptySet(), building() - before, "threads left: $why, cap $cap")
+            kotlin.test.assertEquals(emptyList(), dir.list()!!.toList(), "files left: $why")
+        }
+    }
+
+    /** Audit S10: an output takes a piece in parts; one that takes nothing is gone, unless it was stopped. */
+    @Test
+    fun anOutputThatTakesNothingIsAnError() {
+        val got = ByteArrayOutputStream()
+        val data = ByteArray(1000) { it.toByte() }
+        fun some(from: Int, n: Int) = minOf(n, 300).also { got.write(data, from, it) }
+        kotlin.test.assertEquals(1000, writeAll(data, { false }, ::some))
+        assertContentEquals(data, got.toByteArray())
+        for (r in listOf(0, -6)) {
+            val e = runCatching { writeAll(data, { false }) { from, _ -> if (from < 600) 300 else r } }.exceptionOrNull()
+            assertTrue(e is java.io.IOException, "$e")
+        }
+        var stopped = false
+        kotlin.test.assertEquals(300, writeAll(data, { stopped }) { from, _ -> if (from == 0) 300 else { stopped = true; 0 } })
+    }
+
+    /** Audit S11: what a killed app left of a signal built on disk goes at the start; nothing else does. */
+    @Test
+    fun oldSignalsAreSwept() {
+        val dir = Files.createTempDirectory("phonon").toFile()
+        val old = java.io.File.createTempFile("phonon-signal", ".pcm", dir).apply { writeBytes(ByteArray(100)) }
+        val others = listOf("phonon-signal.pcm", "phonon-signal12.pcm.txt", "my phonon-signal1.pcm", "voice.opus").map { java.io.File(dir, it).apply { writeText("x") } }
+        SignalPlayback.sweep(dir)
+        assertTrue(!old.exists() && others.all { it.exists() }, "${dir.list()!!.toList()}")
+        SignalPlayback.sweep(java.io.File(dir, "not there"))
+        dir.deleteRecursively()
     }
 
     @Test

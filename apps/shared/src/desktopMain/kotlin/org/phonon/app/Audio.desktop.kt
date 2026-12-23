@@ -51,7 +51,7 @@ actual class Player actual constructor() : PcmSink {
     actual override val framesPlayed: Long
         get() = synchronized(lock) { line?.longFramePosition ?: lastFrames }
 
-    actual override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
+    actual override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit) {
         stop()
         val l = (device?.ref as? Mixer.Info)?.let { AudioSystem.getSourceDataLine(STEREO, it) }
             ?: AudioSystem.getSourceDataLine(STEREO)
@@ -60,23 +60,24 @@ actual class Player actual constructor() : PcmSink {
         stopRequested = false
         isPlaying = true
         thread(name = "player", isDaemon = true) {
-            l.start()
-            while (!stopRequested) {
-                val data = feed.next() ?: break
-                var off = 0
-                while (off < data.size && !stopRequested) {
-                    val n = l.write(data, off, data.size - off)
-                    if (n <= 0) break
-                    off += n
+            var error: String? = null
+            try {
+                l.start()
+                while (!stopRequested) {
+                    val data = feed.next() ?: break
+                    writeAll(data, { stopRequested }) { from, n -> l.write(data, from, n) }
                 }
+                if (stopRequested) l.flush() else l.drain()    // drain: until the sound card played it all
+            } catch (e: Throwable) {
+                // (left on this thread, it would end without [onEnd]: "On air" for ever)
+                error = e.message ?: e.toString()
             }
-            if (stopRequested) l.flush() else l.drain()    // drain: until the sound card played it all
             val current = synchronized(lock) {
-                lastFrames = l.longFramePosition
-                l.stop(); l.close()
+                runCatching { lastFrames = l.longFramePosition; l.stop() }
+                runCatching { l.close() }
                 (line === l).also { if (it) { line = null; isPlaying = false } }
             }
-            if (current) onEnd()
+            if (current) onEnd(error)
         }
     }
 

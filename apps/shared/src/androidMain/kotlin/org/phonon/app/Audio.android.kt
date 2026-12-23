@@ -75,7 +75,7 @@ actual class Player actual constructor() : PcmSink {
             try { t.playbackHeadPosition.toLong() } catch (e: IllegalStateException) { lastFrames }
         }
 
-    actual override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
+    actual override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit) {
         stop()
         val format = AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -93,27 +93,43 @@ actual class Player actual constructor() : PcmSink {
         stopRequested = false
         isPlaying = true
         thread(name = "player") {
-            t.play()
-            var written = 0L
-            while (!stopRequested) {
-                val data = feed.next() ?: break
-                var off = 0
-                while (off < data.size && !stopRequested) {
-                    val n = t.write(data, off, data.size - off)
-                    if (n <= 0) break
-                    off += n
+            var error: String? = null
+            try {
+                t.play()
+                var written = 0L
+                while (!stopRequested) {
+                    val data = feed.next() ?: break
+                    written += writeAll(data, { stopRequested }) { from, n -> t.write(data, from, n) } / 4
                 }
-                written += off / 4
+                waitPlayed(t, written)
+            } catch (e: Throwable) {
+                // (left on this thread, it would close the app)
+                error = e.message ?: e.toString()
             }
-            // Wait until the sound card has played what was written.
-            while (!stopRequested && t.playbackHeadPosition.toLong() < written) Thread.sleep(20)
             val current = synchronized(lock) {
-                lastFrames = t.playbackHeadPosition.toLong()
-                t.stop(); t.release()
+                runCatching { lastFrames = t.playbackHeadPosition.toLong(); t.stop() }
+                t.release()
                 // A newer play() may already have its own track: leave that one alone.
                 (track === t).also { if (it) { track = null; isPlaying = false } }
             }
-            if (current) onEnd()
+            if (current) onEnd(error)
+        }
+    }
+
+    /** Until the sound card has played the [written] frames. One that stands still for 3 s is gone: not
+     *  waited for for ever (the last few ms may never be counted: that is an ordinary end). */
+    private fun waitPlayed(t: AudioTrack, written: Long) {
+        var head = -1L
+        var moved = System.nanoTime()
+        while (!stopRequested) {
+            val h = t.playbackHeadPosition.toLong()
+            if (h >= written) return
+            if (h != head) { head = h; moved = System.nanoTime() }
+            else if (System.nanoTime() - moved > 3_000_000_000L) {
+                if (written - h > SAMPLE_RATE / 10) throw java.io.IOException(outputGone())
+                return
+            }
+            Thread.sleep(20)
         }
     }
 

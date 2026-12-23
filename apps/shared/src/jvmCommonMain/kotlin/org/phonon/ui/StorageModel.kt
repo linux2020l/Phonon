@@ -184,7 +184,24 @@ object StorageModel {
     /** [name] made safe as a file name (no folder parts, no characters Windows refuses). */
     fun safeName(name: String): String {
         val n = name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[<>:\"|?*\\u0000-\\u001f]"), "_").trim().trimStart('.')
-        return n.take(120).ifEmpty { "file" }
+        return shortName(n).ifEmpty { "file" }
+    }
+
+    /** At most 120 characters and 200 bytes of UTF-8, the extension kept (the core's safe_name): Android takes
+     *  names up to 255 bytes, a date and "(1)" come on top. */
+    private fun shortName(n: String): String {
+        val dot = n.lastIndexOf('.')
+        val ext = if (dot > 0 && n.length - dot - 1 in 1..10) n.substring(dot) else ""
+        val stem = StringBuilder()
+        var bytes = ext.toByteArray().size
+        var chars = ext.length
+        for (c in n.dropLast(ext.length).codePoints().toArray()) {
+            val s = String(Character.toChars(c))            // (a character outside the BMP is never cut in two)
+            bytes += s.toByteArray().size
+            if (++chars > 120 || bytes > 200) return stem.trimEnd(' ', '.').toString() + ext
+            stem.append(s)
+        }
+        return n
     }
 
     /** A file in [dir] that does not exist yet: [name], else "name (1).ext", "name (2).ext", ... */

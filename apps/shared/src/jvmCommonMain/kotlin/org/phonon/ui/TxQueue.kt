@@ -166,7 +166,7 @@ class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.que
 
     override fun begin() {
         val tx = CoreTransmitter()
-        run = Run(settings(), tx, SignalPlayback(tx, sink(), File(appDataDir(), "cache").apply { mkdirs() }))
+        run = Run(settings(), tx, SignalPlayback(tx, sink(), TxModel.signalDir().apply { mkdirs() }))
     }
 
     override fun prepare(item: Incoming.Item): String? {

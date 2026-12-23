@@ -32,6 +32,7 @@ pub const FLAG_TEXT: u8 = 2;
 pub const FLAG_VOICE: u8 = 4;
 pub const FLAG_IMAGE: u8 = 8;
 pub const MAX_NAME_BYTES: usize = 200;
+const MAX_NAME_CHARS: usize = 120;
 pub const MAX_OBJECT_SYMBOLS: usize = 2048;
 pub const MAX_OBJECTS: usize = 255;
 pub const MAX_FILE_BYTES: u32 = 100_000_000;
@@ -116,24 +117,31 @@ pub fn safe_name(name: &str) -> String {
         .map(|c| if is_other(c) || "<>:\"|?*".contains(c) { '_' } else { c })
         .collect();
     let mut name = cleaned.trim_matches([' ', '.']).to_string();
-    let stem = name.split('.').next().unwrap_or("").to_uppercase();
+    // (Windows: "CON .txt" is the device too, and so are COM and LPT with a superscript 1, 2 or 3)
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_uppercase()
+        .replace('\u{b9}', "1").replace('\u{b2}', "2").replace('\u{b3}', "3");
     if name.is_empty() || RESERVED.contains(&stem.as_str()) {
         name = format!("received_{}", if name.is_empty() { "file.bin" } else { &name });
     }
-    let chars: Vec<char> = name.chars().collect();
-    if chars.len() > 120 {
-        // the extension = after the last dot
-        name = match name.rfind('.') {
-            Some(i) if name[i + 1..].chars().count() <= 10 => {
-                let ext = &name[i + 1..];
-                let keep = 120 - ext.chars().count() - 1;
-                let stem: String = name[..i].chars().take(keep).collect();
-                format!("{stem}.{ext}")
-            }
-            _ => chars[..120].iter().collect(),
-        };
+    shorten(&name)
+}
+
+/// At most MAX_NAME_CHARS characters and MAX_NAME_BYTES bytes, the extension (after the last dot, up
+/// to 10 characters) kept. Bytes: the wrapped file's limit, and Android's file names hold 255
+/// (a Cyrillic letter takes 2; the date and " (1)" come on top).
+fn shorten(name: &str) -> String {
+    if name.len() <= MAX_NAME_BYTES && name.chars().count() <= MAX_NAME_CHARS {
+        return name.to_string();
     }
-    name
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if name[i + 1..].chars().count() <= 10 => name.split_at(i),
+        _ => (name, ""),
+    };
+    let chars = MAX_NAME_CHARS - ext.chars().count();
+    let bytes = MAX_NAME_BYTES - ext.len();
+    let end = stem.char_indices().map(|(i, c)| i + c.len_utf8()).take(chars).take_while(|&e| e <= bytes).last().unwrap_or(0);
+    // (cut, it may end with a space or a dot: Windows drops them)
+    format!("{}{ext}", stem[..end].trim_end_matches([' ', '.']))
 }
 
 /// Content -> the wrapped bytes (prefix + content, compressed if smaller).
@@ -148,13 +156,9 @@ pub fn wrap(data: &[u8], name: &str, text: bool, voice: bool, image: bool) -> Ve
     } else {
         (METHOD_STORED, data)
     };
-    // at most 200 bytes, not cutting a character (a cut character is dropped)
+    // (at most MAX_NAME_BYTES; it was cut here, and a long Cyrillic name lost its extension)
     let clean = safe_name(name);
-    let mut cut = clean.len().min(MAX_NAME_BYTES);
-    while !clean.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let raw_name = &clean.as_bytes()[..cut];
+    let raw_name = clean.as_bytes();
     let mut out = vec![VERSION, flags, method];
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(&crc32(data).to_be_bytes());
@@ -515,6 +519,31 @@ mod tests {
         assert_eq!(safe_name("a<b>c\u{7}.txt"), "a_b_c_.txt");
         assert_eq!(safe_name(""), "received_file.bin");
         assert_eq!(safe_name("Фото.jpg"), "Фото.jpg");
+        for n in ["CON .txt", "com\u{b9}.txt", "LPT\u{b3}", "nul"] {
+            assert_eq!(safe_name(n), format!("received_{n}"));
+        }
+        assert_eq!(safe_name("COM\u{b9}0.txt"), "COM\u{b9}0.txt");
+    }
+
+    /// Audit a2-9: a long name keeps its extension, fits Android's 255 bytes with a date in front,
+    /// and does not end with a space. The same name comes out of the wrapped file: it was cut
+    /// there a second time, without its extension.
+    #[test]
+    fn long_names() {
+        let cut = |n: &str| {
+            let s = safe_name(n);
+            assert!(s.len() <= MAX_NAME_BYTES && s.chars().count() <= MAX_NAME_CHARS, "{s}");
+            assert_eq!(safe_name(&s), s);
+            assert_eq!(unwrap(&wrap(b"x", n, false, false, false), None).unwrap().name, s);
+            s
+        };
+        assert_eq!(cut(&format!("{}.pdf", "ї".repeat(106))), format!("{}.pdf", "ї".repeat(98)));
+        assert_eq!(cut(&format!("{}.jpeg", "x".repeat(300))), format!("{}.jpeg", "x".repeat(115)));
+        assert_eq!(cut(&"\u{1F600}".repeat(120)), "\u{1F600}".repeat(50));
+        assert_eq!(cut(&format!("{} b.txt", "a".repeat(115))), format!("{}.txt", "a".repeat(115)));
+        assert_eq!(cut(&format!("{}.{}", "a".repeat(119), "b".repeat(20))), "a".repeat(119));
+        let whole = format!("{}.txt", "ї".repeat(98));
+        assert_eq!(cut(&whole), whole);
     }
 
     /// A backslash is a folder separator on Windows: nothing before one stays in a name.

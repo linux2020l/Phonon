@@ -94,6 +94,25 @@ class ReceivedSaveTest : RxRig() {
         assertTrue(RxModel.result!!.ok && saved().any { "_complete." in it }, "${RxModel.result} ${saved()}")
     }
 
+    /** Audit S13: a beacon heard badly saved a copy of the same partial picture each round. */
+    @Test
+    fun theSamePartialPictureIsSavedOnce() {
+        val s = picture(320, 240, parts = 2)
+        fun part(share: Int) = recording("part$share.wav", s.copyOf(s.size * share / 100 / 2 * 2))
+        repeat(3) { i ->
+            decode(part(45))
+            val name = saved().single()
+            assertTrue("_partial_" in name, name)
+            assertEquals(listOf(name), RxModel.saved.map { it.name })
+            assertTrue(RxModel.result!!.lines.contains(trf(if (i == 0) "Saved: %s" else "The same as already saved: %s", name)), "${RxModel.result}")
+        }
+        decode(part(75))                                   // more of it: a new file, the first one stays
+        assertEquals(2, saved().size, "${saved()}")
+        assertTrue(received.listFiles()!!.all { it.isDirectory || it.delete() })
+        decode(part(75))                                   // deleted by the user: saved again
+        assertEquals(1, saved().size, "${saved()}")
+    }
+
     /** Two files of one name: both kept, each with its own bytes. */
     @Test
     fun aFileNeverReplacesAnother() {

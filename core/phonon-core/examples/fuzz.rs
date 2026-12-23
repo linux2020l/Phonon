@@ -253,17 +253,16 @@ fn t_file(r: &mut Rng, c: &Ctx) {
         Err(_) => c.hit(9),
     }
 }
-/// What filedata::safe_name promises of a received name. (Known and left, audit a2-9: a name cut at
-/// 120 characters may end with a space or be over 255 bytes; "CON .txt" and "COM\u{b9}.txt" pass.
-/// Windows makes such files without harm.)
+/// What filedata::safe_name promises of a received name.
 fn check_name(n: &str) {
     let hidden = |c: char| c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     assert!(!n.is_empty() && !n.starts_with('.'), "NAME empty or starts with a dot");
     assert!(!n.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*']), "NAME path or reserved character");
     assert!(!n.chars().any(hidden), "NAME control or bidi character");
-    assert!(n.chars().count() <= 120, "NAME over 120 characters");
-    let stem = n.split('.').next().unwrap().to_uppercase();
-    let port = |p: &str| stem.strip_prefix(p).is_some_and(|d| d.len() == 1 && ('1'..='9').contains(&d.chars().next().unwrap()));
+    assert!(n.chars().count() <= 120 && n.len() <= 200, "NAME over 120 characters or 200 bytes");
+    assert!(!n.ends_with([' ', '.']), "NAME ends with a space or a dot");
+    let stem = n.split('.').next().unwrap().trim_end().to_uppercase();
+    let port = |p: &str| stem.strip_prefix(p).is_some_and(|d| d.chars().count() == 1 && "123456789\u{b9}\u{b2}\u{b3}".contains(d));
     assert!(!["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) && !port("COM") && !port("LPT"), "NAME is a Windows device");
 }
 const NL: &[&str] = &["names"];

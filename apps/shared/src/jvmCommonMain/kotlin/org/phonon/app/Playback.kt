@@ -60,10 +60,17 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
             try {
                 prepareAndPlay(s, speaker, level, more, device, loop, loopGapS, onProgress, onReady, onEnd, onError)
             } catch (e: Throwable) {
-                onError(e.message ?: e.toString())
-                onEnd()
+                ended(s, onEnd, onError)(e.message ?: e.toString())
             }
         }
+    }
+
+    /** The end of [s], whatever ended it: the thread that builds the signal ends too. (An output that
+     *  could not be opened, or broke off, left it waiting with its piece for ever; audit a4-9.) */
+    private fun ended(s: Session, onEnd: () -> Unit, onError: (String) -> Unit) = { why: String? ->
+        s.stopped = true
+        if (why != null) onError(why)
+        onEnd()
     }
 
     fun stop() {
@@ -102,8 +109,8 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
         periodFrames = if (loop) total + gapBytes / 4 else 0L
         if (aheadBytes > memoryCapBytes) {
             // too slow for this length in memory: the whole signal to disk first, then play the file
-            playFromDisk(s, first, probeEnded, total, speaker, level, more, device, loop, gapBytes, onProgress, onReady, onEnd,
-                         PlaybackPlan(seconds, rate, seconds, true))
+            playFromDisk(s, first, probeEnded, total, speaker, level, more, device, loop, gapBytes, onProgress, onReady,
+                         ended(s, onEnd, onError), PlaybackPlan(seconds, rate, seconds, true))
             return
         }
         // room for the measured start and the planned lead, so the producer only waits when ahead
@@ -145,46 +152,64 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
                 return@PcmFeed p
             }
             @Suppress("UNREACHABLE_CODE") null
-        }, device, onEnd)
+        }, device, ended(s, onEnd, onError))
     }
 
     private fun playFromDisk(s: Session, first: List<ByteArray>, probeEnded: Boolean, total: Long, speaker: String, level: Double, more: Boolean,
                              device: AudioDevice?, loop: Boolean, gapBytes: Int, onProgress: (String) -> Unit,
-                             onReady: (PlaybackPlan) -> Unit, onEnd: () -> Unit, plan: PlaybackPlan) {
+                             onReady: (PlaybackPlan) -> Unit, ended: (String?) -> Unit, plan: PlaybackPlan) {
         val f = File.createTempFile("phonon-signal", ".pcm", cacheDir)
         f.deleteOnExit()
-        RandomAccessFile(f, "rw").use { out ->
-            first.forEach { out.write(it) }
-            var done = first.sumOf { it.size } / 4L
-            while (!s.stopped && !probeEnded) {
-                val p = tx.signalRead(CHUNK)
-                if (p.isEmpty()) break
-                out.write(p)
-                done += p.size / 4
-                if (done % (SAMPLE_RATE * 10) < CHUNK) onProgress("building on disk: ${100 * done / max(total, 1)} %")
+        var inp: RandomAccessFile? = null
+        val drop = { runCatching { inp?.close() }; f.delete() }
+        try {
+            RandomAccessFile(f, "rw").use { out ->
+                first.forEach { out.write(it) }
+                var done = first.sumOf { it.size } / 4L
+                while (!s.stopped && !probeEnded) {
+                    val p = tx.signalRead(CHUNK)
+                    if (p.isEmpty()) break
+                    out.write(p)
+                    done += p.size / 4
+                    if (done % (SAMPLE_RATE * 10) < CHUNK) onProgress("building on disk: ${100 * done / max(total, 1)} %")
+                }
             }
-        }
-        if (s.stopped) { f.delete(); onEnd(); return }
-        onReady(plan)
-        val inp = RandomAccessFile(f, "r")
-        val buf = ByteArray(CHUNK * 4)
-        player.play(PcmFeed {
-            if (s.stopped) return@PcmFeed null
-            val n = inp.read(buf)
-            when {
-                n > 0 -> buf.copyOf(n)
-                loop && !s.stopped -> { inp.seek(0); ByteArray(gapBytes) }
-                else -> null
-            }
-        }, device) {
-            inp.close()
-            f.delete()
-            onEnd()
+            if (s.stopped) { drop(); ended(null); return }
+            onReady(plan)
+            val r = RandomAccessFile(f, "r")
+            inp = r
+            val buf = ByteArray(CHUNK * 4)
+            player.play(PcmFeed {
+                if (s.stopped) return@PcmFeed null
+                val n = r.read(buf)
+                when {
+                    n > 0 -> buf.copyOf(n)
+                    loop && !s.stopped -> { r.seek(0); ByteArray(gapBytes) }
+                    else -> null
+                }
+            }, device) { why -> drop(); ended(why) }
+        } catch (e: Throwable) {
+            drop()                      // (a full disk, an output that cannot be opened)
+            throw e
         }
     }
 
     companion object {
         const val CHUNK = SAMPLE_RATE / 10         // frames per piece: 100 ms
         const val PROBE_S = 2.0                     // seconds built to measure this device's speed
+
+        private val ON_DISK = Regex("phonon-signal-?\\d+\\.pcm")
+        private val swept = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        /** Signals built on disk that a killed app left in [cacheDir] (192 kB for each second): only
+         *  these files, and only before this app plays its first one, see [sweepOnce]. */
+        internal fun sweep(cacheDir: File) {
+            cacheDir.listFiles().orEmpty().filter { it.isFile && ON_DISK.matches(it.name) }.forEach { it.delete() }
+        }
+
+        /** [sweep] at the app's start; later calls (the phone was turned: the screen is made anew) do nothing. */
+        fun sweepOnce(cacheDir: File) {
+            if (swept.compareAndSet(false, true)) Jobs.submit("sweep-signals") { sweep(cacheDir) }
+        }
     }
 }

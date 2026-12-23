@@ -835,6 +835,11 @@ object RxModel {
     private fun trySave(name: String, bytes: ByteArray): Pair<String?, String> =
         runCatching { save(name, bytes) to "" }.getOrElse { null to (it.message ?: it.toString()) }
 
+    /** The partial picture saved last. The same one again (a beacon that no new packet came from) makes no
+     *  new file: a night in bad conditions filled the folder with copies (audit S13). */
+    private class Partly(val name: String, val size: Int, val crc: Long)
+    @Volatile private var partly: Partly? = null
+
     /** From the core, on the thread that feeds [r]. */
     private fun event(r: CoreReceiver, kind: String, json: String) {
         val e = org.phonon.app.RxEvent.parse(kind, json)
@@ -864,6 +869,7 @@ object RxModel {
         }.getOrNull() else null
         var savedName: String? = null
         var pictureLeft: Pair<String, ByteArray>? = null   // a picture that could not be saved, and why
+        var again = false                                  // the same partial picture is saved already
         var why = file?.saveError ?: ""
         if (e is org.phonon.app.RxEvent.Done && SettingsStore.current.autoSave && file == null) {
             runCatching { r.savePicture() }.getOrNull()?.let { (bytes, ext) ->
@@ -871,10 +877,16 @@ object RxModel {
                 // preamble's used to name every later file of the same listening)
                 val modem = e.text.substringBefore(",").trim()
                 val name = "${stamp()}_${size}_$modem" + (if (e.ok) "_complete" else "_partial_${e.complete}of${e.n}") + ".$ext"
-                val (done, error) = trySave(name, bytes)
-                savedName = done
-                why = error
-                if (done == null) pictureLeft = name to bytes
+                val crc = java.util.zip.CRC32().run { update(bytes); value }
+                val before = partly?.takeIf { !e.ok && it.size == bytes.size && it.crc == crc &&
+                    File(receivedDir, it.name).length() == bytes.size.toLong() }      // (still there)
+                if (before != null) { savedName = before.name; again = true } else {
+                    val (done, error) = trySave(name, bytes)
+                    savedName = done
+                    why = error
+                    if (done == null) pictureLeft = name to bytes
+                    else if (!e.ok) partly = Partly(done, bytes.size, crc)
+                }
             }
         }
         post(r) {
@@ -939,8 +951,8 @@ object RxModel {
                     voicePath = null
                     savedFile = null
                     if (saveName != null) {
-                        lines.add(trf("Saved: %s", saveName))
-                        savedAs(saveName, what, meta)
+                        lines.add(trf(if (again) "The same as already saved: %s" else "Saved: %s", saveName))
+                        if (!again) savedAs(saveName, what, meta)
                     }
                     unsaved = if (saveName == null && why.isNotEmpty()) Unsaved(r, pictureLeft, what, meta) else null
                     if (unsaved != null) org.phonon.app.AppLog.error("save received", why)

@@ -21,13 +21,13 @@ class QueueTransmitterTest {
         @Volatile private var stop = false
         @Volatile override var playing = false
         override val framesPlayed: Long get() = out.size() / 4L
-        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
+        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit) {
             stop = false
             playing = true
             thread {
                 while (!stop) out.write(feed.next() ?: break)
                 playing = false
-                onEnd()
+                onEnd(null)
             }
         }
         override fun stop() { stop = true }
@@ -94,6 +94,23 @@ class QueueTransmitterTest {
         val q = QueueTransmitter({ settings(keyMissing = true) }, { Sink() })
         q.begin()
         try { assertNotNull(q.prepare(item("secret.txt", ByteArray(10)))) } finally { q.end() }
+    }
+
+    /** Audit S10: the output is gone in the middle: the file is not "sent". */
+    @Test
+    fun anOutputThatBreaksOffIsAnError() {
+        val sink = object : PcmSink {
+            override val playing = false
+            override val framesPlayed = 0L
+            override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (error: String?) -> Unit) { thread { feed.next(); onEnd("gone") } }
+            override fun stop() {}
+        }
+        val q = QueueTransmitter({ settings() }, { sink })
+        q.begin()
+        try {
+            assertNull(q.prepare(item("a.bin", ByteArray(60_000) { (it * it * 7).toByte() })))
+            assertEquals("gone", q.send { _, _ -> })
+        } finally { q.end() }
     }
 
     /** Stop pressed just before the sound starts: it does not play to its end. */

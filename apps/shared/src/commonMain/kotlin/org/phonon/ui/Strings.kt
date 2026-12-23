@@ -34,6 +34,8 @@ val UK: Map<String, String> = mapOf(
     "Cannot decode: %s" to "Не вдалося декодувати: %s",
     "Receiver error: %s" to "Помилка приймача: %s",
     "Microphone lost: %s" to "Мікрофон втрачено: %s",
+    "The output stopped taking sound (unplugged?)" to "Вихід перестав приймати звук (від'єднано?)",
+    "The same as already saved: %s" to "Те саме вже збережено: %s",
     "(not connected)" to "(не підключено)",
     "input \"%s\" not found: the default microphone is used" to "вхід «%s» не знайдено: записую з мікрофона за замовчуванням",
     "too large for the analog line scan (up to 4.2 Mpx)" to "завелике для аналогової розгортки (до 4,2 Мпікс)",
@@ -355,6 +357,9 @@ val UK: Map<String, String> = mapOf(
     "Analysing the recording…" to "Аналізую запис…",
     "Stopped." to "Зупинено.",
     "Cannot make the probe: %s" to "Не вдалося створити пробний сигнал: %s",
+    "Cannot play the probe: %s" to "Не вдалося відтворити пробний сигнал: %s",
+    "The recording is too big (over %d MB): cut it to a minute or two around the probe." to
+        "Запис завеликий (понад %d МБ): виріжте хвилину-дві навколо пробного сигналу.",
     "No probe found in the recording (%s). Was it playing, and loud enough?" to "У записі немає пробного сигналу (%s). Чи він грав і чи достатньо гучно?",
     "Verdict" to "Висновок",
     "This path carries %s" to "Цим шляхом пройде %s",
