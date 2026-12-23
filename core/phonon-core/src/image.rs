@@ -124,15 +124,15 @@ pub fn resize(plane: &[u8], w: usize, h: usize, ow: usize, oh: usize, f: Filter)
     out
 }
 
-/// RGB bytes -> PNG file bytes.
-pub fn png_rgb(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
+/// RGB bytes -> PNG file bytes. Err: no picture of this size can be (0 x 0, too few bytes).
+pub fn png_rgb(rgb: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
         let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
-        let mut wr = enc.write_header().expect("PNG header to a Vec");
-        wr.write_image_data(rgb).expect("PNG data to a Vec");
+        let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+        wr.write_image_data(rgb).map_err(|e| e.to_string())?;
     }
-    out
+    Ok(out)
 }

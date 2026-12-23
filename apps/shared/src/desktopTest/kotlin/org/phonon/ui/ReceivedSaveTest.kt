@@ -47,6 +47,24 @@ class ReceivedSaveTest : RxRig() {
         assertEquals(null, RxModel.file?.saveError)
     }
 
+    /** Audit a2-1: a "voice message" named as a script had a Play button, which opened it. */
+    @Test
+    fun onlyAVoiceMessageCanBePlayed() {
+        val played = mutableListOf<String>()
+        val before = UiHooks.playAudio
+        UiHooks.playAudio = { played += it }
+        try {
+            for ((name, can) in listOf("voice_1.opus" to true, "note.OGG" to true, "voice_2.vbs" to false, "x.opus.js" to false, "opus" to false)) {
+                tx.encodeFile(ByteArray(300) { it.toByte() }, name, false, "air-16qam", isVoice = true)
+                decode(recording("in.wav", sent("air-16qam")))
+                assertTrue(RxModel.file?.voice == true && RxModel.saved[0].name.endsWith("_$name"), "$name: ${RxModel.saved.toList()}")
+                assertEquals(can, RxModel.voicePath != null, name)
+                assertEquals(can, StorageModel.canPlay(RxModel.saved[0].name), name)
+            }
+            assertTrue(played.isEmpty())
+        } finally { UiHooks.playAudio = before }
+    }
+
     @Test
     fun aPictureNotSavedIsSaidAndSavedLater() {
         received.writeText("a file, not a folder")

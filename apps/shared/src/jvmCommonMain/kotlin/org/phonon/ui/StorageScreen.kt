@@ -657,7 +657,7 @@ internal fun Actions(f: File, kind: StorageModel.Kind?, onGone: () -> Unit, deco
         if (!outbox && kind != null && !decode) Btn2(tr("Keep for later"), {
             m.act { trf("Kept in To send: %s", StorageModel.copyToOutbox(f)) }
         }, small = true)
-        if (kind == StorageModel.Kind.Voice) Btn2(tr("Play"), { UiHooks.playAudio(f.path) }, icon = Ico.Play, small = true)
+        if (kind == StorageModel.Kind.Voice && StorageModel.canPlay(f.name)) Btn2(tr("Play"), { UiHooks.playAudio(f.path) }, icon = Ico.Play, small = true)
         UiHooks.saveToGallery?.let { save ->
             if (kind != null) Btn2(tr("Save to gallery"), {
                 m.act { try { save(f) } catch (e: Exception) { throw Exception(trf("Not saved: %s", e.message ?: e.toString()), e) } }

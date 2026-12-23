@@ -811,7 +811,11 @@ impl BandReceiver {
     fn receive_analog(&mut self, sh: &mut Shared, results: &mut Vec<Done>, wait: bool) -> bool {
         let _p = crate::profile::span(crate::profile::Stage::Analog);
         let base = self.buf.base;
-        let a = self.analog.as_mut().unwrap();
+        // Taken out, and put back only while more is to come: should anything below fail, the
+        // picture is over and the band listens on (an error that came back with every piece of
+        // sound made it deaf until Stop: audit a2-2).
+        let mut session = self.analog.take().unwrap();
+        let a = &mut session;
         if a.rx.is_none() {
             a.base0 = base;
         }
@@ -820,6 +824,7 @@ impl BandReceiver {
         let local0 = Sync { start: a.s.start - a.base0, ..a.s.clone() };
         if let Some(run) = a.neural.as_ref() {
             if !wait && !run.is_finished() {
+                self.analog = Some(session);
                 return false;
             }
             Self::take_neural(a);
@@ -846,13 +851,15 @@ impl BandReceiver {
                     rx.set_rgb(vec![128; 3 * w * hh]);
                 }
             }
-            if a.neural.is_some() && !wait {
-                return false;
-            }
-            return self.receive_analog(sh, results, wait);
+            let later = a.neural.is_some() && !wait;
+            self.analog = Some(session);
+            return !later && self.receive_analog(sh, results, wait);
         }
         let r = match step {
-            receiver::AnalogStep::More => return false,
+            receiver::AnalogStep::More => {
+                self.analog = Some(session);
+                return false;
+            }
             receiver::AnalogStep::Neural => unreachable!(),
             receiver::AnalogStep::Lost => None,
             receiver::AnalogStep::Done(r) => Some(*r),
@@ -872,7 +879,6 @@ impl BandReceiver {
         let d = Done { result: r, reason, batch: false, post: PostStats::default() };
         report(d, sh, results);
         self.searched_to = start + self.pre_len;
-        self.analog = None;
         true
     }
 
@@ -1771,7 +1777,7 @@ mod tests {
             assert_eq!(d.len(), 1, "wait {wait:?}: {:?}", d.iter().map(|d| &d.reason).collect::<Vec<_>>());
             let r = d[0].result.as_ref().expect("a picture");
             // the decoder's 0.2 everywhere -> 51 (grey without a decoder would be 128)
-            assert_eq!(r.objects[&0].as_deref(), Some(crate::image::png_rgb(&vec![51; 3 * 64 * 48], 64, 48).as_slice()),
+            assert_eq!(r.objects[&0].as_deref(), Some(crate::image::png_rgb(&vec![51; 3 * 64 * 48], 64, 48).unwrap().as_slice()),
                        "wait {wait:?}: not the decoder's picture");
             assert_eq!(*THREADS.lock().unwrap(), vec!["phonon-neural".to_string()], "wait {wait:?}");
         }

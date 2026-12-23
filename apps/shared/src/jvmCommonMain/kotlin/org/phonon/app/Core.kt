@@ -180,8 +180,14 @@ object CoreKeys {
     /** What is wrong with the key files (a line that is not a key, a file that cannot be read). */
     fun problem(): KeyProblem = CoreJson.decodeFromString(Core.str("key_problem"))
 
-    /** Trust a key ("CALLSIGN KEY"); returns the callsign. One already trusted is not added twice. */
-    fun trust(line: String): String = Core.str("trust_key", line)
+    /** The callsign of this key when it already has another one ("": it has not): to ask before
+     *  [trust] with another = true. */
+    fun conflict(line: String): String = Core.str("key_conflict", line)
+
+    /** Trust a key ("CALLSIGN KEY"); returns the callsign. One already trusted is not added twice.
+     *  A second key for a callsign is refused unless the user was asked ([another]). */
+    fun trust(line: String, another: Boolean = false): String =
+        Core.str(if (another) "trust_another_key" else "trust_key", line)
 
     /** Stop trusting a key ("CALLSIGN KEY"); returns the callsign. */
     fun untrust(line: String): String = Core.str("untrust_key", line)

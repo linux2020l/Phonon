@@ -147,6 +147,12 @@ zlib bomb inflated to 50 MB (4 GiB possible), a newer wrapped file crashed the G
 (uncaught ValueError). CRCs do not help against a hostile or broken sender.
 **Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 symbols (~0.9-1.8 MB) must
 be tiles or a file.
+**2026-12-23 (RX-53, audit a2)**: places that had no limit, each found with a sound that a stranger
+can play. An analog header of 0 x 0 made the receiver deaf until Stop; a tile of 38 bytes asked the
+app for a gigabyte (its size must now be its box's, PROTOCOL 10); an M-FSK description was not checked
+as a header is; a callsign with a space showed another person's key as merely "unknown"; a voice
+message could be named as a script, and "Play" opened it (now only .opus / .ogg by name). Tests:
+`tests/from_the_air.rs` (sounds our transmitter never makes, each followed by an honest text).
 
 ### A6. Names: Phonon, AFT, PHY profiles (2026-11-28)
 **Decision** (the author's): the program is **Phonon**; the shared digital transport

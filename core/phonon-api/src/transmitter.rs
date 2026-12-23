@@ -430,7 +430,7 @@ impl Transmitter {
         Ok(ContentSet { sent: Some([w, h]), bytes, parts,
                         size_text: Some(format!("AV1 picture {w}x{h}, {strips} strip(s), quality {quality:.0}: {}{with}",
                                                 ic::filedata::describe_size(stream_len))),
-                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), bilevel_bytes, ..ContentSet::default() })
+                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)?), bilevel_bytes, ..ContentSet::default() })
     }
 
     /// A black-and-white picture to send (codec 4, bilevel_picture): RGB at w x h made black
@@ -457,7 +457,7 @@ impl Transmitter {
         Ok(ContentSet { sent: Some([w, h]), bytes, parts: vec![("picture".to_string(), bytes)],
                         size_text: Some(format!("Black-and-white picture {w}x{h}, {strips} strip(s): {}",
                                                 ic::filedata::describe_size(bytes))),
-                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), ..ContentSet::default() })
+                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)?), ..ContentSet::default() })
     }
 
     /// An analog picture to send: RGB bytes at w x h; grey; quality = the detail kept, %.
@@ -468,7 +468,7 @@ impl Transmitter {
         // encoded once, here (a build only streams it out: E5)
         let mut enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, quality)
             .map_err(|e| e.to_string())?;
-        let preview = ic::image::png_rgb(&ic::analog::picture_from_groups(&enc.preview_groups, w, h, grey), w, h);
+        let preview = ic::image::png_rgb(&ic::analog::picture_from_groups(&enc.preview_groups, w, h, grey), w, h)?;
         enc.preview_groups = Vec::new(); // (as big as the grid, needed only for the preview)
         let image_id = ic::analog::image_id(&enc.meta, &rgb, w, h);
         drop(rgb);
@@ -529,7 +529,7 @@ impl Transmitter {
         self.tx().replace(Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: fw as u16, height: fh as u16, cols: 1, rows: 1 },
                                neural: Some((modem.to_string(), values, fw, fh)), ..Tx::default() });
         Ok(ContentSet { sent: Some([fw, fh]), size_text: Some(note),
-                        preview: Some(ic::image::png_rgb(&preview, fw, fh)), ..ContentSet::default() })
+                        preview: Some(ic::image::png_rgb(&preview, fw, fh)?), ..ContentSet::default() })
     }
 
     /// The neural picture's preview: the decoder on the encoder's values without noise
@@ -539,7 +539,7 @@ impl Transmitter {
         let (modem, values, w, h) = self.tx().neural.clone().ok_or_else(|| state("no neural picture"))?;
         let t0 = std::time::Instant::now();
         let preview = ic::jscc::picture(&modem, w, h, &values, &vec![1e4; values.len()]);
-        Ok(NeuralPreview { preview: ic::image::png_rgb(&preview, w, h), seconds: t0.elapsed().as_secs_f64() })
+        Ok(NeuralPreview { preview: ic::image::png_rgb(&preview, w, h)?, seconds: t0.elapsed().as_secs_f64() })
     }
 
     /// A classic SSTV picture ("sstv-<key>"; RGB at the mode's size), kept for build.
@@ -548,7 +548,7 @@ impl Transmitter {
         if rgb.len() != m.width * m.height * 3 {
             return Err(invalid("RGB size does not match the SSTV mode"));
         }
-        let preview = ic::image::png_rgb(&rgb, m.width, m.height);
+        let preview = ic::image::png_rgb(&rgb, m.width, m.height)?;
         self.tx().replace(Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: m.width as u16, height: m.height as u16,
                                                 cols: 1, rows: 1 },
                                sstv: Some((m.key.to_string(), rgb)), ..Tx::default() });

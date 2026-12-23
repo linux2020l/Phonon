@@ -812,7 +812,8 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
     let (w, hh) = (h.layout.width as usize, h.layout.height as usize);
     if !rx.finished {
         if let (Some(p), true) = (shown, listening) {
-            events.push(Event::AnalogProgress { obj: 0, data: image::png_rgb(&p.rgb, w, hh) });
+            // (never an error here: header::check_layout gave the size)
+            events.extend(image::png_rgb(&p.rgb, w, hh).ok().map(|data| Event::AnalogProgress { obj: 0, data }));
         }
         return AnalogStep::More;
     }
@@ -820,7 +821,7 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
         return AnalogStep::Neural;
     }
     let pic = rx.result.as_ref().unwrap();
-    let png = image::png_rgb(&pic.rgb, w, hh);
+    let Ok(png) = image::png_rgb(&pic.rgb, w, hh) else { return AnalogStep::Lost };
     if listening {
         events.push(Event::Layout(h.layout));
         events.push(Event::Object { obj: 0, data: png.clone() });

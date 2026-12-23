@@ -401,6 +401,10 @@ val UK: Map<String, String> = mapOf(
     "Sort: %s" to "Порядок: %s",
     "partial %d %%" to "частково %d %%",
     "trusted" to "довірений",
+    "%s already has another key here. Someone else may be using this callsign: ask its owner first." to
+        "%s уже має інший ключ. Можливо, цим позивним користується хтось інший: спершу запитайте власника.",
+    "Trust both keys" to "Довіряти обом ключам",
+    "A long text: its start is shown, all of it is in the saved file." to "Довгий текст: показано початок, увесь він у збереженому файлі.",
     "unknown" to "невідомий",
     "changed" to "змінений",
     "Nothing received yet. Pictures, messages, files and voice messages are saved in %s" to

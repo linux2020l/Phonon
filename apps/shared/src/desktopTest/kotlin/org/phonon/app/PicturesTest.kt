@@ -106,6 +106,36 @@ class PicturesTest {
         assertEquals(mapOf(0 to 0, 1 to 120), empty.mapValues { it.value.y })
     }
 
+    /** Audit a2-14: a tile's file says its own size, and a few bytes can say 16383 x 16383. Only one of
+     *  exactly its place's size is decoded; the rest of the picture is shown as before. */
+    @Test
+    fun aTileOfAnotherSizeIsNotDecoded() {
+        val pic = Pictures.scale(PlatformImages.decode(card)!!, 320, 240)
+        val (top, low) = listOf(0, 120).map { PlatformImages.webp(pic.crop(0, it, 320, 120), 60) }
+        val layout = LayoutInfo(mode = 1, width = 320, height = 240, cols = 1, rows = 2, firstTile = 0,
+            boxes = listOf(listOf(0, 0, 320, 120), listOf(0, 120, 320, 240)))
+        // a lossy WebP's own size: 14 bits each at bytes 26 and 28 (RFC 9649)
+        val huge = low.copyOf().also { it[26] = 0xFF.toByte(); it[27] = 0x3F; it[28] = 0xFF.toByte(); it[29] = 0x3F }
+        assertEquals(16383 to 16383, PlatformImages.bounds(huge))
+        val free = { Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() } }
+        for (sample in listOf(1, 2)) {
+            val one = assertNotNull(Pictures.compose(layout, mapOf(0 to top), emptyMap(), sample))
+            System.gc()
+            val before = free()
+            for (bad in listOf(huge, PlatformImages.webp(pic, 60)))
+                for ((whole, part) in listOf(mapOf(0 to top, 1 to bad) to emptyMap(),
+                                             mapOf(0 to top) to mapOf(1 to (bad.copyOf(bad.size / 2) to bad.size)))) {
+                    val shown = assertNotNull(Pictures.compose(layout, whole, part, sample))
+                    assertTrue(shown.argb.contentEquals(one.argb), "a tile of another size was drawn")
+                }
+            assertTrue(free() - before < 200_000_000, "${(free() - before) / 1_000_000} MB")
+        }
+        val preview = LayoutInfo(mode = 2, width = 320, height = 240, cols = 1, rows = 1, firstTile = 1,
+            boxes = listOf(listOf(0, 0, 320, 240)), preview = listOf(80, 60))
+        assertNotNull(Pictures.compose(preview, mapOf(0 to PlatformImages.webp(Pictures.scale(pic, 80, 60), 60)), emptyMap()))
+        assertEquals(null, Pictures.compose(preview, mapOf(0 to huge), emptyMap()))
+    }
+
     /** Red on the left half, blue on the right, as a PNG file. */
     private fun halves(w: Int, h: Int): ByteArray =
         PlatformImages.png(Pixels(w, h, IntArray(w * h) { i -> if (i % w < w / 2) 0xFFFF0000.toInt() else 0xFF0000FF.toInt() }))

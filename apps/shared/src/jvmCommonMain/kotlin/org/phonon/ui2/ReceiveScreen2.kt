@@ -51,6 +51,7 @@ import org.phonon.ui.RxPacketStrip
 import org.phonon.ui.ScopePanel
 import org.phonon.ui.Settings
 import org.phonon.ui.SettingsStore
+import org.phonon.ui.StorageModel
 import org.phonon.ui.UiHooks
 import org.phonon.ui.tr
 import org.phonon.ui.trf
@@ -287,7 +288,7 @@ private fun Saved() {
     val t = tok()
     Card2(tr("Received · auto-saved"), trailing = { Text("${items.size}", style = monoStyle(12, color = t.muted)) }) {
         items.take(12).forEach {
-            val voice = it.name.endsWith(".opus") || it.name.endsWith(".ogg")
+            val voice = StorageModel.canPlay(it.name)
             val pic = Regex("""\.(webp|png|jpe?g)$""", RegexOption.IGNORE_CASE).containsMatchIn(it.name)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon2(if (pic) Ico.Img else Ico.File, Modifier.size(16.dp), if (it.ok) t.ok else t.warn)
@@ -369,7 +370,7 @@ private fun FileCard() {
             }
             // a text message: its text is in the picture's panel; here only what goes with it
             // (save it elsewhere, who signed it)
-            f.text == true -> {}
+            f.text == true -> if (f.messageCut == true) Sub(tr("A long text: its start is shown, all of it is in the saved file."))
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon2(Ico.File, Modifier.size(40.dp), t.accent)

@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import org.phonon.app.Core
@@ -19,6 +20,28 @@ import kotlin.test.Test
  */
 @OptIn(ExperimentalTestApi::class)
 class KeysCopyTest {
+    /** Audit a2-3: a second key for a callsign already trusted is added only by a second tap. */
+    @Test
+    fun aSecondKeyOfACallsignIsAskedAbout() = runDesktopComposeUiTest(412, 1400) {
+        val keys = (1..2).map {
+            org.phonon.app.CoreStation.setHome(Files.createTempDirectory("keys").toString())
+            org.phonon.app.CoreKeys.make("TEST1").line
+        }
+        org.phonon.app.CoreStation.setHome(Files.createTempDirectory("keys").toString())
+        org.phonon.app.CoreKeys.trust(keys[0])
+        setContent { PhononTheme(true) { KeysScreen(false) } }
+        val field = onNodeWithText("CALLSIGN KEY (the line they gave you)")
+        field.performTextInput(keys[1])
+        onNodeWithText("Trust").performClick()
+        onNodeWithText("TEST1 already has another key here.", substring = true).assertExists()
+        onNodeWithText("Cancel").performClick()
+        kotlin.test.assertEquals(1, org.phonon.app.CoreKeys.trusted().size)
+        onNodeWithText("Trust").performClick()
+        onNodeWithText("Trust both keys").performClick()
+        kotlin.test.assertEquals(keys.toSet(), org.phonon.app.CoreKeys.trusted().map { it.line }.toSet())
+        onNodeWithText("TEST1 trusted").assertExists()
+    }
+
     @Test
     fun aBusyClipboardIsSaidNotThrown() = runDesktopComposeUiTest(412, 860) {
         org.phonon.app.CoreStation.setHome(Files.createTempDirectory("keys").toString())

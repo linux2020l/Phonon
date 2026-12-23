@@ -466,12 +466,11 @@ impl Description {
         }
     }
 
-    /// The layout once parts 0..2 are heard; a file's (codec 2) as soon as its first object
-    /// tells it ([`file_layout`]).
-    pub fn layout(&self) -> Option<crate::header::Layout> {
+    /// The layout once parts 0..2 are heard, checked as a header's (header::check_layout); a
+    /// file's (codec 2) as soon as its first object tells it ([`file_layout`]).
+    pub fn layout(&self) -> Option<Result<crate::header::Layout, crate::header::LayoutError>> {
         let (a, w, h) = (self.parts[0]?, self.parts[1]?, self.parts[2]?);
-        Some(crate::header::Layout { mode: a[0], cols: a[1] >> 4, rows: a[1] & 15,
-                                     width: u16::from_be_bytes(w), height: u16::from_be_bytes(h) })
+        Some(crate::header::check_layout(a[0], u16::from_be_bytes(w), u16::from_be_bytes(h), a[1]))
     }
 
     /// total_blocks (0 = unknown on the sender's side too).
@@ -490,7 +489,7 @@ impl Description {
 /// ([`ONE_OBJECT_MAX_LEN`]). None: not known yet.
 pub fn file_layout(d: &Description, obj0_len: Option<u32>) -> Option<crate::header::Layout> {
     let n = match (d.file_objects(), obj0_len) {
-        (Some(n), _) => n,
+        (Some(n), _) if (1..=255).contains(&n) => n, // (PROTOCOL 16.3)
         (None, Some(len)) if len <= ONE_OBJECT_MAX_LEN => 1,
         _ => return None,
     };

@@ -129,6 +129,11 @@ object StorageModel {
     private val PICTURE = setOf("webp", "png", "jpg", "jpeg", "gif", "bmp", "heic", "heif", "tif", "tiff")
     private val VOICE = setOf("opus", "ogg", "oga", "m4a", "mp3", "aac")
 
+    /** Whether a received file may be given to the system's player: by its NAME, which the sender
+     *  chose. "Open" on a PC runs a script as gladly as it plays a sound, so only the two endings a
+     *  voice message has (audit a2-1). */
+    fun canPlay(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in setOf("opus", "ogg")
+
     /** The meta's kind, else by the name: a picture, a voice message, a text (.txt) or a file. */
     fun kindOf(name: String, meta: ItemMeta?): Kind = when (meta?.kind) {
         "picture" -> Kind.Picture

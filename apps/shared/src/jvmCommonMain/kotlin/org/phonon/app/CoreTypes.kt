@@ -99,8 +99,10 @@ data class FileInfo(
     val sealed: Boolean? = null,
     /** complete and signed: the check (null: not signed, or not complete yet) */
     val signature: SignatureInfo? = null,
-    /** a text message's text: complete, or (complete false) the text so far, unchecked */
+    /** a text message's text (its first 256 kB): complete, or (complete false) the text so far, unchecked */
     val message: String? = null,
+    /** complete: [message] is only the start, all of it is in the saved file */
+    @SerialName("message_cut") val messageCut: Boolean? = null,
     @SerialName("crc_ok") val crcOk: Boolean? = null,
     /** complete: where it was saved ("": not saved) */
     val saved: String? = null,

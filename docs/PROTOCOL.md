@@ -592,8 +592,11 @@ The header's layout fields say how objects form the picture:
 
 Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // (2 cols)`,
 y edge j = `(2 j height + rows) // (2 rows)` (i * width / cols rounded half up).
-Every picture object is a complete WebP file (lossy, any quality / size: transmitter
-policy; "greyscale" is a WebP of a grey picture). Transmitter policy: send order =
+Every picture object is a complete WebP file (lossy, any quality: transmitter policy;
+"greyscale" is a WebP of a grey picture) whose own width and height are exactly its place's: its
+box's, the preview's ceil(w/4) x ceil(h/4) (normative since RX-53; our transmitter always did so).
+A receiver reads the size from the file's head and does not decode another one: a WebP of 38
+bytes can say 16383 x 16383 (DECISIONS A5). Transmitter policy: send order =
 preview, then tiles from the centre outwards (`tx::send_order`), strips (a 1 x N grid,
 the apps' picture mode "strips", ~64 rows each) from the top down, each object's packets
 together (`TxParams.sequential`).
@@ -771,7 +774,7 @@ No packets, no FEC: the picture's values ride on the air profile's OFDM carriers
 ```
 
 - Header: as 5, modem `air-analog`, fec field "ldpc" (id 4; 1 before 2026-12-10), depth 1, n_blocks 1,
-  layout 1 (width, height, 1x1).
+  layout 1 (width, height, 1x1); an analog or neural modem with another layout is garbage.
 - **Meta frame**: 22 bytes padded, + CRC-16 (as the header), RS 16 parity, modulated as
   the header's kind (5.2; the air header since v8): `flags (bit 0 grey) | n_sym (2) | keep (1..32)
   | 18 bytes: log2 variance per kind (luma sum, luma difference, chroma) x 6
@@ -1003,13 +1006,14 @@ cannot open; a transmitter refuses to send it.
 | what | limit | where |
 |---|---|---|
 | picture (layout 1, 2; analog) width, height | 1 .. 8192 each, width x height <= 2^25 | header |
-| file (layout 3) | 1 .. 255 objects, height 0 | header |
+| file (layout 3) | 1 .. 255 objects, height 0 | header, M-FSK description (19.3) |
 | picture stream (layout 4) | width, height as pictures; 1 .. 15 objects; 1 .. 15 strips with (N - 1) S < height (10.1) | header |
 | source symbols K of one object | <= 8192 (files: objects of <= 2048) | packet (obj_len) |
 | file content after decompression | <= 100 000 000 bytes | wrapped file |
 | analog n_sym | exactly the value 12 computes from (width, height, grey, keep), <= 65535 | meta frame |
 | sealed KDF | ops 1..8, mem_log2 13..26 | sealed blob |
-| callsign | 1..16 bytes | signed blob |
+| callsign | 1..16 bytes, each A-Z 0-9 / - (else the signature is invalid) | signed blob |
+| a picture object's own width, height | exactly its place's (10) | WebP |
 
 Receivers raise one kind of error for a file they cannot open (damaged, hostile, newer
 format), besides the passphrase errors.
@@ -1128,7 +1132,8 @@ preamble or segment header. A receiver that **begins in the middle** has the pic
 layout after the blocks with parts 0, 1, 2 (at most 4 blocks without losses).
 
 **Receiver validation**: the codeword decodes, the CRC-32 matches (else the block is
-dropped), format = 0 (else "a newer format: update", 16.2); the layout as 5.1 / 16.3.
+dropped), format = 0 (else "a newer format: update", 16.2); the layout as 5.1 / 16.3, by the same rules as a
+header's (a mode above 5: "a newer format: update").
 
 **A file without its description** (normative for the transmitter as 11.1 already is): a
 file object 0 of at most 1024 x 108 = 110 592 bytes is the whole file (one object): a file

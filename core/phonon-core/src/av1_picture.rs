@@ -42,6 +42,9 @@ pub const SUPERBLOCK: usize = 64;
 /// Rows above that superblock row the loop filters (deblocking, CDEF, restoration) still
 /// change. Receiver behaviour, measured (DESIGN E49).
 pub const ROW_MARGIN: usize = 8;
+/// A strip's first bytes, its headers (delimiter, padding, sequence header, frame header): with a
+/// hole there nothing of the strip is shown. The headers end near byte 30; the rest is margin.
+const HEAD_BYTES: usize = 40;
 /// The bytes every strip starts with, before its index and count.
 const START: [u8; 4] = [0x12, 0x00, 0x7A, 0x02];
 /// The two fillers of unknown bytes: different in every bit, so the two decodes part
@@ -268,6 +271,9 @@ impl Assembler {
             let end = self.strip_end(stream, known, start)
                 .or_else(|| starts[i + 1..].iter().flatten().next().copied())
                 .unwrap_or(stream.len());
+            if end < start {
+                continue; // (the strips' starts out of order: not a stream our encoder makes)
+            }
             let n_known = known[start..end].iter().filter(|&&k| k).count();
             let c = &self.strips[i];
             if c.start == Some(start) && c.known == n_known {
@@ -323,6 +329,11 @@ impl Assembler {
                 Some(rgb) => (self.s, rgb),
                 None => (0, Vec::new()),
             };
+        }
+        // a hole in the frame header: both decodes can end without an error and give the same flat
+        // grey, which then counted as exact (audit a2-11: holes at 22, 23 and 28 bytes)
+        if known.iter().take(HEAD_BYTES).any(|&k| !k) {
+            return (0, Vec::new());
         }
         let fill = |f: u8| -> Vec<u8> { data.iter().zip(known).map(|(&b, &k)| if k { b } else { f }).collect() };
         let (Some(a), Some(b)) = (av1::decode(&fill(FILLERS[0]), true, pixels), av1::decode(&fill(FILLERS[1]), true, pixels)) else {

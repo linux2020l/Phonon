@@ -633,7 +633,7 @@ object RxModel {
         saved.add(0, SavedItem(name, meta.complete))
         StorageModel.writeMeta(receivedDir, name, meta)
         val path = File(receivedDir, name).path
-        voicePath = if (what == "Voice message") path else null
+        voicePath = if (what == "Voice message" && StorageModel.canPlay(name)) path else null
         savedFile = if (what != "Picture") path else null
     }
 

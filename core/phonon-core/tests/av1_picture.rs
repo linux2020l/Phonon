@@ -109,6 +109,43 @@ fn exact_rows_are_exact() {
               100.0 * shown as f64 / total as f64);
 }
 
+/// Audit a2-11: one lost packet that begins in a strip's headers. Both decodes then gave the same
+/// flat grey (holes at 22, 23 and 28 bytes), which was shown as exact.
+#[test]
+fn a_hole_in_a_strips_headers_shows_nothing_of_it() {
+    let rgb = test_card();
+    for q in [30.0, 45.0, 57.0, 75.0] {
+        let s = encode(&rgb, W, H, q, 4, 4).unwrap();
+        let whole = decode(&s, W, H, 4).unwrap();
+        for (i, &(at, _)) in split(&s, 4).unwrap().iter().enumerate() {
+            for hole in 20..30 {
+                for len in [64, 113, 156] {
+                    let mut known = vec![true; s.len()];
+                    let end = (at + hole + len).min(s.len());
+                    known[at + hole..end].fill(false);
+                    let p = Assembler::new(W, H, 4).unwrap().update(&s, &known);
+                    for y in (0..H).filter(|&y| p.exact[y]) {
+                        assert_eq!(p.rgb[y * W * 3..(y + 1) * W * 3], whole.rgb[y * W * 3..(y + 1) * W * 3],
+                                   "quality {q}, strip {i}, {len} bytes lost at {hole}: row {y} marked exact but differs");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Audit a2-10: a stream whose strips stand in the wrong order: no picture of them, no panic.
+#[test]
+fn strips_out_of_order() {
+    let strip = |i: u8| [vec![0x12, 0, 0x7A, 2, i, 2], vec![0xFF; 40]].concat();
+    let s = [strip(1), strip(0)].concat();
+    for lost in [None, Some(50)] {
+        let known: Vec<bool> = (0..s.len()).map(|i| Some(i) != lost).collect();
+        let p = Assembler::new(64, 64, 2).unwrap().update(&s, &known);
+        assert!(p.exact.iter().all(|&e| !e));
+    }
+}
+
 /// The same bytes again decode nothing new; more bytes never lose rows already shown.
 #[test]
 fn updates_only_grow() {

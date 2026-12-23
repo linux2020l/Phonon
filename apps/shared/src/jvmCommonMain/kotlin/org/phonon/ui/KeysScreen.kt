@@ -90,6 +90,7 @@ private fun Trusted(keys: List<KeyInfo>, problem: org.phonon.app.KeyProblem, cha
     var note by remember { mutableStateOf("") }
     var noteBad by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<String?>(null) }    // the line asked about
+    var other by remember { mutableStateOf(false) }               // asked: this callsign has another key
     Section(tr("Trusted keys")) {
         // (the good keys of the file count, whatever is wrong with the others)
         if (problem.error.isNotEmpty()) Text(trf("The trusted keys cannot be read: %s", problem.error), color = sig.bad, fontSize = 13.sp)
@@ -117,14 +118,28 @@ private fun Trusted(keys: List<KeyInfo>, problem: org.phonon.app.KeyProblem, cha
         }
     }
     Section(tr("Add a key")) {
-        OutlinedTextField(line, { line = it; note = "" }, Modifier.fillMaxWidth(),
+        OutlinedTextField(line, { line = it; note = ""; other = false }, Modifier.fillMaxWidth(),
             label = { Text(tr("CALLSIGN KEY (the line they gave you)")) }, singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppButton(enabled = line.isNotBlank(), onClick = {
-                runCatching { CoreKeys.trust(line.trim()) }
+            fun trust(another: Boolean) {
+                runCatching { CoreKeys.trust(line.trim(), another) }
                     .onSuccess { call -> note = trf("%s trusted", call); noteBad = false; line = ""; changed() }
                     .onFailure { note = trf("Not added: %s", it.message); noteBad = true }
+                other = false
+            }
+            if (other) {
+                // a second tap: from now on two keys would count as this person
+                AppButton(onClick = { other = false; note = "" }) { Text(tr("Cancel")) }
+                AppTextButton(onClick = { trust(true) }) { Text(tr("Trust both keys"), color = sig.bad) }
+            } else AppButton(enabled = line.isNotBlank(), onClick = {
+                val call = runCatching { CoreKeys.conflict(line.trim()) }.getOrDefault("")
+                if (call.isEmpty()) trust(false)
+                else {
+                    note = trf("%s already has another key here. Someone else may be using this callsign: ask its owner first.", call)
+                    noteBad = true
+                    other = true
+                }
             }) { Text(tr("Trust")) }
         }
         Text(note, color = if (noteBad) sig.bad else sig.ok)      // (its line is kept while empty: RULES 5)

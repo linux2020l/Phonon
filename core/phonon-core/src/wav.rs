@@ -14,6 +14,10 @@ pub struct Format {
     pub width: usize,
 }
 
+/// Sample rates read from a file: a telephone's to a sound card's highest, with room.
+const MIN_RATE: u32 = 4000;
+const MAX_RATE: u32 = 384_000;
+
 impl Format {
     fn parse(fmt: &[u8]) -> Result<Format, String> {
         if fmt.len() < 16 {
@@ -26,6 +30,11 @@ impl Format {
         if tag == 0xFFFE && fmt.len() >= 26 {
             tag = u16::from_le_bytes([fmt[24], fmt[25]]); // WAVE_FORMAT_EXTENSIBLE: the sub-format
         }
+        // (the resampler's filter grows with the rate: a file that says 4 GHz asked for 687 GB, and
+        // an allocation that fails ends the app; one of a few Hz computed for minutes)
+        if !(MIN_RATE..=MAX_RATE).contains(&rate) {
+            return Err(format!("WAV sample rate {rate} Hz (supported: {MIN_RATE} to {MAX_RATE})"));
+        }
         let width = bits / 8;
         if width == 0 {
             return Err("bad WAV sample size".into());
@@ -36,16 +45,18 @@ impl Format {
         Ok(Format { tag, channels, rate, width })
     }
 
-    /// One sample's bytes -> -1..1.
+    /// One sample's bytes -> -1..1. (A float file may hold NaN or infinity: read as silence,
+    /// one such sample would spoil every filter after it.)
     fn sample(&self, b: &[u8]) -> f64 {
-        match (self.tag, self.width) {
+        let v = match (self.tag, self.width) {
             (1, 1) => (b[0] as f64 - 128.0) / 128.0,
             (1, 2) => i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0,
             (1, 3) => (i32::from_le_bytes([0, b[0], b[1], b[2]])) as f64 / 2147483648.0,
             (1, 4) => i32::from_le_bytes(b.try_into().unwrap()) as f64 / 2147483648.0,
             (3, 4) => f32::from_le_bytes(b.try_into().unwrap()) as f64,
             _ => f64::from_le_bytes(b.try_into().unwrap()), // (3, 8): parse() allows nothing else
-        }
+        };
+        if v.is_finite() { v } else { 0.0 }
     }
 
     fn frame(&self) -> usize {
@@ -78,7 +89,7 @@ fn chunks(data: &[u8]) -> Result<(Format, &[u8]), String> {
 
 /// The louder of channels given by their energies (a tie: the first).
 fn loudest(e: &[f64]) -> usize {
-    (0..e.len()).max_by(|&a, &b| e[a].partial_cmp(&e[b]).unwrap().then(b.cmp(&a))).unwrap_or(0)
+    (0..e.len()).max_by(|&a, &b| e[a].total_cmp(&e[b]).then(b.cmp(&a))).unwrap_or(0)
 }
 
 /// The louder channel of interleaved frames (energy of the raw values: the same choice as
@@ -496,6 +507,25 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Audit a2-4, a2-7: a header that says 4 GHz (or 1 Hz) is refused before the resampler's filter is
+    /// made; a sample that is not a number is silence.
+    #[test]
+    fn a_damaged_wav_is_refused_or_read() {
+        let x: Vec<f64> = (0..1000).map(|i| (i as f64 * 0.1).sin() * 0.5).collect();
+        for (rate, ok) in [(0, false), (1, false), (3999, false), (4000, true), (384_000, true), (384_001, false), (4294967291, false)] {
+            let mut w = wav_bytes(&[x.clone()], 48000, false);
+            w[24..28].copy_from_slice(&u32::to_le_bytes(rate));
+            assert_eq!(read(&w).is_ok(), ok, "{rate} Hz");
+            assert_eq!(StreamDecoder::new(48000, None).push(&w).is_ok(), ok, "{rate} Hz, in pieces");
+        }
+        let mut bad = x.clone();
+        (bad[10], bad[20], bad[30]) = (f64::NAN, f64::INFINITY, f64::NEG_INFINITY);
+        let w = wav_bytes(&[bad, x.clone()], 48000, true);
+        let y = read(&w).unwrap().0;
+        assert!(y.iter().all(|v| v.is_finite()) && y.len() == x.len());
+        assert!(stream_all(&w, 100, None).iter().all(|v| v.is_finite()));
     }
 
     fn stream_all(data: &[u8], piece: usize, channel: Option<usize>) -> Vec<f64> {

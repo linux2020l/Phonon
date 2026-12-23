@@ -106,16 +106,17 @@ pub fn sign(wrapped: &[u8], signer: &Signer, when: u32) -> Vec<u8> {
     body
 }
 
-/// Where the wrapped file starts inside a signed blob (to peek at its name).
-pub fn inner_offset(blob: &[u8]) -> usize {
-    HEAD + 1 + blob[HEAD] as usize + KEY_SIZE
+/// Where the wrapped file starts inside a signed blob (to peek at its name); None: the blob
+/// ends before it says (its first object can be a few bytes).
+pub fn inner_offset(blob: &[u8]) -> Option<usize> {
+    Some(HEAD + 1 + *blob.get(HEAD)? as usize + KEY_SIZE)
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Signature {
     pub callsign: String,
     pub public_key: Vec<u8>,
-    /// the bytes are exactly what this key signed
+    /// the bytes are exactly what this key signed, and the callsign is one (PROTOCOL 11.2)
     pub valid: bool,
     /// signing time, Unix seconds (sender's clock; signed)
     pub time: u32,
@@ -143,15 +144,19 @@ pub fn verify(blob: &[u8]) -> Result<(Vec<u8>, Signature), String> {
     if !(1..=MAX_CALLSIGN).contains(&n) || blob.len() < c0 + n + KEY_SIZE + SIG_SIZE {
         return Err("damaged signed object".into());
     }
-    // ASCII; every byte >= 0x80 becomes U+FFFD (shown, never trusted)
-    let callsign: String = blob[c0..c0 + n].iter().map(|&b| if b < 0x80 { b as char } else { '\u{FFFD}' }).collect();
+    // (what cannot be seen becomes U+FFFD: shown, never trusted)
+    let callsign: String = blob[c0..c0 + n].iter().map(|&b| if b.is_ascii_graphic() { b as char } else { '\u{FFFD}' }).collect();
+    // The transmitter signs only a clean callsign. "UR5ABC " with a space looked like UR5ABC on
+    // the screen but read "unknown", with the button "Trust this key" (audit a2-3). Not cleaned
+    // and accepted: whoever sends it another way is not a Phonon transmitter.
+    let is_call = clean_callsign(&callsign).is_ok_and(|c| c == callsign);
     let pk = &blob[c0 + n..c0 + n + KEY_SIZE];
     let (body, sig) = blob.split_at(blob.len() - SIG_SIZE);
     let valid = match VerifyingKey::from_bytes(pk.try_into().unwrap()) {
         Ok(vk) => vk.verify(body, &ed25519_dalek::Signature::from_bytes(sig.try_into().unwrap())).is_ok(),
         Err(_) => false,
     };
-    Ok((body[c0 + n + KEY_SIZE..].to_vec(), Signature { callsign, public_key: pk.to_vec(), valid, time }))
+    Ok((body[c0 + n + KEY_SIZE..].to_vec(), Signature { callsign, public_key: pk.to_vec(), valid: valid && is_call, time }))
 }
 
 /// Trusted keys: callsign -> public keys (KeyRing).
@@ -185,6 +190,15 @@ impl KeyRing {
             }
         }
         (r, bad)
+    }
+
+    /// The callsign of "CALLSIGN KEY" when it already has a key and this is another one: either
+    /// its owner has a new key, or somebody else uses the callsign. The user decides.
+    pub fn conflict(&self, line: &str) -> Option<String> {
+        let mut one = KeyRing::default();
+        let (call, _) = one.add(line).ok()?;
+        let has = self.keys.get(&call)?;
+        (!has.is_empty() && !has.contains(&one.keys[&call][0])).then_some(call)
     }
 
     /// Add "CALLSIGN KEY"; returns (callsign, the line to append to the file).
@@ -265,6 +279,25 @@ mod tests {
         assert_eq!(ring.status(&sig), "unknown");
         assert_eq!(Signer::parse(&s.file_text()).unwrap().line(), s.line());
         assert!(clean_callsign("ab cd").is_err());
+    }
+
+    /// Audit a2-3: a callsign that only looks like a trusted one ("UR5ABC " with a space) read
+    /// "unknown", which offers to trust the key; its key was then stored under the real callsign.
+    #[test]
+    fn a_callsign_outside_the_alphabet_is_no_signature() {
+        let me = Signer::from_seed("UR5ABC", &[5; 32]).unwrap();
+        let ring = KeyRing::parse(&me.line()).unwrap();
+        let forger = |call: &str| Signer { callsign: call.into(), key: SigningKey::from_bytes(&[6; 32]) };
+        for call in ["UR5ABC ", " UR5ABC", "UR5ABC\t", "UR5ABC\n", "UR5ABC\0", "UR5 ABC", "ur5abc", "UR5ABC.", "UR5\u{410}BC"] {
+            let (inner, sig) = verify(&sign(b"wrapped", &forger(call), 1)).unwrap();
+            assert_eq!((inner.as_slice(), sig.valid, ring.status(&sig)), (&b"wrapped"[..], false, "invalid"), "{call:?}");
+            assert!(sig.callsign.chars().all(|c| !c.is_whitespace() && !c.is_control()), "{call:?} not seen on the screen");
+        }
+        for (call, status) in [("UR5ABC", "mismatch"), ("UR5ABC/P", "unknown"), ("UR5ABC-1", "unknown")] {
+            assert_eq!(ring.status(&verify(&sign(b"wrapped", &forger(call), 1)).unwrap().1), status, "{call:?}");
+        }
+        assert_eq!(ring.conflict(&forger("UR5ABC").line()).as_deref(), Some("UR5ABC"));
+        assert!(ring.conflict(&me.line()).is_none() && ring.conflict(&forger("UR5ABD").line()).is_none());
     }
 
     /// A vector made with libsodium: the same bytes

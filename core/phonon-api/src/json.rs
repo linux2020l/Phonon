@@ -214,6 +214,8 @@ impl Session {
             "key_info" => self.station.key().map_or_else(|| "{}".into(), |k| js(&k)),
             "make_key" => js(&self.station.make_key(&a.str(0)?)?),
             "trust_key" => self.station.trust_key(&a.str(0)?)?.into(),
+            "trust_another_key" => self.station.trust_another_key(&a.str(0)?)?.into(),
+            "key_conflict" => self.station.key_conflict(&a.str(0)?).unwrap_or_default().into(),
             "untrust_key" => self.station.untrust_key(&a.str(0)?)?.into(),
             "trusted_keys" => js(&self.station.trusted_keys()),
             "key_problem" => js(&self.station.key_problem()),

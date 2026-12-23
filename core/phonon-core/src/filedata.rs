@@ -263,7 +263,7 @@ pub fn peek(first_object: &[u8]) -> Option<(String, u32, bool)> {
 pub fn peek_flags(first_object: &[u8]) -> Option<(String, u32, u8)> {
     let mut o = first_object;
     if signing::is_signed(o) && o.len() > 2 {
-        o = o.get(signing::inner_offset(o)..).unwrap_or(&[]);
+        o = signing::inner_offset(o).and_then(|i| o.get(i..)).unwrap_or(&[]);
     }
     let p = prefix(o).ok().flatten()?;
     if o.len() < p.head + p.name_len {
@@ -286,7 +286,7 @@ pub const PREVIEW_MAX_BYTES: usize = 256 * 1024;
 pub fn preview_text(prefix_bytes: &[u8]) -> Option<String> {
     let mut o = prefix_bytes;
     if signing::is_signed(o) && o.len() > 2 {
-        o = o.get(signing::inner_offset(o)..)?;
+        o = o.get(signing::inner_offset(o)?..)?;
     }
     let p = prefix(o).ok().flatten()?;
     if p.flags & FLAG_TEXT == 0 {
@@ -325,6 +325,18 @@ pub fn preview_text(prefix_bytes: &[u8]) -> Option<String> {
     };
     text.truncate(ok);
     (!text.is_empty()).then(|| String::from_utf8(text).expect("cut at a valid boundary"))
+}
+
+/// A received text message as the display gets it: (its text, whether it was cut). At most
+/// PREVIEW_MAX_BYTES, at a whole character: 10 kB on air can be 10 MB of text, asked for at every
+/// look (audit a2-8). The file saved has all of it.
+pub fn shown_text(data: &[u8]) -> (String, bool) {
+    if data.len() <= PREVIEW_MAX_BYTES {
+        return (String::from_utf8_lossy(data).into_owned(), false);
+    }
+    // (a UTF-8 character's later bytes are 10xxxxxx: back to where one begins, 3 at most)
+    let end = (PREVIEW_MAX_BYTES - 3..=PREVIEW_MAX_BYTES).rev().find(|&i| data[i] & 0xC0 != 0x80).unwrap_or(PREVIEW_MAX_BYTES);
+    (String::from_utf8_lossy(&data[..end]).into_owned(), true)
 }
 
 /// Why encode refuses. Only the protocol's limits refuse (stability plan E1, 2026-12-02): the content

@@ -151,8 +151,25 @@ impl Station {
             line: format!("{call} {}", ic::signing::key_text(k)) })).collect()
     }
 
+    /// The callsign of this key ("CALLSIGN KEY") when it already has another trusted key: the
+    /// shell asks the user before [`Self::trust_another_key`]. None: nothing to ask.
+    pub fn key_conflict(&self, line: &str) -> Option<String> {
+        self.keyring().conflict(line)
+    }
+
     /// Trust a key ("CALLSIGN KEY"); one already trusted is not written twice. The callsign.
+    /// Refused when the callsign has another key: a second key is what someone who uses another
+    /// person's callsign would offer (audit a2-3).
     pub fn trust_key(&self, line: &str) -> Result<String> {
+        if let Some(call) = self.key_conflict(line) {
+            return Err(Error::State(format!("{call} already has another key")));
+        }
+        self.trust_another_key(line)
+    }
+
+    /// The same, also when the callsign already has a key (its owner made a new one, or has two
+    /// devices): both are then trusted. Only after the user said so.
+    pub fn trust_another_key(&self, line: &str) -> Result<String> {
         use std::io::Write;
         let (bytes, mut ring, _) = self.ring_file()?;
         let before = ring.keys.values().map(|v| v.len()).sum::<usize>();
@@ -248,6 +265,24 @@ mod tests {
             h.1.untrust_key(&format!("aa1aa   {}", &one[6..])).unwrap(); // (another spelling of the line)
             assert_eq!(h.trusted(), ["BB2BB"]);
         }
+    }
+
+    /// A second key for a callsign is trusted only after the user was asked (audit a2-3).
+    #[test]
+    fn a_second_key_of_a_callsign_is_asked_about() {
+        let h = Home::new("second");
+        let (first, second) = (line("AA1AA"), line("AA1AA"));
+        h.1.trust_key(&first).unwrap();
+        assert_eq!(h.1.key_conflict(&second).as_deref(), Some("AA1AA"));
+        assert!(matches!(h.1.trust_key(&second), Err(Error::State(_))));
+        assert_eq!(h.trusted(), ["AA1AA"]);
+        // the same key again, another callsign, not a key: nothing to ask
+        for l in [&first, &line("BB2BB"), "a word"] {
+            assert_eq!(h.1.key_conflict(l), None, "{l}");
+        }
+        assert_eq!(h.1.trust_key(&first).unwrap(), "AA1AA");
+        assert_eq!(h.1.trust_another_key(&second).unwrap(), "AA1AA");
+        assert_eq!(h.trusted(), ["AA1AA", "AA1AA"]);
     }
 
     /// Our key's file cut short: said, and never written over (its secret is nowhere else).

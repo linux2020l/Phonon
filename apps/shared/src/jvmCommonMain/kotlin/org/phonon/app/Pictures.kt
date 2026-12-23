@@ -121,7 +121,11 @@ object Pictures {
     private const val PARTIAL_MARGIN_ROWS = 16     // image_codec.PARTIAL_MARGIN_ROWS
     private val PARTIAL_STEPS = intArrayOf(4, 16)  // image_codec.PARTIAL_STEPS
 
-    fun decode(data: ByteArray): Pixels? = PlatformImages.decode(data)
+    /** A received part's picture, if its file says exactly the size of its place (PROTOCOL 10). Only
+     *  the file's head is read before: 38 bytes can say 16383 x 16383, a gigabyte of pixels
+     *  (audit a2-14). */
+    private fun decodeSized(b: ByteArray, w: Int, h: Int, sample: Int = 1): Pixels? =
+        if (PlatformImages.bounds(b) == w to h) PlatformImages.decode(b, sample) else null
 
     /** Longest side and pixel count a picture is SHOWN at: an 8K picture is 132 MB of
      *  pixels per copy, more than a phone's app memory allows several times over (a crash
@@ -520,8 +524,7 @@ object Pictures {
         val (w, h) = (fw + sample - 1) / sample to (fh + sample - 1) / sample
         val canvas = Pixels.filled(w, h, GREY)
         var hasPreview = false
-        fun dec(b: ByteArray) = PlatformImages.decode(b, sample)
-        if (mode == LAYOUT_PREVIEW) objects[0]?.let(::decode)?.let {
+        if (mode == LAYOUT_PREVIEW) objects[0]?.let { b -> layout.preview.takeIf { it.size == 2 }?.let { (pw, ph) -> decodeSized(b, pw, ph) } }?.let {
             canvas.paste(bilinear(it, w, h), 0, 0)
             hasPreview = true
         }
@@ -530,7 +533,7 @@ object Pictures {
         layout.boxes.forEachIndexed { t, bx ->
             val (l, top, r, b) = bx
             val obj = first + t
-            val tile = objects[obj]?.let(::dec)
+            val tile = objects[obj]?.let { decodeSized(it, r - l, b - top, sample) }
             val (x, y) = l / sample to top / sample
             if (tile != null) {
                 canvas.paste(tile, x, y)
@@ -540,7 +543,7 @@ object Pictures {
             // not complete: its front at its top until rows of it decode
             fronts?.put(obj, PictureFront(obj, bx, top, fw, fh))
             val p = partial[obj] ?: return@forEachIndexed
-            val (img, rows) = decodePartial(p.first, p.second, sample) ?: return@forEachIndexed
+            val (img, rows) = decodePartial(p.first, p.second, sample, (r - l) to (b - top)) ?: return@forEachIndexed
             if (!hasPreview && rows < img.height) canvas.paste(img, x, y, alpha = 0.4)   // the guess, 40 % over grey
             canvas.paste(img, x, y, rows)
             fronts?.put(obj, PictureFront(obj, bx, minOf(b, top + rows * sample), fw, fh))
@@ -558,13 +561,14 @@ object Pictures {
      * the scene, not noise. Which rows are exact: decode again with other fillers (a random
      * byte every 4th, then 16th byte); from the first row that differs on, the filler
      * decides; minus one macroblock row of margin. Returns (picture, exact rows), or null.
-     * [sample] > 1: decoded subsampled, rows counted at that scale.
+     * [sample] > 1: decoded subsampled, rows counted at that scale. [size]: the part's place; a
+     * file of another size gives null (decodeSized).
      */
-    fun decodePartial(prefix: ByteArray, total: Int, sample: Int = 1): Pair<Pixels, Int>? {
+    fun decodePartial(prefix: ByteArray, total: Int, sample: Int = 1, size: Pair<Int, Int>? = null): Pair<Pixels, Int>? {
         if (prefix.isEmpty() || prefix.size >= total) return null
         val missing = total - prefix.size
-        fun decode(b: ByteArray) = PlatformImages.decode(b, sample)
-        fun truncated(b: ByteArray) = truncated(b, sample)
+        fun decode(b: ByteArray) = if (size == null) PlatformImages.decode(b, sample) else decodeSized(b, size.first, size.second, sample)
+        fun truncated(b: ByteArray) = if (size == null || PlatformImages.bounds(b) == size) truncated(b, sample) else null
         val base = decode(prefix + ByteArray(missing)) ?: return truncated(prefix)
         val rnd = Random(0x1A5)
         val others = mutableListOf<Pixels>()

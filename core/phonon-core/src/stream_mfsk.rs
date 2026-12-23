@@ -40,7 +40,7 @@
 //! for a false start (a codeword that does not decode, or a CRC-32 that fails, is dropped
 //! without a word).
 
-use crate::header::{Header, Layout};
+use crate::header::{Header, Layout, LayoutError};
 use crate::mfsk::{self, Block, BlockHeader, Description, Message, Record};
 use crate::packet::{Packet, CODEC_FILE};
 use crate::receiver::{make_result, n_objects, PartParams, ReceiveResult, Sync};
@@ -98,6 +98,8 @@ struct Session {
     st: SharedState,
     desc: Description,
     layout: Option<Layout>,
+    /// the description names a layout this receiver does not know (its text, said once)
+    newer: Option<String>,
     /// object events waiting for the layout
     held: Vec<Event>,
     /// the first block heard (the result's "preamble")
@@ -386,9 +388,20 @@ impl MfskListener {
         if sess.layout.is_none() {
             let obj0 = sess.st.lock().objects.get(&0).map(|o| o.first.obj_len);
             sess.layout = match sess.desc.layout() {
-                Some(l) if crate::header::layout_problem(l.mode, l.width as u32, l.height as u32).is_empty() => Some(l),
-                _ if codec == CODEC_FILE => mfsk::file_layout(&sess.desc, obj0),
-                _ => None,
+                Some(Ok(l)) => Some(l),
+                Some(Err(LayoutError::Newer(m))) => {
+                    if sess.newer.is_none() {
+                        // (said once, as a segment header's; its packets have no place to go)
+                        let text = format!("picture layout {m}");
+                        out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
+                                                   header: None, newer: Some(text.clone()), fast_header: None });
+                        sess.newer = Some(text);
+                    }
+                    None
+                }
+                Some(Err(LayoutError::Bad(_))) => None,
+                None if codec == CODEC_FILE => mfsk::file_layout(&sess.desc, obj0),
+                None => None,
             };
             if let Some(l) = sess.layout {
                 sess.st.lock().begin(n_objects(&l));
@@ -450,7 +463,7 @@ impl MfskListener {
             g.n_before
         };
         self.repair = None;     // (what waited was this transmission's hint, or nothing)
-        self.session = Some(Session { image_id, sf, block, record: Vec::new(), round, st, desc: Description::default(), layout: None, held: vec![],
+        self.session = Some(Session { image_id, sf, block, record: Vec::new(), round, st, desc: Description::default(), layout: None, newer: None, held: vec![],
                                       anchor: s.clone(), blocks: 0, n_before, end: s.start });
     }
 
@@ -471,7 +484,11 @@ impl MfskListener {
                     result = Some(r);
                 }
                 // its packets stay in the memory: a repeat completes it
-                None if !s.objects.is_empty() => reason = "the picture's description was not heard".into(),
+                None if !s.objects.is_empty() => reason = match (&sess.newer, sess.desc.layout()) {
+                    (Some(n), _) => format!("a newer format ({n}): update the app"),
+                    (None, Some(Err(LayoutError::Bad(why)))) => format!("the picture's description is wrong: {why}"),
+                    _ => "the picture's description was not heard".into(),
+                },
                 _ => {}
             }
             if result.is_none() && reason.is_empty() {

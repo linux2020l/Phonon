@@ -90,6 +90,33 @@ pub fn layout_problem(mode: u8, width: u32, height: u32) -> String {
     String::new()
 }
 
+/// Why the layout fields of a header or of an M-FSK description are refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayoutError {
+    /// a layout added after this receiver ("update the app", PROTOCOL 16.2)
+    Newer(u8),
+    Bad(String),
+}
+
+/// The layout fields as they came -> the layout: the one check for a header (PROTOCOL 5.1) and
+/// for an M-FSK description (19.3), so that nothing after it has to doubt a size, a number of
+/// objects or strips. A grid half of 0 reads as 1 (layouts 0-3); a stream's halves are 1..15,
+/// with strips that fit the height (10.1).
+pub fn check_layout(mode: u8, width: u16, height: u16, grid: u8) -> Result<Layout, LayoutError> {
+    if mode > MAX_LAYOUT {
+        return Err(LayoutError::Newer(mode));
+    }
+    let problem = layout_problem(mode, width as u32, height as u32);
+    if !problem.is_empty() {
+        return Err(LayoutError::Bad(problem));
+    }
+    let (cols, rows) = (grid >> 4, grid & 15);
+    if crate::picture::is_stream(mode) && (cols == 0 || !crate::av1_picture::strips_valid(height as usize, rows as usize)) {
+        return Err(LayoutError::Bad(format!("{rows} strips in {cols} objects do not fit {height} rows")));
+    }
+    Ok(Layout { mode, width, height, cols: cols.max(1), rows: rows.max(1) })
+}
+
 /// 40 coded bytes. Err if the modem or FEC name is not in the tables.
 pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     let base = h.modem.as_str();
@@ -170,8 +197,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     // redundancy versions (the regular ones), a reserved byte other than 0: garbage (PROTOCOL 5.1)
     let has_rv = fec.is_some_and(|f| crate::ldpc::full_of(f).is_some());
     if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec.is_none()
-        || depth == 0 || rv > 3 || (rv != 0 && !has_rv) || mode > MAX_LAYOUT
-        || !layout_problem(mode, width as u32, height as u32).is_empty()
+        || depth == 0 || rv > 3 || (rv != 0 && !has_rv)
         // the old custom-band bytes must be 0: anything else is garbage (PROTOCOL 5.2)
         || lo != 0 || hi != 0 {
         return None;
@@ -180,9 +206,10 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
         return None;
     }
     let modem = MODEM_IDS[modem_id as usize]?.to_string();
-    let layout = Layout { mode, width, height, cols: (grid >> 4).max(1), rows: (grid & 0xF).max(1) };
-    // a stream of strips (codecs 3, 4): 1..15 objects, strips that fit the height (PROTOCOL 10.1)
-    if crate::picture::is_stream(mode) && (grid >> 4 == 0 || !crate::av1_picture::strips_valid(height as usize, layout.rows as usize)) {
+    let layout = check_layout(mode, width, height, grid).ok()?;
+    // an analog or neural body is one picture (PROTOCOL 12); as another layout its size would not
+    // have been checked: 0 x 0 stopped the receiver (audit a2-2)
+    if crate::analog::is_analog(&modem) && mode != crate::picture::LAYOUT_IMAGE {
         return None;
     }
     Some(Header { modem, fec: fec?.to_string(), depth, n_blocks,
@@ -297,6 +324,26 @@ mod tests {
         }
         for (w, h_) in [(0, 0), (256, 0), (5, 1)] {
             assert!(!seen(&with(&|h| h.layout = Layout { mode: 3, width: w, height: h_, cols: 1, rows: 1 })), "file {w} {h_}");
+        }
+    }
+
+    /// The one check of the layout fields, for headers and M-FSK descriptions; an analog modem
+    /// has only layout 1 (its body is one picture, and its size must have been checked).
+    #[test]
+    fn layouts_checked_in_one_place() {
+        let ok = |m, w, h, g| check_layout(m, w, h, g).is_ok();
+        assert!(ok(0, 0, 0, 0) && ok(1, 1, 1, 0) && ok(2, 8192, 4096, 0xFF) && ok(3, 255, 0, 0x11) && ok(4, 480, 480, 0xF8));
+        assert_eq!(check_layout(1, 64, 48, 0).unwrap(), Layout { mode: 1, width: 64, height: 48, cols: 1, rows: 1 });
+        for (m, w, h, g) in [(1, 0, 48, 0x11), (2, 64, 0, 0x11), (3, 0, 0, 0x11), (3, 256, 0, 0x11), (4, 64, 48, 0x01), (4, 64, 48, 0x10),
+                             (5, 64, 48, 0x19), (5, 0, 48, 0x11)] {
+            assert!(matches!(check_layout(m, w, h, g), Err(LayoutError::Bad(_))), "layout {m}, {w} x {h}, grid {g:#x}");
+        }
+        assert_eq!(check_layout(6, 64, 48, 0), Err(LayoutError::Newer(6)));
+        for (modem, mode, want) in [("air-analog", 1, true), ("air-analog", 0, false), ("air-analog", 2, false), ("air-analog", 3, false),
+                                    ("air-jscc-c16-ml", 1, true), ("air-jscc-c16-ml", 0, false), ("air-16qam", 0, true)] {
+            let layout = Layout { mode, width: 64, height: if mode == 3 { 0 } else { 48 }, cols: 1, rows: 1 };
+            let h = Header { modem: modem.into(), rv: 0, fec: "ldpc".into(), layout, ..sample() };
+            assert_eq!(decode(&encode(&h).unwrap(), None, &mut vec![]).is_some(), want, "{modem}, layout {mode}");
         }
     }
 

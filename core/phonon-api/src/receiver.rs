@@ -307,9 +307,13 @@ pub struct FileInfo {
     /// complete: the signature (null: not signed)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<Option<SignatureInfo>>,
-    /// a text message's text: complete, or (complete false) the text so far, unchecked
+    /// a text message's text: complete, or (complete false) the text so far, unchecked; its
+    /// first 256 kB
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// complete: `message` is only the text's start (all of it is in the saved file)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_cut: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub crc_ok: Option<bool>,
     /// complete: where it was saved ("": not saved)
@@ -483,7 +487,7 @@ impl Receiver {
 
     /// The classic SSTV picture being received (or the last one) as PNG; empty: none.
     pub fn sstv_png(&self) -> Vec<u8> {
-        self.with(|r| r.sstv_pic.as_ref().map_or(vec![], |p| ic::image::png_rgb(&p.image, p.mode.width, p.mode.height)))
+        self.with(|r| r.sstv_pic.as_ref().map_or(vec![], |p| ic::image::png_rgb(&p.image, p.mode.width, p.mode.height).unwrap_or_default()))
     }
 
     /// The picture in strips (codec 3 AV1, codec 4 black and white) from what arrived so far: RGB with the exact rows, rows
@@ -536,7 +540,7 @@ impl Receiver {
 
     /// That picture as PNG (empty: none), [`Self::av1_picture`].
     pub fn av1_png(&self) -> Vec<u8> {
-        self.av1_picture().map_or(vec![], |p| ic::image::png_rgb(&p.rgb, p.width, p.height))
+        self.av1_picture().map_or(vec![], |p| ic::image::png_rgb(&p.rgb, p.width, p.height).unwrap_or_default())
     }
 
     /// A received file's bytes (empty: none complete).
@@ -556,7 +560,7 @@ impl Receiver {
             Some((b.w, b.h, ic::bilevel_picture::to_rgb(&b)))
         } else {
             ic::av1_picture::decode_avif(&d)
-        }).map_or(vec![], |(w, h, rgb)| ic::image::png_rgb(&rgb, w, h))
+        }).map_or(vec![], |(w, h, rgb)| ic::image::png_rgb(&rgb, w, h).unwrap_or_default())
     }
 
     /// The last block's points (asked for only while a view shows them).
@@ -943,9 +947,10 @@ impl RxApp {
                                text: Some(info.as_ref().is_some_and(|i| i.2)), sealed: Some(sealed), parts: Some(have),
                                n: Some(n), message: preview, ..FileInfo::default() }, None);
         };
+        let (message, cut) = if f.text { ic::filedata::shown_text(&f.data) } else { Default::default() };
         (FileInfo { complete: Some(true), name: Some(f.name.clone()), size: Some(f.data.len()), text: Some(f.text),
                     voice: Some(f.voice), image: Some(f.image), sealed: Some(f.sealed), signature: Some(None),
-                    message: Some(if f.text { String::from_utf8_lossy(&f.data).into_owned() } else { String::new() }),
+                    message: Some(message), message_cut: Some(cut),
                     crc_ok: Some(f.crc_ok), saved: Some(self.saved.clone()), save_error: self.save_error.clone(),
                     ..FileInfo::default() },
          f.signature.clone())
@@ -1176,6 +1181,28 @@ mod tests {
             } else {
                 assert_eq!((done, objects, kept, f.complete), (vec![(false, true, 0)], 1, 0, Some(false)));
             }
+        }
+    }
+
+    /// Audit a2-8: 10 kB on air can be 10 MB of text. The app gets the first 256 kB, cut at a whole
+    /// letter, and is told so; the file on disk has all of it.
+    #[test]
+    fn a_huge_text_is_cut_for_the_screen_only() {
+        let dir = std::env::temp_dir().join(format!("phonon_text_{}", std::process::id()));
+        for (text, cut) in [("\u{457}".repeat(200_000), true), (format!("a{}", "\u{457}".repeat(200_000)), true), ("short".into(), false)] {
+            let r = Station::new().receiver();
+            r.with(|r| {
+                r.layout = Some(Layout { mode: ic::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 });
+                r.content += 1;
+                r.objects = [(0, ic::filedata::wrap(text.as_bytes(), "long.txt", true, false, false))].into();
+            });
+            let f = r.file_info(&dir, "");
+            let saved = std::fs::read(f.saved.unwrap()).unwrap();
+            let shown = f.message.unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!((f.message_cut, saved == text.as_bytes()), (Some(cut), true));
+            assert!(text.starts_with(&shown) && shown.len() <= 256 * 1024 && (cut || shown == text), "{} bytes shown", shown.len());
+            assert!(!cut || shown.len() > 256 * 1024 - 4);
         }
     }
 
