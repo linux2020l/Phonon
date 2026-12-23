@@ -141,6 +141,7 @@ How to read:
 | E81 | 12-22 | A segment's first block (narrow, ultra) | live narrow-1024qam lost the first block of every segment (0-2 of 8 codewords): its own channel estimate over +-4 symbols is too noisy; +-16 as a second try: 7-8 of 8, HF unchanged (RX-51, B25) |
 | E82 | 12-22 | How a loss of sensitivity is noticed | the live regression held mostly retired codes and its `compare` did not see a 3 dB error of the SNR; now 127 more recordings, a verdict on lost codewords and SNR, a table of codewords at every modem's threshold (`margin quick`: 0.25-0.5 dB in one modem), thresholds in dB for every modem, still / echo / moving (`margin db`) |
 | E83 | 12-23 | The soft bits' weights | six faults of the weights, none on air: loud input, two modulations in one codeword, a repeat at another volume, a whistle in narrow, a slightly wrong clock, a short room-64qam block; three independent noise sets: 91 cases of 104 better, none worse; live 411 -> 412 complete, lost codewords -18 % (RX-55, B26) |
+| E84 | 12-23 | A foreign tone near 7 kHz | taken for the air pilot, it stretched narrow, room and fsk4: 0 of 4 transmissions at 20 dB under the signal; the delay stands still for a modem without a pilot, the stretched second is made again: 4 of 4 (RX-57, B28) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5888,3 +5889,22 @@ the header: another default, no format change (ROADMAP).
 | RX-55 | 23 | 4 | 1 | 0 | 0 | 0 |
 
 So its SNR at 2 % lost is 24.72 -> 22.86 dB, with the echo 26.24 -> 24.61.
+
+### E84 A foreign tone near 7 kHz
+
+2026-12-23, audit a1-7. Complete transmissions of 4 (12 s each, 30 ppm; narrow-qpsk and fsk4 at 6 dB, the others at 20),
+a steady tone at the given level under the signal. "Part 1" = the delay stands still from the first segment on;
+"part 2" = the band also made again from the preamble; "all" = also an unreadable header read from the raw audio.
+
+| | RX-56 | part 1 | parts 1 + 2 | all (RX-57) |
+|---|---|---|---|---|
+| narrow-qpsk, 7030 Hz, -20 dB | 0 | 0 | 4 | 4 |
+| narrow-qpsk, 7010 Hz, -10 dB | 0 | 4 | 4 | 4 |
+| narrow-64qam, 7030 Hz, -20 dB | 0 | 0 | 0 | 4 |
+| fsk4, 7030 Hz, -10 dB | 0 | 0 | 4 | 4 |
+| room-16qam, 7030 / 6950 Hz, -20 dB | 0 / 0 | | | 4 / 4 |
+| room-16qam, 7010 Hz, -10 dB | 0 | | | 4 |
+| no tone, each modem | 4 | 4 | 4 | 4 |
+
+The columns before the last are from the trial (narrow-qpsk there at a lower SNR). The delay must be let go again: left
+standing after the transmission, the next air-16qam from a moving phone was lost (a test holds it).

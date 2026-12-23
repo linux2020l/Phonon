@@ -847,6 +847,26 @@ ppm on, though the receiver accepts 300.
 fsk4_follows_the_clock`); at the threshold, 30 ppm: +0.02 dB still, +0.03 with an echo; at 150 ppm, -4 dB: 24 -> 0 of 72
 codewords lost (audit).
 
+### B28. A tone near 7 kHz that is not the pilot (receiver only, 2026-12-23, RX-57)
+**Decision** (the author; audit a1-7): a modem without a pilot (narrow, room, fsk4) is received with the path delay
+standing still (`Dewarper::stand_still`):
+1. A header of such a modem, while the dewarper follows a tone that has moved the delay since the preamble: the band is
+   made again from 0.1 s before the preamble, from the stored raw audio, and the preamble is found again there.
+2. A header that does not decode while a tone is followed is read once more on the side, from the raw audio; if it is of
+   such a modem, as in 1.
+3. The delay stands still until the transmission ends (or until nothing is being received), then follows again.
+   The look back and the post-processing read such a modem from the raw audio.
+**Why**: the audible band always passes the dewarper (PROTOCOL 14), and a whistle or a carrier within ~70 Hz of 7000 Hz
+passes its gate. 30 Hz off is read as 4300 ppm of motion: the whole transmission was lost, header included, already with
+the tone 20 - 26 dB under the signal, and nothing said why.
+**Rejected**: only 3 (the plan's "simple" form): the header is known ~1 s after the preamble, and that second is already
+stretched (narrow-qpsk, narrow-64qam: 0 of 4 as before). Reading every modem from the raw audio too, always: twice the
+work for a rare fault. A message on the screen: no recording has ever had such a tone (11.5 h).
+**Not cured**: air-\* with a foreign tone beside its own pilot; a file read by the batch receiver (`receiver::receive`:
+the Python tools); a tone that begins in the middle of a segment.
+**Cost**: ~4 s of raw audio read once a transmission, only when a tone is followed. Without a tone nothing runs.
+**Evidence**: DESIGN E84; `tests/receptions.rs`, `doppler::tests::a_foreign_tone_no_longer_stretches`.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

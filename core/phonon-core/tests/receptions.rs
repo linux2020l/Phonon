@@ -1,5 +1,6 @@
 //! Receptions a fault of the receiver lost (audit of 2026-12), through the live receiver, one test for
-//! each: the soft bits' weights (RX-55, DECISIONS B26). Fixed seeds; the SNRs are in 3 kHz, average
+//! each: the soft bits' weights (RX-55, DECISIONS B26), a foreign tone
+//! near the air pilot (RX-57, B28). Fixed seeds; the SNRs are in 3 kHz, average
 //! reference, and lie where the fault lost much and the right receiver little.
 
 use phonon_core as ic;
@@ -130,4 +131,35 @@ fn a_slightly_wrong_clock_costs_nothing() {
     let mut st = RxState::default();
     dec.step(&x, &mut st);
     assert_eq!((st.total, st.failed), (p.depth, 0));
+}
+
+/// A steady tone 30 Hz beside the air pilot, 10 or 20 dB under the signal: the receiver followed it as if it
+/// were the transmission's own and stretched the band, for the modems that have no pilot.
+#[test]
+fn a_foreign_tone_near_the_pilot() {
+    let tone = |x: &[f64], db: f64| -> Vec<f64> {
+        let a = LEVEL * 2f64.sqrt() * 10f64.powf(db / 20.0);
+        x.iter().enumerate().map(|(i, v)| v + a * (std::f64::consts::TAU * 7030.0 * i as f64 / SR as f64).cos()).collect()
+    };
+    std::thread::scope(|s| for (modem, bytes, snr, tone_db) in [
+            ("narrow-qpsk", 1_500, 6.0, -10.0), ("narrow-64qam", 2_000, 20.0, -20.0),
+            ("room-16qam", 1_500, 20.0, -20.0), ("fsk4", 400, 6.0, -10.0)] {
+        s.spawn(move || {
+            let x = noisy(&tone(&transmission(modem, bytes), tone_db), LEVEL * LEVEL, snr, 60);
+            assert!(hear(&[x.clone()]).2, "{modem}");
+            if modem == "narrow-64qam" {
+                // ... and the next one, that has a pilot of its own, is followed again: a clock error
+                // of 30 ppm and a phone that moves 5 cm to and fro every 2 s
+                let air = transmission("air-16qam", 6_000);
+                let moving: Vec<f64> = (0..air.len()).map(|i| {
+                    let p = i as f64 + 0.05 / 343.0 * SR as f64 * (std::f64::consts::PI * i as f64 / SR as f64).sin();
+                    let k = p.floor().max(0.0) as usize;
+                    let f = p - k as f64;
+                    air.get(k).copied().unwrap_or(0.0) * (1.0 - f) + air.get(k + 1).copied().unwrap_or(0.0) * f
+                }).collect();
+                let (_, _, complete) = hear(&[x, noisy(&moving, LEVEL * LEVEL, 25.0, 61)]);
+                assert!(complete, "air-16qam after it");
+            }
+        });
+    });
 }

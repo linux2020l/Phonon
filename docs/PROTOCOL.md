@@ -869,7 +869,8 @@ consistency gate: steady envelope + consistent phase steps for 100 ms, smoothing
 +-40 ms), then reads the audio at t = s + D(s) (32-tap windowed sinc; ultra: cubic
 Lagrange interpolation of the complex baseband, plus the rotation 2 pi 17 kHz D). Without a pilot the audio passes unchanged. The
 audible receiver always runs through it, so transmissions without a pilot must not
-contain a steady tone near 7 kHz for 100 ms (no carrier can sit there: 6.3).
+contain a steady tone near 7 kHz for 100 ms (no carrier can sit there: 6.3). A tone followed while a
+modem without a pilot is received is somebody else's: the delay then stands still (RX-57, DECISIONS B28).
 
 ## 15. Receiver behaviour (reference)
 

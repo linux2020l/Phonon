@@ -64,6 +64,10 @@ pub struct PilotTracker {
     raw_d: Vec<f64>,
     pub dt: Vec<f64>,
     pub dd: Vec<f64>,
+    /// the delay stands still: the tone followed is no transmission's pilot (Dewarper::stand_still)
+    held: bool,
+    /// when the delay last changed
+    moved: f64,
     /// the gate has opened at least once
     pub active: bool,
     /// the pilot's level and the mean step (samples per step) while it is followed
@@ -87,7 +91,7 @@ impl PilotTracker {
             t1: vec![Complex64::new(0.0, 0.0); PILOT_H1.len() - 1],
             t2: vec![Complex64::new(0.0, 0.0); h2.len() - 1],
             n: 0, m: 0, last: None, gate: Complex64::new(0.0, 0.0), run: 0, pending: vec![],
-            m1: 0.0, m2: 0.0, raw_t: vec![], raw_d: vec![], dt: vec![-1e9], dd: vec![0.0], active: false,
+            m1: 0.0, m2: 0.0, raw_t: vec![], raw_d: vec![], dt: vec![-1e9], dd: vec![0.0], held: false, moved: -1e9, active: false,
             level: 0.0, mean_inc: 0.0, hole: None,
         }
     }
@@ -187,6 +191,9 @@ impl PilotTracker {
                     } else if self.run < CONFIRM {
                         self.pending.push(inc);
                     } else {
+                        if self.held {
+                            self.pending.clear();
+                        }
                         if !self.pending.is_empty() {
                             // the pilot's first ms, added afterwards to the values still
                             // in the smoothing window
@@ -218,6 +225,11 @@ impl PilotTracker {
 
     /// One raw track value; the smoothed one for the middle of the window.
     fn push(&mut self, t: f64, d: f64) {
+        let before = self.raw_d.last().copied().unwrap_or(0.0);
+        let d = if self.held { before } else { d };
+        if d != before {
+            self.moved = t;
+        }
         self.raw_t.push(t);
         self.raw_d.push(d);
         if self.raw_d.len() == 2 * SMOOTH + 1 {
@@ -297,6 +309,48 @@ impl Dewarper {
         out
     }
 
+    /// The delay stands still (`on`), or follows the tone again from where it stood. For a tone that is
+    /// not the transmission's: a modem without a pilot is received (narrow, room, fsk4), and something
+    /// steady sounds near 7 kHz. Its frequency is not exactly the pilot's, so following it stretches the
+    /// whole band: 30 Hz off = 4300 ppm (DECISIONS B28).
+    pub fn stand_still(&mut self, on: bool) {
+        self.tracker.held = on;
+    }
+
+    pub fn stands_still(&self) -> bool {
+        self.tracker.held
+    }
+
+    /// A tone is followed, and it has moved the delay after output sample `s`.
+    pub fn moved_after(&self, s: i64) -> bool {
+        self.tracker.locked() && self.tracker.moved > s as f64
+    }
+
+    /// The input sample of output sample `s`, by the delay now.
+    pub fn input_of(&self, s: i64) -> i64 {
+        s + self.tracker.raw_d.last().copied().unwrap_or(0.0).round() as i64
+    }
+
+    /// The output samples from `from` up to the last one given, once more, with the delay standing
+    /// still at what it is now; it goes on standing. `read(a, n)` = the n input samples from a on; None
+    /// (they are not kept any more): nothing changes.
+    pub fn stand_still_from(&mut self, from: i64, read: impl FnOnce(i64, usize) -> Option<Vec<f64>>) -> Option<Vec<f64>> {
+        let lead = HALF + 8; // (what `process` keeps before the sample it reads next)
+        let base = self.input_of(from) - lead;
+        let x = read(base, usize::try_from(self.tracker.n as i64 - base).ok()?)?;
+        // (through the same interpolator as `process`: its gain at whole samples is 0.996, not 1)
+        let pos: Vec<f64> = (0..self.s - from).map(|i| (lead + i) as f64).collect();
+        let mut out = vec![0.0; pos.len()];
+        read_sinc(&x, &pos, &SINC_WIN, &mut out);
+        let d = (self.input_of(from) - from) as f64;
+        let tr = &mut self.tracker;
+        tr.held = true;
+        tr.raw_d.fill(d);
+        (tr.dt, tr.dd) = (vec![-1e9, *tr.dt.last().unwrap()], vec![d, d]);
+        (self.base, self.x) = (base, x);
+        Some(out)
+    }
+
     pub fn flush(&mut self) -> Vec<f64> {
         let n = 2 * self.tracker.latency() + 4 * HALF as usize + 256;
         self.process(&vec![0.0; n])
@@ -316,6 +370,33 @@ pub fn dewarp(samples: &[f64], hz: f64) -> Vec<f64> {
 mod tests {
     use super::*;
     use crate::signals::{AIR_PILOT_HZ, PILOT_AMPLITUDE};
+
+    /// A tone 30 Hz beside the pilot stretches the band; made again from `from` on, the band is the
+    /// input itself, shifted by a whole number of samples, and stays so in the next pieces.
+    #[test]
+    fn a_foreign_tone_no_longer_stretches() {
+        let n = 4 * FS as usize;
+        let x: Vec<f64> = (0..n).map(|i| 0.05 * (2.0 * PI * (AIR_PILOT_HZ + 30.0) * i as f64 / FS).cos()
+                                        + 0.3 * (2.0 * PI * 440.0 * i as f64 / FS).sin()).collect();
+        let (now, from) = (3 * FS as usize, 2 * FS as i64);
+        let mut d = Dewarper::new(AIR_PILOT_HZ);
+        let mut y: Vec<f64> = x[..now].chunks(4800).flat_map(|c| d.process(c)).collect();
+        assert!(d.moved_after(from));
+        assert!((d.input_of(0)).abs() > 300, "{} samples: the tone was not followed", d.input_of(0));
+        // (not kept any more: nothing changes)
+        assert!(d.stand_still_from(from, |_, _| None).is_none() && !d.stands_still());
+        let again = d.stand_still_from(from, |a, n| Some(x[a as usize..a as usize + n].to_vec())).unwrap();
+        assert_eq!(again.len(), y.len() - from as usize);
+        y.truncate(from as usize);
+        y.extend(again);
+        y.extend(x[now..].chunks(4800).flat_map(|c| d.process(c)));
+        let shift = d.input_of(0);
+        assert!(y.len() > now + 24_000);
+        for s in from as usize..y.len() {
+            // (0.4 %: the interpolator's gain)
+            assert!((y[s] - x[(s as i64 + shift) as usize]).abs() < 2e-3, "sample {s}");
+        }
+    }
 
     /// The air pilot (15 dB in 3 kHz, the receiver's clock 30 ppm fast) muted for 20 ms
     /// once a second: the track stays on its straight line through the holes (HOLE_*:

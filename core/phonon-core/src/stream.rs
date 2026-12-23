@@ -108,6 +108,14 @@ impl FrontEnd {
             FrontEnd::Down(d) => d.tracker.locked(),
         }
     }
+
+    /// The audible band's (every ultra OFDM modem has a pilot: there no tone is foreign by the modem).
+    fn dewarper(&mut self) -> Option<&mut Dewarper> {
+        match self {
+            FrontEnd::Dewarp(d) => Some(d),
+            FrontEnd::Down(_) => None,
+        }
+    }
 }
 
 /// One part of the open transmission (the reference's session["part"]).
@@ -619,6 +627,13 @@ impl BandReceiver {
             }
             let (h, timing) = self.read_header(&s);
             self.searched_to = s.start + self.pre_len;
+            let again = match &h {
+                Some(h) => self.unwarp(&s, h, sh),
+                None => self.unwarp_unread(&s, sh),
+            };
+            if again {
+                return true; // (the same preamble is found once more, in the band made again)
+            }
             if self.unconfirmed(&s, &h) {
                 continue;
             }
@@ -646,6 +661,11 @@ impl BandReceiver {
             return true;
         }
         self.searched_to = self.searched_to.max(end - self.pre_len);
+        if let Some(d) = self.front.dewarper() {
+            // nothing is being received: the next one may have a pilot (`unwarp` stopped the delay for
+            // a header that did not decode the second time, or for a picture we have)
+            d.stand_still(false);
+        }
         if self.buf.data.len() as i64 > self.keep + SR as i64 {
             self.buf.drop_before(end - self.keep); // keep KEEP_S of audio while idle
         }
@@ -653,6 +673,73 @@ impl BandReceiver {
             self.floor = end - self.keep;
         }
         false
+    }
+
+    /// A header of a modem without a pilot, while the dewarper follows a tone: the tone is somebody
+    /// else's (a whistle, a carrier near 7 kHz), and the second since the preamble is already stretched
+    /// by it. The band is made again from there on, from the raw audio, the delay standing still
+    /// (DECISIONS B28). true = made again: look for the preamble once more.
+    fn unwarp(&mut self, s: &Sync, h: &Header, sh: &mut Shared) -> bool {
+        // what a search may start before the preamble, and the preamble may move: 0.1 s
+        let from = s.start - (0.1 * SR) as i64;
+        let (base, end) = (self.buf.base, self.buf.end());
+        let Some(d) = self.front.dewarper() else { return false };
+        // Only as it arrives. In a backlog (searched when the transmission before it was closed) the
+        // tone followed NOW may be the pilot of the next one.
+        let fresh = end - s.start < sync_samples(blip_kind(s)) + 2 * SR as i64;
+        if crate::rx_status::has_pilot(&h.modem) || analog::is_analog(&h.modem) || d.stands_still()
+            || !d.moved_after(s.start) || !fresh || from < base {
+            return false;
+        }
+        let Some(y) = d.stand_still_from(from, |a, n| Self::raw_from(sh, a, n)) else { return false };
+        self.buf.data.truncate((from - base) as usize);
+        self.buf.data.extend_from_slice(&y);
+        self.searched_to = from;
+        self.last_search_end = i64::MIN / 2;
+        true
+    }
+
+    /// The same for a header that did not decode: a dense one (narrow-64qam's) does not survive the
+    /// stretching, so it is read on the side, from the raw audio.
+    fn unwarp_unread(&mut self, s: &Sync, sh: &mut Shared) -> bool {
+        let Some(d) = self.front.dewarper() else { return false };
+        if d.stands_still() || !d.moved_after(s.start) {
+            return false;
+        }
+        let a = d.input_of(s.start) - (0.1 * SR) as i64;
+        let n = sync_samples(blip_kind(s)) + (0.2 * SR) as i64;
+        let Some(x) = Self::raw_from(sh, a, n as usize) else { return false };
+        for p in syncmod::find_all_preambles(&x, WEAK_PREAMBLE_SCORE) {
+            let p = Sync { start: p.start as i64, score: p.score, freq_offset_hz: p.freq_offset_hz,
+                           fast_header: p.fast_header, span: None };
+            if let (Some(h), _) = receiver::read_header(&x, &p, false, &mut vec![]) {
+                return self.unwarp(s, &h, sh);
+            }
+        }
+        false
+    }
+
+    /// `n` raw samples from input sample `a` on (past the end silence, as the front end's flush gives
+    /// itself); None = the store no longer has them.
+    fn raw_from(sh: &mut Shared, a: i64, n: usize) -> Option<Vec<f64>> {
+        if a < sh.store.start() as i64 {
+            return None;
+        }
+        let mut x = sh.store.read(a as u64, n).ok()?;
+        x.resize(n, 0.0);
+        Some(x)
+    }
+
+    /// The raw audio of a stretch as this band hears it, for the batch receiver. A modem without a
+    /// pilot: as it is, a tone in it is foreign.
+    fn band_audio(raw: Vec<f64>, ultra: bool, has_pilot: bool) -> Vec<f64> {
+        if ultra {
+            crate::ultra::to_baseband(&raw)
+        } else if has_pilot {
+            crate::doppler::dewarp(&raw, AIR_PILOT_HZ)
+        } else {
+            raw
+        }
     }
 
     /// A postamble heard while idle: one batch pass over the kept audio, "done".
@@ -702,11 +789,12 @@ impl BandReceiver {
         self.looked = self.looked.max(2 * b - LOOK_AGAIN * self.keep) + b - a;
         self.looked_to = b;
         let (image_id, layout) = (sess.image_id, sess.layout);
+        let has_pilot = crate::rx_status::has_pilot(&h.modem);
         // a fresh state, not a copy of the picture's: the live pass adds to that one
         // meanwhile; the two are joined packet by packet when this ends (merge_from)
         let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
             let _p = crate::profile::span(crate::profile::Stage::Post);
-            let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
+            let audio = Self::band_audio(raw, ultra, has_pilot);
             let st = Locked::new(RxState { listening: false, ..Default::default() });
             receiver::receive_band_into(&audio, false, st.clone(), image_id, layout, ultra);
             st.into_value()
@@ -805,6 +893,13 @@ impl BandReceiver {
         dec.round = part.key.3;
         dec.tag = sess.st.lock().new_tag();
         dec.pilot_locked = self.front.locked();
+        if let Some(d) = self.front.dewarper() {
+            // a tone followed now, by a modem that sends none, is somebody else's (see `unwarp`): the
+            // delay stands still until the transmission ends, and says nothing about the clock
+            let foreign = !crate::rx_status::has_pilot(&part.params.modem) && (d.stands_still() || dec.pilot_locked);
+            d.stand_still(foreign);
+            dec.pilot_locked &= !foreign;
+        }
         sess.dec = Some(dec);
         sess.n_blocks = n_blocks;
         sess.first_block = first_block;
@@ -1237,6 +1332,9 @@ impl BandReceiver {
     /// The transmission ended: back to listening at once; "done" now, or when its
     /// post-processing ends.
     fn finalize(&mut self, resume_at: Option<i64>, sh: &mut Shared, results: &mut Vec<Done>) {
+        if let Some(d) = self.front.dewarper() {
+            d.stand_still(false);
+        }
         let mut sess = self.session.take().unwrap();
         // the look back's packets belong to this transmission's result: it is waited for
         // (it began with the transmission, so it has nearly always ended by now)
@@ -1335,11 +1433,12 @@ impl BandReceiver {
             // is shared (RxState is plain data, Send)
             let state = job.st.lock().clone();
             let (ultra, listening, image_id, layout) = (self.ultra, sh.listening, job.sess.image_id, job.sess.layout);
+            let has_pilot = job.sess.part.as_ref().is_none_or(|p| crate::rx_status::has_pilot(&p.params.modem));
             let cancel = job.cancel.clone();
             let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
                 let _p = crate::profile::span(crate::profile::Stage::Post);
                 crate::cancel::install(cancel);
-                let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
+                let audio = Self::band_audio(raw, ultra, has_pilot);
                 let st = Locked::new(state);
                 let out = receiver::receive_band_into(&audio, listening, st.clone(), image_id, layout, ultra);
                 let state = st.into_value();
