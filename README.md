@@ -28,7 +28,7 @@ and the radio makes reception much more reliable and the whole thing easier to u
   </tr>
 </table>
 
-> **Beta (v0.5.0): expect bugs.** This is a test version.
+> **Beta (v0.6.0): expect bugs.** This is a test version.
 > - The interface is **not optimised yet**: on a weaker phone or PC some screens can be slow
 >   or stutter.
 > - The protocol is specified but **not frozen**: the on-air format may still change, and a
