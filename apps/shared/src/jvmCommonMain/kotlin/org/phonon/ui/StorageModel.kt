@@ -202,7 +202,7 @@ object StorageModel {
     fun keep(name: String, bytes: ByteArray, dir: File = outboxDir): String {
         dir.mkdirs()
         val f = freeFile(dir, safeName(name))
-        f.writeBytes(bytes)
+        org.phonon.app.writeWhole(f, bytes)             // (never seen half-written, and not left so by a killed app)
         return f.name
     }
 

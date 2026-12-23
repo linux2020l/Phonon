@@ -97,6 +97,10 @@ class StorageToSendTest {
 
     private fun ComposeUiTest.listed(t: String) = waitUntil(timeoutMillis = 10_000) { count(t) > 0 }
 
+    /** A file on one of Storage's lists. */
+    private fun ComposeUiTest.stored(name: String) =
+        waitUntil(timeoutMillis = 10_000) { storageListsAre(rx, File(root, "wav"), box) && count(name) > 0 }
+
     @Test
     fun keepForLaterPictureAndTextLandInToSendWithTheOriginalBytes() {
         runDesktopComposeUiTest(420, 900) {
@@ -161,7 +165,7 @@ class StorageToSendTest {
             setContent { Themed(420, 900) { TransmitPhone() } }
             waitForIdle()
             onNodeWithText("From Storage").performClick()
-            listed("got_picture.png")
+            stored("got_picture.png")
             // pictures only: the note is not offered for picture content
             assertEquals(0, count("got_note.txt"))
             shot(onAllNodes(isRoot())[0].captureToImage(), "from_storage_narrow_en.png")
@@ -183,7 +187,7 @@ class StorageToSendTest {
             setContent { Themed(420, 900) { TransmitPhone() } }
             waitForIdle()
             onNodeWithText("From Storage").performClick()
-            listed("queued.zip"); listed("got_note.txt"); listed("got_picture.png")
+            stored("queued.zip"); stored("got_note.txt"); stored("got_picture.png")
             onNode(hasText("queued.zip"), useUnmergedTree = true).performClick()
             waitUntil(timeoutMillis = 10_000) { TxModel.file != null }
             assertEquals("file", TxModel.content)
@@ -197,7 +201,7 @@ class StorageToSendTest {
         File(box.apply { mkdirs() }, "later.txt").writeText("later")
         runDesktopComposeUiTest(420, 900) {
             setContent { Themed(420, 900) { StorageScreen(false) } }
-            listed("later.txt")
+            stored("later.txt")
             shot(onRoot().captureToImage(), "tosend_narrow_en.png")
             onNode(hasText("later.txt"), useUnmergedTree = true).performClick(); waitForIdle()
             shot(onRoot().captureToImage(), "tosend_detail_narrow_en.png")
@@ -216,7 +220,7 @@ class StorageToSendTest {
         runDesktopComposeUiTest(420, 900) {
             runOnIdle { StorageNav.tab = StorageTab.Received }
             setContent { Themed(420, 900) { StorageScreen(false) } }
-            listed("got_note.txt")
+            stored("got_note.txt")
             onNode(hasText("got_note.txt"), useUnmergedTree = true).performClick(); waitForIdle()
             onNode(hasText("Keep for later")).performClick()
             waitUntil(timeoutMillis = 10_000) { File(box, "got_note.txt").exists() }
@@ -238,7 +242,7 @@ class StorageToSendTest {
                 waitForIdle()
                 shot(onRoot().captureToImage(), "transmit_picture_narrow_$lang.png")
                 onNodeWithText(tr("From Storage")).performClick()
-                listed("later.png")
+                stored("later.png")
                 waitForIdle()
                 shot(onAllNodes(isRoot())[0].captureToImage(), "from_storage_narrow_$lang.png")
                 shot(onAllNodes(isRoot())[1].captureToImage(), "from_storage_narrow_dialog_$lang.png")
@@ -253,7 +257,7 @@ class StorageToSendTest {
                 Lang.code = lang
                 StorageNav.tab = StorageTab.ToSend
                 setContent { Themed(w, 900) { StorageScreen(wide) } }
-                listed("later.png")
+                stored("later.png")
                 waitForIdle()
                 shot(onRoot().captureToImage(), "tosend_${if (wide) "wide" else "narrow"}_$lang.png")
             }

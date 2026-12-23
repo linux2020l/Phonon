@@ -78,7 +78,8 @@ class StorageSelectTest {
     private fun androidx.compose.ui.test.ComposeUiTest.count(t: String) =
         onAllNodes(hasText(t, substring = true), useUnmergedTree = true).fetchSemanticsNodes(false).size
 
-    private fun androidx.compose.ui.test.ComposeUiTest.listed(t: String) = waitUntil(timeoutMillis = 10_000) { count(t) > 0 }
+    private fun androidx.compose.ui.test.ComposeUiTest.listed(t: String) =
+        waitUntil(timeoutMillis = 10_000) { storageListsAre(rx, wavs) && count(t) > 0 }
 
     private fun androidx.compose.ui.test.ComposeUiTest.longPress(name: String) {
         onNode(hasText(name), useUnmergedTree = true).performTouchInput { longClick() }; waitForIdle()
@@ -213,7 +214,7 @@ class StorageSelectTest {
     fun settingsLimitRowForLooking() = runDesktopComposeUiTest(420, 2600) {
         Lang.code = "uk"
         setContent { Themed { SettingsScreen(false, "test") } }
-        listed("Зберігати записи до")
+        waitUntil(timeoutMillis = 10_000) { count("Зберігати записи до") > 0 }
         shot(onRoot().captureToImage(), "settings_limit_narrow_uk.png")
     }
 }

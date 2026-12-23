@@ -71,7 +71,7 @@ class StorageScreenTest {
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.listed(name: String) {
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithTextCount(name) > 0 }
+        waitUntil(timeoutMillis = 10_000) { storageListsAre(rx, wavs) && onAllNodesWithTextCount(name) > 0 }
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.onAllNodesWithTextCount(t: String) =
