@@ -44,6 +44,26 @@ class ListenTest : RxRig() {
         return s
     }
 
+    /** Audit S2: a call takes the microphone: Android gives silence and no error, and the screen said only
+     *  "Listening…". Said while it lasts; listening goes on, and what comes after it is received. */
+    @Test
+    fun aMicrophoneTakenByACallIsSaid() {
+        val words = tr("the microphone is silent: a call or another app uses it")
+        val s = listen(quiet(1.0))
+        until("listening") { "test sound" in RxModel.statusLine }
+        assertTrue(words !in RxModel.statusLine, RxModel.statusLine)
+        s.silenced = true
+        until("said") { words in RxModel.statusLine && RxModel.statusLine.startsWith("Listening…") }
+        s.silenced = false
+        until("over") { words !in RxModel.statusLine }
+        assertTrue(RxModel.listening && "test sound" in RxModel.statusLine, RxModel.statusLine)
+        s.silenced = true
+        until("said again") { words in RxModel.statusLine }
+        stopListening()
+        listen(quiet(1.0))                                 // (a new listening does not begin with it)
+        assertTrue(words !in RxModel.statusLine, RxModel.statusLine)
+    }
+
     private fun wavs() = File(home, "wav").listFiles().orEmpty().map { it.name }.sorted()
 
     /** "Decode" used to put the file's receiver where the microphone's sound went: both lost. */

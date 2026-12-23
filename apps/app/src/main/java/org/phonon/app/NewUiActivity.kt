@@ -30,7 +30,26 @@ import org.phonon.ui.UiHooks
  * screen off, and the file picker.
  */
 class NewUiActivity : ComponentActivity() {
-    private var micAnswer: ((Boolean) -> Unit)? = null
+    /**
+     * What waits for the answer of a system window (the file picker, "save as", a permission), and the
+     * voice message being recorded. Not in the Activity: Android makes a new one when the phone is turned,
+     * or when memory ran short behind that window, and gives the answer to the new one. It knew nothing of
+     * the question: a picture picked did not come, "Save as" left an empty file, and a voice message was cut
+     * while the old recorder kept the microphone.
+     */
+    private companion object Waiting {
+        var micAnswer: ((Boolean) -> Unit)? = null
+        var picked: ((ByteArray?, String?) -> Unit)? = null
+        var manyPicked: ((List<Incoming.Item>) -> Unit)? = null
+        var streamPicked: ((java.io.InputStream?, String?, Long) -> Unit)? = null
+        var toSave: Pair<ByteArray, (String) -> Unit>? = null
+        val voiceRec by lazy { VoiceRecorder(AppContext.context) }
+
+        /** The window the user looks at. Two can live at once: "Share -> Phonon" may open a second one inside
+         *  the other app's task. */
+        var front: NewUiActivity? = null
+    }
+
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         micAnswer?.invoke(ok)
         micAnswer = null
@@ -39,7 +58,6 @@ class NewUiActivity : ComponentActivity() {
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) ListenService.refresh(applicationContext)
     }
-    private var picked: ((ByteArray?, String?) -> Unit)? = null
     private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val cb = picked ?: return@registerForActivityResult
         picked = null
@@ -52,7 +70,6 @@ class NewUiActivity : ComponentActivity() {
         }
     }
 
-    private var manyPicked: ((List<Incoming.Item>) -> Unit)? = null
     /** One or more files (several: the transmit queue); their names and sizes looked up off
      *  the UI thread, the contents read only at their turn. */
     private val pickMany = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -61,7 +78,6 @@ class NewUiActivity : ComponentActivity() {
         thread { cb(uris.map(::item)) }
     }
 
-    private var streamPicked: ((java.io.InputStream?, String?, Long) -> Unit)? = null
     /** A file as a stream (a recording: never read whole, P6), with its name and size. */
     private val pickStream = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val cb = streamPicked ?: return@registerForActivityResult
@@ -82,12 +98,15 @@ class NewUiActivity : ComponentActivity() {
         }
     }
 
-    private var toSave: Triple<ByteArray, (String) -> Unit, String>? = null
     private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
-        val (bytes, done, _) = toSave ?: return@registerForActivityResult
+        val (bytes, done) = toSave ?: run {
+            // the whole app was closed behind that window, the bytes are gone: no empty file is left
+            uri?.let { thread { runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, it) } } }
+            return@registerForActivityResult
+        }
         toSave = null
         if (uri == null) done("Not saved") else thread {
-            done(runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) }; "Saved" }
+            done(runCatching { (contentResolver.openOutputStream(uri) ?: throw java.io.IOException("cannot write there")).use { it.write(bytes) }; "Saved" }
                 .getOrElse { "Not saved: ${it.message}" })
         }
     }
@@ -154,19 +173,31 @@ class NewUiActivity : ComponentActivity() {
     /** Android 13+: without this permission the notifications stay hidden. Whatever the answer,
      *  listening and sending go on (Android asks at most twice). */
     private fun askNotifications() {
+        if (front !== this) return              // (nobody looks: a window not in front cannot ask)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    // in front: what comes in shows on the result card, not as a notification (Notices)
-    override fun onStart() { super.onStart(); Notices.frontChanged(true) }
-    override fun onStop() { Notices.frontChanged(false); super.onStop() }
+    // in front: what comes in shows on the result card, not as a notification (Notices). A second window's
+    // onStop comes after the first one's onStart, so only the one in front may say "away"
+    override fun onStart() {
+        super.onStart()
+        front = this
+        bindWindow()
+        Notices.frontChanged(true)
+    }
+    override fun onStop() {
+        if (front === this) { front = null; Notices.frontChanged(false) }
+        super.onStop()
+    }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        AppContext.context = applicationContext
-        CrashReport.install()                 // before anything can fail (appDataDir needs the context)
+    /**
+     * What opens a system window belongs to the window in front, bound each time it comes there. Bound once,
+     * in onCreate, it stayed with the newest one: after a share's window was closed, "choose a picture" in the
+     * first one asked a window already gone, and the app closed.
+     */
+    private fun bindWindow() {
         val app = applicationContext
         UiHooks.requestMic = { answer ->
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -181,11 +212,14 @@ class NewUiActivity : ComponentActivity() {
         }
         UiHooks.sendingChanged = { on ->
             if (on) {
+                SendingSound.begin(app)
                 TransmitService.start(app)
                 askNotifications()
-            } else TransmitService.stop(app)
+            } else {
+                TransmitService.stop(app)
+                SendingSound.end(app)
+            }
         }
-        UiHooks.receivedChanged = { ReceivedNotice.post(app, Notices.unseen.toList()) }
         // a newer version (UpdateCheck): without the notification permission (Android 13+)
         // it is asked for and the check says "not shown", so the next day's check tries again
         UiHooks.updateFound = { title, text, url ->
@@ -196,22 +230,11 @@ class NewUiActivity : ComponentActivity() {
             } else runCatching { UpdateNotice.post(app, title, text, url) }
                 .onFailure { android.util.Log.w("phonon", "update notification", it) }.isSuccess
         }
-        UiHooks.listenNoteChanged = { ListenService.refresh(app) }
-        UiHooks.idleStopped = { why -> ListenService.sayStopped(app, why) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
         UiHooks.openStream = { mime, cb -> streamPicked = cb; pickStream.launch(mime) }
         UiHooks.openFiles = { mime, cb -> manyPicked = cb; pickMany.launch(mime) }
-        UiHooks.saveFile = { name, mime, bytes, done -> toSave = Triple(bytes, done, mime); saveDoc.launch(name) }
-        val voiceRec = VoiceRecorder(app)
-        UiHooks.voiceStart = { voiceRec.start() }
-        UiHooks.voiceStop = {
-            val secs = voiceRec.stop()
-            voiceRec.file.takeIf { it.length() > 0 }?.readBytes() to secs
-        }
-        UiHooks.playAudio = { path -> runCatching { VoicePlayer.play(path) } }
-        UiHooks.testCard = { runCatching { assets.open("test_card.png").use { it.readBytes() } }.getOrNull() }
+        UiHooks.saveFile = { name, _, bytes, done -> toSave = bytes to done; saveDoc.launch(name) }
         UiHooks.clipboard = { clipboard() }
-        UiHooks.asset = { n -> runCatching { assets.open(n).use { it.readBytes() } }.getOrNull() }
         // a bug report's zip to the share sheet (Telegram, mail, Drive, ...); the receiving app
         // may read only this one file, and only through the grant below
         UiHooks.shareFile = { f, mime ->
@@ -222,6 +245,24 @@ class NewUiActivity : ComponentActivity() {
             runOnUiThread { startActivity(android.content.Intent.createChooser(send, f.name)) }
             f.name
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppContext.context = applicationContext
+        CrashReport.install()                 // before anything can fail (appDataDir needs the context)
+        val app = applicationContext
+        UiHooks.receivedChanged = { ReceivedNotice.post(app, Notices.unseen.toList()) }
+        UiHooks.listenNoteChanged = { ListenService.refresh(app) }
+        UiHooks.idleStopped = { why -> ListenService.sayStopped(app, why) }
+        UiHooks.voiceStart = { voiceRec.start() }
+        UiHooks.voiceStop = {
+            val secs = voiceRec.stop()
+            voiceRec.file.takeIf { it.length() > 0 }?.readBytes() to secs
+        }
+        UiHooks.playAudio = { path -> runCatching { VoicePlayer.play(path) } }
+        UiHooks.testCard = { runCatching { assets.open("test_card.png").use { it.readBytes() } }.getOrNull() }
+        UiHooks.asset = { n -> runCatching { assets.open(n).use { it.readBytes() } }.getOrNull() }
         UiHooks.saveToGallery = { f -> galleryCopy(f) }
         enableEdgeToEdge()
         val about = runCatching { CoreModems.about() }.getOrElse { "Phonon (core not loaded: ${it.message})" }

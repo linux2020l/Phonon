@@ -122,6 +122,9 @@ interface PcmSource {
      *  while recording: the PC's followed loopback moves with Windows' default output, and
      *  Android may route to another input than the one asked for. */
     val inUse: String
+    /** The system gives silence in place of the sound: a call or another app has the microphone (Android 10+).
+     *  The recording goes on without an error, and the sound comes back by itself. */
+    val silenced: Boolean get() = false
     fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit = {})
     fun stop()
 }

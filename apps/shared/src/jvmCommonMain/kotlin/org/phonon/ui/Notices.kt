@@ -80,9 +80,15 @@ object Notices {
         UiHooks.sendingChanged(now)
     }
 
-    /** The notification's Stop: the queue if it runs, else the Transmit screen's signal. */
-    fun stopSending() {
-        if (TxQueue.running) TxQueue.stop() else if (TxModel.playing) TxModel.stop()
+    /** The notification's Stop: the queue if it runs, else the Transmit screen's signal. [why]: not the
+     *  user stopped it, the screen says what did. */
+    fun stopSending(why: String = "") {
+        if (TxQueue.running) TxQueue.stop(why) else if (TxModel.playing) TxModel.stop(why)
+    }
+
+    /** Something about the sending that goes on, for the screen (on the UI thread). */
+    fun whileSending(text: String) {
+        if (TxQueue.running) TxQueue.note = text else if (TxModel.playing) TxModel.playNote = text
     }
 
     /** One reception: [kind] is "Picture", "Message", "Voice message" or "File" (English, as

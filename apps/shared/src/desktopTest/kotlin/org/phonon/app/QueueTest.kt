@@ -68,6 +68,23 @@ class QueueTest {
         assertEquals(2, TxQueue.waiting())
     }
 
+    /** Audit S5: the cable pulled out on the phone: the queue stops and says why, the rest stays waiting. What
+     *  goes on beside it (another app's sound) is only said. */
+    @Test
+    fun anUnpluggedOutputStopsTheQueueWithWords() {
+        TxQueue.sender = Fake(sendMs = 5_000)
+        TxQueue.add(listOf(item("a"), item("b")))
+        TxQueue.start(gapS = 0.0)
+        while (TxQueue.entries[0].state != QState.Sending) Thread.sleep(2)
+        org.phonon.ui.Notices.whileSending("another app")
+        assertEquals("another app", TxQueue.note)
+        assertEquals(QState.Sending, TxQueue.entries[0].state)
+        org.phonon.ui.Notices.stopSending("unplugged")
+        waitIdle()
+        assertEquals("unplugged", TxQueue.note)
+        assertEquals(listOf(QState.Stopped, QState.Waiting), TxQueue.entries.map { it.state })
+    }
+
     /** While a file is on air, the sending notification names it, n of m; the platform is
      *  told when the queue starts and when it ends (Notices). */
     @Test

@@ -193,7 +193,7 @@ fun main() {
         Tray(icon = painterResource("phonon.png"), state = tray, tooltip = "Phonon", onAction = ::trayAction,
             menu = {
                 Item(tr("Open Phonon"), onClick = ::toFront)
-                Item(tr("Stop sending"), enabled = TxModel.playing || TxQueue.running, onClick = Notices::stopSending)
+                Item(tr("Stop sending"), enabled = TxModel.playing || TxQueue.running, onClick = { Notices.stopSending() })
                 Item(tr("Quit"), onClick = ::exitApplication)
             })
         // one Windows notification per reception while the window has no focus (Notices)

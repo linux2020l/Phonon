@@ -85,6 +85,7 @@ abstract class RxRig {
         override val levelDb = -20.0
         override val lostMs = 0.0
         override val inUse = "test sound"
+        @Volatile override var silenced = false
         @Volatile private var on = false
         @Volatile var given = false
         override fun start(source: Int, device: org.phonon.app.AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {

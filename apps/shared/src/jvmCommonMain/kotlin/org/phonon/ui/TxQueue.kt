@@ -94,9 +94,10 @@ object TxQueue {
         thread(name = "tx-queue", isDaemon = true) { run(gapS) }
     }
 
-    /** Stops the queue: what plays stops, the rest stays waiting. */
-    fun stop() {
+    /** Stops the queue: what plays stops, the rest stays waiting. [why]: what the screen says about it. */
+    fun stop(why: String = "") {
         stopRequested = true
+        if (why.isNotEmpty()) ui { note = why }
         sender.stop()
     }
 

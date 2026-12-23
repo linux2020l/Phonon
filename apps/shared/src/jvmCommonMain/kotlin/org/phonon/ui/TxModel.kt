@@ -978,7 +978,11 @@ object TxModel {
         }
     }
 
-    fun stop() = player.stop()
+    /** [why]: what the screen says about it (the output was unplugged); "": the user stopped it. */
+    fun stop(why: String = "") {
+        player.stop()
+        if (why.isNotEmpty()) playNote = why
+    }
 
     /** The test card follows the size limit: Full HD above 480p, else the small one. Until
      *  another picture (or one of the two cards) is chosen. */

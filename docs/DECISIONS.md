@@ -103,6 +103,7 @@ replaced (text kept at the end).
 | I6 | `android/` renamed `apps/` | done | 2026-12-04 |
 | I7 | `python/` split into CLI and lab | done | 2026-12-04 |
 | I8 | One-shot app jobs on one bounded executor | active | 2026-12-04 |
+| I10 | The phone's sound while sending: exclusive focus; only a pulled-out cable stops it | active | 2026-12-23 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
@@ -1992,6 +1993,19 @@ section), `UiHooks.updateFound` (each shell's notification), `UpdateNotice.kt` (
 Checked by `UpdateCheckTest` (the network faked: versions, answers, links, the cap, once a
 day only after a yes).
 **Status**: done 2026-12-10; useful once releases are tagged (1.0 preparation).
+
+### I10. The phone's sound while sending: exclusive focus; only a pulled-out cable stops it (2026-12-23, the author)
+**Decision** (Android, `SendingSound.kt`): while something is on air the app holds the audio focus
+`GAIN_TRANSIENT_EXCLUSIVE`: Android plays no notification sounds and a music player pauses. A
+call or a player started meanwhile takes the focus: sending goes on, and the screen says that a part
+may be lost. The output goes away (`ACTION_AUDIO_BECOMING_NOISY`: a cable, Bluetooth): sending
+and the queue stop, with words; not when the phone's own speaker is the chosen output.
+**Why**: a message tone was mixed into the transmission, and after a pulled-out cable the rest
+played from the phone's own speaker.
+**Rejected**: stopping for a call or another player (the author). Pausing: the repair packets fill the
+hole, and a pause makes none shorter. Ordinary focus (`GAIN`): notifications still sound.
+**Evidence**: Android's documentation (audio focus); the words and the stop: `QueueTest`,
+`NoticesTest`. Not tried on a phone yet (HARDWARE_TESTS 4).
 
 ## Superseded
 

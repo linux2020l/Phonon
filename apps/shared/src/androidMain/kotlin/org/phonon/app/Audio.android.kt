@@ -149,6 +149,8 @@ actual class Recorder actual constructor() : PcmSource {
     actual override val lostMs: Double get() = pump?.lostMs ?: 0.0
     @Volatile private var input = ""
     actual override val inUse: String get() = input
+    @Volatile private var muted = false
+    override val silenced: Boolean get() = muted
 
     /** The session [me] ends with [reason], once (the reader and the pump may both fail). */
     private fun fail(me: Any, reason: String, onError: (String) -> Unit) {
@@ -163,6 +165,7 @@ actual class Recorder actual constructor() : PcmSource {
     actual override fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
         val me = Any()
         session = me
+        muted = false
         val pump = newPump(me, onChunk, onError)
         thread(name = "recorder") {
             var rec: AudioRecord? = null
@@ -179,8 +182,13 @@ actual class Recorder actual constructor() : PcmSource {
                 val block = ByteArray(recorderBlockBytes())               // mono 16-bit, recorderBlockMs long
                 var empty = 0
                 // preferredDevice is only a wish: the input Android really routes to is shown
-                // (it may be known only after the first reads, so asked again once a second)
-                val routed = { input = r.routedDevice?.let { AudioDevices.label(it) } ?: device?.label ?: SYSTEM_DEFAULT }
+                // (it may be known only after the first reads, so asked again once a second), and
+                // whether the sound is only silence: Android 10+ gives that, with no error, to the app
+                // a call or another app takes the microphone from
+                val routed = {
+                    input = r.routedDevice?.let { AudioDevices.label(it) } ?: device?.label ?: SYSTEM_DEFAULT
+                    if (session === me) muted = android.os.Build.VERSION.SDK_INT >= 29 && r.activeRecordingConfiguration?.isClientSilenced == true
+                }
                 routed()
                 var asked = System.nanoTime()
                 while (session === me) {

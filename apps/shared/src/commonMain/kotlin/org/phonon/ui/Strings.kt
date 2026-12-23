@@ -35,6 +35,10 @@ val UK: Map<String, String> = mapOf(
     "Receiver error: %s" to "Помилка приймача: %s",
     "Microphone lost: %s" to "Мікрофон втрачено: %s",
     "The output stopped taking sound (unplugged?)" to "Вихід перестав приймати звук (від'єднано?)",
+    "the microphone is silent: a call or another app uses it" to "мікрофон мовчить: його зайняв дзвінок або інший застосунок",
+    "The output was unplugged: sending stopped" to "Вихід від'єднано: передачу зупинено",
+    "A call or another app uses the sound: a part of the transmission may be lost" to
+        "Звук зайняв дзвінок або інший застосунок: частина передачі може загубитися",
     "The same as already saved: %s" to "Те саме вже збережено: %s",
     "(not connected)" to "(не підключено)",
     "input \"%s\" not found: the default microphone is used" to "вхід «%s» не знайдено: записую з мікрофона за замовчуванням",

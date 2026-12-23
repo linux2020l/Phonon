@@ -55,6 +55,11 @@ class TransmitService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, n)
         }
+        if (Notices.sending() == null) {        // it ended before this service was up (see stop)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        up = true
         if (wake == null) {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonon:transmit").apply {
@@ -68,6 +73,7 @@ class TransmitService : Service() {
     }
 
     override fun onDestroy() {
+        up = false
         main.removeCallbacks(tick)
         wake?.let { if (it.isHeld) it.release() }
         wake = null
@@ -85,7 +91,14 @@ class TransmitService : Service() {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
         }
 
+        /** The service runs in the foreground (all of this on the UI thread). */
+        private var up = false
+
+        /** Not up yet (an output that fails at once): stopped now, Android would close the app, "did not
+         *  then call startForeground"; it finds out by itself that nothing is on air. */
         fun stop(context: Context) {
+            if (!up) return
+            up = false
             context.stopService(Intent(context, TransmitService::class.java))
         }
 

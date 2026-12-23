@@ -94,6 +94,15 @@ a radio through a cable; SSB.
   corpus; then a checkpoint tag for TX-8 / RX-15 (TX-8: the BPSK carrier turn, DECISIONS B14).
 - The apps' robustness (DECISIONS H5): a phone call while listening, unplugging a USB audio
   adapter, an 8K picture.
+- The phone's windows and sound (2026-12-23, compiled and not tried; ~12 min):
+  1. Open Phonon, Home; Gallery -> a picture -> Share -> Phonon; Back until the Gallery is gone; Phonon from
+     its icon; Transmit -> choose a picture: the picture comes, the app does not close. The same from two other apps.
+  2. Listen with "Save the audio heard" on; a call of 20 s: the line says the microphone is silent, then no
+     longer; listening goes on.
+  3. Receive -> "Save picture as...", turn the phone while the system's window is open, Save: the file is not
+     empty. The same with Transmit -> choose a picture, and with a voice message being recorded.
+  4. Send for 30 s by cable, a message comes meanwhile: its tone is not in the sound. Then a call. Then pull the
+     cable out: sending stops and says so.
 - New app features: drop, paste and the transmit queue on the PC; share, paste and the queue
   on the phone.
 - The constellation on the receive panel, live on the PC (the phone: run 19); the round

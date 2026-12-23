@@ -44,6 +44,25 @@ class NoticesTest {
         if (!TxModel.playing && !TxQueue.running) assertNull(Notices.sending())
     }
 
+    /** The Transmit screen's own signal stopped for a reason: the screen says it (the user's Stop says nothing). */
+    @Test
+    fun aStopWithAReasonIsSaid() {
+        if (TxQueue.running) return
+        TxModel.playNote = ""
+        Notices.whileSending("nothing is on air")
+        Notices.stopSending("nothing is on air")
+        assertEquals("", TxModel.playNote)
+        TxModel.playing = true                     // (no sound: only the state)
+        try {
+            Notices.stopSending()
+            assertEquals("", TxModel.playNote)
+            Notices.whileSending("another app")
+            assertEquals("another app", TxModel.playNote)
+            Notices.stopSending("unplugged")
+            assertEquals("unplugged", TxModel.playNote)
+        } finally { TxModel.playing = false; TxModel.playNote = "" }
+    }
+
     @Test
     fun receivedCountsOnlyWhileAway() {
         // in front: the result card shows it, no notification

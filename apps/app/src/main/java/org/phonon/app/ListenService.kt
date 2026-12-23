@@ -52,6 +52,10 @@ class ListenService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, n)
         }
+        if (!RxModel.listening) {               // it ended before this service was up (see stop)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (wake == null) {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonon:listen").apply {
@@ -92,7 +96,11 @@ class ListenService : Service() {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
         }
 
+        /** Not up yet (a microphone that fails at once): stopped now, Android would close the app, "did
+         *  not then call startForeground"; it finds out by itself that nothing listens. */
         fun stop(context: Context) {
+            if (startedAt == 0L) return
+            startedAt = 0L
             context.stopService(Intent(context, ListenService::class.java))
         }
 

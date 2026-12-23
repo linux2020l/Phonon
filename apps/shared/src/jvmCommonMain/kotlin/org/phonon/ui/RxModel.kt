@@ -284,9 +284,11 @@ object RxModel {
     // the input named in the "Listening…" line: the one really recorded, or why the saved one
     // was not (ROADMAP 1 bug 1: never a silent switch to the microphone)
     @Volatile private var inputNote = ""
+    // a call or another app has the microphone: silence comes instead of its sound
+    @Volatile private var muteNote = ""
     // what the recording into a file has to say: not saved and why, old ones deleted
     @Volatile private var fileNote = ""
-    private fun listeningLine() = listOf(tr("Listening…"), inputNote, fileNote).filter { it.isNotEmpty() }.joinToString(" · ")
+    private fun listeningLine() = listOf(tr("Listening…"), inputNote, muteNote, fileNote).filter { it.isNotEmpty() }.joinToString(" · ")
     /** [change] of a note in the "Listening…" line; only that line is refreshed: a message shown there stays. */
     private fun notes(change: () -> Unit) {
         val before = listeningLine()
@@ -387,6 +389,7 @@ object RxModel {
         org.phonon.app.Neural.loadDecoders()          // a neural picture can be shown when it comes
         queue.clear()
         stopNote = ""
+        muteNote = ""
         fileNote = ""
         wavNames = emptyList()
         wav = if (st.saveAudio) newWav() else null
@@ -434,6 +437,11 @@ object RxModel {
                     org.phonon.app.AppLog.event("listen: input $used")
                     inputSeen = used
                     notes { inputNote = used }
+                }
+                if (decoding && recorder.silenced != muteNote.isNotEmpty()) {
+                    val mute = muteNote.isEmpty()
+                    org.phonon.app.AppLog.event("listen: the microphone " + if (mute) "gives silence (a call, another app)" else "gives sound again")
+                    notes { muteNote = if (mute) tr("the microphone is silent: a call or another app uses it") else "" }
                 }
                 try {
                     rx?.feedPcm16(block)
