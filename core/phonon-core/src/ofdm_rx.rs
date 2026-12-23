@@ -284,6 +284,33 @@ fn smooth_carriers(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
         .collect()
 }
 
+/// A carrier this many times noisier than the median of its window is hit by a tone. Not less: an
+/// echo makes some carriers truly 4 - 10 times noisier. With 4, narrow-4096qam in a late echo decoded 53
+/// codewords instead of 73 (in a short one a few more, and some recordings too); with 10 nothing
+/// changes without a tone, and the tone is found as well (DESIGN E83).
+const TONE_NOISE: f64 = 10.0;
+
+/// [`smooth_carriers`] where a steady tone (a whistle, a carrier on HF) may sit on one carrier: that
+/// one keeps its own noise and is left out of its neighbours' mean. In the plain mean it made all 17
+/// carriers of the window look noisy: their good soft bits were thrown away, its own trusted too much
+/// (narrow-64qam with a tone 15 dB under the signal: 3 dB, DECISIONS B26).
+fn noise_beside_tones(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
+    let n = total.len();
+    let own: Vec<Option<f64>> = total.iter().zip(count).map(|(t, &c)| (c > 0.0).then(|| t / c)).collect();
+    let seen: Vec<f64> = own.iter().flatten().copied().collect();
+    let med = if seen.is_empty() { 1.0 } else { median(&seen) }.max(1e-30);
+    (0..n).map(|j| {
+        let window: Vec<(f64, f64)> = (j.saturating_sub(half)..(j + half + 1).min(n))
+            .filter_map(|i| own[i].map(|v| (v, count[i]))).collect();
+        if window.is_empty() {
+            return med;
+        }
+        let limit = TONE_NOISE * median(&window.iter().map(|x| x.0).collect::<Vec<f64>>());
+        let (sum, looks) = window.iter().filter(|x| x.0 <= limit).fold((0.0, 0.0), |s, x| (s.0 + x.0 * x.1, s.1 + x.1));
+        own[j].filter(|&v| v > limit).unwrap_or(sum / looks.max(1e-12)).max(NOISE_FLOOR * med)
+    }).collect()
+}
+
 /// The receiver's errors.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DemodError {
@@ -574,7 +601,10 @@ impl OfdmModem {
         }
         let resid: Vec<f64> = (0..n_sym * nc).map(|i| (aligned[i] - h[i]).norm_sqr() * w[i]).collect();
         let resid_k: Vec<f64> = (0..nc).map(|j| (0..n_sym).map(|s| resid[s * nc + j]).sum()).collect();
-        let pilot_noise = smooth_carriers(&resid_k, &looks, NOISE_SMOOTH_CARRIERS);
+        // (narrow only: the window is 17 of its 47 carriers; of air's 1564 a tone reaches few, and there
+        // the plain mean decodes more of the recordings)
+        let pilot_noise = if p.name == "narrow" { noise_beside_tones(&resid_k, &looks, NOISE_SMOOTH_CARRIERS) }
+                          else { smooth_carriers(&resid_k, &looks, NOISE_SMOOTH_CARRIERS) };
         let mut snr_db = None;
         let seen_k: Vec<usize> = (0..nc).filter(|&j| looks[j] > 0.0).collect();
         if !seen_k.is_empty() {
@@ -595,8 +625,13 @@ impl OfdmModem {
             let ws: f64 = (0..nc).map(|j| w[s * nc + j]).sum();
             (0..nc).map(|j| resid[s * nc + j]).sum::<f64>() / ws.max(1e-12)
         }).collect();
-        let r_good: Vec<f64> = r_sym.iter().zip(&good).filter(|(_, &g)| g).map(|(&r, _)| r).collect();
-        let sym_med = if any_good { median(&r_good) } else { median(&r_sym) }.max(1e-30);
+        // Only symbols whose noise can be seen: a carrier with ONE look, not smoothed with its
+        // neighbours, is its own estimate and has no residual at all. In room-64qam's blocks of 5
+        // symbols three are like that (the pilots repeat every 4): their median was 0, and the other
+        // two symbols were divided by it, that is erased (DECISIONS B26).
+        let seen = |s: usize| f > 0 || prior.is_some() || (0..nc).any(|j| w[s * nc + j] > 0.0 && looks[j] > 1.0);
+        let r_good: Vec<f64> = (0..n_sym).filter(|&s| good[s] && seen(s)).map(|s| r_sym[s]).collect();
+        let sym_med = if r_good.is_empty() { median(&r_sym) } else { median(&r_good) }.max(1e-30);
         let sym_noise: Vec<f64> = r_sym.iter().map(|r| r / sym_med).collect();
         // put the phases back: h * exp(j cpe) * conj(derot * spin)
         for s in 0..n_sym {
@@ -671,7 +706,11 @@ impl OfdmModem {
                     continue;
                 }
                 let zc: Vec<Complex64> = sel.iter().map(|&i| z[i]).collect();
-                let wc: Vec<f64> = sel.iter().map(|&i| weights[i]).collect();
+                // demap_points measures distances in the class's own level steps; the classes meet in
+                // one codeword, so their soft bits must be in one unit: the steps' size squared
+                // (without it the 64QAM carriers of air-1024qam-lo64 weighed 16 times too little)
+                let unit = (m.scale / self.classes[0].scale).powi(2);
+                let wc: Vec<f64> = sel.iter().map(|&i| weights[i] * unit).collect();
                 let (bc, lc) = demap_points(m, &zc, &wc);
                 for (q, &i) in sel.iter().enumerate() {
                     for t in 0..m.bpc {

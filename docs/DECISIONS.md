@@ -808,6 +808,32 @@ blocks of the segment are bad"; the author remembered it, 2026-12-22.)
 **Cost**: one more demodulation + LDPC on at most 2 failing blocks a segment.
 **Evidence**: E81; `stream::tests::a_segments_first_block_decodes_near_the_threshold`.
 
+### B26. The soft bits' weights: volume, class, tone, short block (receiver only, 2026-12-23, RX-55)
+**Decision** (the author; found by the December audit, a1 and a5):
+1. A bit known for certain (an LDPC filler) weighs 1e30, not 1000.
+2. In an uneven modem each class's soft bits are times (its scale / the first class's scale)^2.
+3. A kept copy for a repeat (D5) weighs SNR / median |H|^2, not SNR.
+4. narrow: a carrier over 10 x the median noise of its window (+-8 carriers) keeps its own noise and is left
+   out of its neighbours' mean. The other profiles keep the plain mean.
+5. A block that fails with a clock estimate but decodes half or more is also tried without it, and only
+   the codewords it adds are taken: its clock, channel and soft bits stay (B18 is for less than half).
+6. The median noise of a block's symbols (B6) is taken only over symbols whose noise can be seen.
+**Why**: (1) soft bits are in units of |H|^2 and grow with the square of the input's level, to 15 000 - 30 000
+from a cable; "certain" then was the least sure bit of its checks. (2) both classes meet in one codeword;
+air-1024qam-lo64's 64QAM bits were 12 dB too weak, in the very band the modem is for (B13). (3) every copy was
+counted by its received power once too often. (4) one whistle made 17 of narrow's 47 carriers look noisy.
+(5) with better soft bits more blocks decode over half with a slightly wrong clock, and lost the rest.
+(6) a carrier with one pilot look is its own estimate: room-64qam's blocks of 5 symbols had three symbols
+with "no noise", and the other two were erased.
+**Rejected**: (3) the mean |H|^2 (3 codewords worse on a live repeat); (4) a limit of 4 x the median (an echo
+makes some carriers truly that much noisier: narrow-4096qam in a late one 73 -> 53 codewords, narrow-1024qam 93 -> 81;
+it gains in a short echo and completes 2 more recorded transmissions: a trade, so not taken); (4) for air too (49 live recordings:
+air-1024qam 1618 -> 1990 codewords lost; its window is 17 of 1564 carriers); (5) taking the whole other try
+(narrow-1024qam at its threshold 665 -> 747 lost: it spoils the prior of the next blocks); a longer smoothing of
+the Doppler track (+0.1-0.2 dB for air-qpsk, but 1.1 dB lost by air-1024qam on a moving phone): put off.
+**Cost**: one more demodulation + LDPC for a failing block that had an estimate.
+**Evidence**: DESIGN E83; `tests/receptions.rs`, `ldpc::tests::volume_does_not_matter`.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
@@ -1171,10 +1197,10 @@ receptions ~ one at +3 dB. From LTE / 5G HARQ.
 header's `round` field, C5, was already there).
 **Built (2026-12-12, RX-23, `core/phonon-core/src/chase.rs`)**, with three rules the
 measurements gave:
-- *Weighted by the block's SNR.* The demodulator scales each block's soft bits to its own
-  channel, so unweighted copies weigh the same: a repeat 6 dB weaker made two copies
-  1.3 dB WORSE than one (loss_budget chase, narrow-qpsk); weighted by the demodulator's
-  SNR estimate +0.67 dB (the true SNR: +0.75).
+- *Weighted by the block's SNR*, divided by the power it was received with (since RX-55, B26: the
+  soft bits are scaled to the block's median |H|^2, so a louder copy counted by its volume too).
+  Without the SNR a repeat 6 dB weaker made two copies 1.3 dB WORSE than one (loss_budget
+  chase, narrow-qpsk); weighted by the demodulator's SNR estimate +0.67 dB (the true SNR: +0.75).
 - *Only earlier transmissions are added.* The second pass, the retries and the stream
   receiver's post-processing read the same audio (the same noise) again; a transmission's
   soft bits are used from the next transmission of the picture on (RxMemory).

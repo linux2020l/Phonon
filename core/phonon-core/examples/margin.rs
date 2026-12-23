@@ -401,7 +401,8 @@ fn db(out: &str, wanted: &[String]) {
             };
             if share(a, 2, &seeds) < 0.1 { points.push((i, low - 1)); }
             // (18 dB above the start and still losing: this path is not for this modem)
-            if share(b, 2, &seeds) > 0.02 && high - first[i] < (18.0 / STEP) as i64 {
+            // (>=: `threshold` needs a point UNDER 2 %; at exactly 16 of 800 lost it said "LOST")
+            if share(b, 2, &seeds) >= 0.02 && high - first[i] < (18.0 / STEP) as i64 {
                 // far from it: two points at once, and wide steps while everything is lost
                 let wide = match share(b, 2, &seeds) { y if y > 0.9 => 5, y if y > 0.3 => 3, _ => 1 };
                 points.extend([(i, high + wide), (i, high + wide + 1)]);

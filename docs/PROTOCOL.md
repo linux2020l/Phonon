@@ -891,7 +891,8 @@ Not normative, but what the reference receiver relies on:
    preamble's own estimate (weak, may be far off: DESIGN E55) is tried on the first block
    too, and the offset decoding more codewords is kept (RX-33, DECISIONS C11).
 3. Per block: OFDM channel estimate from pilots, timing slope, common phase; LLRs
-   weighted by |H|^2 / per-carrier noise; LDPC. Clock drift from the preambles' spacing or a search
+   weighted by |H|^2 / per-carrier noise, all constellations of one codeword in one unit; LDPC, the
+   filler bits (7.2) surer than any soft bit at any input level (RX-55, DECISIONS B26). Clock drift from the preambles' spacing or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
    OFDM block of a segment: the preamble's offset, that + the pilots' residual, and (RX-13,
    when the block is not all decoded) that + the cyclic prefixes' turn (each prefix's second
@@ -926,7 +927,7 @@ Not normative, but what the reference receiver relies on:
    codewords are kept by (image_id, round, settings, block, codeword; not rv), on the
    positions of the redundancy versions' buffer (7.2), so a repeat of the same codeword
    (the same rv: Chase combining; another rv: incremental redundancy) that fails again is
-   decoded from the weighted sum of the receptions (DECISIONS D5).
+   decoded from the sum of the receptions, each weighted by its SNR / its received power (DECISIONS D5).
 5. Streaming (`stream.rs`): the same, block by block as the audio arrives, two bands
    (audible, ultra) in parallel; a final batch pass over the kept audio when a
    transmission ends incomplete. When the first header heard is not the transmission's

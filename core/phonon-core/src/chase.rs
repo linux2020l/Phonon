@@ -18,11 +18,13 @@
 //! 2 kB, as before IR; the key has no rv, so every version of a codeword meets.
 //!
 //! Three rules, each from a measurement or a trap:
-//! - Weight by SNR. The demodulator scales each block's soft bits to its own channel
-//!   (ofdm_rx: weights relative to the median), so every copy would weigh the same and a
-//!   faded copy would add as much noise as a good one adds signal. A copy 6 dB weaker
-//!   made two copies 1.3 dB WORSE than one; weighted by the demodulator's SNR estimate
-//!   it gained 0.67 dB (the true SNR: 0.75). So the kept value is soft bits x SNR (linear).
+//! - Weight by SNR, not by volume. The right weight of a max-log soft bit is SNR / |H|^2. The
+//!   demodulator scales a block's soft bits to its median |H|^2 (ofdm_rx), the power it was
+//!   RECEIVED with, so the kept value is soft bits x SNR (linear) / median |H|^2 (`weight`).
+//!   Without the SNR a copy 6 dB weaker made two copies 1.3 dB WORSE than one; with the
+//!   demodulator's SNR estimate it gained 0.67 dB (the true SNR: 0.75). Without the division
+//!   (until RX-54) the louder copy counted by its volume once more: the same transmission
+//!   repeated 10 dB louder or quieter at the same SNR gave nothing (DECISIONS B26).
 //! - Only earlier transmissions. The second pass, the retries and the stream receiver's
 //!   post-processing read the same audio again: the same noise, which summed would look
 //!   like signal. A transmission's soft bits go into `now` and are used only from the
@@ -37,6 +39,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use rustfft::num_complex::Complex64;
 
 use crate::ldpc;
 
@@ -206,10 +210,15 @@ impl ChaseStore {
     }
 }
 
-/// The weight of a block's soft bits: its SNR estimate, linear (module comment). None =
-/// no estimate: such a block is neither kept nor combined.
-pub fn weight(snr_db: Option<f64>) -> Option<f64> {
-    snr_db.filter(|s| s.is_finite()).map(|s| 10f64.powf(s.clamp(-30.0, 60.0) / 10.0))
+/// The weight of a block's soft bits: its SNR estimate, linear, by the received power, the
+/// median |H|^2 of its carriers (module comment; the median, not the mean: what the soft bits
+/// were scaled to). None = no estimate: such a block is neither kept nor combined.
+pub fn weight(snr_db: Option<f64>, channel: &[Complex64]) -> Option<f64> {
+    let snr = 10f64.powf(snr_db.filter(|s| s.is_finite())?.clamp(-30.0, 60.0) / 10.0);
+    // (0 = a carrier without a pilot in this block)
+    let mut power: Vec<f64> = channel.iter().map(|c| c.norm_sqr()).filter(|&p| p > 0.0).collect();
+    power.sort_by(f64::total_cmp);
+    power.get(power.len() / 2).map(|p| snr / p)
 }
 
 #[cfg(test)]
@@ -293,8 +302,12 @@ mod tests {
 
     #[test]
     fn weights() {
-        assert_eq!(weight(None), None);
-        assert_eq!(weight(Some(f64::NAN)), None);
-        assert!((weight(Some(10.0)).unwrap() - 10.0).abs() < 1e-9);
+        let h = |a: f64| vec![Complex64::new(0.0, 0.0), Complex64::new(a, 0.0), Complex64::new(0.0, a), Complex64::new(9.0 * a, 0.0)];
+        assert_eq!(weight(None, &h(1.0)), None);
+        assert_eq!(weight(Some(f64::NAN), &h(1.0)), None);
+        assert_eq!(weight(Some(10.0), &[]), None);
+        assert!((weight(Some(10.0), &h(1.0)).unwrap() - 10.0).abs() < 1e-9);
+        // received 20 dB louder: soft bits 100 times larger, the weight 100 times smaller
+        assert!((weight(Some(10.0), &h(10.0)).unwrap() - 0.1).abs() < 1e-9);
     }
 }

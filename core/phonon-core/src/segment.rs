@@ -274,7 +274,7 @@ impl SegmentDecoder {
         if std::env::var("PHONON_NO_CHASE").is_ok_and(|v| v != "0" && !v.is_empty()) {
             return;
         }
-        let Some(w) = chase::weight(d.snr_db) else { return };
+        let Some(w) = chase::weight(d.snr_db, &d.channel) else { return };
         let lost: Vec<usize> = (0..results.len())
             .filter(|&j| !RxState::codeword_usable(results[j].0.as_deref(), &self.p, self.image_id)
                 && st.chase.knows_earlier(&self.chase_key(b, j)))
@@ -315,7 +315,7 @@ impl SegmentDecoder {
         let n = crate::ldpc::N;
         for x in &self.done {
             let b = self.first_block + x.blk as i64;
-            let w = chase::weight(x.demod.snr_db);
+            let w = chase::weight(x.demod.snr_db, &x.demod.channel);
             let mut cw: Option<Vec<f64>> = None;
             for (j, &ok) in x.oks.iter().enumerate() {
                 let k = self.chase_key(b, j);
@@ -434,15 +434,27 @@ impl SegmentDecoder {
             // locked pilot) failed every later block, and the single retry had been spent
             // on a block that got only 24 of 64 without it. The extra demod runs only on
             // failing blocks; on the regression corpora it cost no measurable time.
-            if ratio.is_some() && 2 * n_ok(&results) < results.len() {
+            // A block that lost less than half (RX-55) keeps its estimate, and only gains the
+            // codewords the try without it decodes: a slightly wrong clock loses some of a dense
+            // block (live: +5.9 ppm, 32 of 48, without it 48). Its clock, channel and soft bits
+            // stay: taking the other try whole spoiled the prior of the blocks after it
+            // (narrow-1024qam at its threshold: 665 codewords lost -> 747, DECISIONS B26).
+            if ratio.is_some() && has_channel(&d) && n_ok(&results) < results.len() {
                 if let Ok(d2) = self.demod(samples, self.df, None, None) {
                     let results2 = self.decode(&d2);
+                    let failed = 2 * n_ok(&results) < results.len();
                     let clearly_better = n_ok(&results2) >= n_ok(&results) + (results.len() / 8).max(4);
-                    if clearly_better || 2 * n_ok(&results2) >= results2.len() {
+                    if failed && (clearly_better || 2 * n_ok(&results2) >= results2.len()) {
                         (ratio, d, results) = (None, d2, results2);
                         self.clock_ratio = None;
                         self.ratio_guess = None;
                         self.seen.clear();
+                    } else {
+                        for (r, r2) in results.iter_mut().zip(results2) {
+                            if r.0.is_none() && r2.0.is_some() {
+                                *r = r2;
+                            }
+                        }
                     }
                 }
             }

@@ -140,6 +140,7 @@ How to read:
 | E80 | 12-22 | The ultra-room modems, end to end in measured rooms | three rooms: bpsk +16 -> +9 dB, qpsk never -> +12, fsk64 0 -> -6 (moving: never -> -3), at ultra's speed for the OFDM ones; at 2-3 m 16qam +25 -> +20; bpsk moving at 2-3 m ~3 dB worse. Accepted: TX-27 / RX-50 (experimental, B24) |
 | E81 | 12-22 | A segment's first block (narrow, ultra) | live narrow-1024qam lost the first block of every segment (0-2 of 8 codewords): its own channel estimate over +-4 symbols is too noisy; +-16 as a second try: 7-8 of 8, HF unchanged (RX-51, B25) |
 | E82 | 12-22 | How a loss of sensitivity is noticed | the live regression held mostly retired codes and its `compare` did not see a 3 dB error of the SNR; now 127 more recordings, a verdict on lost codewords and SNR, a table of codewords at every modem's threshold (`margin quick`: 0.25-0.5 dB in one modem), thresholds in dB for every modem, still / echo / moving (`margin db`) |
+| E83 | 12-23 | The soft bits' weights | six faults of the weights, none on air: loud input, two modulations in one codeword, a repeat at another volume, a whistle in narrow, a slightly wrong clock, a short room-64qam block; three independent noise sets: 91 cases of 104 better, none worse; live 411 -> 412 complete, lost codewords -18 % (RX-55, B26) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5818,3 +5819,72 @@ modems.
   the mark too; room-64qam needs 13 dB more than without it.
 - room-256qam in plain noise loses codewords again above its threshold: 0.5 % at 23.1 dB, 6.8 % at 24.3, 0.3 % at 25.2.
   air-qpsk with the echo stays at 10-13 % from 12.3 to 14.1 dB.
+
+### E83 The soft bits' weights
+
+2026-12-23, step 5 of the fixes after the December audit (a1-1, a1-2, a1-3, a1-8, a5-13), receiver only. Every change
+was built behind a switch and measured alone and together, before it was written.
+
+**1. Margin.** `margin quick`: OFDM 2199 -> 2786 codewords of 3882, M-FSK 222 = 222. Its standard noise set and
+three others (104 cases each): 91 better, 13 the same, none worse on those three (7704 -> 9331 of 11614). It plays at
+the transmitter's own level (rms ~0.3): most of the gain is the filler bits' and is there for a cable, not for a
+microphone (the cases at 1/30 of the level do not change).
+`margin db` (rms 0.03, a microphone), the SNR at 10 % codewords lost, RX-51 -> RX-55:
+
+| modem | still | echo | moving |
+|---|---|---|---|
+| air-1024qam-lo64 | 32.05 -> 31.64 | 34.36 -> 33.93 | 32.35 -> 31.88 |
+| air-1024qam | 32.35 -> 32.34 | 34.59 -> 34.57 | 32.64 = |
+| room-256qam | 22.44 = | 24.28 -> 24.23 | |
+| narrow-4096qam | 26.87 -> 26.86 | 29.03 = | |
+| narrow-64 / 256 / 1024qam, room-64qam, room-4096qam | = | = | |
+
+At a cable's level (rms 0.25), with the echo: room-256qam +0.92 dB; room-4096qam, which lost 15-60 % at every SNR,
+reaches 2 %.
+
+**2. The whistle's limit is a trade.** A carrier over 4 x the median of its window keeps its own noise: so the rule
+began. `margin quick` said no loss, `margin db` -0.03 dB in one case. On four other noise sets (128 codewords a case):
+
+| | RX-54 | limit 4 | limit 10 |
+|---|---|---|---|
+| narrow-4096qam, late echo | 73 | 53 | 73 |
+| narrow-1024qam, late echo | 93 | 81 | 93 |
+| narrow-4096qam, short echo | 67 | 73 | 67 |
+| narrow-1024qam, short echo | 65 | 80 | 65 |
+| the other 15 narrow cases | | = | = |
+| recordings: complete, of 515 | 411 | 414 | 412 |
+
+It is not chance (a carrier has 6 - 16 pilot looks; a limit by the chi-square law of its looks does what 4 does): an
+echo makes some carriers truly 4 - 10 times noisier. Taken: 10, with which nothing loses and the tone is found as well.
+One noise set does not prove "no loss" for a dense modem.
+
+| a tone at 1230 Hz, first pass | RX-54 | RX-55 |
+|---|---|---|
+| narrow-64qam, 16 dB, tone -15 dB | 77 of 128, 0 of 4 complete | 128, 4 of 4 |
+| narrow-1024qam, 26 dB, tone -20 dB | 78 of 224, 0 of 4 | 224, 4 of 4 |
+| narrow-4096qam, 31 dB, tone -25 dB | 162 of 256, 0 of 4 | 255, 4 of 4 |
+
+**3. A repeat at another volume** (narrow-qpsk at -1.2 dB, never complete alone; the second copy +-10 dB at the same
+SNR): 0 -> complete. **A short room-64qam block** in an echo of 13.3 ms, 14 dB above its mark: 0 -> 4 of 4
+codewords. This was also the "isolated short block never decodes" of E37.
+
+**4. Recordings and simulations.** 290 recordings against live_rx54: complete 411 -> 412 of 515, codewords
+lost in the first pass 5615 -> 4598 (-18 %), after the second 3158 -> 2625; 501 transmissions the same, 14 different. air-1024qam-lo64 1445 -> 954 lost.
+One is worse, by one codeword (air-4096qam, 288 -> 289 of ~320 lost, incomplete either way: the median of point 3). One
+is gone from the list: a picture sent three times is now complete after the second, so the third is a repeat.
+Simulations: 320 cases, complete 237 -> 239, first pass lost 14861 -> 14418 codewords; none of the modems clearly worse (air-1024qam -313,
+room-16qam -35, ultra-64qam -27, narrow-qpsk -11, air-16qam +6).
+
+**5. E82 point 6, room-256 / 1024 / 4096qam in an echo of 13.3 ms**: the cause is the transmitter's default depth
+of 4: blocks of 3-4 symbols, no longer than the pilots' period, so the turn of the phase between symbols cannot be
+measured. At depth 8 (and 12, 16) 4 of 4 transmissions complete, at 4 none (SNR 38 / 44 / 50 dB). The depth is in
+the header: another default, no format change (ROADMAP).
+
+**6. E82 point 6, room-256qam's second loss above its threshold**: gone, in noise and with the echo (codewords lost of 800):
+
+| SNR, still | 22.8 | 23.1 | 23.7 | 24.3 | 24.9 | 25.2 |
+|---|---|---|---|---|---|---|
+| RX-54 | 24 | 4 | 10 | 54 | 6 | 2 |
+| RX-55 | 23 | 4 | 1 | 0 | 0 | 0 |
+
+So its SNR at 2 % lost is 24.72 -> 22.86 dB, with the echo 26.24 -> 24.61.

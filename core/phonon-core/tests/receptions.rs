@@ -1,0 +1,133 @@
+//! Receptions a fault of the receiver lost (audit of 2026-12), through the live receiver, one test for
+//! each: the soft bits' weights (RX-55, DECISIONS B26). Fixed seeds; the SNRs are in 3 kHz, average
+//! reference, and lie where the fault lost much and the right receiver little.
+
+use phonon_core as ic;
+use ic::channel::{Channel, ChannelParams, Rng};
+use ic::header::Layout;
+use ic::packet::CODEC_WEBP;
+use ic::rx::{BlockParams, Event, RxState};
+use ic::segment::{RxModem, SegmentDecoder};
+use ic::stream::{StreamEvent, StreamReceiver};
+use ic::tx::{transmit_objects, TxParams};
+
+const SR: usize = 48_000;
+const RAW: Layout = Layout { mode: ic::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+/// A microphone's level (rms) in the live recordings.
+const LEVEL: f64 = 0.03;
+
+/// `bytes` random bytes by `modem`, its blocks' mean level LEVEL, silence around it.
+fn transmission(modem: &str, bytes: usize) -> Vec<f64> {
+    let p = TxParams::new(modem, None, None, Some(0.0)).unwrap();
+    let mut r = Rng::new(7);
+    let payload: Vec<u8> = (0..bytes).map(|_| r.next_u64() as u8).collect();
+    let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
+    let blocks: Vec<f64> = tl.iter().flat_map(|b| sig[b.start..b.end].iter().copied()).collect();
+    let g = LEVEL / (blocks.iter().map(|v| v * v).sum::<f64>() / blocks.len() as f64).sqrt();
+    let mut x = vec![0.0; SR];
+    x.extend(sig.iter().map(|v| v * g));
+    x.extend(vec![0.0; 2 * SR]);
+    x
+}
+
+/// `power`: the signal's, that the SNR is counted from.
+fn noisy(x: &[f64], power: f64, snr_db: f64, seed: u64) -> Vec<f64> {
+    Channel::run(ChannelParams { snr_db: Some(snr_db), signal_power: power, clock_ppm: 30.0, seed, ..Default::default() }, x)
+}
+
+/// Heard by the live receiver: (codewords decoded in the first pass, codewords, complete at the last "done").
+fn hear(sounds: &[Vec<f64>]) -> (usize, usize, bool) {
+    let mut rx = StreamReceiver::new(true, false, None);
+    rx.set_wait(true);
+    let (mut ok, mut all, mut complete) = (0, 0, false);
+    let mut take = |rx: &mut StreamReceiver| for e in rx.take_events() {
+        match e {
+            StreamEvent::Rx(Event::Block { ok: o, n, .. }) => (ok, all) = (ok + o, all + n),
+            StreamEvent::Done(d) => complete = d.result.is_some_and(|r| r.ok()),
+            _ => {}
+        }
+    };
+    for piece in sounds.concat().chunks(SR / 5) {
+        rx.feed(piece);
+        rx.settle();
+        take(&mut rx);
+    }
+    rx.flush();
+    take(&mut rx);
+    (ok, all, complete)
+}
+
+/// air-1024qam-lo64 carries 64QAM and 1024QAM in one codeword: soft bits of both in one unit (the
+/// 64QAM ones were 12 dB too weak, that is nearly erased).
+#[test]
+fn two_modulations_in_one_codeword() {
+    let x = transmission("air-1024qam-lo64", 40_000);
+    let (ok, all, _) = hear(&[noisy(&x, LEVEL * LEVEL, 31.6, 70)]);
+    assert!(all > 150 && 100 * ok > 75 * all, "{ok} of {all} codewords");
+}
+
+/// The same transmission twice, each too weak alone, at one SNR but 10 dB apart in volume: together
+/// they are enough whichever is louder (weighed by the volume, the second copy counted for nothing).
+#[test]
+fn a_repeat_at_another_volume() {
+    let x = &transmission("narrow-qpsk", 400);
+    let copy = |gain: f64, seed: u64| -> Vec<f64> { noisy(x, LEVEL * LEVEL, -1.2, seed).iter().map(|v| v * gain).collect() };
+    std::thread::scope(|s| {
+        s.spawn(|| for seed in [80, 81] {
+            assert!(!hear(&[copy(1.0, seed)]).2, "seed {seed}: enough alone, this shows nothing");
+        });
+        for gain in [1.0, 10f64.sqrt(), 0.1f64.sqrt()] {
+            s.spawn(move || assert!(hear(&[copy(1.0, 80), copy(gain, 81)]).2, "the second copy {:+.0} dB", 20.0 * gain.log10()));
+        }
+    });
+}
+
+/// A steady tone 15 dB under the signal, on one carrier of narrow: the others keep their own noise.
+#[test]
+fn a_whistle_inside_narrow() {
+    let mut x = transmission("narrow-64qam", 4_000);
+    let a = LEVEL * 2f64.sqrt() * 10f64.powf(-15.0 / 20.0);
+    x.iter_mut().enumerate().for_each(|(i, v)| *v += a * (std::f64::consts::TAU * 1230.0 * i as f64 / SR as f64).cos());
+    let (ok, all, complete) = hear(&[noisy(&x, LEVEL * LEVEL, 16.0, 90)]);
+    assert!(complete && 100 * ok > 95 * all, "{ok} of {all} codewords");
+}
+
+/// A content of one block by room-64qam (5 symbols, the pilots repeat every 4) in an echo of 13 ms:
+/// two of the five symbols were erased, at any SNR.
+#[test]
+fn a_short_room_block_in_an_echo() {
+    let dry = transmission("room-64qam", 300);
+    let d = 13_300 * SR / 1_000_000;
+    let x: Vec<f64> = (0..dry.len()).map(|i| dry[i] + if i >= d { 0.6 * dry[i - d] } else { 0.0 }).collect();
+    let (ok, all, complete) = hear(&[noisy(&x, LEVEL * LEVEL * 1.36, 31.0, 95)]);
+    assert!(complete && ok == all, "{ok} of {all} codewords");
+}
+
+/// A block given a slightly wrong clock, that decodes more than half of it: the rest is taken from the
+/// try without that clock.
+#[test]
+fn a_slightly_wrong_clock_costs_nothing() {
+    let name = "air-1024qam";
+    let modem = std::sync::Arc::new(RxModem::by_name(name).unwrap());
+    let p = TxParams::new(name, None, None, Some(0.0)).unwrap();
+    let mut r = Rng::new(3);
+    let payload: Vec<u8> = (0..4 * p.depth * p.symbol_size()).map(|_| r.next_u64() as u8).collect();
+    let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
+    let block = BlockParams { fec: ic::ldpc::name_of(&p.fec).unwrap(), depth: p.depth, rv: 0 };
+    // a receiver without a clock error; only the estimate it is given is wrong
+    let power = sig[tl[0].start..tl[0].end].iter().map(|v| v * v).sum::<f64>() / (tl[0].end - tl[0].start) as f64;
+    let x = Channel::run(ChannelParams { snr_db: Some(36.0), signal_power: power, clock_ppm: 0.0, seed: 5, ..Default::default() }, &sig);
+    let start = tl[0].start as i64;
+    let good = |ratio: Option<f64>| {
+        let d = modem.demodulate(&x, start, block.block_bytes(), 0.0, ratio, None).unwrap();
+        ic::rx::fec_decode_block(&d.llr, &block, 1).iter().filter(|c| c.0.is_some()).count()
+    };
+    assert_eq!(good(None), p.depth);
+    let ratio = (2..60).map(|k| 1.0 + 0.5e-6 * k as f64).find(|&q| good(Some(q)) < p.depth).expect("a clock that loses some");
+    assert!(2 * good(Some(ratio)) >= p.depth, "{} of {} left", good(Some(ratio)), p.depth);
+    let id = ic::packet::make_image_id(&[&payload]);
+    let mut dec = SegmentDecoder::new(modem.clone(), block, id, start, 1, 0, 0.0, Some(ratio), None);
+    let mut st = RxState::default();
+    dec.step(&x, &mut st);
+    assert_eq!((st.total, st.failed), (p.depth, 0));
+}

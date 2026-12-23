@@ -36,8 +36,12 @@ pub const MAX_ITERATIONS: u32 = 50;
 /// The most edges of one check in the three codes (24 in the rate 7/8 one).
 const MAX_CHECK_DEGREE: usize = 32;
 pub const CODEWORD_BYTES: usize = N / 8;
-/// The LLR of a filler bit (known 0): large, finite (f32, no inf - inf in the decoder).
-const KNOWN_LLR: f32 = 1000.0;
+/// The LLR of a filler bit (known 0): above every soft bit there can be, and finite (f32, no inf - inf
+/// in the decoder). The soft bits grow with the square of the input's level: 15 000 - 30 000 from a
+/// cable. With the 1000 used until RX-54 the bits known for certain were then the least sure of their
+/// checks, which cost 0.2 - 0.9 dB (DECISIONS B26). A check holds at most 4 fillers and at least 3
+/// other bits, so this value never reaches another bit.
+const KNOWN_LLR: f32 = 1e30;
 
 /// The FEC names, the 5G NR codes first; index i and i + 3 have the same K.
 pub const NAMES: [&str; 6] = ["ldpc", "ldpc23", "ldpc12", "ldpc-reg", "ldpc23-reg", "ldpc12-reg"];
@@ -726,6 +730,35 @@ mod tests {
             assert!(alone.iter().any(|r| r.0.is_some()) && alone.iter().any(|r| r.0.is_none()), "{name}: a mix");
             assert_eq!(c.decode_lanes::<LANES>(&llr), alone, "{name}");
             assert_eq!(c.decode_many(&llr, 3), alone, "{name}, threads");
+        }
+    }
+
+    /// The input's volume changes nothing, neither the message nor the iterations: from a quiet microphone
+    /// to a cable the soft bits grow a million times (a power of two: f32 then loses no bit). With the
+    /// fillers at 1000 the loud ones decoded worse (audit a1-1).
+    #[test]
+    fn volume_does_not_matter() {
+        let mut rng = crate::channel::Rng::new(23);
+        for name in NAMES {
+            let c = code_of(name).unwrap();
+            let mut llr = Vec::new();
+            for i in 0..32 {
+                let msg: Vec<u8> = (0..c.k / 8).map(|_| rng.next_u64() as u8).collect();
+                let cw = c.encode(&msg).unwrap();
+                // around each code's threshold (rate 7/8, 2/3, 1/2)
+                let sigma = match c.k { 1784 => 0.48, 1360 => 0.66, _ => 0.83 } * [0.97, 1.0, 1.03, 1.06][i % 4];
+                llr.extend((0..N).map(|b| {
+                    let x = if (cw[b / 8] >> (7 - b % 8)) & 1 == 1 { -1.0 } else { 1.0 };
+                    2.0 * (x + sigma * rng.normal()) / (sigma * sigma)
+                }));
+            }
+            let usual = c.decode_many(&llr, 0);
+            assert!(usual.iter().any(|r| r.0.is_some()), "{name}: none decodes, this shows nothing");
+            for scale in [1.0 / 1048576.0, 1048576.0] {
+                let scaled: Vec<f64> = llr.iter().map(|v| v * scale).collect();
+                let same = c.decode_many(&scaled, 0).iter().zip(&usual).filter(|(a, b)| a == b).count();
+                assert_eq!(same, usual.len(), "{name}, soft bits x {scale}: codewords with the same result");
+            }
         }
     }
 
