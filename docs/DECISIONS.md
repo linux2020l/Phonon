@@ -2000,6 +2000,8 @@ day only after a yes).
 call or a player started meanwhile takes the focus: sending goes on, and the screen says that a part
 may be lost. The output goes away (`ACTION_AUDIO_BECOMING_NOISY`: a cable, Bluetooth): sending
 and the queue stop, with words; not when the phone's own speaker is the chosen output.
+Both apps, the queue: an output that fails, or is gone when the next file's turn comes, stops it with
+words, the rest stays waiting (until then the next file could go to the default output).
 **Why**: a message tone was mixed into the transmission, and after a pulled-out cable the rest
 played from the phone's own speaker.
 **Rejected**: stopping for a call or another player (the author). Pausing: the repair packets fill the

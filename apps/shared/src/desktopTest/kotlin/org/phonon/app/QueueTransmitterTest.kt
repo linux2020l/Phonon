@@ -33,8 +33,8 @@ class QueueTransmitterTest {
         override fun stop() { stop = true }
     }
 
-    private fun settings(keyMissing: Boolean = false, fileNames: Boolean = true) = QueueSettings(PictureSettings("whole", 320 to 240, 50, false, null),
-        "air-16qam", BuildOptions("air-16qam"), "air-16qam", BuildOptions("air-16qam"), "both", 0.8, "", keyMissing, fileNames)
+    private fun settings(keyMissing: Boolean = false, fileNames: Boolean = true, output: String = "") = QueueSettings(PictureSettings("whole", 320 to 240, 50, false, null),
+        "air-16qam", BuildOptions("air-16qam"), "air-16qam", BuildOptions("air-16qam"), "both", 0.8, output, keyMissing, fileNames)
 
     private fun item(name: String, data: ByteArray) = Incoming.Item(name, data.size.toLong()) { data.inputStream() }
 
@@ -111,6 +111,30 @@ class QueueTransmitterTest {
             assertNull(q.prepare(item("a.bin", ByteArray(60_000) { (it * it * 7).toByte() })))
             assertEquals("gone", q.send { _, _ -> })
         } finally { q.end() }
+    }
+
+    /** The chosen output is unplugged between two files: an error, not the system's default output.
+     *  One that was not there from the start plays there, as the Transmit screen says. */
+    @Test
+    fun anOutputGoneBetweenTwoFilesIsAnError() {
+        val sink = Sink()
+        var there = listOf(AudioDevice(null, SYSTEM_DEFAULT), AudioDevice(null, "Cable"))
+        fun sendOne(q: QueueTransmitter): String? {
+            assertNull(q.prepare(item("a.bin", ByteArray(100))))
+            return q.send { _, _ -> }
+        }
+        val q = QueueTransmitter({ settings(output = "Cable") }, { sink }, { there })
+        q.begin()
+        try {
+            assertNull(sendOne(q))
+            val played = sink.out.size()
+            assertTrue(played > 0)
+            there = there.take(1)
+            assertNotNull(sendOne(q))
+            assertEquals(played, sink.out.size(), "nothing went to the default output")
+        } finally { q.end() }
+        q.begin()
+        try { assertNull(sendOne(q)) } finally { q.end() }
     }
 
     /** Stop pressed just before the sound starts: it does not play to its end. */

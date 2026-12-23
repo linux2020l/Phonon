@@ -15,14 +15,14 @@ import kotlin.test.assertTrue
 class QueueTest {
     private val log = Collections.synchronizedList(mutableListOf<String>())
 
-    private inner class Fake(val failOn: String? = null, val sendMs: Long = 30) : QueueSender {
+    private inner class Fake(val failOn: String? = null, val sendMs: Long = 30, val outputError: String? = null) : QueueSender {
         @Volatile var stopped = false
         override fun prepare(item: Incoming.Item): String? { log += "prepare ${item.name}"; return if (item.name == failOn) "bad file" else null }
         override fun send(onProgress: (Double, Double) -> Unit): String? {
             log += "send"
             val until = System.currentTimeMillis() + sendMs
             while (!stopped && System.currentTimeMillis() < until) Thread.sleep(2)
-            return null
+            return outputError
         }
         override fun stop() { stopped = true }
     }
@@ -66,6 +66,25 @@ class QueueTest {
         waitIdle()
         assertEquals(listOf(QState.Stopped, QState.Waiting, QState.Waiting), TxQueue.entries.map { it.state })
         assertEquals(2, TxQueue.waiting())
+    }
+
+    /** The output fails (the author, 2026-12-23): the queue stops and says why, the rest stays waiting:
+     *  the next file could go to the speakers. Send queue again goes on with the rest. */
+    @Test
+    fun aDeadOutputStopsTheQueue() {
+        TxQueue.sender = Fake(outputError = "gone")
+        TxQueue.add(listOf(item("a"), item("b"), item("c")))
+        TxQueue.start(gapS = 0.0)
+        waitIdle()
+        assertEquals(listOf("prepare a", "send"), log.toList())
+        assertEquals(listOf(QState.Failed, QState.Waiting, QState.Waiting), TxQueue.entries.map { it.state })
+        assertEquals("gone", TxQueue.entries[0].note)
+        assertTrue("gone" in TxQueue.note, TxQueue.note)
+        TxQueue.sender = Fake()
+        TxQueue.start(gapS = 0.0)
+        waitIdle()
+        assertEquals(listOf(QState.Failed, QState.Sent, QState.Sent), TxQueue.entries.map { it.state })
+        assertEquals("", TxQueue.note)
     }
 
     /** Audit S5: the cable pulled out on the phone: the queue stops and says why, the rest stays waiting. What

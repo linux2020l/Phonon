@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.phonon.app.AudioDevice
 import org.phonon.app.AudioDevices
 import org.phonon.app.BuildOptions
 import org.phonon.app.CoreTransmitter
@@ -33,7 +34,8 @@ interface QueueSender {
     fun begin() {}
     /** Read this file and build its signal: null when ready, else the error. */
     fun prepare(item: Incoming.Item): String?
-    /** Play the built signal; returns when it has ended or was stopped: null, else the error. */
+    /** Play the built signal; returns when it has ended or was stopped: null, else why it could not
+     *  be played (the output): the queue stops then. */
     fun send(onProgress: (played: Double, airtime: Double) -> Unit): String?
     /** Stop what plays now. */
     fun stop()
@@ -48,7 +50,10 @@ interface QueueSender {
  * each file is read and built just before its turn, so one transmission at a time is in
  * memory (RULES 1). At most [MAX_ITEMS]. Between two transmissions a pause of Settings ->
  * "Pause between queued files", counted from the end of the last one (the next one is
- * prepared meanwhile). One thread per run ("tx-queue"), started by the Send queue button.
+ * prepared meanwhile). A file that cannot be read or encoded fails alone; an output that fails
+ * stops the queue, the rest stays waiting (DECISIONS I10: the next file could go to the
+ * system's default output, the speakers). One thread per run ("tx-queue"), started by the Send
+ * queue button.
  */
 object TxQueue {
     const val MAX_ITEMS = 50
@@ -119,8 +124,11 @@ object TxQueue {
                 val failed = sender.send { played, airtime -> ui { e.played = played; e.airtime = airtime } }
                 lastEnd = System.currentTimeMillis()
                 if (stopRequested) set(e, QState.Stopped)
-                else if (failed != null) set(e, QState.Failed, failed)
-                else set(e, QState.Sent)
+                else if (failed != null) {
+                    set(e, QState.Failed, failed)
+                    ui { note = trf("Queue stopped: %s", failed) }
+                    break
+                } else set(e, QState.Sent)
             }
         } catch (x: Exception) {
             ui { note = trf("Queue stopped: %s", x.message ?: x.toString()) }
@@ -158,8 +166,10 @@ class QueueSettings(val picture: PictureSettings, val pictureModem: String, val 
 
 /** The queue's own transmitter and player (the core's CoreTransmitter lives for one run). */
 class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.queueSettings() },
-                       private val sink: () -> PcmSink = { Player() }) : QueueSender {
-    private class Run(val s: QueueSettings, val tx: CoreTransmitter, val player: SignalPlayback) {
+                       private val sink: () -> PcmSink = { Player() },
+                       private val outputs: () -> List<AudioDevice> = { AudioDevices.outputs() }) : QueueSender {
+    /** [hadOutput]: the chosen output was there when the run started. */
+    private class Run(val s: QueueSettings, val tx: CoreTransmitter, val player: SignalPlayback, val hadOutput: Boolean) {
         @Volatile var stopped = false
         var airtime = 0.0
     }
@@ -167,7 +177,8 @@ class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.que
 
     override fun begin() {
         val tx = CoreTransmitter()
-        run = Run(settings(), tx, SignalPlayback(tx, sink(), TxModel.signalDir().apply { mkdirs() }))
+        val s = settings()
+        run = Run(s, tx, SignalPlayback(tx, sink(), TxModel.signalDir().apply { mkdirs() }), outputs().any { it.label == s.outputDevice })
     }
 
     override fun prepare(item: Incoming.Item): String? {
@@ -193,7 +204,11 @@ class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.que
         val r = run ?: return "no run"
         val ended = CountDownLatch(1)
         var error: String? = null
-        val device = AudioDevices.outputs().firstOrNull { it.label == r.s.outputDevice }
+        val device = outputs().firstOrNull { it.label == r.s.outputDevice }
+        // gone since the run started (unplugged in the pause): no device = the system's default
+        // output, so the file would play from the speakers. (Not there from the start: the
+        // Transmit screen says where the sound goes, and the person pressed Send queue.)
+        if (device == null && r.hadOutput) return tr("The output stopped taking sound (unplugged?)")
         org.phonon.app.AppLog.event("queue send: %.1f s on air".format(java.util.Locale.US, r.airtime))
         r.player.start(r.s.speaker, r.s.level, false, device, onEnd = { ended.countDown() },
             onError = { error = it; org.phonon.app.AppLog.error("queue send", it) })
