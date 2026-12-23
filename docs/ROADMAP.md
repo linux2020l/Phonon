@@ -418,9 +418,6 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   9600): our direct rival on an FM radio's audio (positions, short messages, digipeaters,
   internet gateways); **JS8Call** (FT8's modem with free text and relaying): the reference
   for our text mode on HF; **VARA** (HF / FM, closed) later, as KG-STV.
-- room-256 / 1024 / 4096qam: a default depth of 8 instead of 4 (the transmitter's policy, no format change). Their
-  blocks of 3-4 symbols are no longer than the pilots' period, and in an echo of 13 ms nothing decodes at any
-  SNR; with 8 everything does (DESIGN E83). With the next change of TX_VERSION.
 - A longer smoothing of the Doppler track for air-bpsk / qpsk / 16qam only: +0.1 - 0.2 dB for air-qpsk; denser modems lose
   1.1 dB by it on a moving phone (DECISIONS B26). Postponed, no date (the author, 2026-12-23).
 - narrow on FM: narrow-64qam's floor through the FM model with

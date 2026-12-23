@@ -375,13 +375,15 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 | 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | air |
 | 30, 31 | air-jscc-c16-ml, air-jscc-h16-ml (exp., neural, 12.2) | - | none | - | - | air |
 | 32-35 | narrow-64qam / 256qam / 1024qam / 4096qam (exp.) | 8250 / 11000 / 13750 / 16500 | ldpc23 | 8 | 10 % | fast |
-| 36-39 | room-64qam / 256qam / 1024qam / 4096qam (exp.) | 14976 / 19968 / 24960 / 29952 | ldpc23 | 4 | 10 % | air |
+| 36 | room-64qam (exp.) | 14976 | ldpc23 | 4 | 10 % | air |
+| 37-39 | room-256qam / 1024qam / 4096qam (exp.) | 19968 / 24960 / 29952 | ldpc23 | 8 | 10 % | air |
 | 40, 41 | ultra-1024qam / 4096qam (exp.) | 16071 / 19286 | ldpc23 | 4 | 20 % | fast |
 | 42-44 | ultra-room-bpsk / qpsk / 16qam (exp.) | 1607 / 3214 / 6429 | ldpc12 / 12 / 23 | 4 | 20 % | robust / robust / fast |
 | 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, the DCT air-analog; the name is the line scan's since 2026-11-29) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice). Default
-depth: the profile's `default_depth` (narrow 8 since TX-12, DECISIONS D3; the others 4),
+depth: the profile's `default_depth` (narrow 8 since TX-12, DECISIONS D3; the others 4;
+room-256 / 1024 / 4096qam 8 since TX-28: 4 codewords are only 3-4 of their symbols),
 or for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 12,
 16, 24, 32, 48, 64 whose block has at least that many OFDM symbols.
 Short content on fsk4 and narrow-\* (since TX-18): when all its packets (source + repair, at

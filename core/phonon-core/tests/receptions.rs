@@ -104,6 +104,21 @@ fn a_short_room_block_in_an_echo() {
     assert!(complete && ok == all, "{ok} of {all} codewords");
 }
 
+/// The three densest room modems with their default block in the same echo: with blocks of 4
+/// codewords (until TX-28) nothing was received at any SNR.
+#[test]
+fn dense_room_modems_in_an_echo() {
+    let d = 13_300 * SR / 1_000_000;
+    std::thread::scope(|s| for (modem, snr) in [("room-256qam", 30.0), ("room-1024qam", 35.0), ("room-4096qam", 42.0)] {
+        s.spawn(move || {
+            let dry = transmission(modem, 6_000);
+            let x: Vec<f64> = (0..dry.len()).map(|i| dry[i] + if i >= d { 0.6 * dry[i - d] } else { 0.0 }).collect();
+            let (ok, all, complete) = hear(&[noisy(&x, LEVEL * LEVEL * 1.36, snr, 96)]);
+            assert!(complete && 100 * ok > 90 * all, "{modem}: {ok} of {all} codewords");
+        });
+    });
+}
+
 /// A block given a slightly wrong clock, that decodes more than half of it: the rest is taken from the
 /// try without that clock.
 #[test]

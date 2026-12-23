@@ -1203,6 +1203,14 @@ narrow the block is only as deep as its packets need, at least 2 packets and 8 O
 "Привіт": fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7 (with the
 fast postamble, C4). Cost: fewer copies in a fade (DESIGN E54); a message that did not arrive is
 sent again. A block length chosen by hand stays; room / ultra / air unchanged.
+**room-256 / 1024 / 4096qam 4 -> 8 (TX-28, 2026-12-23, the author)**: 4 codewords are 3-4 of their
+symbols, no longer than the pilots' period; in an echo of 13 ms nothing was received at any SNR, with 8
+everything is (DESIGN E85). The thresholds (10 % of codewords lost) are 1.1 / 1.5 / 3.7 dB lower in noise
+and 0.8 / 2.2 / 8.3 dB with a short echo; the airtime of 100 kB is 94.0 -> 83.4 / 71.9 -> 72.3 /
+71.9 -> 59.9 s. **Cost**: a short text 0.25-0.4 s longer; with dropouts of 0.3 s, 0.2 a second, the first
+pass brings enough packets in 28 of 75 trials instead of 35. **room-64qam stays at 4**: 8 would give
+~0.5 dB and 9 % less airtime, but 14 -> 8 of 25 with the same dropouts, and at 4 it works in the echo.
+**Rejected**: 8 for the whole room profile (the same reason).
 **One codeword for one packet on FSK (TX-21, 2026-12-18, the author: "variant 2")**: the second
 packet of a short text came from rounding 10 % of 1 packet up to a whole one. On fsk4 and
 fsk16 / 64 / 256 a one-packet content (with no repair fraction chosen by the user) now goes

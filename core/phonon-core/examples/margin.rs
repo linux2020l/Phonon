@@ -129,12 +129,7 @@ const MFSK_BLOCKS: u64 = 48;
 fn quick_cases() -> Vec<(String, &'static str)> {
     let mut v = vec![];
     for m in ofdm_modems() {
-        for k in ["flat", "echo", "late"] {
-            // (the late echo: not one codeword of these three decodes, 28 dB above their marks too)
-            if k != "late" || !["room-256qam", "room-1024qam", "room-4096qam"].contains(&m) {
-                v.push((m.to_string(), k));
-            }
-        }
+        for k in ["flat", "echo", "late"] { v.push((m.to_string(), k)); }
         if m.ends_with("-16qam") { v.push((m.to_string(), "quiet")); }
     }
     for sf in ["sf4", "sf6", "sf8"] {

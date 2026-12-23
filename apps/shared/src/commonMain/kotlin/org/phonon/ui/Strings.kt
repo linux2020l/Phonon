@@ -313,7 +313,7 @@ val UK: Map<String, String> = mapOf(
     "Long (8)" to "Довгий (8)",
     "Very long (16)" to "Дуже довгий (16)",
     "1 (no interleaving)" to "1 (без перемежування)",
-    "The modem chooses: long for the radio modes, short for the others." to "Вибирає модем: довгий для режимів рації, короткий для інших.",
+    "The modem chooses the length that suits it." to "Вибирає модем: довжину, яка йому підходить.",
     "No protection against fading: for tests only." to "Без захисту від завмирань: лише для тестів.",
     "The picture starts to appear sooner, but a fade of about a second can lose a part of it." to "Картинка почне з'являтися раніше, але завмирання приблизно на секунду може забрати її частину.",
     "Survives fades of about a second (HF, FM on the move); about 10 % longer to send." to "Витримує завмирання приблизно на секунду (КХ, FM у русі); передача приблизно на 10 % довша.",

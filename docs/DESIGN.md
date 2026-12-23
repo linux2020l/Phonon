@@ -142,6 +142,7 @@ How to read:
 | E82 | 12-22 | How a loss of sensitivity is noticed | the live regression held mostly retired codes and its `compare` did not see a 3 dB error of the SNR; now 127 more recordings, a verdict on lost codewords and SNR, a table of codewords at every modem's threshold (`margin quick`: 0.25-0.5 dB in one modem), thresholds in dB for every modem, still / echo / moving (`margin db`) |
 | E83 | 12-23 | The soft bits' weights | six faults of the weights, none on air: loud input, two modulations in one codeword, a repeat at another volume, a whistle in narrow, a slightly wrong clock, a short room-64qam block; three independent noise sets: 91 cases of 104 better, none worse; live 411 -> 412 complete, lost codewords -18 % (RX-55, B26) |
 | E84 | 12-23 | A foreign tone near 7 kHz | taken for the air pilot, it stretched narrow, room and fsk4: 0 of 4 transmissions at 20 dB under the signal; the delay stands still for a modem without a pilot, the stretched second is made again: 4 of 4 (RX-57, B28) |
+| E85 | 12-23 | room-256 / 1024 / 4096qam with blocks of 8 codewords | 4 codewords are 3-4 symbols, no longer than the pilots' period: nothing received in an echo of 13.3 ms, with 8 all of it; thresholds 1.1 / 1.5 / 3.7 dB lower in noise, 0.8 / 2.2 / 8.3 with a short echo; the price is dropouts, 35 -> 28 of 75 (TX-28, D3) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5908,3 +5909,39 @@ a steady tone at the given level under the signal. "Part 1" = the delay stands s
 
 The columns before the last are from the trial (narrow-qpsk there at a lower SNR). The delay must be let go again: left
 standing after the transmission, the next air-16qam from a moving phone was lost (a test holds it).
+
+### E85 room-256 / 1024 / 4096qam with blocks of 8 codewords
+
+2026-12-23, step 7 of the fixes after the December audit; the cause is E83 point 5. The transmitter only (TX-28), the
+receiver is RX-57. `margin db`, dB in 3 kHz, depth 4 -> 8:
+
+| | 10 % of codewords lost | 2 % lost |
+|---|---|---|
+| room-256qam, noise | 22.44 -> 21.39 | 22.86 -> 21.63 |
+| room-256qam, echo | 24.23 -> 23.43 | 24.61 -> 23.78 |
+| room-1024qam, noise | 27.81 -> 26.29 | 28.37 -> 26.60 |
+| room-1024qam, echo | 30.31 -> 28.15 | 30.82 -> 28.54 |
+| room-4096qam, noise | 34.77 -> 31.08 | 35.70 -> 31.49 |
+| room-4096qam, echo | 41.59 -> 33.32 | 45.99 -> 33.85 |
+
+The late echo (13.3 ms, 0.6 of the level), first pass, three noise sets: 100 % of the codewords lost at depth 4 (256qam at
+28 dB, 1024qam at 33, 4096qam at 40), 2 / 0 / 2 % at depth 8. In 58 points of SNR and path depth 8 is nowhere worse.
+
+| airtime, depth 4 -> 8 | 256qam | 1024qam | 4096qam |
+|---|---|---|---|
+| 100 kB | 94.0 -> 83.4 s | 71.9 -> 72.3 | 71.9 -> 59.9 |
+| 10 kB | 12.1 -> 10.9 | 9.8 = | 9.8 -> 8.7 |
+| a short text | 3.56 -> 3.94 | 3.44 -> 3.81 | 3.44 -> 3.69 |
+
+(A block is filled up to a whole symbol: at depth 4 4096QAM was no faster than 1024QAM.)
+
+`margin quick` on the SNRs calibrated for depth 4: 1024qam 41 -> 48 codewords, 4096qam 41 -> 47, 256qam 38 = 38, every
+other modem the same. Calibrated anew for the three, with the late echo now among their cases, it notices a loss of 0.5 dB
+in each (-43 / -62 / -47 % of the codewords).
+
+**The price: dropouts.** 0.3 s of silence, 0.2 a second, 10 kB with 10 % repair: the first pass brings enough packets in
+35 of 75 transmissions at depth 4, in 28 at depth 8 (256qam 12 -> 8, 1024qam 12 -> 10, 4096qam 11 -> 10, of 25 each). Few
+trials: the direction agrees with D3, the size is not exact.
+
+**room-64qam**, measured too: depth 8 is 9 % shorter and ~0.5 dB better, but 14 -> 8 of 25 with the same dropouts, and
+since RX-55 it works in the late echo at depth 4: left at 4.

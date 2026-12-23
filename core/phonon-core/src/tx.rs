@@ -221,10 +221,16 @@ impl TxParams {
     }
 
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
-    /// profile's default_depth (narrow 8, others 4; FSK 4), or the smallest DEPTH_STEPS
-    /// value whose block lasts min_block_symbols symbols when the profile has one (air).
+    /// profile's default_depth (narrow 8, others 4; FSK 4), room's three densest modems 8, or the
+    /// smallest DEPTH_STEPS value whose block lasts min_block_symbols symbols when the profile has
+    /// one (air).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
+        // 4 codewords are 3-4 of their symbols, no longer than the pilots' period: in an echo of
+        // 13 ms no block decoded at any SNR (DESIGN E83 point 5, E85; since TX-28)
+        if matches!(self.modem.as_str(), "room-256qam" | "room-1024qam" | "room-4096qam") {
+            return 8;
+        }
         let need = m.profile.min_block_symbols;
         if need == 0 {
             return m.profile.default_depth;
@@ -737,15 +743,16 @@ mod tests {
     use super::TxParams;
 
     /// Transmitter policy, PROTOCOL 6.5 / DECISIONS D3: the default depth by profile
-    /// (narrow 8 since TX-12; room / ultra / FSK 4; air by its symbol count), and a depth
-    /// the caller gives always wins.
+    /// (narrow 8 since TX-12; room's three densest 8 since TX-28; room / ultra / FSK 4; air by
+    /// its symbol count), and a depth the caller gives always wins.
     #[test]
     fn default_depth_by_profile() {
         let d = |m: &str| TxParams::new(m, None, None, None).unwrap().depth;
-        for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam", "narrow-4096qam"] {
+        for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam", "narrow-4096qam",
+                  "room-256qam", "room-1024qam", "room-4096qam"] {
             assert_eq!(d(m), 8, "{m}");
         }
-        for m in ["room-qpsk", "ultra-16qam", "fsk4"] {
+        for m in ["room-qpsk", "room-64qam", "ultra-16qam", "ultra-4096qam", "fsk4"] {
             assert_eq!(d(m), 4, "{m}");
         }
         assert_eq!(d("air-16qam"), 24);

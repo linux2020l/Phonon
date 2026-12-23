@@ -826,8 +826,9 @@ internal fun TxPacketMap(desk: Boolean = false) {
 
 /** The interleaving depth (codewords per block), offered under the name of its trade-off
  *  (DECISIONS D3): a longer block survives a longer fade but takes longer to send and shows
- *  the first part of a picture later. 0 = auto, the core's default by modem (narrow 8,
- *  room / ultra / FSK 4, air by its symbol count). 24 / 48 were dropped from the list
+ *  the first part of a picture later. 0 = auto, the core's default by modem (narrow and
+ *  room-256 / 1024 / 4096qam 8, the other room modems, ultra and FSK 4, air by its symbol
+ *  count). 24 / 48 were dropped from the list
  *  (2026-12-12): no use outside experiments, which set the depth in the tools. */
 fun depthChoices(builtDepth: Int = 0): List<Pair<Int, String>> = listOf(
     // "Auto" names the number the core chose in the last build (builtDepth follows the
@@ -838,7 +839,7 @@ fun depthChoices(builtDepth: Int = 0): List<Pair<Int, String>> = listOf(
 /** One line under the setting: what the user gains and pays with this choice (measured
  *  2026-12-12, DECISIONS D3; airtime against the short block). */
 fun depthHint(depth: Int): String = when (depth) {
-    0 -> tr("The modem chooses: long for the radio modes, short for the others.")
+    0 -> tr("The modem chooses the length that suits it.")
     1 -> tr("No protection against fading: for tests only.")
     4 -> tr("The picture starts to appear sooner, but a fade of about a second can lose a part of it.")
     8 -> tr("Survives fades of about a second (HF, FM on the move); about 10 % longer to send.")

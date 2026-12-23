@@ -30,6 +30,10 @@
    "ultra-4096qam  (19.3 kbit/s, ~6 s/4 kB)"
   ],
   [
+   "room-4096qam",
+   "room-4096qam  (30.0 kbit/s, ~6 s/4 kB)"
+  ],
+  [
    "narrow-4096qam",
    "narrow-4096qam  (16.5 kbit/s, ~6 s/4 kB)"
   ],
@@ -38,20 +42,16 @@
    "room-1024qam  (25.0 kbit/s, ~6 s/4 kB)"
   ],
   [
-   "room-4096qam",
-   "room-4096qam  (30.0 kbit/s, ~6 s/4 kB)"
-  ],
-  [
    "ultra-1024qam",
    "ultra-1024qam  (16.1 kbit/s, ~6 s/4 kB)"
   ],
   [
-   "narrow-1024qam",
-   "narrow-1024qam  (13.8 kbit/s, ~7 s/4 kB)"
-  ],
-  [
    "room-256qam",
    "room-256qam  (20.0 kbit/s, ~7 s/4 kB)"
+  ],
+  [
+   "narrow-1024qam",
+   "narrow-1024qam  (13.8 kbit/s, ~7 s/4 kB)"
   ],
   [
    "ultra-256qam",
@@ -296,7 +296,7 @@
   "room-1024qam": {
    "analog": false,
    "description": "OFDM 1024QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
-   "info": "OFDM 1024QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nEXPERIMENTAL: needs ~27 dB and a room with little late echo (not tested live)"
+   "info": "OFDM 1024QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 8, repair 10%\nEXPERIMENTAL: needs ~27 dB and a room with little late echo (not tested live)"
   },
   "room-16qam": {
    "analog": false,
@@ -306,12 +306,12 @@
   "room-256qam": {
    "analog": false,
    "description": "OFDM 256QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
-   "info": "OFDM 256QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nEXPERIMENTAL: a clean, quiet room; needs ~21 dB (not tested live)"
+   "info": "OFDM 256QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 8, repair 10%\nEXPERIMENTAL: a clean, quiet room; needs ~21 dB (not tested live)"
   },
   "room-4096qam": {
    "analog": false,
    "description": "OFDM 4096QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
-   "info": "OFDM 4096QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nEXPERIMENTAL: needs ~33 dB and a room with little late echo (not tested live)"
+   "info": "OFDM 4096QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 8, repair 10%\nEXPERIMENTAL: needs ~33 dB and a room with little late echo (not tested live)"
   },
   "room-64qam": {
    "analog": false,
