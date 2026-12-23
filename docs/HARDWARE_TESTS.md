@@ -65,6 +65,9 @@ PC ("Open recording" or `decode.py`) before anything is changed.
 | The laptop cannot play a very quiet signal: Windows applies the volume digitally before a 16-bit DAC (the only format offered), so a file a few tens of LSB loud at 15 % arrives low or not at all, and at 100 % sub-LSB audio is dropped even with dither. A low SNR live is made with noise in the file, or with acoustic distance. | 34 |
 | Switch-mode supplies fill the ultra band with broad hash: +20 dB by the laptop's supply, +28 dB by a cheap 5 V charger; on the laptop itself it is clean. The audible band stays flat and quiet. | 33 |
 | M-FSK touching the speaker holds its simulated noise threshold live within ~1 dB, received by the app as in use. | 32, 34 |
+| A phone being charged picks up its charger: a comb of lines ~527 Hz apart up to 23 kHz, the strongest at 18.98 kHz (-88 dBFS, +39 dB over the noise), gone on battery. Ultra tests: on battery. | 44 |
+| A phone moving in a hand (30-50 cm, ~0.06 m/s) costs air ~10-20 dB of SNR: the echo's notches above ~12 kHz move within 0.1-0.2 s, each path by its own amount, which the Doppler pilot cannot undo. 16QAM is the densest that passed. | 44 |
+| Closed doors stop the ultra band (at least ~17 dB, nothing noticed); the audible room-fsk64 passes them, three rooms away. | 44 |
 
 ## 3. What works live today
 
@@ -313,6 +316,90 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
 3. Found live only: the postamble (a header after "done") looked like a new transmission and
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
+
+### Run 44 (2026-12-23 18:31-19:31): the block's depth, a moving hand, ultra through three rooms (TX-28 / RX-57)
+
+The laptop's left speaker (MME, left only) -> the S23+, APK from 9ccb0fb ("Phonon dev"); files of
+random bytes; the volume 50 % for parts 1-3, 70 % from part 4 on. SNR in parts 1-3: the
+receiver's own. Recordings and sent WAVs in `out/hwtest/run44/` (not in git).
+
+**1. On the laptop, by the left speaker** (the phone on its charger, see 6). Depth 4 (before
+TX-28) against 8 (the default now; DECISIONS D3, DESIGN E85), 10 kB each:
+
+| modem | depth 4 | depth 8 |
+|---|---|---|
+| room-256qam | received, 23.0 dB | received, 30.1 dB |
+| room-1024qam | received, 24.1 dB, 4 / 72 codewords lost in the first pass | received, 31.8 dB, none lost |
+| room-4096qam | **nothing, 72 / 72 lost** | **received, 36.4 dB, none lost** |
+
+air-1024qam ldpc12, 280 kB (2 objects): received, 0 / 2736 lost, 30.7 dB. The received files
+on the phone are identical to the sent ones.
+
+**2. Two copies at two volumes** (the second 10 dB quieter). narrow-1024qam: neither copy (18.9 dB;
+too dense for the place). narrow-256qam: received, but each copy alone is enough too (19.8 and
+19.9 dB: the echo limits, not the volume), so the joining of two copies (DECISIONS B26) is
+**not shown live**. Noise added to the two recordings found no level where only the pair decodes.
+
+**3. The phone in a hand, 30-50 cm.** Moving about +-5 cm once a second (asked for; the 7 kHz
+pilot's shift says 0.06 m/s rms, 95 % under 0.10 m/s) against still in the same place:
+
+| modem | still | moving |
+|---|---|---|
+| air-1024qam-lo64 | 25.9 dB, 239 of 257 symbols: just not enough | 5-13 dB a block, nothing (0 of 3) |
+| air-64qam | received, 20.0 dB | 6-12 dB, 4 of 128 codewords |
+| air-16qam | received, 17.7 dB | received, 7-10 dB, 22 of 96 lost |
+| air-qpsk | received, 11.5 dB | received, 5-8 dB, none lost |
+| ultra-qpsk, ultra-bpsk | - | received, 2 of 2 each, -1..6 dB, none lost |
+
+The author saw the cause on the waterfall: the dark notches above 12 kHz bend into arcs. The
+likeness of the spectrum's shape to itself 0.2 s later: 0.80 at 2-6 kHz, 0.61 at 8-11, 0.48 at
+12-16, 0.34 at 16-20 (still: 0.76-0.89); after 0.8 s 0.65 / 0.30 / 0.09 / 0. air averages its
+channel over up to +-12 symbols (+-1.2 s). `channel.moving_source` moves all the paths alike, so the
+pilot removes it whole: the simulator is too kind to a moving phone (E16: air-1024qam passes there
+at 0.31 m/s).
+
+**4. Through three rooms, on battery** (the far room; all doors open; 70 %). SNR: 3 kHz,
+from the band's median power against the silence's. 300 bytes each, 4 codewords:
+
+| modem | the room's near end | its far end |
+|---|---|---|
+| ultra-qpsk | seen, 0 of 4 (-0.1 dB) | seen, 0 of 4 (0.8 dB) |
+| ultra-room-qpsk | not noticed (0.2 dB) | not noticed (0.9 dB) |
+| ultra-fsk64 | **4 of 4** (2.1 dB) | **4 of 4** (3.1 dB) |
+| ultra-room-fsk64 | **4 of 4** (1.5 dB), the last block 8.2 % wrong symbols | **4 of 4** (2.1 dB), 6.1 % |
+
+Then one block of each FSK at -3 / -6 / -9 dB (near end; SNR ~3.4 / 1.3 / -2.5 dB): all six received,
+ultra-room-fsk64 at -9 dB with 27.5 % wrong symbols.
+
+**5. Where the two FSK fail**: white noise added to the two recordings of part 4 (the echo real),
+blocks decoded of 8:
+
+| SNR | -4 dB | -6 dB | -8 dB | -10 dB |
+|---|---|---|---|---|
+| ultra-fsk64 | 8 | 2 | 0 | 0 |
+| ultra-room-fsk64 | 8 | 8 | 7 | 0 |
+
+ultra-room-fsk64 (DECISIONS B24, its first live test) is ~3 dB more robust here at 2 / 3 of
+the rate. E77's simulation gave 6 dB (0 and -6 dB): ultra-fsk64 does better in this room.
+
+**6. Tones in the silence.** On its charger the phone hears the ~527 Hz comb of DESIGN E69 (18 984 Hz
+at -88 dBFS, drifting ~25 Hz in minutes); the author found the charger, and on battery it is
+gone. In the far room, on battery, a weak comb 600 Hz apart, 16.2-22.8 kHz, -112..-123 dBFS: some
+device there, ~14 dB under the noise of the FSK's band, harmless.
+
+**7. The same place, the doors closed** (one block each, 70 %; stopped by the author before the end):
+
+| modem | SNR in 3 kHz | result |
+|---|---|---|
+| ultra-room-fsk64, ultra-fsk64, ultra-fsk256 | under -15 dB, not told from the silence | nothing, not noticed |
+| room-fsk64 (audible) | about -3 dB | **received** |
+| room-fsk256 (audible) | - | cut off before its block ended: not tested |
+
+With the doors open the ultra band had about +2 dB: closed doors take at least ~17 dB of it.
+
+**Open**: why ultra-room-qpsk is not even noticed (cut out of the recording alone: the same); air's
+channel average for a moving phone; the packet map's colours say "easily" for every M-FSK block
+(`RxState::add_mfsk_packet` gives 0), so the advice line proposes a faster modem at any margin.
 
 ### Run 43 (2026-12-21 23:09): two files, audible, PC -> phone (TX-26 / RX-47)
 

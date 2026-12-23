@@ -4935,7 +4935,7 @@ recordings, the author's room, the laptop, a 5 V charger, the balcony):
 - a comb ~527 Hz apart, 15346 .. 19582 Hz and 22230 .. 23818 Hz, +12..+23 dB, drifting
   ~10 Hz between days: **inside the ultra band** (17467, 17994, 18521, 19055, 19582); most
   on 11-29 (10 of 20 recordings), rare later, absent in runs 31-34: some device that is
-  not always on;
+  not always on (found in run 44, 2026-12-23: the phone's own charger; on battery it is gone);
 - a comb at 6.3-9.5 kHz (7400 Hz in 30 recordings); 7975 + 15950 Hz together in run 31's
   one room (the second harmonic: one source); 15000 Hz exactly (~20 recordings, steady);
 - 650, 1750, 2150 Hz in 12-14 recordings each and the laptop's fan at 580 / 2045 / 2432 Hz
