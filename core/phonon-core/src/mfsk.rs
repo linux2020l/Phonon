@@ -112,6 +112,8 @@ pub enum Block {
     Long,
     Short,
     Room,
+    /// the slow OFDM's block (EXPERIMENT, slow.rs): the long block's message and code, no tones
+    Slow,
 }
 
 /// Every block kind, in Block-as-usize order.
@@ -121,7 +123,7 @@ impl Block {
     /// The codeword's bits on air: 2040 (ldpc12) or 576 (short192).
     pub fn coded_bits(self) -> usize {
         match self {
-            Block::Long | Block::Room => ldpc::N,
+            Block::Long | Block::Room | Block::Slow => ldpc::N,
             Block::Short => crate::ldpc_nr::SHORT192.n_tx,
         }
     }
@@ -141,20 +143,20 @@ impl Block {
             Block::Long => &COSTAS,
             Block::Short => &COSTAS_SHORT,
             Block::Room => &COSTAS_ROOM,
+            Block::Slow => unreachable!("no tones: slow.rs"),
         }
     }
 
     pub fn code(self) -> &'static ldpc::Code {
         match self {
-            Block::Long | Block::Room => ldpc::code_of(FEC).expect("ldpc12 exists"),
+            Block::Long | Block::Room | Block::Slow => ldpc::code_of(FEC).expect("ldpc12 exists"),
             Block::Short => ldpc::short_code(),
         }
     }
 
     /// The bit interleaver of this block's length ([`permutation`]), built once.
     pub fn permutation(self) -> &'static [usize] {
-        static P: [std::sync::OnceLock<Vec<usize>>; 3] =
-            [std::sync::OnceLock::new(), std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+        static P: [std::sync::OnceLock<Vec<usize>>; 4] = [const { std::sync::OnceLock::new() }; 4];
         P[self as usize].get_or_init(|| permutation(self.coded_bits()))
     }
 }
@@ -165,6 +167,7 @@ pub fn tones(sf: u32) -> usize {
 
 /// Audio samples per symbol at 48 kHz (24 M).
 pub fn samples_per_symbol(sf: u32) -> usize {
+    if let Some(m) = crate::slow::mode(sf) { return m.symbol(); }
     tones(sf) * (SR / BAND_HZ) as usize
 }
 
@@ -192,6 +195,7 @@ pub fn group_base(sf: u32, b: Block, p: usize) -> usize {
 
 /// Symbols of a block, the arrays included.
 pub fn n_symbols(sf: u32, b: Block) -> usize {
+    if let Some(m) = crate::slow::mode(sf) { return m.n_sym; }
     n_data(sf, b) + N_ARRAYS * K
 }
 
@@ -307,6 +311,7 @@ pub fn modulate(symbols: &[u16], sf: u32) -> Vec<f64> {
 
 /// One block's audio: its message bytes (127 or 24) in.
 pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
+    if b == Block::Slow { return crate::slow::modulate_block(message, sf); }
     Some(modulate(&frame_symbols(&data_symbols(message, sf, b)?, sf, b), sf))
 }
 
@@ -318,10 +323,13 @@ pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
 /// stays as it is). The ultra-* ones: the ultrasonic variant (PROTOCOL 19.6).
 /// The room-* ones (PROTOCOL 19.7): the room block, for a speaker and a microphone in a room
 /// (its echo); ultra-room-fsk64: that block in the ultrasonic band (DECISIONS B24).
-pub const MODEMS: [(&str, u32, u8); 9] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
+pub const MODEMS: [(&str, u32, u8); 17] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
                                           ("ultra-fsk16", 4, 203), ("ultra-fsk64", 6, 204), ("ultra-fsk256", 8, 205),
                                           ("room-fsk64", 6, 206), ("room-fsk256", 8, 207),
-                                          ("ultra-room-fsk64", 6, 208)];
+                                          ("ultra-room-fsk64", 6, 208),
+                                          // (EXPERIMENT: the slow OFDM, slow.rs; its own codes for the SF)
+                                          ("slow50", 101, 209), ("slow100", 102, 210), ("slow200", 103, 211), ("slow400", 104, 212),
+                                          ("ultra-slow50", 111, 213), ("ultra-slow100", 112, 214), ("ultra-slow200", 113, 215), ("ultra-slow400", 114, 216)];
 
 /// The SF of an M-FSK modem name; None for every other modem.
 pub fn sf_of(modem: &str) -> Option<u32> {
@@ -344,6 +352,11 @@ pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
 /// A room-* or ultra-room-* modem (PROTOCOL 19.7): its transmitter sends room blocks only.
 pub fn is_room(modem: &str) -> bool {
     modem.strip_prefix("ultra-").unwrap_or(modem).starts_with("room-")
+}
+
+/// The block a modem sends its content in (a text that fits a record: the short block, if this is Long).
+pub fn block_of(modem: &str) -> Block {
+    if is_room(modem) { Block::Room } else if crate::slow::is_slow(modem) { Block::Slow } else { Block::Long }
 }
 
 pub fn is_mfsk(modem: &str) -> bool {
@@ -1343,6 +1356,8 @@ pub struct Found {
     pub iterations: u32,
     /// the block's symbols for the apps' symbol map (display only; None: not decoded)
     pub map: Option<SymbolMap>,
+    /// the slow OFDM's points, its copies added up (ofdm_rx::Constellation's; empty: M-FSK)
+    pub points: Vec<i16>,
 }
 
 /// The cells of a [`SymbolMap`] span this many dB above the noise floor (0 .. 255).
@@ -1951,7 +1966,7 @@ impl Detector {
                 return vec![f];
             }
         }
-        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0, map: None }]
+        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0, map: None, points: vec![] }]
     }
 
     /// Candidate c decoded as block b: the block's own frames make no more candidates of
@@ -1984,7 +1999,7 @@ impl Detector {
         let found = |message: Vec<u8>, iterations: u32, frame: &[Vec<f64>]| {
             let map = symbol_map(frame, &message, self.sf, b);
             Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64, offset_hz: fa, score, message,
-                    iterations, map }
+                    iterations, map, points: vec![] }
         };
         if echo {
             if b == Block::Room || self.sf < 6 {

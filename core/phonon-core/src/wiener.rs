@@ -19,16 +19,25 @@ use std::f64::consts::TAU;
 
 use rustfft::num_complex::Complex64;
 
-/// The pilots a cell is estimated from: those up to this many symbols and carriers away.
-const NEAR_SYMBOLS: usize = 6;
-const NEAR_CARRIERS: usize = 6;
-/// ... and further in time only those (nearly) on its own carriers: where the channel stands still
-/// they tell it as well as the near ones, and the noise falls with their number (narrow's blocks have
-/// 31 symbols and more; without them the plain average over 16 symbols was better there).
-const FAR_SYMBOLS: usize = 16;
-const FAR_CARRIERS: usize = 1;
-/// Cells estimated together (the pilot pattern repeats every 4 carriers).
-const GROUP: usize = 4;
+/// The pilots a cell is estimated from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reach {
+    /// those up to this many symbols and carriers away,
+    pub near_symbols: usize,
+    pub near_carriers: usize,
+    /// ... and further in time only those (nearly) on its own carriers: where the channel stands still
+    /// they tell it as well as the near ones, and the noise falls with their number (narrow's blocks have
+    /// 31 symbols and more; without them the plain average over 16 symbols was better there).
+    pub far_symbols: usize,
+    pub far_carriers: usize,
+    /// Cells estimated together: a multiple of the pilots' spacing.
+    pub group: usize,
+    /// Pilots far under the noise are expected too (up to -25 dB each; the slow OFDM, slow.rs).
+    pub weak: bool,
+}
+
+/// The modems of PROTOCOL 6.
+pub const PLAIN: Reach = Reach { near_symbols: 6, near_carriers: 6, far_symbols: 16, far_carriers: 1, group: 4, weak: false };
 /// Carriers that share one likeness, about (air: 8 bands of ~2.4 kHz; narrow, ultra: one).
 const BAND_CARRIERS: usize = 196;
 /// The likeness is judged on at most this many windows of a band, each this many carriers wide.
@@ -57,6 +66,18 @@ const VALUES: [&[f64]; 7] = [
     &[5.0, 12.0, 25.0],
 ];
 const START: [usize; 7] = [4, 2, 2, 2, 2, 1, 1];
+/// The noise tried where the pilots may be weak (Reach::weak): the four values before VALUES[0]'s.
+const WEAK: usize = 4;
+const WEAK_NOISE: [f64; WEAK] = [300.0, 100.0, 30.0, 10.0];
+
+/// The value `step` of number `i` (`weak`: Reach::weak), None past the last.
+fn value(i: usize, step: usize, weak: bool) -> Option<f64> {
+    match (i, weak) {
+        (0, true) if step < WEAK => Some(WEAK_NOISE[step]),
+        (0, true) => VALUES[0].get(step - WEAK).copied(),
+        _ => VALUES[i].get(step).copied(),
+    }
+}
 
 /// How alike the channel is at two cells. The sound comes in an early cluster (the direct path,
 /// the table) and in the room's tail; in each the energy falls exponentially with the delay, and
@@ -77,8 +98,8 @@ struct Likeness {
 }
 
 impl Likeness {
-    fn of(step: &[usize; 7]) -> Likeness {
-        let v = |i: usize| VALUES[i][step[i]];
+    fn of(step: &[usize; 7], weak: bool) -> Likeness {
+        let v = |i: usize| value(i, step[i], weak).expect("a step of the list");
         Likeness { noise: v(0), early_rate: v(1), tail_rate: v(2), tail_share: v(3), first: v(4) * MS,
                    early: v(5) * MS, tail: v(6) * MS }
     }
@@ -209,8 +230,8 @@ fn windows_of(seen: &[bool], n_sym: usize, bins: &[usize], (b0, b1): (usize, usi
 /// The likeness of one band: steps to neighbouring values, one number after the other, as long
 /// as the pilots are predicted better. `step`: where the band before ended (its neighbour is a
 /// good start). Returns the channel's mean power with it.
-fn fit(x: &[Complex64], windows: &Windows, step: &mut [usize; 7], fft_size: usize) -> f64 {
-    let mut best = misfit(x, windows, &Likeness::of(step), fft_size);
+fn fit(x: &[Complex64], windows: &Windows, step: &mut [usize; 7], fft_size: usize, weak: bool) -> f64 {
+    let mut best = misfit(x, windows, &Likeness::of(step, weak), fft_size);
     for _ in 0..ROUNDS {
         let mut moved = false;
         for i in 0..step.len() {
@@ -219,10 +240,10 @@ fn fit(x: &[Complex64], windows: &Windows, step: &mut [usize; 7], fft_size: usiz
                 loop {
                     let mut next = *step;
                     next[i] = if up { step[i] + 1 } else { step[i].wrapping_sub(1) };
-                    if next[i] >= VALUES[i].len() {
+                    if value(i, next[i], weak).is_none() {
                         break;
                     }
-                    let s = misfit(x, windows, &Likeness::of(&next), fft_size);
+                    let s = misfit(x, windows, &Likeness::of(&next, weak), fft_size);
                     if s.0 >= best.0 {
                         break;
                     }
@@ -254,37 +275,43 @@ pub struct Cells {
 /// The channel of a block of `n_sym` symbols and carriers `bins`: `x` = each pilot's
 /// channel, `seen` = which cells hold a pilot to believe.
 pub fn estimate(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], fft_size: usize) -> Cells {
+    estimate_with(x, seen, n_sym, bins, fft_size, &PLAIN)
+}
+
+/// As [`estimate`], from the pilots `r` says.
+pub fn estimate_with(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], fft_size: usize, r: &Reach) -> Cells {
     let nc = bins.len();
     let mut out = Cells { h: vec![ZERO; n_sym * nc], error: vec![1e30; n_sym * nc], surprise: vec![0.0; n_sym * nc] };
     let bands = ((nc as f64 / BAND_CARRIERS as f64).round() as usize).max(1);
-    let width = nc.div_ceil(bands).next_multiple_of(GROUP);
+    let width = nc.div_ceil(bands).next_multiple_of(r.group);
     let mut step = START;
+    if r.weak { step[0] += WEAK; }
     for b0 in (0..nc).step_by(width.max(1)) {
         let b1 = (b0 + width).min(nc);
-        let power = fit(x, &windows_of(seen, n_sym, bins, (b0, b1)), &mut step, fft_size);
-        let like = Likeness::of(&step);
+        let power = fit(x, &windows_of(seen, n_sym, bins, (b0, b1)), &mut step, fft_size, r.weak);
+        let like = Likeness::of(&step, r.weak);
         // Cells with the same pattern of pilots around them have the same weights: solved once.
         let mut solved: HashMap<Vec<(i32, i32)>, (Vec<Complex64>, Vec<f64>)> = HashMap::new();
         for s in 0..n_sym {
-            for c0 in (b0..b1).step_by(GROUP) {
-                let c1 = (c0 + GROUP).min(b1);
+            for c0 in (b0..b1).step_by(r.group) {
+                let c1 = (c0 + r.group).min(b1);
                 let g = c1 - c0;
                 // the pilots of symbols s0..s1, up to `side` carriers beside the group
                 let around = |s0: usize, s1: usize, side: usize| -> Vec<usize> {
                     let js = c0.saturating_sub(side)..(c1 + side).min(nc);
-                    (s0..s1).flat_map(|r| js.clone().map(move |j| r * nc + j)).filter(|&i| seen[i]).collect()
+                    (s0..s1).flat_map(|q| js.clone().map(move |j| q * nc + j)).filter(|&i| seen[i]).collect()
                 };
-                let (from, to) = (s.saturating_sub(NEAR_SYMBOLS), (s + NEAR_SYMBOLS + 1).min(n_sym));
-                let mut near = around(from, to, NEAR_CARRIERS);
+                let (from, to) = (s.saturating_sub(r.near_symbols), (s + r.near_symbols + 1).min(n_sym));
+                let mut near = around(from, to, r.near_carriers);
                 if !near.is_empty() {
-                    near.extend(around(s.saturating_sub(FAR_SYMBOLS), from, FAR_CARRIERS));
-                    near.extend(around(to, (s + FAR_SYMBOLS + 1).min(n_sym), FAR_CARRIERS));
+                    near.extend(around(s.saturating_sub(r.far_symbols), from, r.far_carriers));
+                    near.extend(around(to, (s + r.far_symbols + 1).min(n_sym), r.far_carriers));
                 } else {
                     // in a long dropout: the nearest symbols with a pilot and the 3 behind them (then
                     // every carrier has one). Never all of the block's: the work grows with their cube
                     let ring = |d: usize| (s.saturating_sub(d), (s + d + 1).min(n_sym));
-                    let first = (NEAR_SYMBOLS + 1..n_sym).find(|&d| !around(ring(d).0, ring(d).1, NEAR_CARRIERS).is_empty());
-                    near = first.map_or(vec![], |d| around(ring(d + 3).0, ring(d + 3).1, NEAR_CARRIERS));
+                    let first = (r.near_symbols + 1..n_sym).find(|&d| !around(ring(d).0, ring(d).1, r.near_carriers).is_empty());
+                    near = first.map_or(vec![], |d| around(ring(d + 3).0, ring(d + 3).1, r.near_carriers));
                 }
                 if near.is_empty() {
                     continue; // (an error of 1e30: cells nobody knows anything about)

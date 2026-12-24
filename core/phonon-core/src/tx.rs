@@ -172,7 +172,7 @@ impl TxParams {
     /// (PROTOCOL 19.7), else the long block (a text that fits a record: the short block,
     /// [`short_record`], the room modems excepted).
     pub fn mfsk_block(&self) -> mfsk::Block {
-        if mfsk::is_room(&self.modem) { mfsk::Block::Room } else { mfsk::Block::Long }
+        mfsk::block_of(&self.modem)
     }
 
     pub fn modem_obj(&self) -> RxModem {
@@ -435,7 +435,7 @@ pub fn one_codeword(sizes: &[usize], p: &TxParams) -> bool {
 /// (1, or more with a repair fraction or a "send more" round) is then that one record.
 pub fn short_record(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Option<[u8; mfsk::RECORD_BYTES]> {
     // (the room modems send room blocks only: a short block has no echo defence, E74)
-    if !mfsk::is_mfsk(&p.modem) || mfsk::is_room(&p.modem) || l.mode != LAYOUT_FILE || objects.len() != 1 {
+    if !mfsk::is_mfsk(&p.modem) || mfsk::block_of(&p.modem) != mfsk::Block::Long || l.mode != LAYOUT_FILE || objects.len() != 1 {
         return None;
     }
     let f = crate::filedata::unwrap(objects[0], None).ok()?;

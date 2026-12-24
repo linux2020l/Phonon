@@ -153,7 +153,10 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
     // an M-FSK modem (mfsk.rs) is no RxModem: SF bits per symbol of M / 2000 Hz seconds
     // (the room block: SF - 2 bits a symbol, PROTOCOL 19.7)
     let mfsk_rate = ic::mfsk::sf_of(name).map(|sf| {
-        let b = if ic::mfsk::is_room(name) { ic::mfsk::Block::Room } else { ic::mfsk::Block::Long };
+        let b = ic::mfsk::block_of(name);
+        if b == ic::mfsk::Block::Slow {
+            return b.coded_bits() as f64 * ic::mfsk::SR / ic::mfsk::block_samples(sf, b) as f64;
+        }
         ic::mfsk::bits_per_symbol(sf, b) as f64 * ic::mfsk::BAND_HZ / ic::mfsk::tones(sf) as f64
     });
     let bit_rate = match ic::segment::RxModem::by_name(name) {

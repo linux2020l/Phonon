@@ -2,6 +2,7 @@
 
     python tools/make_shortcut.py          # a release build -> "Phonon"
     python tools/make_shortcut.py --dev    # a test build (gradle -Pdev) -> "Phonon dev"
+    python tools/make_shortcut.py --exp    # an experiment (gradle -Pexp) -> "Phonon exp"
 
 "Phonon dev" lives beside "Phonon", as on the phone: %LOCALAPPDATA%\\Programs\\Phonon dev,
 its own shortcut, data (~/Phonon dev) and keys (~/.phonon-dev), no automatic update check.
@@ -60,11 +61,12 @@ foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFo
     return "\n  ".join(l for l in out.stdout.splitlines() if l.strip())
 
 
-def is_dev_build(app: Path) -> bool:
-    """Whether the built app is a test build: its launcher settings (app/Phonon.cfg, written
-    by Compose's createDistributable) carry -Dphonon.dev=true (gradle -Pdev)."""
+def build_kind(app: Path) -> str:
+    """Which build the app is, by its launcher settings (app/Phonon.cfg, written by Compose's
+    createDistributable): "dev" (-Dphonon.dev=true, gradle -Pdev), "exp" (gradle -Pexp) or "" (the release)."""
     cfg = app / "app" / "Phonon.cfg"
-    return cfg.exists() and "-Dphonon.dev=true" in cfg.read_text(encoding="utf-8", errors="replace")
+    text = cfg.read_text(encoding="utf-8", errors="replace") if cfg.exists() else ""
+    return "exp" if "-Dphonon.dev=exp" in text else "dev" if "-Dphonon.dev=true" in text else ""
 
 
 def remove_tree(path: Path) -> bool:
@@ -85,19 +87,22 @@ def remove_tree(path: Path) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--dev", action="store_true", help='install a test build (gradle -Pdev) as "Phonon dev"')
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--dev", action="store_true", help='install a test build (gradle -Pdev) as "Phonon dev"')
+    g.add_argument("--exp", action="store_true", help='install an experiment (gradle -Pexp) as "Phonon exp"')
     args = ap.parse_args()
     if sys.platform != "win32":
         print("Windows only")
         return 1
-    name = "Phonon dev" if args.dev else "Phonon"
+    kind = "dev" if args.dev else "exp" if args.exp else ""
+    name = f"Phonon {kind}".strip()
     made = []
     # the new PC app: copy the built app image where installed programs live
     if (BUILT / "Phonon.exe").exists():
-        if is_dev_build(BUILT) != args.dev:
-            what = "a test build (-Pdev)" if is_dev_build(BUILT) else "a release build (no -Pdev)"
-            print(f"ERROR: the built app is {what}; it is not installed as \"{name}\". "
-                  f"Build with{'' if args.dev else 'out'} -Pdev, or run this {'without' if args.dev else 'with'} --dev.")
+        if (built := build_kind(BUILT)) != kind:
+            flag = lambda k, dash: f"{dash}{k}" if k else f"no {dash}dev / {dash}exp"
+            print(f"ERROR: the built app is made with {flag(built, '-P')}; it is not installed as \"{name}\". "
+                  f"Build with {flag(kind, '-P')}, or run this with {flag(built, '--')}.")
             return 2
         dest = Path(os.environ["LOCALAPPDATA"]) / "Programs" / name
         # the old copy is renamed aside first: a rename fails whole (nothing touched) while
@@ -117,7 +122,7 @@ def main() -> int:
         if old.exists():
             remove_tree(old)
         made.append(shortcut(name, dest / "Phonon.exe", "", dest, ICON,
-                             replaces="" if args.dev else "Phonon (new UI)"))
+                             replaces="" if kind else "Phonon (new UI)"))
     else:
         print("Phonon not built yet: from apps/ run  .\\gradlew.bat :desktop:createDistributable"
               + (" -Pdev" if args.dev else ""))

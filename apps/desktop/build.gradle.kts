@@ -48,7 +48,9 @@ compose.desktop {
         // "Phonon dev" (-Pdev, the pc-app skill): a test build installed beside a release, as
         // on the phone; its own data and keys, no update check (Platform.desktop.kt). The
         // release (packageMsi, no -Pdev) never has it.
-        if (project.hasProperty("dev")) jvmArgs += "-Dphonon.dev=true"
+        // "Phonon exp" (-Pexp): an experiment installed beside both, to compare it with "Phonon dev"
+        if (project.hasProperty("exp")) jvmArgs += "-Dphonon.dev=exp"
+        else if (project.hasProperty("dev")) jvmArgs += "-Dphonon.dev=true"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Phonon"

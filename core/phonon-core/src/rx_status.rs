@@ -88,6 +88,7 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
 /// (the author, 2026-12-02).
 pub fn has_pilot(modem: &str) -> bool {
     let b = modem;
+    if crate::slow::is_slow(b) { return b.starts_with("ultra-"); }
     !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("ultra-"))
 }
 
@@ -249,7 +250,7 @@ impl RxStatus {
                     self.image_id = Some(h.image_id);
                     // M-FSK: one block a header, the next ones back to back (PROTOCOL 19)
                     if let Some(sf) = crate::mfsk::sf_of(&h.modem).filter(|_| !h.postamble) {
-                        let b = if crate::mfsk::is_room(&h.modem) { crate::mfsk::Block::Room } else { crate::mfsk::Block::Long };
+                        let b = crate::mfsk::block_of(&h.modem);
                         let secs = crate::mfsk::block_samples(sf, b) as f64 / crate::mfsk::SR;
                         let left = (h.total_blocks as f64 - h.first_block as f64 - 1.0).max(0.0) * secs;
                         self.mfsk_blocks = Some((h.first_block as u32 + 1, h.total_blocks as u32, self.now + left));
@@ -799,7 +800,7 @@ mod tests {
             }
         }
         for (name, _, _) in crate::mfsk::MODEMS {
-            assert!(!has_pilot(name), "{name}: M-FSK sends no pilot");
+            assert_eq!(has_pilot(name), name.starts_with("ultra-slow"), "{name}: M-FSK sends no pilot");
         }
     }
 

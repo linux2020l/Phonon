@@ -127,6 +127,8 @@ struct Repair {
 /// blocks are the ultra-fsk* modems'.
 pub(crate) struct MfskListener {
     live: mfsk::Live,
+    /// the slow OFDM's blocks (EXPERIMENT, slow.rs): the same messages by another signal
+    slow: crate::slow::Detector,
     ultra: bool,
     fed: i64,
     session: Option<Session>,
@@ -155,7 +157,7 @@ impl Default for MfskListener {
 /// The FEC an M-FSK block names: ldpc12, or short192 for the short block.
 fn fec_of(b: Block) -> &'static str {
     match b {
-        Block::Long | Block::Room => mfsk::FEC,
+        Block::Long | Block::Room | Block::Slow => mfsk::FEC,
         Block::Short => SHORT_FEC,
     }
 }
@@ -188,7 +190,7 @@ fn short_packets(text: &str, image_id: u16) -> (BlockHeader, Vec<Packet>) {
 
 impl MfskListener {
     pub fn new(ultra: bool) -> MfskListener {
-        MfskListener { live: mfsk::Live::new(), ultra, fed: 0, session: None, done_image: None, tail: None,
+        MfskListener { live: mfsk::Live::new(), slow: crate::slow::Detector::new(ultra), ultra, fed: 0, session: None, done_image: None, tail: None,
                        done_record: Vec::new(), hint_until: 0, repair: None }
     }
 
@@ -199,12 +201,13 @@ impl MfskListener {
 
     pub fn feed(&mut self, x: &[f64], out: &mut Out) {
         let mut found = self.live.feed(x);
+        found.extend(self.slow.feed(x));
         found.sort_by_key(|f| f.start); // (the three modes' detectors one after another)
         self.fed += x.len() as i64;
         for f in found {
             self.block(f, out);
         }
-        for h in self.live.take_hints() {
+        for h in self.live.take_hints().into_iter().chain(self.slow.take_hints()) {
             self.hint(h, out);
         }
         for r in self.live.take_rows() {
@@ -235,7 +238,7 @@ impl MfskListener {
 
     /// The end of the audio: the last blocks, then the open transmission's "done".
     pub fn flush(&mut self, out: &mut Out) {
-        for f in self.live.flush() {
+        for f in self.live.flush().into_iter().chain(self.slow.flush()) {
             self.block(f, out);
         }
         if self.session.is_some() {
@@ -266,7 +269,9 @@ impl MfskListener {
         }
         self.hint_until = h.start + len;
         // its symbols measured as they come, for the apps' map
-        self.live.track(h.sf, Some((h.start, h.offset_hz, h.block)));
+        if h.block != Block::Slow {
+            self.live.track(h.sf, Some((h.start, h.offset_hz, h.block)));
+        }
         out.emit(Event::Hint { modem: mfsk::modem_name(h.sf, h.block, self.ultra).to_string(), start: h.start, end: h.start + len,
                                freq_offset_hz: h.offset_hz, score: h.score });
     }
@@ -304,7 +309,7 @@ impl MfskListener {
                                        header: None, newer: Some(what), fast_header: None });
         };
         let (h, pkts) = match f.block {
-            Block::Long | Block::Room => match mfsk::parse_message(&f.message) {
+            Block::Long | Block::Room | Block::Slow => match mfsk::parse_message(&f.message) {
                 None => return, // the CRC-32 failed: a false start that decoded by chance
                 Some(Message::Newer(v)) => return newer(format!("M-FSK header format {v}"), out),
                 Some(Message::Block(h, pkt)) => (h, vec![pkt]),
@@ -382,7 +387,7 @@ impl MfskListener {
             }
             // no points: the block's symbol map in their place (the apps' view of the last block)
             s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: None, modem, fec: fec.into(),
-                                         view: crate::ofdm_rx::Constellation { symbols: f.map.clone(), ..Default::default() } });
+                                         view: crate::ofdm_rx::Constellation { symbols: f.map.clone(), points: f.points.clone(), bpc: if f.points.is_empty() { 0 } else { 2 } } });
             std::mem::take(&mut s.events)
         };
         if sess.layout.is_none() {
@@ -431,20 +436,23 @@ impl MfskListener {
         };
         if complete || h.last {
             self.finish(out);
-            if complete && !h.last {
+            // (the slow OFDM's detector gives no hint inside its own blocks and answers no probe)
+            if complete && !h.last && f.block != Block::Slow {
                 self.expect_repair(f.sf, f.block, f.start + len, f.offset_hz, Vec::new());
             }
         } else {
             // where the next block would start: is it there? (the early end, feed); its symbols
             // measured as they come (the apps' map)
-            self.live.probe(f.sf, f.start + len, f.offset_hz, f.block);
-            self.live.track(f.sf, Some((f.start + len, f.offset_hz, f.block)));
+            if f.block != Block::Slow {
+                self.live.probe(f.sf, f.start + len, f.offset_hz, f.block);
+                self.live.track(f.sf, Some((f.start + len, f.offset_hz, f.block)));
+            }
         }
     }
 
     fn start(&mut self, s: &Sync, sf: u32, block: Block, round: u8, image_id: u16, out: &mut Out) {
         let st = match block {
-            Block::Long | Block::Room => {
+            Block::Long | Block::Room | Block::Slow => {
                 let (st, note) = out.memory.lock().state(image_id, None, out.listening);
                 if let Some(note) = note {
                     out.emit(Event::Memory { image_id, note });
@@ -471,7 +479,9 @@ impl MfskListener {
     fn finish(&mut self, out: &mut Out) {
         let sess = self.session.take().unwrap();
         self.repair = None;
-        self.live.track(sess.sf, None);
+        if sess.block != Block::Slow {
+            self.live.track(sess.sf, None);
+        }
         let mut result: Option<ReceiveResult> = None;
         let mut reason = String::new();
         let evs = {
@@ -1160,5 +1170,26 @@ mod tests {
         let (_, done) = receive_bands(&x, true);
         assert_eq!(done.len(), 1, "{done:?}");
         assert_eq!(done[0].result.as_ref().unwrap().modem, "fsk16");
+    }
+
+    /// EXPERIMENT (slow.rs): a file of a few blocks and a one-block text by every slow OFDM modem that fits a
+    /// test, whole, named by its modem, points shown; the ultrasonic ones on a moving phone too.
+    #[test]
+    fn the_slow_ofdm() {
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let long: String = "The quick brown fox 0123456789. ".repeat(12);
+        for (modem, t, cm) in [("slow400", long.as_str(), 0.0), ("slow200", long.as_str(), 0.0), ("slow100", "CQ de Phonon", 0.0), ("slow50", "73!", 0.0),
+                               ("ultra-slow400", long.as_str(), 0.0), ("ultra-slow400", long.as_str(), 0.05), ("ultra-slow200", long.as_str(), 0.05),
+                               ("ultra-slow100", "CQ de Phonon", 0.05), ("ultra-slow50", "73!", 0.05)] {
+            let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
+            let x = signal(&[&text], &l, CODEC_FILE, modem);
+            let x = if cm > 0.0 { moving(&x, cm, 1.0) } else { x };
+            let (events, done) = receive_bands(&x, true);
+            assert_eq!(done.len(), 1, "{modem} {cm}: {done:?}");
+            let r = done[0].result.as_ref().unwrap_or_else(|| panic!("{modem} {cm}: {done:?}"));
+            assert_eq!((r.modem.as_str(), r.objects[&0].as_deref()), (modem, Some(text.as_slice())), "{modem} {cm}");
+            let shown = events.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Block { view, .. }) if view.bpc == 2 && view.points.len() == 2040)).count();
+            assert!(shown >= 1, "{modem}: no points");
+        }
     }
 }

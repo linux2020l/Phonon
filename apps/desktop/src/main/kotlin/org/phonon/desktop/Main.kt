@@ -215,7 +215,7 @@ fun main() {
         // (the taskbar shows the title: a minimised app that listens or sends says so)
         // derived: the window title changes with the file, not with every tenth of a second played
         val sending by remember { androidx.compose.runtime.derivedStateOf { Notices.sending()?.title } }
-        val name = if (org.phonon.app.isDevBuild()) "dev · $about" else about   // two apps side by side
+        val name = if (org.phonon.app.isDevBuild()) "${org.phonon.app.buildSuffix().trim()} · $about" else about   // two apps side by side
         val title = when {
             sending != null -> "▶ $sending · $name"
             RxModel.listening -> "● " + tr("Listening") + " · " + name

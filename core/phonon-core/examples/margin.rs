@@ -166,6 +166,8 @@ fn quick_case(modem: &str, kind: &str, snr: f64, set: u64) -> (usize, usize) {
         _ => dry,
     });
     let power = active_power(&x);
+    // (the ultrasonic band comes 1.1 s late, tone_track.rs: without sound after the cut its last whole block is never seen)
+    if modem.starts_with("ultra") { x.extend(vec![0.0; 3 * SR / 2]); }
     let (mut ok, mut all, mut run) = (0, 0, 0);
     // two receptions at least; more for a slow modem, whose few codewords would say nothing
     while run < 2 || (all < QUICK_CODEWORDS && run < 6) {

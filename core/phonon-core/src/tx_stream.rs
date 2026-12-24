@@ -69,6 +69,7 @@ pub struct TxStream {
     /// tap made ultra 13x real time on a PC); the same expression, so the same numbers
     ultra_mix: [f64; 48],
     pilot_hz: Option<f64>,
+    pilot_amplitude: f64,
     /// M-FSK: the description its blocks carry 2 bytes at a time, and the round (mfsk.rs)
     mfsk_desc: [u8; 8],
     round: usize,
@@ -120,7 +121,7 @@ impl TxStream {
         tx::check_limits(l, &part_list, total_blocks)?;
         let mut s = TxStream {
             pieces: Vec::new(), parts: Vec::new(), codec, image_id, lengths: Vec::new(), total: 0, timeline: Vec::new(),
-            fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None,
+            fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None, pilot_amplitude: signals::PILOT_AMPLITUDE,
             mfsk_desc: crate::mfsk::description(l, total_blocks as u16), round: more, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
             produced: 0, fm_state: (0.0, 0.0),
         };
@@ -221,6 +222,10 @@ impl TxStream {
         // E66 measured no gain from it, and it costs ~0.7 dB of peak)
         if p.mfsk_sf().is_none() {
             s.pilot_hz = if ultra { Some(signals::ULTRA_PILOT_HZ) } else { air_pilot_hz(&p.modem_obj()) };
+        } else if ultra && crate::slow::is_slow(&p.modem) {
+            // (EXPERIMENT: coherent, so it needs one)
+            s.pilot_hz = Some(signals::ULTRA_PILOT_HZ);
+            s.pilot_amplitude = crate::slow::TONE;
         }
         Ok(s)
     }
@@ -382,7 +387,7 @@ impl TxStream {
 
     fn pilot_at(&self, i: usize, hz: f64) -> f64 {
         let n = self.total;
-        let mut v = signals::PILOT_AMPLITUDE * (2.0 * PI * hz * i as f64 / SR).cos();
+        let mut v = self.pilot_amplitude * (2.0 * PI * hz * i as f64 / SR).cos();
         let r = (n / 2).min((0.02 * SR) as usize);
         if i < r {
             v *= 0.5 - 0.5 * (PI * i as f64 / r.max(1) as f64).cos();

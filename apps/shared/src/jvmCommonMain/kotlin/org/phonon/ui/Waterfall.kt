@@ -45,7 +45,7 @@ const val FAILED_HOLD_NS = 20_000_000_000L
  *  AFTER the end and must not zoom again. M-FSK = the header's modem (its summary starts
  *  with the name) is fsk16 / fsk64 / fsk256, or their ultra-* variants. */
 fun postambleZooms(header: String?): Boolean =
-    header?.substringBefore(',')?.trim()?.matches(Regex("(ultra-)?fsk(16|64|256)")) == true
+    header?.substringBefore(',')?.trim()?.matches(Regex("(ultra-)?(fsk(16|64|256)|slow\\d+)")) == true
 
 /**
  * The waterfall (ROADMAP 21): the spectrum of what the input hears, newest row on top,

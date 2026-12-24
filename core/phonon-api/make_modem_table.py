@@ -29,9 +29,18 @@ DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'r
            'ultra-1024qam', 'ultra-4096qam',
            'fsk16', 'fsk64', 'fsk256', 'ultra-fsk16', 'ultra-fsk64', 'ultra-fsk256',
            'room-fsk64', 'room-fsk256', 'ultra-room-fsk64',
-           'ultra-room-bpsk', 'ultra-room-qpsk', 'ultra-room-16qam']
+           'ultra-room-bpsk', 'ultra-room-qpsk', 'ultra-room-16qam',
+           'slow50', 'slow100', 'slow200', 'slow400', 'ultra-slow50', 'ultra-slow100', 'ultra-slow200', 'ultra-slow400']
 ANALOG = ['air-analog']
 DESCRIPTIONS = {
+    'slow50': 'Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 23 times over the band, one LDPC codeword a block, no header',
+    'slow100': 'Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 11 times over the band, one LDPC codeword a block, no header',
+    'slow200': 'Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 6 times over the band, one LDPC codeword a block, no header',
+    'slow400': 'Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 3 times over the band, one LDPC codeword a block, no header',
+    'ultra-slow50': 'Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 21 times over the band, one LDPC codeword a block, no header',
+    'ultra-slow100': 'Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 11 times over the band, one LDPC codeword a block, no header',
+    'ultra-slow200': 'Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 5 times over the band, one LDPC codeword a block, no header',
+    'ultra-slow400': 'Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 3 times over the band, one LDPC codeword a block, no header',
     'fsk4': '4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope',
     'fsk16': '16-FSK, 125 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
     'fsk64': '64-FSK, 31.25 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
@@ -79,6 +88,14 @@ DESCRIPTIONS = {
     'air-jscc-c16-ml': 'NEURAL picture (experimental), DeepJSCC model c16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually',
 }
 HINTS = {
+    'slow50': 'EXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~50 bit/s of a file; a block lasts 16 s; measured in simulation only',
+    'slow100': 'EXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~100 bit/s of a file; a block lasts 8 s; measured in simulation only',
+    'slow200': 'EXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~200 bit/s of a file; a block lasts 4 s; measured in simulation only',
+    'slow400': 'EXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~400 bit/s of a file; a block lasts 2 s; measured in simulation only',
+    'ultra-slow50': 'EXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~50 bit/s of a file; a block lasts 16 s; measured in simulation only',
+    'ultra-slow100': 'EXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~100 bit/s of a file; a block lasts 8 s; measured in simulation only',
+    'ultra-slow200': 'EXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~200 bit/s of a file; a block lasts 4 s; measured in simulation only',
+    'ultra-slow400': 'EXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~400 bit/s of a file; a block lasts 2 s; measured in simulation only',
     'air-256qam': 'EXPERIMENTAL: close range or cable (simulated from ~33 dB SNR; ~42 kbit/s net, 58 with LDPC 7/8); not tested live yet',
     'air-4096qam': 'EXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, with a raw BER of 1 % from the DAC limit alone: cable first',
     'air-1024qam': 'EXPERIMENTAL: live over the air, phone at the laptop: 4K photo at 53 kbit/s net (2026-11-26); cable ~70 with LDPC 7/8 (simulated)',

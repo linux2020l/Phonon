@@ -311,7 +311,8 @@ object TxModel {
         // small file, which put 4096QAM third)
         // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = "-ml"
         org.phonon.app.CoreModems.choices().map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
-            .sortedByDescending { it.rawKbps ?: -1.0 } +
+            // (the slow OFDM is as slow as FSK: the FSK lines stay one block after it)
+            .sortedWith(compareBy<ModemChoice> { if (it.rawKbps == null) 2 else if (isFsk(it.id)) 1 else 0 }.thenByDescending { it.rawKbps ?: -1.0 }) +
             org.phonon.app.CoreModems.sstvChoices().map { (id, l, fam) -> ModemChoice(id, l, "sstv", fam) }
     }
 
@@ -327,13 +328,17 @@ object TxModel {
         "ch:close" to "air-16qam", "ch:ultra" to "ultra-bpsk")
     // by modulation: the densest (fastest) first, as the modes inside (the author,
     // 2026-12-10), the analog line scan last
-    private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", "FSK", "Analog")
+    private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", "Slow OFDM", "FSK", "Analog")
 
     /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs), its
      *  ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 and its room variant room-fsk64 /
      *  -fsk256 (PROTOCOL 19.7). */
     internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
     private val FSK_ID = Regex("(ultra-)?(room-)?fsk\\d+")
+
+    /** The slow OFDM (EXPERIMENT, slow.rs): slow50 .. slow400 for rooms, ultra-slow50 .. -400. */
+    internal fun isSlow(id: String): Boolean = SLOW_ID.matches(id)
+    private val SLOW_ID = Regex("(ultra-)?slow\\d+")
 
     /** An FSK modem's name in capitals: "fsk16" -> "FSK16"; an ultrasonic one with [prefix]
      *  before it ("ultra-FSK16" in the lists, "Ultra FSK16" in the FSK folder, nothing in the
@@ -355,7 +360,7 @@ object TxModel {
      *  lo64 and the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
-        id.startsWith("room-") -> "room"
+        id.startsWith("room-") || isSlow(id) -> "room"
         isFsk(id) || id.startsWith("narrow-") -> "radio"
         else -> "close"
     }
@@ -363,6 +368,7 @@ object TxModel {
     /** The modulation folder of a Phonon modem ("air-1024qam-lo64" -> 1024QAM, by its main one). */
     private fun modulationFolderOf(id: String): String = when {
         isFsk(id) -> "FSK"
+        isSlow(id) -> "Slow OFDM"
         id.endsWith("-analog") -> "Analog"
         else -> modulationOf(id)
     }
@@ -430,10 +436,12 @@ object TxModel {
                 isFsk(id) -> fskName(id, prefix = "")
                 id.endsWith("-analog") -> tr("Analog")
                 // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room")
+                isSlow(id) -> "Slow " + id.substringAfter("slow")
                 else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + p.drop(2) +
                     (if (p[0].endsWith(" room")) listOf("room") else emptyList())).joinToString(" ") }
             }
-            f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ") else modemParts(id).let { p ->
+            f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ")
+                else if (isSlow(id)) (if (id.startsWith("ultra-")) "Ultra " else "Room ") + id.substringAfter("slow") else modemParts(id).let { p ->
                 (listOf(p[0].replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
             }
             else -> m.listName.removePrefix(m.group).trim().trimStart('-').ifEmpty { m.listName }

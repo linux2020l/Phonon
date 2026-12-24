@@ -4,7 +4,7 @@
 //! (`signals::ultra_shift_up`) is in signals.rs.
 //!
 //! Steps per piece:
-//! 1. the pilot tracker follows the pilot (doppler::PilotTracker, ultra loop);
+//! 1. the pilot tracker follows the pilot (tone_track::ToneTracker);
 //! 2. high-pass (ULTRA_HP, 261 taps): keeps speech / music below 16.6 kHz out;
 //! 3. complex mix down by 17 kHz (a 48-entry table: 17 / 48 cycles per sample);
 //! 4. low-pass (ULTRA_LP, 33 taps): removes the copy at 2 x 17 kHz;
@@ -24,16 +24,17 @@ use std::sync::Arc;
 use rustfft::num_complex::Complex64;
 use rustfft::{Fft, FftPlanner};
 
-use crate::doppler::{interp, PilotTracker};
+use crate::doppler::interp;
 use crate::signals::{FS, ULTRA_PILOT_HZ, ULTRA_SHIFT_HZ};
 use crate::tables::{ULTRA_HP, ULTRA_LP};
+use crate::tone_track::ToneTracker;
 
 const PERIOD: usize = 48; // samples per mixer cycle
 /// Delay of the complex baseband behind the input (both linear-phase filters).
 const DZ: i64 = ((ULTRA_HP.len() - 1) / 2 + (ULTRA_LP.len() - 1) / 2) as i64;
 
 pub struct Downconverter {
-    pub tracker: PilotTracker,
+    pub tracker: ToneTracker,
     /// last HP_TAPS - 1 input samples (the high-pass's memory)
     hp_tail: Vec<f64>,
     /// last LP_TAPS - 1 mixed samples (the low-pass's memory)
@@ -81,7 +82,7 @@ impl Downconverter {
             *c = Complex64::new(ph.cos(), ph.sin());
         }
         Downconverter {
-            tracker: PilotTracker::new(ULTRA_PILOT_HZ, true),
+            tracker: ToneTracker::new(ULTRA_PILOT_HZ),
             hp_tail: vec![0.0; ULTRA_HP.len() - 1],
             lp_tail: vec![Complex64::new(0.0, 0.0); ULTRA_LP.len() - 1],
             cmix,

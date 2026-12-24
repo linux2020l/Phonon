@@ -56,8 +56,10 @@ android {
     // the two are signed with different keys, so one could never install over the other.
     // (The code's package, namespace, stays org.phonon.app.)
     buildTypes.getByName("debug") {
-        applicationIdSuffix = ".dev"
-        manifestPlaceholders["appLabel"] = "Phonon dev"
+        // -Pexp: an experiment beside it ("Phonon exp")
+        val exp = project.hasProperty("exp")
+        applicationIdSuffix = if (exp) ".exp.dev" else ".dev"
+        manifestPlaceholders["appLabel"] = if (exp) "Phonon exp" else "Phonon dev"
     }
 
     buildFeatures { compose = true }
