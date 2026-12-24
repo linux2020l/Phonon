@@ -629,8 +629,9 @@ away from switch-mode sources; `152420` the balcony (no such source).
 1. The ultra band (17-20 kHz): +20 dB by the laptop's supply, +28 dB by the charger (broad
    banded hash from 5.5 kHz up, not lines), +1 dB on the laptop, the room within 2 dB of the
    balcony.
-2. The room's own hump at 8-10 kHz, bands at 20-22 kHz and a 15 kHz line are absent on the
-   balcony: the room's devices.
+2. Bands at 20-22 kHz and a 15 kHz line are absent on the balcony: the room's devices. The hump at
+   8-10 kHz is there too (+6.6 dB over 4-6 kHz, in the rooms +7..+10): the phone's own microphone
+   (corrected 2026-12-24; it was written down as the room's).
 3. The audible band (0.4-2.6 kHz) is flat everywhere (-129..-131 dB per bin), the balcony
    +8 dB (the street).
 

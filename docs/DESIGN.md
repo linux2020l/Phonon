@@ -4956,9 +4956,12 @@ recordings, the author's room, the laptop, a 5 V charger, the balcony):
 9. **Switch-mode supplies fill the ultra band** with broad, banded hash (not lines: a
    spread-spectrum supply's dithered clock): +20 dB by the laptop's supply, +28 dB by a
    cheap charger (from 5.5 kHz up); for an ultra modem that is a signal 20-28 dB weaker.
-   Where the live tests are made (on the laptop) it is clean (+1 dB). The room's own hump
-   at 8-10 kHz, the 20-22 kHz bands and the 15 kHz line are gone on the balcony: the room's
-   devices, not the phone. **The audible band is flat and quiet everywhere** (-129..-131);
+   Where the live tests are made (on the laptop) it is clean (+1 dB). The 20-22 kHz
+   bands and the 15 kHz line are gone on the balcony: the room's devices, not the phone. The hump at
+   8-10 kHz is the phone's microphone (corrected 2026-12-24, the author's objection: until then it
+   stood here with the room's devices): it peaks at 8.5-9 kHz in every place, 8-9.5 kHz over
+   4-6 kHz by +7..+10 dB in the rooms and by +6.6 dB on the balcony. Another phone will have it
+   elsewhere, or not at all. **The audible band is flat and quiet everywhere** (-129..-131);
    only ordinary sound (the street) raises it. Advice for the ultra modes: the phone away
    from chargers and supplies.
 
