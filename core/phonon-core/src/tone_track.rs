@@ -139,7 +139,8 @@ impl ToneTracker {
         let (n0, p) = (self.n, self.mix.len());
         self.n += x.len();
         let mix = &self.mix;
-        let y = self.f1.run(x.iter().enumerate().map(|(i, &v)| mix[(n0 + i) % p] * v));
+        // (a damaged file's NaN, infinity or 1e300 would stay in the noise and in the delay for good: no sound instead)
+        let y = self.f1.run(x.iter().enumerate().map(|(i, &v)| mix[(n0 + i) % p] * if v.abs() < 1e3 { v } else { 0.0 }));
         let v = self.f2.run(y.into_iter());
         self.u.extend(v);
         while self.u0 + self.u.len() >= self.steps * HOP + WIN {
@@ -302,7 +303,19 @@ mod tests {
         e.iter().map(|v| (v - mean).abs()).fold(0.0, f64::max) * ULTRA_PILOT_HZ / FS
     }
 
-    /// (rms, worst) error in turns after 3 s, its mean left out: a phone swinging `cm` at 1 Hz, a carrier of 4 seeds.
+    /// NaN, infinities and 1e300 among the samples (fuzz, "wild"): the tone is found again after them.
+    #[test]
+    fn samples_that_are_no_sound() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300] {
+            let mut x: Vec<f64> = (0..8 * FS as usize).map(|i| PILOT_AMPLITUDE * (2.0 * PI * ULTRA_PILOT_HZ * i as f64 / FS).cos()).collect();
+            x[100_000..101_000].fill(bad);
+            x[150_000] = bad;
+            let mut t = ToneTracker::new(ULTRA_PILOT_HZ);
+            for c in x.chunks(4_800) { t.process(c); }
+            assert!(t.locked() && t.dd.iter().all(|d| d.abs() < 100.0), "{bad}: {:?}", t.dd.last());
+        }
+    }
+
     /// Silence, then noise 30-90 dB louder, then quieter again: never a tone.
     #[test]
     fn a_jump_of_the_noise_is_no_tone() {
@@ -319,6 +332,7 @@ mod tests {
         }
     }
 
+    /// The error in turns after 3 s (rms, worst), its mean left out: a phone swinging `cm` at 1 Hz.
     #[test]
     #[ignore = "a measurement"]
     fn errors() {
