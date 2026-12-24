@@ -338,7 +338,7 @@ pillows; the worst place found; in the hand of a person who stands):
 slow400 / 200 / 100, fsk64, room-fsk64: all received in every place where they were sent. At the worst place ultra-qpsk was lost at 12-13 dB
 (it needs 2-4): 73 % of the energy came later than its 16 ms prefix, 20 % later than ultra-room's 32 ms.
 
-**In the yard, still**, distance from steps and the phone's GPS (~0.65 m a step, +-10 %):
+**In the yard, still**: the farthest place 42 m, +-1 m (from landmarks on a satellite picture), the others from steps (~0.65 m each):
 
 | distance | SNR | received | lost |
 |---|---|---|---|

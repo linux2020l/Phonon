@@ -303,6 +303,11 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   when outside contributors send pull requests.
 - App icon choice in Settings (snapshot 21); callsign style (outline, shadow, fonts).
 - README showcase with the real app: screenshots, measured numbers, a demo page.
+- **All our test data put in order, the most telling of it in the README** (the author 2026-12-24): one table of every live run
+  (HARDWARE_TESTS, `out/hwtest/`): the modem, the place, the distance, the SNR, received of sent, the versions; then a few plain facts and
+  pictures for the README. Candidates: ultra outdoors by distance (run 47: up to 42 m, the message received while the
+  waterfall shows nothing, seven spectra), through three rooms (runs 40, 44), two FRS handhelds (run 46), a picture's airtime beside SSTV.
+  Only what was measured live; a computed or simulated number says so.
 - Android loopback (AudioPlaybackCapture): maybe never (snapshot 1.0 table).
 
 ## 4. Research and ideas (each: measure first, then a design for the author)
