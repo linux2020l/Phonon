@@ -647,11 +647,19 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   now"): room-bpsk / -qpsk / -16qam ... rebuilt on what the echo measurements and the
   hopping / RAKE experiment show; design first.
   **The order, agreed 2026-12-23** (after live run 44): (1) air on a moving phone: the channel
-  followed faster (run 44: a hand costs 10-20 dB); (2) this item: DSSS + RAKE, OTFS and a new
+  followed faster (run 44: a hand costs 10-20 dB): **done, RX-58** (DECISIONS B29, DESIGN E87; its live test on a
+  phone waits). Left for later, no date: the codewords already decoded as extra pilots (64QAM in a hand is on
+  the edge); a shorter symbol for motion above 14 kHz, where the channel changes inside the 80 ms one (format:
+  with the new room modem); (2) this item: DSSS + RAKE, OTFS and a new
   OFDM (Doppler, shorter symbols) against today's room-fsk in one comparison, prior art first,
   then a simulation at equal rate on the measured rooms and with a moving hand: the winner is
-  the new room modem; (3) FT8's a-priori header decoding for every modem (section 1, stage 2
-  item 2), the slow FSK itself after it.
+  the new room modem; (3) the next on-air format in one change (the author, 2026-12-24: before the
+  headers' a-priori decoding, which would otherwise be written twice): shorter header, smaller packets, a longer
+  picture id, the robust postamble, and **fewer pilots**: every 4th cell is one today (25 %), RX-58 uses them better;
+  every 6th / 8th would be 11 / 17 % faster (1/8 was rejected with the old channel estimate: 3-6 dB for 1024QAM,
+  DECISIONS B4, E13), its cost in sensitivity and in motion to be measured, first in (2), where the new OFDM needs the
+  answer too. Every number of the format is first sorted into measured / reasoned / habit (the author). What was measured before RX-58 with an OFDM receiver is measured again;
+  (4) FT8's a-priori header decoding for every modem (section 1, stage 2 item 2), the slow FSK itself after it.
   **M-FSK: impulses erased** (the author 2026-12-19, open, with the echo item): a symbol
   whose whole energy is far over its neighbours' (a click, a knock: E71's kitchen / washing
   machine) gets its bits' LLRs lowered (a soft erasure); the symbol's bounds are known.

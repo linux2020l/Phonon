@@ -49,6 +49,8 @@ pub fn clock_search_ppm() -> Vec<f64> {
 /// SegmentDecoder::other_ways: a way is given up for the segment after this many blocks it
 /// did not help (a weak signal must not cost several times the CPU on every block).
 const WAY_TRIES: usize = 2;
+/// ... the last of them (see there)
+const PLAIN_WAY: usize = 2;
 /// ... and with no codeword more the other window is kept when the block's SNR reads this
 /// much higher.
 const WAY_GAIN_DB: f64 = 1.0;
@@ -90,10 +92,12 @@ impl RxModem {
         }
     }
 
-    fn other_average(&self) -> Option<RxModem> {
+    /// The same modem with the plain average of the pilots (OfdmModem::plain); None: it is
+    /// that already.
+    fn plain(&self, long: bool) -> Option<RxModem> {
         match self {
-            RxModem::Ofdm(m) => m.other_average().map(RxModem::Ofdm),
-            RxModem::Fsk(_) => None,
+            RxModem::Ofdm(m) if m.wiener => Some(RxModem::Ofdm(m.plain(long))),
+            _ => None,
         }
     }
 
@@ -140,6 +144,15 @@ type Decoded = Vec<(Option<Vec<u8>>, i64)>;
 
 fn n_ok(results: &[(Option<Vec<u8>>, i64)]) -> usize {
     results.iter().filter(|(m, _)| m.is_some()).count()
+}
+
+/// The codewords lost in `results` that another try of the same block decoded.
+fn take_lost(results: &mut Decoded, other: Decoded) {
+    for (r, r2) in results.iter_mut().zip(other) {
+        if r.0.is_none() && r2.0.is_some() {
+            *r = r2;
+        }
+    }
 }
 
 /// A decoded block of the first pass: (block index, start, clock ratio, demodulation,
@@ -335,6 +348,8 @@ impl SegmentDecoder {
     /// window also with as many and the SNR read WAY_GAIN_DB higher: the second pass and a
     /// repeat then start from the better soft bits), and given up for the segment after
     /// WAY_TRIES blocks it did not help. Only after a failure: each is worse than the usual way elsewhere.
+    /// The last way, the plain average of the pilots, is never kept: it is worse on nearly every block, and
+    /// one lucky codeword must not hand it the segment. Only the lost codewords it decodes are taken.
     fn other_ways(&mut self, samples: &[f64], ratio: Option<f64>, mut d: DemodResult,
                   mut results: Decoded) -> (DemodResult, Decoded) {
         for way in 0..self.way_tries.len() {
@@ -355,12 +370,21 @@ impl SegmentDecoder {
                 // earlier, the usual window reaches into the next symbol. Less room for a late
                 // echo, the usual case. DECISIONS B23, DESIGN E79
                 1 => self.modem.other_window(),
-                // the channel averaged over more symbols: a still channel's estimate, less
-                // noisy; worse on fading. The later blocks have the earlier ones' channel
-                // (with_prior), a segment's first one only this. DECISIONS B25, DESIGN E81
-                _ => self.modem.other_average(),
+                // the plain average of the pilots, over the longer time where the profile has one
+                // (DECISIONS B25: right for a channel that stands still) instead of crate::wiener
+                _ => self.modem.plain(true),
             };
             let Some(other) = other else { continue };
+            if way == PLAIN_WAY {
+                let had = n_ok(&results);
+                if let Ok(d2) = other.demodulate(samples, self.start, self.p.block_bytes(), self.df, ratio, None) {
+                    take_lost(&mut results, self.decode(&d2));
+                }
+                if n_ok(&results) == had {
+                    self.way_tries[way] += 1;
+                }
+                continue;
+            }
             let before = std::mem::replace(&mut self.modem, Arc::new(other));
             let better = self.demod(samples, self.df, ratio, None).ok()
                 .map(|d2| (self.decode(&d2), d2))
@@ -450,11 +474,7 @@ impl SegmentDecoder {
                         self.ratio_guess = None;
                         self.seen.clear();
                     } else {
-                        for (r, r2) in results.iter_mut().zip(results2) {
-                            if r.0.is_none() && r2.0.is_some() {
-                                *r = r2;
-                            }
-                        }
+                        take_lost(&mut results, results2);
                     }
                 }
             }
@@ -567,27 +587,28 @@ impl SegmentDecoder {
 
     /// Clock errors of CLOCK_SEARCH_PPM on this block; the two with the best pilot SNR
     /// (and the postamble's guess, first) are decoded; the most codewords above n_now win.
+    /// The SNR comes from the plain average of the pilots: 14 demodulations a block, and
+    /// crate::wiener costs four times as much.
     #[allow(clippy::type_complexity)]
     fn search_clock(&self, samples: &[f64], n_now: usize)
                     -> Option<(f64, DemodResult, Vec<(Option<Vec<u8>>, i64)>)> {
         let _p = crate::profile::span(crate::profile::Stage::ClockSearch);
-        let mut cands: Vec<(f64, f64, DemodResult)> = Vec::new();
+        let plain = self.modem.plain(false);
+        let quick = plain.as_ref().unwrap_or(&self.modem);
+        let mut cands: Vec<(f64, f64)> = Vec::new();
         for ppm in clock_search_ppm() {
             let ratio = 1.0 / (1.0 + ppm * 1e-6);
-            let d = self.demod(samples, self.df, Some(ratio), None).ok()?;
-            cands.push((d.snr_db.unwrap_or(f64::NEG_INFINITY), ratio, d));
+            let d = quick.demodulate(samples, self.start, self.p.block_bytes(), self.df, Some(ratio), None).ok()?;
+            cands.push((d.snr_db.unwrap_or(f64::NEG_INFINITY), ratio));
         }
         // stable sort, best SNR first (equal SNRs keep their order)
         cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        let mut tries: Vec<(f64, DemodResult)> = cands.into_iter().take(CLOCK_SEARCH_DECODE)
-            .map(|(_, r, d)| (r, d)).collect();
-        if let Some(g) = self.post_guess {
-            let d = self.demod(samples, self.df, Some(g), None).ok()?;
-            tries.insert(0, (g, d));
-        }
+        let searched = cands.into_iter().take(CLOCK_SEARCH_DECODE).map(|c| c.1);
+        let tries: Vec<f64> = self.post_guess.into_iter().chain(searched).collect();
         let mut best = None;
         let mut best_n = n_now;
-        for (ratio, d) in tries {
+        for ratio in tries {
+            let d = self.demod(samples, self.df, Some(ratio), None).ok()?;
             let results = self.decode(&d);
             let n = n_ok(&results);
             if n > best_n {

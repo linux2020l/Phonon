@@ -1882,10 +1882,9 @@ mod tests {
     }
 
     /// A segment's first block has no earlier block's channel to lean on: near the threshold
-    /// narrow-1024qam lost it (live: 0-2 of 8 codewords, the later ones 7-8) until a failed
-    /// block is tried with the longer channel average (OfdmModem::other_average, DECISIONS
-    /// B25, DESIGN E81). 27 dB in 3 kHz, 4 seeds: at most 2
-    /// codewords lost (18 of 32 decode without it).
+    /// narrow-1024qam lost it (live: 0-2 of 8 codewords, the later ones 7-8) when the channel was
+    /// averaged over +-4 symbols only (DECISIONS B25, DESIGN E81; now crate::wiener, B29).
+    /// 27 dB in 3 kHz, 4 seeds: at most 2 codewords lost (18 of 32 decode with +-4).
     #[test]
     fn a_segments_first_block_decodes_near_the_threshold() {
         let p = TxParams::new("narrow-1024qam", None, None, None).unwrap();

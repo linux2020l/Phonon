@@ -1,10 +1,10 @@
 //! Receptions a fault of the receiver lost (audit of 2026-12), through the live receiver, one test for
 //! each: the soft bits' weights (RX-55, DECISIONS B26), a foreign tone
-//! near the air pilot (RX-57, B28). Fixed seeds; the SNRs are in 3 kHz, average
+//! near the air pilot (RX-57, B28), a phone in a hand (RX-58, B29). Fixed seeds; the SNRs are in 3 kHz, average
 //! reference, and lie where the fault lost much and the right receiver little.
 
 use phonon_core as ic;
-use ic::channel::{Channel, ChannelParams, Rng};
+use ic::channel::{hand_in_a_room, Channel, ChannelParams, Rng, HAND_SWING_M};
 use ic::header::Layout;
 use ic::packet::CODEC_WEBP;
 use ic::rx::{BlockParams, Event, RxState};
@@ -130,9 +130,10 @@ fn a_slightly_wrong_clock_costs_nothing() {
     let payload: Vec<u8> = (0..4 * p.depth * p.symbol_size()).map(|_| r.next_u64() as u8).collect();
     let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
     let block = BlockParams { fec: ic::ldpc::name_of(&p.fec).unwrap(), depth: p.depth, rv: 0 };
-    // a receiver without a clock error; only the estimate it is given is wrong
+    // a receiver without a clock error; only the estimate it is given is wrong. (33 dB: near the
+    // threshold. Far above it the channel estimate of RX-58 follows a wrong clock and loses nothing)
     let power = sig[tl[0].start..tl[0].end].iter().map(|v| v * v).sum::<f64>() / (tl[0].end - tl[0].start) as f64;
-    let x = Channel::run(ChannelParams { snr_db: Some(36.0), signal_power: power, clock_ppm: 0.0, seed: 5, ..Default::default() }, &sig);
+    let x = Channel::run(ChannelParams { snr_db: Some(33.0), signal_power: power, clock_ppm: 0.0, seed: 5, ..Default::default() }, &sig);
     let start = tl[0].start as i64;
     let good = |ratio: Option<f64>| {
         let d = modem.demodulate(&x, start, block.block_bytes(), 0.0, ratio, None).unwrap();
@@ -177,4 +178,18 @@ fn a_foreign_tone_near_the_pilot() {
             }
         });
     });
+}
+
+/// A phone in a hand: the room's echoes change against each other within 0.1 - 0.2 s above ~10 kHz. Averaged
+/// over +-1.2 s their channel was wrong; crate::wiener reads from the pilots how fast it changes (DECISIONS B29).
+#[test]
+fn a_phone_in_a_hand() {
+    let x = transmission("air-16qam", 8_000);
+    let (mut ok, mut all) = (0, 0);
+    for seed in 1..=3 {
+        let (o, n, _) = hear(&[noisy(&hand_in_a_room(&x, HAND_SWING_M, seed), LEVEL * LEVEL, 34.0, 90 + seed)]);
+        println!("room {seed}: {o} of {n} codewords");
+        (ok, all) = (ok + o, all + n);
+    }
+    assert!(all > 150 && 100 * ok > 75 * all, "{ok} of {all} codewords");
 }

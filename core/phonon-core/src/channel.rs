@@ -120,6 +120,56 @@ pub fn noise_sigma(signal_power: f64, snr_db: f64) -> f64 {
     (n0 * FS / 2.0).sqrt()
 }
 
+/// A phone in a hand in a room (DESIGN E87), the whole signal at once: the direct path and
+/// HAND_ECHOES echoes from all sides, HAND_ECHO_SHARE of the energy, falling with HAND_ECHO_S; the hand
+/// swings +-`swing_m` once a second along one line, so every path's length changes by its own
+/// share of that (its angle to the line). One delay for all paths, as a Doppler pilot can undo, is
+/// too kind: live a hand cost 10-20 dB (HARDWARE_TESTS run 44, which these numbers and
+/// HAND_SWING_M repeat). The mean power is kept; everything comes 60 samples later.
+pub fn hand_in_a_room(x: &[f64], swing_m: f64, seed: u64) -> Vec<f64> {
+    const SOUND_M_S: f64 = 343.0;
+    let mut r = Rng::new(seed);
+    // (delay s, gain, cosine of the angle)
+    let mut paths = vec![(0.0, (1.0 - HAND_ECHO_SHARE).sqrt(), 2.0 * r.uniform() - 1.0)];
+    let echoes: Vec<(f64, f64, f64)> = (0..HAND_ECHOES).map(|_| {
+        let delay = r.exponential(HAND_ECHO_S) + 0.2e-3;
+        let sign = if r.uniform() < 0.5 { -1.0 } else { 1.0 };
+        (delay, sign * r.exponential(1.0).sqrt(), 2.0 * r.uniform() - 1.0)
+    }).collect();
+    let energy: f64 = echoes.iter().map(|e| e.1 * e.1).sum();
+    paths.extend(echoes.iter().map(|&(d, g, c)| (d, g * (HAND_ECHO_SHARE / energy).sqrt(), c)));
+    const TAPS: i64 = 16; // each side, as resample::read_sinc
+    (0..x.len()).map(|n| {
+        let swing = swing_m * (2.0 * std::f64::consts::PI * n as f64 / FS).sin();
+        paths.iter().map(|&(delay, gain, cos)| {
+            let pos = n as f64 - 60.0 - (delay + swing * cos / SOUND_M_S) * FS;
+            let (i0, frac) = (pos.floor() as i64, pos - pos.floor());
+            if i0 - TAPS + 1 < 0 || i0 + TAPS >= x.len() as i64 {
+                return 0.0;
+            }
+            let around = &x[(i0 - TAPS + 1) as usize..=(i0 + TAPS) as usize];
+            if !(1e-9..1.0 - 1e-9).contains(&frac) {
+                return gain * around[TAPS as usize - 1 + (frac > 0.5) as usize];
+            }
+            // sin(pi (k - frac)) = -(-1)^k sin(pi frac): one sine for the 32 taps
+            let sine = -(std::f64::consts::PI * frac).sin() / std::f64::consts::PI;
+            let mut y = 0.0;
+            for (t, (v, w)) in around.iter().zip(&crate::tables::SINC_WIN).enumerate() {
+                let k = t as i64 - TAPS + 1;
+                let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+                y += v * w * sign / (k as f64 - frac);
+            }
+            gain * sine * y
+        }).sum()
+    }).collect()
+}
+
+/// [`hand_in_a_room`]'s numbers: 1.35 cm once a second = 0.06 m/s rms, as live.
+pub const HAND_SWING_M: f64 = 0.0135;
+const HAND_ECHOES: usize = 60;
+const HAND_ECHO_SHARE: f64 = 0.2;
+const HAND_ECHO_S: f64 = 0.008;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChannelParams {
     /// None = no noise

@@ -53,7 +53,11 @@ replaced (text kept at the end).
 | B22 | room: a failed long block is tried with one delay for the block, not one per symbol | in use (RX-48) | 2026-12-22 |
 | B23 | air / ultra: a failed block or air header is tried with the window in the middle of the prefix | in use (RX-49) | 2026-12-22 |
 | B24 | ultra-room-bpsk / -qpsk / -16qam (32 + 80 ms symbols) and ultra-room-fsk64 | experimental (TX-27 / RX-50) | 2026-12-22 |
-| B25 | narrow / ultra: a failed block is tried with a longer channel average | in use (RX-51) | 2026-12-22 |
+| B25 | narrow / ultra: a failed block is tried with a longer channel average | in use (RX-51); since RX-58 the last way of B29 | 2026-12-22 |
+| B26 | The soft bits' weights: volume, class, tone, short block | in use (RX-55) | 2026-12-23 |
+| B27 | An impossible clock is not believed; fsk4 follows the drift | in use (RX-56) | 2026-12-23 |
+| B28 | A tone near 7 kHz that is not the pilot: the delay stands still for modems without one | in use (RX-57) | 2026-12-23 |
+| B29 | The channel of every cell from the pilots around it (Wiener), its likeness read from the block | in use (RX-58) | 2026-12-23 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -867,6 +871,28 @@ work for a rare fault. A message on the screen: no recording has ever had such a
 the Python tools); a tone that begins in the middle of a segment.
 **Cost**: ~4 s of raw audio read once a transmission, only when a tone is followed. Without a tone nothing runs.
 **Evidence**: DESIGN E84; `tests/receptions.rs`, `doppler::tests::a_foreign_tone_no_longer_stretches`.
+
+### B29. The channel of every cell from the pilots around it (receiver only, 2026-12-23, RX-58)
+**Decision** (the author): the channel of an OFDM cell is the weighted sum of the pilots up to 6 symbols and 6 carriers
+away (on about its own carrier up to 16 symbols) with the least expected squared error (a Wiener filter, `wiener.rs`), for every OFDM modem and header. The weights
+need to know how alike the channel is some symbols and carriers apart: seven numbers for ~200 carriers (an early cluster of
+paths and the room's tail, each with its delay and its own speed of change; the noise), picked from a short list of values
+by how well the block's own pilots are predicted from each other. A soft bit is weighted by the error expected in its own cell.
+**The plain average** (B17, B25) stays for: a try with the channel of other blocks (`with_prior`), the ranking of the 14
+clock errors (it costs a quarter), the analog pictures (their weights are measured with it), the SNR shown, and as the last
+way for a block still not whole: of it only the lost codewords are taken, it is never kept for the segment.
+**Why**: an average over +-1.2 s is right for a phone on a table and wrong for one in a hand, where the notches above
+12 kHz move within 0.1-0.2 s (HARDWARE_TESTS run 44: air lost 10-20 dB). A shorter average alone does not help: the
+channel also differs from carrier to carrier, and few pilots are noisy. No setting, nothing assumed about motion.
+**Rejected**: a shorter time average (+-6 .. 0 symbols: worse, moving too); choosing between a few fixed averages a block;
+a measured Doppler instead of the prediction test (the 7 kHz pilot sees the direct path only, not the echoes against it);
+6 symbols for every pilot (the first version: in a still channel worse than B25's +-16, narrow and ultra lost 0.03-0.11 dB in
+an echo; DESIGN E87 point 5); 16 symbols of all 6 carriers (as good within the noise, twice the work).
+**Cost**: one PC core, a block: 1-7 ms -> 1-32 ms, 0.2-2 % of its sound's length (air the most); a phone not measured. A dropout's cells take the nearest pilots only:
+with all of the block's a hostile or an unlucky long block took minutes (`wiener::tests::a_long_dropout`).
+**Not cured**: 64QAM in a hand is on the edge, 1024QAM gets nothing: above 14 kHz the channel changes inside the 80 ms
+symbol (a format matter, ROADMAP).
+**Evidence**: DESIGN E87; `wiener::tests`, `tests/receptions.rs` `a_phone_in_a_hand`.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

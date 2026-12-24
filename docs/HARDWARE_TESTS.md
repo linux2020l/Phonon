@@ -82,8 +82,9 @@ Laptop left speaker -> Galaxy S23+ (app), unless noted. Complete = picture byte-
 | ultra-\* | complete | | | up to 64qam complete |
 | air-analog, neural (DeepJSCC) | PSNR 34 / 31 dB at 720p | PSNR 25.5 / 29.7 dB | | analog PSNR 24 dB |
 
-Through a radio (run 23, two FRS handhelds, acoustic at both ends): narrow-16qam complete
-4 of 4 (1080x1050 and 1920x1080). Not yet live: room-\* with the air header (TX-7) at 2-3 m;
+Through a radio (runs 23 and 46, two FRS handhelds, acoustic at both ends): narrow-16qam and -64qam
+complete every time, room-16qam and room-64qam (once each; these radios pass up to ~5 kHz), narrow-256qam 2 of 5
+(a low battery, run 46), fsk16, fsk64, SSTV; air-\* does not fit. Not yet live: room-\* with the air header (TX-7) at 2-3 m;
 a radio through a cable; SSB.
 
 ## 4. Waiting for a live test
@@ -317,6 +318,50 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 46 (2026-12-23 22:26 - 2026-12-24 00:03): twenty transmissions through two FRS handhelds (TX-28 / RX-57)
+
+The author's test. "Phonon dev" on the laptop -> its speaker -> one Cobra FRS-100 -> over the air -> the other's speaker -> the
+S23+ (APK 9ccb0fb, Save audio on), nothing moved between the transmissions; the distance was not noted. The picture: 736x736,
+AV1 at quality 50 with a preview, 14.8 kB. Recordings and what the phone saved: `out/hwtest/run46/` (not in git). Every count is of
+one recording alone in a fresh receiver (the phone itself completed a picture with packets kept from the try before it).
+
+| modem | result alone | airtime | SNR read |
+|---|---|---|---|
+| room-64qam | received, 2 of 108 codewords lost | **20.6 s** | 17.6 dB |
+| narrow-256qam | **2 of 5**: 104 of 104, 104 of 104; 88 of 112, 50 of 80 (cut off), 32 of 112 | 22.8 s | 19.9-21.9 dB |
+| room-16qam | received, none lost | 27.6 s | 14.6 dB |
+| narrow-64qam | received 3 of 3, none lost | 30.2 s | 18.3-20.3 dB |
+| narrow-16qam (the 480p test card) | received, none lost | 25.7 s | 18.7 dB |
+| air-16qam, air-bpsk | header read, every codeword lost | | |
+| air-analog | about the upper three quarters of the picture | 21 s | |
+| fsk16, fsk64 (144x144) | received, none lost | | |
+| SSTV Robot 36, B/W 8, Pasokon P7 | received | P7: ~400 s | |
+
+1. **These radios pass up to ~5 kHz**, not 3: signal over hiss 22-26 dB up to 3.8 kHz, 17-19 at 4, 10-13 at 4.7. So room's
+   800-6000 Hz goes through, and room-64qam was the fastest that passed. air-\* keeps a quarter of its band: nothing can help it.
+2. **What stopped 256QAM was the receiving radio's audio amplifier on a low battery** (the author: it began to oscillate by itself,
+   the volume had to go down). The hiss was ~30 dB under the signal, but second-order distortion (the sent signal taken out of the recording, the
+   rest compared with its square: up to 65 %, with its cube under 1 %) lay on 400-1000 Hz:
+
+   | time | modem | level | distortion over the hiss, 400-1000 Hz | codewords |
+   |---|---|---|---|---|
+   | 23:31 | narrow-64qam | -62 dB | 1-2 dB | 104 of 104 |
+   | 23:32 | narrow-256qam | -60 | 8 | 88 of 112 |
+   | 23:34 | narrow-256qam | -64 | 3 | 104 of 104 |
+   | 23:35 | narrow-256qam | -62 | 12 | 50 of 80 |
+   | 23:36 | narrow-256qam | -64 | 4 | 104 of 104 |
+   | 23:37 | narrow-256qam | -64 | 10 | 32 of 112 |
+   | 23:49 | narrow-64qam | -69 | 11 | 104 of 104 |
+
+   Louder is worse, and at the same volume it grows with time. The oscillation itself is in the recordings: a buzz of
+   ~190-213 Hz with a comb of harmonics, the third (560-640 Hz) the strongest, 10 dB and more over the signal, twice right after a bad 256QAM. (The tones
+   "wandering over 520-770 Hz" of run 24, source not found, may be the same.)
+3. In four transmissions the phone also played the sound itself (Remote Desktop): air-jscc and the second air-analog whole, the first air-analog for 7 s,
+   air-16qam (21 dB weaker, 165 ms late). Not counted, except air-16qam, which could not pass anyway. In narrow and room no second copy (under -30 dB).
+4. RX-58 on the same recordings: the same ones complete; 256QAM 139 -> 134 codewords lost, room-64qam 7 -> 2 in the first pass.
+
+**Next**: fresh batteries: narrow-256qam three times, narrow-1024qam, room-64qam and room-256qam.
+
 ### Run 44 (2026-12-23 18:31-19:31): the block's depth, a moving hand, ultra through three rooms (TX-28 / RX-57)
 
 The laptop's left speaker (MME, left only) -> the S23+, APK from 9ccb0fb ("Phonon dev"); files of
@@ -398,7 +443,8 @@ device there, ~14 dB under the noise of the FSK's band, harmless.
 With the doors open the ultra band had about +2 dB: closed doors take at least ~17 dB of it.
 
 **Open**: why ultra-room-qpsk is not even noticed (cut out of the recording alone: the same); air's
-channel average for a moving phone; the packet map's colours said "easily" for every M-FSK block, so
+channel average for a moving phone (cured after the run: RX-58, DESIGN E87; these recordings: air-64qam in
+the hand is received, not yet repeated live); the packet map's colours said "easily" for every M-FSK block, so
 the advice line proposed a faster modem at any margin (cured after the run: DESIGN E86, not yet seen live).
 
 ### Run 43 (2026-12-21 23:09): two files, audible, PC -> phone (TX-26 / RX-47)

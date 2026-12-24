@@ -144,6 +144,7 @@ How to read:
 | E84 | 12-23 | A foreign tone near 7 kHz | taken for the air pilot, it stretched narrow, room and fsk4: 0 of 4 transmissions at 20 dB under the signal; the delay stands still for a modem without a pilot, the stretched second is made again: 4 of 4 (RX-57, B28) |
 | E85 | 12-23 | room-256 / 1024 / 4096qam with blocks of 8 codewords | 4 codewords are 3-4 symbols, no longer than the pilots' period: nothing received in an echo of 13.3 ms, with 8 all of it; thresholds 1.1 / 1.5 / 3.7 dB lower in noise, 0.8 / 2.2 / 8.3 with a short echo; the price is dropouts, 35 -> 28 of 75 (TX-28, D3) |
 | E86 | 12-23 | Which number shows an M-FSK block's margin | every M-FSK packet was coloured "easily"; the LDPC's iterations (<= 2 / <= 4 / more) tell the margin class right in 73 % for all blocks and paths with one pair of limits, wrong symbols 67 %: a room's echo makes about twice as many of them at the same margin |
+| E87 | 12-23 | The channel estimated cell by cell | a Wiener filter whose likeness is read from the block's own pilots: air-64qam in a moving hand received (4 -> 100 of 128 codewords), air-16qam in a simulated hand 6.5 dB better, still modems 0-2.3 dB; live 412 -> 419 complete, codewords lost in the first pass -59 % (RX-58, B29) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5981,3 +5982,111 @@ more; "right" = the mean of the three classes' shares.
 Done: `rx::mfsk_margin_class`; a packet found by the look back (`RxState::merge_from`) tells no margin, as the packets
 kept from an earlier transmission do not: green in the strip, not counted in the advice. Display only: nothing on air, nothing in
 what is decoded.
+
+### E87 The channel estimated cell by cell
+
+2026-12-23, step (1) of the order after live run 44. The receiver only (RX-58; the transmitter stays TX-28). What it does:
+DECISIONS B29, PROTOCOL 15 point 3.
+
+**1. Where a moving phone's dB went.** Run 44's recordings, every sent cell known: the SNR if the channel of each symbol
+were known (an echo tail to 60 ms allowed), dB, against 5-13 dB a block that RX-57 read moving:
+
+| kHz | still | moving |
+|---|---|---|
+| 0.3-11 | 19-26 | 19-27 |
+| 11-14 | 27 | 22-24 |
+| 14-17 | 27-28 | 18-20 |
+| 17-20 | 28 | 15-16 |
+
+So most of the loss was the estimate; the rest, above 14 kHz, is motion inside the 80 ms symbol. Plain averages over +-6 .. 0
+symbols instead of +-12 did not help, still or moving.
+
+**2. Run 44 again** (the whole receiver):
+
+| | RX-57 | RX-58 |
+|---|---|---|
+| moving, air-64qam | 4 of 128 codewords, not received | 100, **received** (3 packets to spare) |
+| moving, air-16qam | 22 of 96 lost | 0 of 72 |
+| moving, air-1024qam-lo64 | nothing | nothing |
+| still, air-1024qam-lo64 | 239 of 257 packets, not received | 328, **received** |
+
+Noise added to the same recordings, SNR at which half of the codewords decode (measured with the prototype): moving 16QAM
+36 -> 31.3 dB, QPSK 23 -> 21.2; still 64QAM 33.9 -> 32.9, 16QAM 27.7 -> 26.6, QPSK 18.4 -> 18.0.
+
+**3. Thresholds** (`margin db`, dB in 3 kHz at 10 % of codewords lost, RX-51 / RX-55 -> RX-58). "Hand" is new: a room whose
+echoes (20 % of the energy, 8 ms) come from all sides, the phone swinging +-1.35 cm once a second, so the paths move
+APART (`channel::hand_in_a_room`; "moving" changes one delay for all of them, which the pilot undoes whole):
+
+| | still | echo | moving | hand |
+|---|---|---|---|---|
+| air-bpsk | 7.70 -> 7.50 | 8.59 -> 8.21 | 9.24 -> 8.65 | 9.00 -> 8.75 |
+| air-qpsk | 10.44 -> 10.28 | 14.22 -> 11.90 | 10.76 -> 10.53 | 12.52 -> 12.06 |
+| air-16qam | 17.89 -> 17.78 | 20.51 -> 20.43 | 17.95 -> 17.79 | 29.67 -> **23.07** |
+| air-64qam | 23.10 -> 23.00 | 25.36 -> 25.24 | 23.14 -> 23.04 | none |
+| air-256qam | 27.89 -> 27.81 | 30.40 -> 30.25 | 28.00 -> 27.92 | none |
+| air-1024qam | 32.34 -> 32.30 | 34.57 -> 34.30 | 32.64 -> 32.56 | none |
+| air-1024qam-lo64 | 31.64 -> 31.60 | 33.93 -> 33.68 | 31.88 -> 31.82 | none |
+| air-4096qam | 37.30 -> 37.29 | 40.32 -> 39.56 | 38.60 -> 38.01 | none |
+| ultra-bpsk | -1.28 -> -1.31 | -0.11 -> -0.15 | 12.02 -> 12.02 | 0.37 -> 0.23 |
+| ultra-qpsk | 1.92 -> 1.89 | 3.16 -> 3.09 | 12.01 -> 12.01 | 4.31 -> 3.96 |
+| ultra-16qam | 9.95 -> 9.94 | 11.72 -> 11.65 | 12.61 -> 12.61 | none -> 20.50 |
+| ultra-64qam | 15.26 -> 15.23 | 17.42 -> 17.36 | 15.27 -> 15.24 | none |
+| ultra-256qam | 19.53 -> 19.52 | 21.64 -> 21.51 | 19.54 -> 19.53 | none |
+| ultra-1024qam | 24.08 -> 24.09 | 26.72 -> 26.06 | 24.10 -> 24.10 | none |
+| ultra-4096qam | 28.98 -> 28.95 | 31.88 -> 31.23 | 29.11 -> 29.06 | none |
+| ultra-room-bpsk | -1.27 -> -1.40 | -0.13 -> -0.23 | 14.12 -> 14.12 | 0.29 -> 0.22 |
+| ultra-room-qpsk | 1.98 -> 1.84 | 3.13 -> 3.01 | 14.11 -> 14.11 | 4.34 -> 4.16 |
+| ultra-room-16qam | 10.26 -> 10.17 | 11.83 -> 11.77 | 12.61 -> 12.61 | none |
+
+| | still | echo |
+|---|---|---|
+| narrow-bpsk | -2.66 -> -2.70 | -1.62 -> -1.64 |
+| narrow-qpsk | 0.54 -> 0.50 | 1.59 -> 1.57 |
+| narrow-16qam | 7.97 -> 7.96 | 9.61 -> 9.54 |
+| narrow-64qam | 13.56 -> 13.53 | 15.48 -> 15.46 |
+| narrow-256qam | 18.52 -> 18.44 | 20.44 -> 20.43 |
+| narrow-1024qam | 22.32 -> 22.27 | 24.61 -> 23.78 |
+| narrow-4096qam | 26.86 -> 26.81 | 29.03 -> 28.29 |
+| room-bpsk | 1.08 -> 0.98 | 2.09 -> 1.99 |
+| room-qpsk | 4.32 -> 4.20 | 5.46 -> 5.34 |
+| room-16qam | 12.21 -> 12.10 | 14.45 -> 14.38 |
+| room-64qam | 17.12 -> 17.03 | 18.95 -> 18.86 |
+| room-256qam | 21.39 -> 21.37 | 23.43 -> 23.37 |
+| room-1024qam | 26.29 -> 26.27 | 28.15 -> 27.99 |
+| room-4096qam | 31.08 -> 31.07 | 33.32 -> 33.02 |
+
+82 cases compared with the newest measurement of each (`db_rx51`, `db_rx55`, `db_tx28`; the last for room-256 / 1024 / 4096qam, whose blocks
+changed with TX-28): none loses (the least: ultra-1024qam still, -0.01 dB, within its scatter). `ultra` moving stands
+where it stood: its Doppler tracker, not the channel's estimate, fails there. ultra-16qam in a hand decodes now, from 20.5 dB.
+The old "hand" numbers are of RX-57 with this path added.
+
+**4. Recordings and simulations.** The live corpus against live_rx55: complete 412 -> 419, codewords lost in the first
+pass 4534 -> 1834 (-60 %), after the second 2625 -> 1674; air-1024qam 570 -> 34, air-4096qam 2634 -> 879. 429
+transmissions the same, 85 different. One "lost" of run 29 is a repeat: its first copy is received now. The SNR
+shown reads +0.29 dB higher (it is the smaller of the pilots' and the decided symbols', and the latter are cleaner):
+`compare` calls that a FAIL, nothing decoded depends on it. Simulations with dropouts: complete 239 -> 240, first pass
+12881 -> 12215 lost. HF (Watterson, prototype): narrow-64qam "poor" at 26 dB 8 -> 78 % of the codewords, narrow-16qam
+at 17 dB 64 -> 92 %.
+
+**5. The far pilots.** The first version took the pilots up to 6 symbols away for everything, and `margin db` showed
+small losses, in the echo only (narrow-256qam 0.11 dB, ultra-bpsk 0.06, narrow-64qam 0.05, narrow-qpsk 0.03-0.08). Each
+block decoded once at its true place, codewords lost (2.5 ms echo, still):
+
+| | plain +-16 (B25) | Wiener +-6 | Wiener, own carriers to +-16 |
+|---|---|---|---|
+| narrow-qpsk, 1.6 dB, of 1120 | 195 | 309 | **172** |
+| narrow-64qam, 15.5 dB, of 2688 | 570 | 724 | **447** |
+| narrow-256qam, 20.6 dB, of 2912 | 565 | 677 | **399** |
+| narrow-16qam, a hand, 14 dB, of 2016 | 260 | 249 | **95** |
+
+So a block of 31 symbols and more threw good pilots away, and the old receiver, which kept the long average for the segment
+once it helped, was ahead. The likeness is judged over 21 symbols instead of 13 with it (a slow change shows only
+there). All 6 carriers to +-16 symbols: 155 / 418 / 341 / 100, for about twice the work. The whole
+receiver on the same noises, codewords lost in the end, RX-57 -> +-6 -> now: narrow-256qam 264 -> 303 -> 227,
+narrow-64qam 321 -> 395 -> 285, ultra-bpsk 269 -> 257 now (within the noise).
+
+**6. Whether the plain average is still worth a try**: at every modem's threshold (`margin quick`) it saved 12 of the 426
+codewords still lost when it was tried: little, at a tenth to a half of a block's time, only on blocks that failed. Kept.
+
+**7. A wrong clock costs less**: air-1024qam at 36 dB loses nothing up to 118 ppm of error (the plain average: everything
+from 20 ppm on): the estimate follows the turning phases. Near the threshold it still costs, so the clock is still sought.

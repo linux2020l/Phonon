@@ -1,6 +1,6 @@
 //! OFDM receiver for one block (PROTOCOL 6.3 receiver behaviour, 15), step by step:
 //! frequency shift, FFT per symbol, timing slope, residual
-//! frequency, common phase, per-carrier channel, noise per carrier and per symbol, SNR,
+//! frequency, common phase, the channel (a plain average; crate::wiener), noise, SNR,
 //! equalisation, soft and hard bits, quality per byte.
 //!
 //! A receiver algorithm: "equivalent", not bit-exact (ARCHITECTURE 2). The FFTs, sin / cos /
@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 use crate::demap::{hard_demap, soft_demap, Pam};
 use crate::ofdm::{Modulation, OfdmModem, SAMPLE_RATE};
+use crate::wiener;
 
 /// Diagnostics only (examples/constellation.rs): one demodulated block as the receiver saw
 /// it, handed to a sink when one is set. Nothing in the receiver reads it back; with no
@@ -633,6 +634,26 @@ impl OfdmModem {
         let r_good: Vec<f64> = (0..n_sym).filter(|&s| good[s] && seen(s)).map(|s| r_sym[s]).collect();
         let sym_med = if r_good.is_empty() { median(&r_sym) } else { median(&r_good) }.max(1e-30);
         let sym_noise: Vec<f64> = r_sym.iter().map(|r| r / sym_med).collect();
+        // 4) The channel of every cell from the pilots around it (crate::wiener, DECISIONS B29), with
+        //    the error to expect there. Step 3's plain average stays where another channel is
+        //    given (a prior is one value a carrier), for the analog values (their weights are
+        //    measured with it), and for the SNR shown. A carrier or a symbol whose pilots surprise
+        //    (a whistle, a click) counts less, as in step 3.
+        let mut cell_error: Option<Vec<f64>> = None;
+        if self.wiener && prior.is_none() && capture.is_none() && any_good {
+            let seen_pilot: Vec<bool> = w.iter().map(|&v| v > 0.0).collect();
+            let cells = wiener::estimate(&aligned, &seen_pilot, n_sym, &self.carriers, n);
+            let by_carrier: Vec<f64> = (0..nc).map(|j| (0..n_sym).map(|s| cells.surprise[s * nc + j]).sum()).collect();
+            let carrier = if p.name == "narrow" { noise_beside_tones(&by_carrier, &looks, NOISE_SMOOTH_CARRIERS) }
+                          else { smooth_carriers(&by_carrier, &looks, NOISE_SMOOTH_CARRIERS) };
+            let symbol: Vec<f64> = (0..n_sym).map(|s| {
+                let pilots: f64 = (0..nc).map(|j| w[s * nc + j]).sum();
+                let sum: f64 = (0..nc).map(|j| cells.surprise[s * nc + j] / carrier[j]).sum();
+                if pilots > 0.0 { (sum / pilots).max(1.0) } else { 1.0 }
+            }).collect();
+            cell_error = Some((0..n_sym * nc).map(|i| cells.error[i] * carrier[i % nc] * symbol[i / nc]).collect());
+            h = cells.h;
+        }
         // put the phases back: h * exp(j cpe) * conj(derot * spin)
         for s in 0..n_sym {
             for j in 0..nc {
@@ -657,15 +678,22 @@ impl OfdmModem {
                 }
             }
         }
-        // Soft-bit weights: |H|^2 / pilot noise, scaled to |H|^2's median; dropouts.
+        // Soft-bit weights: |H|^2 / the cell's error (plain average: the pilot noise of its
+        // carrier and symbol), scaled to |H|^2's median; dropouts.
         let h2: Vec<f64> = hd.iter().map(|c| c.norm_sqr()).collect();
-        let mut weights: Vec<f64> = h2.iter().zip(&pos_car).map(|(&a, &j)| a / pilot_noise[j]).collect();
+        let mut weights: Vec<f64> = (0..h2.len()).map(|i| h2[i] / match &cell_error {
+            Some(e) => e[pos_sym[i] * nc + pos_car[i]],
+            None => pilot_noise[pos_car[i]],
+        }).collect();
         let scale = median(&h2) / median(&weights).max(1e-30);
         for (i, wv) in weights.iter_mut().enumerate() {
             *wv *= scale;
             let s = pos_sym[i];
             *wv *= (good[s] || hole[s]) as u8 as f64;
-            *wv /= sym_noise[s].max(1.0);
+            // (a hole's pilots are in no estimate: its noise is the scatter around the others' channel)
+            if cell_error.is_none() || hole[s] {
+                *wv /= sym_noise[s].max(1.0);
+            }
         }
         if let Some(c) = capture {
             *c = (z.clone(), weights.clone());

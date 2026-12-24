@@ -62,7 +62,7 @@ Notes for writing tests:
 | simulations | `... --example stream_regress -- sim ../out/regress/sim_NAME.json 60 2` | ~9 min |
 | what changed | `... --example stream_regress -- compare A.json B.json`: every transmission that differs, lost codewords and SNR per modem, a verdict (exit code 1 = FAIL) | seconds |
 | the receiver's margin, quick | `cargo run --release -p phonon-core --example margin -- quick ../out/regress/margin_NAME.json`, then `... margin -- compare A.json B.json`: sees 0.25-0.5 dB in one modem | ~45 s |
-| the margin in dB | `... --example margin -- db ../out/regress/db_NAME.json MODEM ...` (no modem: all), then `compare`: the SNR at 10 % and 2 % codewords lost, still / echo / moving phone | ~25 s a modem and channel; all: ~50 min |
+| the margin in dB | `... --example margin -- db ../out/regress/db_NAME.json MODEM ...` (no modem: all), then `compare`: the SNR at 10 % and 2 % codewords lost, still / echo / moving phone (one delay for all paths) / phone in a hand in a room (the paths move apart) | ~25 s a modem and channel; all: ~50 min |
 | calibrate the quick table (after a new modem, or a receiver much better) | `... --example margin -- cal [PART OF A NAME]`, `... margin -- starts DB.json`: rewrite `examples/margin_cal.json`; then a new baseline | ~9 min; seconds |
 | one case / long | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min |
 | memory | `PHONON_HEAP=1` with `run` / `sim` (steps over 64 MB); `PHONON_NO_RX=1` = TX + channel only | as the run |

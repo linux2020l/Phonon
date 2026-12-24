@@ -974,16 +974,17 @@ mod tests {
         let power = active_power(&x0);
         let noisy = |x: &[f64], snr: f64, seed: u64| Channel::run(ChannelParams { snr_db: Some(snr), signal_power: power,
                                                                                   seed, ..Default::default() }, x);
-        let pair = |first: &[f64], second: &[f64], snr: f64| {
+        // whether a listener has the whole picture after both (a part of it is Ok too)
+        let whole = |first: &[f64], second: &[f64], snr: f64| {
             let mut memory = RxMemory::default();
-            let _ = receive(&noisy(first, snr, 1), false, Some(&mut memory));
-            receive(&noisy(second, snr, 2), false, Some(&mut memory)).result
+            [(first, 1), (second, 2)].into_iter().any(|(x, seed)| receive(&noisy(x, snr, seed), false, Some(&mut memory))
+                .result.is_ok_and(|r| r.payload() == Some(&payload)))
         };
         let snr = (0..20).map(|i| 4.0 - 0.5 * i as f64)
-            .find(|&snr| pair(&x0, &x0, snr).is_err())
+            .find(|&snr| !whole(&x0, &x0, snr))
             .expect("an SNR where chase loses the picture");
-        let r = pair(&x0, &x2, snr).unwrap_or_else(|e| panic!("{snr} dB: rv 0 + rv 2 did not decode: {e:?}"));
-        assert_eq!(r.payload(), Some(&payload), "{snr} dB");
+        println!("chase loses it at {snr} dB");
+        assert!(whole(&x0, &x2, snr), "{snr} dB: rv 0 + rv 2 did not decode");
         // a late listener
         let (_, _, sig3) = signal_rv("narrow-qpsk", 3);
         let r = receive(&pad(&sig3), false, None).result.expect("rv 3 alone, clean");

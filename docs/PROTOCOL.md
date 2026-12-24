@@ -276,9 +276,8 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 | ultra | 400-3400 (baseband, 13) | 1920 | 25 Hz | 768 (16 ms) | 56 ms | 192 | 120 (16..135) | near ultrasound |
 | ultra-room | 400-3400 (baseband, 13) | 3840 | 12.5 Hz | 1536 (32 ms) | 112 ms | 192 | 240 (32..271) | near ultrasound, a long echo |
 
-\* backoff and the receiver settings (time / frequency smoothing, the frequency one
-chosen per block: DECISIONS B17; per-symbol timing) are receiver behaviour; band,
-fft, prefix and the notch are normative.
+\* backoff and the receiver settings (the channel estimate: DECISIONS B17, B29;
+per-symbol timing) are receiver behaviour; band, fft, prefix and the notch are normative.
 
 **Notch**: every profile has the Doppler pilot's notch 6925-7075 Hz; it removes carriers
 only where the band contains it (air).
@@ -895,8 +894,11 @@ Not normative, but what the reference receiver relies on:
    starts with the frequency offset of the part's nearest preamble whose header did; the
    preamble's own estimate (weak, may be far off: DESIGN E55) is tried on the first block
    too, and the offset decoding more codewords is kept (RX-33, DECISIONS C11).
-3. Per block: OFDM channel estimate from pilots, timing slope, common phase; LLRs
-   weighted by |H|^2 / per-carrier noise, all constellations of one codeword in one unit; LDPC, the
+3. Per block: timing slope, common phase, then the channel of every cell as the
+   least-mean-square-error (Wiener) sum of the pilots up to 6 symbols and 6 carriers away (on about its own carrier up to 16 symbols); how alike
+   the channel is over time and frequency is read per ~200 carriers from the block's own pilots, each
+   predicted from the others (RX-58, `wiener.rs`, DECISIONS B29, DESIGN E87); LLRs weighted by |H|^2 /
+   the error expected in that cell, all constellations of one codeword in one unit; LDPC, the
    filler bits (7.2) surer than any soft bit at any input level (RX-55, DECISIONS B26). Clock drift from the preambles' spacing (within 300 ppm) or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
    OFDM block of a segment: the preamble's offset, that + the pilots' residual, and (RX-13,
@@ -909,9 +911,9 @@ Not normative, but what the reference receiver relies on:
    ultra block that is not all decoded is tried with the window in the middle of the prefix
    (backoff 480 / 384 / 768 for air / ultra / ultra-room), kept for the segment when more codewords decode or the
    SNR reads 1 dB higher, at most 2 vain tries a segment; the air header likewise (RX-49,
-   DECISIONS B23, DESIGN E79); a narrow, ultra or ultra-room one with the channel averaged over
-   +-16 symbols instead of +-4, by the same rule but only for more codewords (RX-51, DECISIONS
-   B25, DESIGN E81). A block that fails is retried with the channel of the
+   DECISIONS B23, DESIGN E79); any OFDM block still not whole with the plain average of the pilots
+   (over +-16 symbols for narrow, ultra and ultra-room, +-12 for the others: RX-51, DECISIONS B25,
+   DESIGN E81), of which only the lost codewords are taken (RX-58). A block that fails is retried with the channel of the
    segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
    with the channel estimate of all the segment's blocks. Still lost (RX-9, DESIGN E26):
    the room's echo beyond the usable prefix is subtracted from a copy of the audio (the

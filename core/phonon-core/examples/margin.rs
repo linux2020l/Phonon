@@ -16,8 +16,9 @@
 //!
 //! `db` (~25 s a modem and channel; no modem named: all of them, ~50 min): the SNR where 10 % and 2 % of
 //! the codewords are lost after the second pass, for the whole receiver: still, with an echo
-//! and, for the modems with a Doppler pilot, on a phone moving +-5 cm at 1 Hz (the others
-//! never decode there near their threshold). The SNR points lie on a fixed grid and the seeds
+//! and, for the modems with a Doppler pilot, on a phone moving +-5 cm at 1 Hz with one delay for all
+//! paths ("moving") and in a hand in a room, where the paths move apart ("hand", DESIGN E87; the
+//! others never decode there near their threshold). The SNR points lie on a fixed grid and the seeds
 //! are fixed, so two runs differ by the receiver only and `compare` can pair them.
 //!
 //! `compare` works on two files of either kind and exits with 1 on a loss.
@@ -34,7 +35,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use phonon_core::channel::{active_power, Channel, ChannelParams, Rng};
+use phonon_core::channel::{active_power, hand_in_a_room, Channel, ChannelParams, Rng, HAND_SWING_M};
 use phonon_core::header::{Layout, MODEM_IDS};
 use phonon_core::mfsk::{self, Block};
 use phonon_core::packet::CODEC_WEBP;
@@ -303,11 +304,15 @@ fn signal(modem: &str, seed: u64) -> Signal {
     Signal { x, sent: tl.len() * per_block }
 }
 
+/// The room of the path "hand" (channel::hand_in_a_room).
+const HAND_SEED: u64 = 1;
+
 /// What the path does to it.
 fn on_path(x: &[f64], kind: &str) -> Vec<f64> {
     match kind {
         "echo" => with_echo(x, NEAR_ECHO_S),
         "moving" => moving(x, 0.05, 1.0),
+        "hand" => hand_in_a_room(x, HAND_SWING_M, HAND_SEED),
         _ => x.to_vec(),
     }
 }
@@ -372,8 +377,8 @@ fn db(out: &str, wanted: &[String]) {
         eprintln!("no modem {m:?}");
         std::process::exit(2);
     }
-    let cases: Vec<(String, &str)> = all.iter().flat_map(|m| ["still", "echo", "moving"].map(|k| (m.clone(), k)))
-        .filter(|(m, k)| *k != "moving" || has_pilot(m)).collect();
+    let cases: Vec<(String, &str)> = all.iter().flat_map(|m| ["still", "echo", "moving", "hand"].map(|k| (m.clone(), k)))
+        .filter(|(m, k)| !["moving", "hand"].contains(k) || has_pilot(m)).collect();
     let mut curves: Vec<Curve> = vec![Curve::new(); cases.len()];
     // where to start: the last known threshold (`starts`), else a guess from the marks. It saves
     // time only: the points lie on the grid wherever the search begins

@@ -51,9 +51,9 @@ pub struct Profile {
     pub default_depth: usize,
     pub time_smooth: usize,
     pub timing_per_symbol: bool,
-    /// Another time_smooth, tried on a block that fails: a longer average for a channel that
-    /// stands still (a cable, a radio on the desk), where a dense modulation needs a better
-    /// channel estimate than +-4 symbols give (DECISIONS B25). None: long already.
+    /// The plain average's other time_smooth, for a failed block (DECISIONS B25; `plain`): a
+    /// longer one for a channel that stands still (a cable, a radio on the desk), where a dense
+    /// modulation needs a better channel estimate than +-4 symbols give. None: long already.
     pub long_time_smooth: Option<usize>,
     pub notch_hz: Option<(f64, f64)>,
 }
@@ -249,6 +249,9 @@ pub struct OfdmModem {
     /// multiplied by exp(i pi j^2 / n). None = not turned (every other modem, and the
     /// headers, see `unturned`).
     pub turn: Option<Vec<Complex64>>,
+    /// Receiver: a block's channel estimated by crate::wiener (DECISIONS B29); false: the plain
+    /// average over time_smooth symbols and up to freq_smooth carriers (see `plain`).
+    pub wiener: bool,
     fft: Arc<dyn Fft<f64>>,
     ifft: Arc<dyn Fft<f64>>,
 }
@@ -302,7 +305,7 @@ impl OfdmModem {
                 })
                 .collect()
         });
-        OfdmModem { profile, carriers, classes, carrier_class, papr_db, row_bits, turn, fft, ifft }
+        OfdmModem { profile, carriers, classes, carrier_class, papr_db, row_bits, turn, wiener: true, fft, ifft }
     }
 
     /// The same modem with its two backoffs exchanged (applied twice: itself again); None
@@ -315,14 +318,15 @@ impl OfdmModem {
         Some(m)
     }
 
-    /// The same modem with its two channel averages (time_smooth) exchanged, as
-    /// [`other_window`](Self::other_window).
-    pub fn other_average(&self) -> Option<OfdmModem> {
-        let long = self.profile.long_time_smooth?;
+    /// The same modem with the plain average of the pilots for a channel estimate. `long`: over
+    /// the profile's long_time_smooth where it has one.
+    pub fn plain(&self, long: bool) -> OfdmModem {
         let mut m = self.clone();
-        m.profile.long_time_smooth = Some(m.profile.time_smooth);
-        m.profile.time_smooth = long;
-        Some(m)
+        m.wiener = false;
+        if let (true, Some(t)) = (long, m.profile.long_time_smooth) {
+            m.profile.time_smooth = t;
+        }
+        m
     }
 
     /// The same modem without the carrier turn: the fast and air headers (and analog's
