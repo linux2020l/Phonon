@@ -721,16 +721,11 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   phone; an old bug): after an air-4096qam picture arrived complete, the "picture" lamp was
   red and "data" grey. Expected: both show success. Reproduce on the PC too (RULES 3); the
   lamp logic is in the core's status_json and Strings.kt.
-- SSTV picture fitting (the author's idea 2026-12-04, still to think over, not agreed): a
-  choice **Fill** (cover the mode's native frame, edges cut, today's only way) or **Fit**
-  (the whole picture scaled down, black bars). It must work together with the crop editor
-  (Settings "Crop after picking"): order photo -> crop (turn, mirror, frame) -> Fill / Fit
-  to the mode's native size -> callsign. Proposed: a "SSTV" ratio in the editor (the
-  mode's own, e.g. 5:4 for Martin M1) chosen by itself with Fill, so the frame is exactly
-  what goes on air and Fill cuts nothing more; Fit keeps the editor as it is; a mode
-  change never rewrites the user's crop (the preview shows the difference). No core or
-  on-air change (SSTV gets RGB at its size). `compare.py` then gives each SSTV mode its
-  native size too (today one 320x240 reference, Martin M1 padded to 320x256).
+- SSTV picture fitting (the author's idea 2026-12-04): **done 2026-12-24**, without a switch (the author): the
+  picture goes whole on black by itself (before: cut to cover the frame, without a word), and the crop editor offers the
+  mode's own ratio ("SSTV", only for an SSTV mode) to fill the frame, so the user sees and chooses what is cut. A
+  mode change never rewrites the crop: thin black bars then, seen in the preview. Left: `compare.py` could give each
+  SSTV mode its native size (today one 320x240 reference, Martin M1 padded to 320x256).
 
 **Receiver**
 - Chase combining of repeats: built (DECISIONS D5, RX-23; IR-HARQ RX-24); the rest in

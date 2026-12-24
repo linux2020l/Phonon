@@ -34,13 +34,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.phonon.app.CorePictures
 import org.phonon.app.PicEdit
 import org.phonon.app.Pictures
 import org.phonon.app.PlatformImages
 
 /**
  * Crop before sending (ROADMAP 21): the whole picture with a frame dragged by its corners
- * (or moved by its middle), free or locked to a ratio, plus a quarter turn and mirrors.
+ * (or moved by its middle), free or locked to a ratio (for an SSTV mode its own too), plus a quarter turn and mirrors.
  *
  * The editor works on a DRAFT of its own (UI rework C3, 2026-12-04): a drag changes only
  * the draft, which only this editor reads, so nothing else on the screen redraws and
@@ -55,6 +56,11 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
     val t = TxModel
     val sig = LocalSignal.current
     var ratio by remember(bytes) { mutableStateOf("free") }
+    // an SSTV mode's frame (width / height), offered as a ratio: a picture of it fills the frame,
+    // any other is sent whole on black (Pictures.encodePictureOnce); null: not SSTV
+    val sstv = remember(t.modem) {
+        if (t.modem.startsWith("sstv-")) CorePictures.sstvSize(t.modem).let { (w, h) -> w.toFloat() / h } else null
+    }
     // the draft, from the edit in force when the editor opened
     var draft by remember(bytes) { mutableStateOf(t.edit) }
     // the picture turned and mirrored (not cropped), small enough for the screen
@@ -94,7 +100,7 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
                         if (grab == 0) return@detectDragGestures
                         change.consume()
                         val (_, _, dw, dh) = area()
-                        draft = dragged(draft, grab, d.x / dw, d.y / dh, ratioOf(ratio, img), img.width.toFloat() / img.height)
+                        draft = dragged(draft, grab, d.x / dw, d.y / dh, ratioOf(ratio, img, sstv), img.width.toFloat() / img.height)
                     })
             }) {
                 val (ox, oy, dw, dh) = fitted(size.width, size.height, img)
@@ -120,13 +126,19 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
         AppButton(onClick = { t.edit = draft; t.editing = false }, modifier = Modifier.weight(1f)) { Text(tr("Done")) }
         AppOutlinedButton(onClick = { t.editing = false }) { Text(tr("Cancel")) }
     }
-    Segmented(null, listOf("free" to tr("Free"), "1:1" to tr("1:1"), "4:3" to tr("4:3"), "16:9" to tr("16:9"), "orig" to tr("Orig.")), ratio) { v ->
+    val ratios = listOf("free" to tr("Free"), "1:1" to tr("1:1"), "4:3" to tr("4:3"), "16:9" to tr("16:9"), "orig" to tr("Orig."))
+    Segmented(null, if (sstv != null) ratios + ("sstv" to "SSTV") else ratios, ratio) { v ->
         ratio = v
         val img = view ?: return@Segmented
-        ratioOf(v, img)?.let { k -> draft = largest(draft, k, img.width.toFloat() / img.height) }
+        ratioOf(v, img, sstv)?.let { k -> draft = largest(draft, k, img.width.toFloat() / img.height) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        AppOutlinedButton(onClick = { draft = draft.turned() }) { Text(tr("⟳ 90°"), fontSize = 13.sp) }
+        AppOutlinedButton(onClick = {
+            draft = draft.turned()
+            // the frame turns with the picture; SSTV's lies on its side again
+            val img = view
+            if (ratio == "sstv" && sstv != null && img != null) draft = largest(draft, sstv, img.height.toFloat() / img.width)
+        }) { Text(tr("⟳ 90°"), fontSize = 13.sp) }
         AppOutlinedButton(onClick = { draft = draft.mirroredH() }) { Text(tr("⇋"), fontSize = 16.sp) }
         AppOutlinedButton(onClick = { draft = draft.mirroredV() }) { Text(tr("⇵"), fontSize = 16.sp) }
         AppOutlinedButton(onClick = { draft = PicEdit(); ratio = "free" }) { Text(tr("Reset"), fontSize = 13.sp) }
@@ -141,13 +153,15 @@ private fun fitted(w: Float, h: Float, img: ImageBitmap): List<Float> {
 }
 
 /** The ratio (width / height in pixels) a choice asks for; null = free. */
-private fun ratioOf(choice: String, img: ImageBitmap): Float? = when (choice) {
+private fun ratioOf(choice: String, img: ImageBitmap, sstv: Float?): Float? = when (choice) {
     "1:1" -> 1f; "4:3" -> 4f / 3f; "16:9" -> 16f / 9f
     "orig" -> img.width.toFloat() / img.height
+    "sstv" -> sstv
     else -> null
 }.let { k ->
-    // a portrait picture takes 4:3 as 3:4 (the natural reading of "4:3" on a tall photo)
-    if (k != null && choice != "orig" && img.height > img.width) 1f / k else k
+    // a portrait picture takes 4:3 as 3:4 (the natural reading of "4:3" on a tall photo); not SSTV's
+    // frame, which lies on its side whatever the photo
+    if (k != null && choice != "orig" && choice != "sstv" && img.height > img.width) 1f / k else k
 }
 
 private const val MIN = 0.05f

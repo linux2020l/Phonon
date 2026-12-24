@@ -348,7 +348,7 @@ private fun TxContent(wide: Boolean = false) {
                     }
                     // with the picture's other choices, not under Advanced (the author, 2026-12-20)
                     if (!t.analogLike) FecChoice()
-                } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))
+                } else Hint(tr("SSTV: the mode fixes size and quality. The picture is sent whole, the rest of the frame is black. To fill the frame: Crop, then SSTV."))
             }
             "file" -> {
                 Text(if (t.file == null) tr("No file chosen") else t.fileLabel(), fontWeight = FontWeight.SemiBold)

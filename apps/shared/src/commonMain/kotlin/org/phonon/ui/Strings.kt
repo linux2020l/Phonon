@@ -269,7 +269,8 @@ val UK: Map<String, String> = mapOf(
     "Detail sent" to "Деталізація",
     "Greyscale" to "Відтінки сірого",
     "about a third smaller" to "приблизно на третину менше",
-    "SSTV: the mode fixes size and quality; the picture is cropped to fit." to "SSTV: розмір і якість задає режим; картинку обрізано під нього.",
+    "SSTV: the mode fixes size and quality. The picture is sent whole, the rest of the frame is black. To fill the frame: Crop, then SSTV." to
+        "SSTV: розмір і якість задає режим. Картинка йде цілою, решта кадру чорна. Щоб заповнити кадр: «Обрізати», потім «SSTV».",
     "No file chosen" to "Файл не вибрано",
     "Pick file" to "Вибрати файл",
     "Recording… press Stop recording when done." to "Записую… натисніть «Зупинити запис», коли закінчите.",

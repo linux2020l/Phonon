@@ -309,7 +309,7 @@ private fun TxContentSettings() {
     val t = TxModel
     if (t.content != "picture") return
     Panel(tr("Picture")) {
-        if (t.modem.startsWith("sstv-")) { Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit.")); return@Panel }
+        if (t.modem.startsWith("sstv-")) { Hint(tr("SSTV: the mode fixes size and quality. The picture is sent whole, the rest of the frame is black. To fill the frame: Crop, then SSTV.")); return@Panel }
         if (t.modem.endsWith("-ml")) {
             FormRow(tr("Size limit")) {
                 DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f), disabled = t.sizeDisabled())

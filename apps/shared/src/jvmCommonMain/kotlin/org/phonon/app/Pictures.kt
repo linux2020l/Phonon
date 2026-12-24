@@ -401,6 +401,28 @@ object Pictures {
             preview = composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
     }
 
+    /** The size a picture of [ow] x [oh] takes in an SSTV frame of [w] x [h]. A side that misses the
+     *  frame's by about 1 % is taken for it: a crop to the mode's ratio is whole pixels, and must not
+     *  leave a line of black at the edge. */
+    internal fun sstvFit(ow: Int, oh: Int, w: Int, h: Int): Pair<Int, Int> {
+        val k = minOf(w.toDouble() / ow, h.toDouble() / oh)
+        fun side(orig: Int, frame: Int): Int {
+            val s = Math.round(orig * k).toInt().coerceIn(1, frame)
+            return if (frame - s <= 1 + frame / 100) frame else s
+        }
+        return side(ow, w) to side(oh, h)
+    }
+
+    /** [p] in the middle of a black picture of [w] x [h] (at least its size). */
+    private fun onBlack(p: Pixels, w: Int, h: Int): Pixels {
+        if (p.width == w && p.height == h) return p
+        val out = Pixels(w, h)
+        out.argb.fill(0xFF shl 24)
+        val (x0, y0) = (w - p.width) / 2 to (h - p.height) / 2
+        for (y in 0 until p.height) p.argb.copyInto(out.argb, (y0 + y) * w + x0, y * p.width, (y + 1) * p.width)
+        return out
+    }
+
     /** SSTV, analog, neural, AV1 and black-and-white pictures (everything but WebP parts). */
     private fun encodePictureOnce(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                                   quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?,
@@ -409,12 +431,12 @@ object Pictures {
         val (o, uw, uh, ow, oh) = listOf(g.o, g.uw, g.uh, g.ow, g.oh)
         val orig = listOf(ow, oh)
         if (modem.startsWith("sstv-")) {
-            // classic SSTV: the mode's fixed size, the picture scaled to cover it and centre-cropped
+            // classic SSTV: the mode's fixed size, the picture whole in its middle, the rest black (the
+            // author, 2026-12-24: it used to be cut to fill the frame without a word). To fill it, the
+            // crop editor has the mode's own ratio.
             val (w, h) = CorePictures.sstvSize(modem)
-            val k = maxOf(w.toDouble() / ow, h.toDouble() / oh)
-            val sw = maxOf(w, kotlin.math.ceil(ow * k).toInt())
-            val sh = maxOf(h, kotlin.math.ceil(oh * k).toInt())
-            val fitted = stamped(scale(source(bytes, o, uw, uh, edit, sw, sh, keep), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h), stamp)
+            val (pw, ph) = sstvFit(ow, oh, w, h)
+            val fitted = stamped(onBlack(scale(source(bytes, o, uw, uh, edit, pw, ph, keep), pw, ph), w, h), stamp)
             return tx.setSstv(rgbBytes(fitted), modem).copy(orig = orig)
         }
         val neural = Neural.isNeural(modem)
