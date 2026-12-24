@@ -1165,6 +1165,10 @@ robust per bit).
 - Review the packet / header / segment layout once more; remove the reserved header bytes
   16 and 17 (the custom band) with one version bump (byte 3, the RS parity until
   2026-12-10, carries the redundancy version `rv` since 2026-12-12, DECISIONS D5).
+- **Drop the modems nobody needs** (the author 2026-12-24: "all the spare ones, which ones we will work out"; not now): before the
+  freeze and before the ids are renumbered. First candidates: ultra-qpsk and ultra-bpsk, ultra-room-\* being never worse at the same speed
+  (run 47: qpsk 9 against 7 of 11, bpsk 11 against 9); wide-room against air, and the slow OFDM against the M-FSK, once compared live.
+  Kept in mind: walking, only fsk64 / room-fsk64 pass in ultra. Decide from the table of all live runs (section 3).
 - Modem ids (DECISIONS C6): remove the retired ids, renumber in a fixed order, experimental
   modems to 200-254.
 - Reading older header versions: optional (today a receiver reads its own version only).
