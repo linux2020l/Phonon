@@ -10,7 +10,8 @@
 //!                     soon as its first object tells it, mfsk::file_layout); a receiver
 //!                     that began in the middle holds the object events until then
 //!   done              every object complete, the round's last block, another
-//!                     transmission, no block for END_BLOCKS block lengths, or (the early
+//!                     transmission, no block for END_BLOCKS block lengths (the slow OFDM:
+//!                     longer, end_wait), or (the early
 //!                     end, ROADMAP 4) the next block's first two arrays missing where it
 //!                     would start: their score (mfsk::Probe) under ABSENT_SCORE, ~1/4 block
 //!                     after the last block instead of 2 block lengths (fsk256 ~11 s, not 72)
@@ -50,6 +51,18 @@ use crate::stream::{Done, PostStats, StreamEvent};
 /// No block for this many block lengths after the last one: the transmission ended. (The
 /// detector reports a block about half a block after its end, E60: 2 lengths leave room.)
 pub const END_BLOCKS: i64 = 2;
+
+/// The slow OFDM waits longer (EXPERIMENT). Its blocks are reported 1.1-1.8 s after their end, so 2 lengths
+/// alone ended a transmission after ONE lost block, and ultra-slow400's 4 s after a few steps with the phone (live
+/// 2026-12-24). The price: the "done" comes that much later when the last block (it says it is the last) is lost.
+const SLOW_LATE: i64 = 3 * 48_000;
+const SLOW_WAIT_MIN: i64 = 12 * 48_000;
+
+/// How long after the end of its last block (samples) an open transmission waits for the next one.
+fn end_wait(sf: u32, b: Block) -> i64 {
+    let blocks = END_BLOCKS * mfsk::block_samples(sf, b) as i64;
+    if b == Block::Slow { (blocks + SLOW_LATE).max(SLOW_WAIT_MIN) } else { blocks }
+}
 
 /// The early end: the next block's first two arrays score under this where it would start:
 /// none there. DESIGN E72 (40 trials a point): a block scores >= 2.0 even 3 dB under its
@@ -230,7 +243,7 @@ impl MfskListener {
             }
         }
         let ended = self.session.as_ref()
-            .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf, s.block) as i64);
+            .is_some_and(|s| self.fed > s.end + end_wait(s.sf, s.block));
         if ended {
             self.finish(out);
         }
@@ -410,8 +423,18 @@ impl MfskListener {
                 None => None,
             };
             if let Some(l) = sess.layout {
-                sess.st.lock().begin(n_objects(&l));
+                // what earlier transmissions left is told AFTER the layout, as stream.rs does: the apps
+                // empty their packet map at a Layout (told at the start, the packets vanished from it; live
+                // 2026-12-24). This transmission's first ones are in it too; their own events follow.
+                let note = {
+                    let mut s = sess.st.lock();
+                    s.begin(n_objects(&l));
+                    (sess.n_before > 0).then(|| crate::rx::MemoryNote { packets: sess.n_before, ..s.fronts(None) })
+                };
                 out.emit(Event::Layout(l));
+                if let Some(note) = note {
+                    out.emit(Event::Memory { image_id, note });
+                }
                 for e in std::mem::take(&mut sess.held) {
                     out.emit(e);
                 }
@@ -454,11 +477,8 @@ impl MfskListener {
     fn start(&mut self, s: &Sync, sf: u32, block: Block, round: u8, image_id: u16, out: &mut Out) {
         let st = match block {
             Block::Long | Block::Room | Block::Slow => {
-                let (st, note) = out.memory.lock().state(image_id, None, out.listening);
-                if let Some(note) = note {
-                    out.emit(Event::Memory { image_id, note });
-                }
-                st
+                // (what it kept is told once the layout is known: block)
+                out.memory.lock().state(image_id, None, out.listening).0
             }
             // a short text is whole in its block: nothing to keep or pick up
             Block::Short => {
@@ -589,6 +609,48 @@ mod tests {
         assert!(shown.len() >= k - 2, "{} partial events for {k} symbols", shown.len());
         assert!(shown.windows(2).all(|w| w[0] <= w[1]), "{shown:?}");
         assert!(shown[shown.len() / 2] > t.len() / 4, "{shown:?} of {}", t.len());
+    }
+
+    /// A picture's two parts of 1200 bytes by a slow modem, no sound for `gap_s` seconds from 20 s on: the events' names
+    /// in order, a Memory with its packets, a Packet and a Done with how many it brought / whether it is whole.
+    fn slow_with_a_gap(gap_s: usize) -> Vec<(&'static str, usize)> {
+        let part = |s: u32| (0..1200u32).map(|i| (i.wrapping_mul(2654435761 + 2 * s) >> 13) as u8).collect::<Vec<u8>>();
+        let (a, b) = (part(0), part(1));
+        let l = Layout { mode: crate::picture::LAYOUT_IMAGE, width: 240, height: 240, cols: 1, rows: 2 };
+        let mut x = vec![0.0; 48000];
+        x.extend(signal(&[&a, &b], &l, CODEC_WEBP, "slow400"));
+        x.extend(vec![0.0; 2 * 48000]);
+        x[20 * 48000..(20 + gap_s) * 48000].fill(0.0);
+        let (ev, _) = receive(&x);
+        ev.iter().filter_map(|e| match e {
+            StreamEvent::Rx(Event::Layout(_)) => Some(("layout", 0)),
+            StreamEvent::Rx(Event::Memory { note, .. }) => Some(("memory", note.packets)),
+            StreamEvent::Rx(Event::Packet { .. }) => Some(("packet", 1)),
+            StreamEvent::Done(d) => Some(("done", d.result.as_ref().is_some_and(|r| r.ok()) as usize)),
+            _ => None,
+        }).collect()
+    }
+
+    /// The phone carried a few steps (live 2026-12-24): some blocks of a slow modem are lost, the transmission stays
+    /// open: one layout, one "done".
+    #[test]
+    fn a_slow_transmission_outlives_a_break() {
+        let ev = slow_with_a_gap(8);
+        let n = |what| ev.iter().filter(|e| e.0 == what).count();
+        assert_eq!((n("layout"), n("memory"), n("done")), (1, 0, 1), "{ev:?}");
+    }
+
+    /// A break longer than the wait: the same transmission begins again, and what it had is told after the layout
+    /// (the apps empty their packet map at one), every packet of the first part.
+    #[test]
+    fn kept_packets_are_told_after_the_layout() {
+        let ev = slow_with_a_gap(18);
+        let at: Vec<usize> = ev.iter().enumerate().filter(|(_, e)| e.0 == "layout").map(|(i, _)| i).collect();
+        assert_eq!(at.len(), 2, "{ev:?}");
+        let before = ev[..at[1]].iter().filter(|e| e.0 == "packet").count();
+        assert!(before > 5, "{ev:?}");
+        assert_eq!(ev[at[1] + 1], ("memory", before), "{ev:?}");
+        assert_eq!(ev.iter().filter(|e| e.0 == "memory").count(), 1, "{ev:?}");
     }
 
     /// The early hint (DESIGN E72): a transmission of several blocks after 5 s of noise
