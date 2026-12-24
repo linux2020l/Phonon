@@ -68,6 +68,8 @@ PC ("Open recording" or `decode.py`) before anything is changed.
 | A phone being charged picks up its charger: a comb of lines ~527 Hz apart up to 23 kHz, the strongest at 18.98 kHz (-88 dBFS, +39 dB over the noise), gone on battery. Ultra tests: on battery. | 44 |
 | A phone moving in a hand (30-50 cm, ~0.06 m/s) costs air ~10-20 dB of SNR: the echo's notches above ~12 kHz move within 0.1-0.2 s, each path by its own amount, which the Doppler pilot cannot undo. 16QAM is the densest that passed. | 44 |
 | Closed doors stop the ultra band (at least ~17 dB, nothing noticed); the audible room-fsk64 passes them, three rooms away. | 44 |
+| Ultra reaches, laptop at 70 %, open air: qpsk 10 m, bpsk 16 m, slow200 / slow100 (experimental) 35-39 m, fsk64 42 m and more. The air takes 0.5 dB/m. | 47 |
+| Walking, only the M-FSK pass in ultra (fsk64, room-fsk64): many paths, each with its own Doppler. Standing with the phone in the hand is no problem. | 47 |
 
 ## 3. What works live today
 
@@ -317,6 +319,51 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
 3. Found live only: the postamble (a header after "done") looked like a new transmission and
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
+
+### Run 47 (2026-12-24 21:12-22:27): ultra in a house, in a yard up to 42 m, and walking (the experimental build eee8be0)
+
+"Phonon exp" (branch exp/slow-ofdm: the next format, the slow OFDM) on the S23+ with Save audio on; files played through the
+laptop's left speaker, volume 70 %; texts of 60 characters, each with its own letters. Files, recordings, scripts and every table:
+`out/hwtest/run47/` (not in git).
+
+**In the house, the phone still or held** (received of sent; five places: 2-3 m; the next room without line of sight; covered with
+pillows; the worst place found; in the hand of a person who stands):
+
+| | ultra | ultra-room |
+|---|---|---|
+| qpsk | 7 of 11 | **9 of 11** |
+| bpsk | 9 of 11 | **11 of 11** |
+| 16qam | 0 of 8 | 2 of 8 |
+
+slow400 / 200 / 100, fsk64, room-fsk64: all received in every place where they were sent. At the worst place ultra-qpsk was lost at 12-13 dB
+(it needs 2-4): 73 % of the energy came later than its 16 ms prefix, 20 % later than ultra-room's 32 ms.
+
+**In the yard, still**, distance from steps and the phone's GPS (~0.65 m a step, +-10 %):
+
+| distance | SNR | received | lost |
+|---|---|---|---|
+| 3 m, 10 m | 17-22, 11-14 dB | all eight: ultra-qpsk, -bpsk, ultra-room-qpsk, -bpsk, slow400 / 200 / 100, fsk64 | - |
+| 16 m | 1-7 dB | both bpsk, slow, fsk64 | both qpsk |
+| 23 m | 0 to -5 dB | slow, fsk64 | bpsk too |
+| 29 m | under -10 dB, a bang in the middle | fsk64 | slow: a bad place, ~6 dB weaker than at 42 m |
+| 35-39 m | -4 to -12 dB | slow200, slow100, fsk64 2 of 2; slow400 1 of 2 | |
+| 42 m | about -11 dB | fsk64 2 of 2, slow100 1 of 2 | slow200, slow400 |
+
+The SNR follows spreading plus 0.5 dB/m of the air (6, 0, -10, -15 dB computed at 16, 23, 35, 42 m).
+
+**Walking**: every OFDM and slow modem lost, in the house (0 of 18 at 30-38 dB) and in the yard (0 of 12 at 7-11 dB). ultra-fsk64 4 of 4,
+ultra-room-fsk64 2 of 2, ultra-fsk16 0 of 2.
+
+1. ultra-room was never worse than ultra at the same speed, and better wherever the two differed.
+2. **Walking is lost to many moving paths, not to the motion.** The sent file moved by the walker's measured motion, one path: all received
+   (18 of 18, 14 of 14). The recordings with that motion taken out: still none. The tone fades as Rayleigh says (1 / 10 / 90 %: -18 / -9 / +6 dB):
+   many paths of like strength and no main one. In a model of 16 such paths nothing but one slow200 passes; with a direct path as strong as the
+   rest together bpsk and slow pass, 6 dB stronger: qpsk too. (The model is harder on fsk64 than the house was: 0 of 2.) A better Doppler tracker does not help here.
+3. The yard has an echo: one reflection 15 ms (5 m) late at four of the distances, 11-20 dB under the direct sound: something ~2.5 m behind the
+   laptop. 5-20 % of the energy comes later than 3 ms, in the house 60 %.
+
+**Next**: walking with the phone's microphone kept towards the laptop (is the direct path weak because of the body and the hand?);
+fsk64's and slow100's limit beyond 42 m; one or two tries of each modem at a distance are few.
 
 ### Run 46 (2026-12-23 22:26 - 2026-12-24 00:03): twenty transmissions through two FRS handhelds (TX-28 / RX-57)
 
