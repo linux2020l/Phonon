@@ -82,14 +82,14 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
     }
 }
 
-/// The transmission carries a Doppler pilot: the air profile has it in its carrier notch,
-/// the ultra OFDM modems always, no M-FSK modem (tx_stream; PROTOCOL 19.6). Without one the
-/// display joins the pilot lamp to the input lamp while such a transmission is received
-/// (the author, 2026-12-02).
+/// The transmission carries a Doppler pilot: the profiles air and wide-room have it in their carrier
+/// notch (room has the notch, left empty: ofdm.rs), the ultra OFDM modems always, no M-FSK modem
+/// (tx_stream; PROTOCOL 19.6). Without one the display joins the pilot lamp to the input lamp while
+/// such a transmission is received (the author, 2026-12-02).
 pub fn has_pilot(modem: &str) -> bool {
     let b = modem;
     if crate::slow::is_slow(b) { return b.starts_with("ultra-"); }
-    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("ultra-"))
+    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("wide-room-") || b.starts_with("ultra-"))
 }
 
 /// ok / warn / bad by the share of decoded codewords.
@@ -792,8 +792,8 @@ mod tests {
         }
     }
 
-    /// has_pilot agrees with what the transmitter sends: every OFDM modem of the air
-    /// profile has its notch (the pilot's place) inside its band, no other profile has.
+    /// has_pilot agrees with the profiles: a modem with the notch (the pilot's place) inside its band
+    /// has one, but room's (its notch stays empty).
     #[test]
     fn has_pilot_matches_the_profiles() {
         for name in crate::header::MODEM_IDS.iter().flatten() {
@@ -803,7 +803,7 @@ mod tests {
                 m.profile.band_hz.0 < c && c < m.profile.band_hz.1
             });
             if !name.starts_with("ultra-") {
-                assert_eq!(has_pilot(name), in_band, "{name}");
+                assert_eq!(has_pilot(name), in_band && !name.starts_with("room-"), "{name}");
             }
         }
         for (name, _, _) in crate::mfsk::MODEMS {

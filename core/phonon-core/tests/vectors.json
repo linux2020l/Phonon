@@ -250,11 +250,6 @@
   "narrow-64qam": "fast",
   "narrow-bpsk": "robust",
   "narrow-qpsk": "robust",
-  "room-1024qam": "air",
-  "room-16qam": "air",
-  "room-256qam": "air",
-  "room-4096qam": "air",
-  "room-64qam": "air",
   "room-bpsk": "air",
   "room-qpsk": "air",
   "ultra-1024qam": "fast",
@@ -266,7 +261,10 @@
   "ultra-qpsk": "robust",
   "ultra-room-16qam": "fast",
   "ultra-room-bpsk": "robust",
-  "ultra-room-qpsk": "robust"
+  "ultra-room-qpsk": "robust",
+  "wide-room-16qam": "air",
+  "wide-room-64qam": "air",
+  "wide-room-qpsk": "air"
  },
  "header_stream_preview": {
   "head": "cfff688539490b0a4dfa147ed0d647d3",
@@ -450,13 +448,13 @@
  },
  "ofdm_room_qpsk": {
   "head": [
-   0.000034475,
-   0.000210436,
-   0.000445183,
-   0.00071978
+   0.000026332,
+   0.000206191,
+   0.000567466,
+   0.000337164
   ],
-  "len": 36000,
-  "sha256": "a02150e54a1ca3e531f8507b6ef3799174ff12980f4b7c70ca826f4394a035ed"
+  "len": 29520,
+  "sha256": "b9361dc083e1f79723268185e8030f18dd3f8cc26f760db73c3cf29b6309553c"
  },
  "ofdm_ultra_qpsk": {
   "head": [
@@ -477,6 +475,16 @@
   ],
   "len": 64512,
   "sha256": "868d8c77c49e01a186d4aff356444e95e40ee5f563790f64b6bbb01724305db1"
+ },
+ "ofdm_wide_room_16qam": {
+  "head": [
+   0.000105853,
+   0.00085686,
+   -0.00272706,
+   0.003979021
+  ],
+  "len": 9840,
+  "sha256": "5e4f2e22a811c6e3fd26444e001eebe4d108ecec301c69fa9c3e35aaa0631a50"
  },
  "packet": {
   "head": "02012c000102030405060708090a0b0c",

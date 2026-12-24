@@ -474,7 +474,7 @@ impl PathState {
 /// (need_db is an in-band SNR; the channel's SNR is in 3 kHz, the project's reference:
 /// a modem B Hz wide gets 10 log10(B / 3000) dB more in 3 kHz terms.)
 const SNR_OFFSETS: [f64; 5] = [-2.0, 0.0, 2.0, 4.0, 10.0];
-const MODEMS: [&str; 8] = ["air-16qam", "air-64qam", "air-256qam", "air-1024qam", "room-16qam", "narrow-qpsk",
+const MODEMS: [&str; 8] = ["air-16qam", "air-64qam", "air-256qam", "air-1024qam", "wide-room-16qam", "narrow-qpsk",
                            "ultra-64qam", "air-qpsk"];
 const CLOCK_PPM: f64 = 30.0;
 

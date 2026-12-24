@@ -36,10 +36,9 @@ pub fn more_robust(base: &str) -> &str {
         "narrow-4096qam" => "narrow-1024qam", "narrow-1024qam" => "narrow-256qam",
         "narrow-256qam" => "narrow-64qam", "narrow-64qam" => "narrow-16qam",
         "narrow-16qam" => "narrow-qpsk", "narrow-qpsk" => "narrow-bpsk", "narrow-bpsk" => "fsk4",
-        "room-4096qam" => "room-1024qam", "room-1024qam" => "room-256qam",
-        "room-256qam" => "room-64qam", "room-64qam" => "room-16qam",
         "fsk4" => "fsk4",
-        "room-16qam" => "room-qpsk", "room-qpsk" => "room-bpsk", "room-bpsk" => "room-bpsk",
+        "room-qpsk" => "room-bpsk", "room-bpsk" => "room-bpsk",
+        "wide-room-64qam" => "wide-room-16qam", "wide-room-16qam" => "wide-room-qpsk", "wide-room-qpsk" => "room-qpsk",
         "air-16qam" => "air-qpsk", "air-qpsk" => "air-bpsk", "air-bpsk" => "air-bpsk",
         "air-64qam" => "air-16qam", "air-256qam" => "air-64qam", "air-1024qam" => "air-256qam",
         "air-4096qam" => "air-1024qam", "air-1024qam-lo64" => "air-256qam",
@@ -221,16 +220,10 @@ impl TxParams {
     }
 
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
-    /// profile's default_depth (narrow 8, others 4; FSK 4), room's three densest modems 8, or the
-    /// smallest DEPTH_STEPS value whose block lasts min_block_symbols symbols when the profile has
-    /// one (air).
+    /// profile's default_depth (narrow 8, others 4; FSK 4), or the smallest DEPTH_STEPS value whose
+    /// block lasts min_block_symbols symbols when the profile has one (air, room, wide-room).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
-        // 4 codewords are 3-4 of their symbols, no longer than the pilots' period: in an echo of
-        // 13 ms no block decoded at any SNR (DESIGN E83 point 5, E85; since TX-28)
-        if matches!(self.modem.as_str(), "room-256qam" | "room-1024qam" | "room-4096qam") {
-            return 8;
-        }
         let need = m.profile.min_block_symbols;
         if need == 0 {
             return m.profile.default_depth;
@@ -744,19 +737,24 @@ mod tests {
     use super::TxParams;
 
     /// Transmitter policy, PROTOCOL 6.5 / DECISIONS D3: the default depth by profile
-    /// (narrow 8 since TX-12; room's three densest 8 since TX-28; room / ultra / FSK 4; air by
-    /// its symbol count), and a depth the caller gives always wins.
+    /// (narrow 8 since TX-12; ultra / FSK 4; air, room and wide-room by their symbol count: 8 at
+    /// least), and a depth the caller gives always wins.
     #[test]
     fn default_depth_by_profile() {
         let d = |m: &str| TxParams::new(m, None, None, None).unwrap().depth;
-        for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam", "narrow-4096qam",
-                  "room-256qam", "room-1024qam", "room-4096qam"] {
+        for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam", "narrow-4096qam"] {
             assert_eq!(d(m), 8, "{m}");
         }
-        for m in ["room-qpsk", "room-64qam", "ultra-16qam", "ultra-4096qam", "fsk4"] {
+        for m in ["ultra-16qam", "ultra-4096qam", "fsk4"] {
             assert_eq!(d(m), 4, "{m}");
         }
         assert_eq!(d("air-16qam"), 24);
+        // the least step of at least 7 symbols and a bit (codewords of 2040 bits; data cells x bits a symbol):
+        // room 940, 1880; wide-room 5210, 9384, 14076
+        for (m, bits) in [("room-bpsk", 940), ("room-qpsk", 1880), ("wide-room-qpsk", 5210), ("wide-room-16qam", 9384), ("wide-room-64qam", 14076)] {
+            let least = super::DEPTH_STEPS.into_iter().find(|&k| (k * 2040usize).div_ceil(bits) >= 8).unwrap();
+            assert_eq!(d(m), least, "{m}");
+        }
         assert_eq!(TxParams::new("narrow-qpsk", None, Some(4), None).unwrap().depth, 4);
     }
 
@@ -784,7 +782,9 @@ mod tests {
         assert_eq!(sent("narrow-4096qam", None, 35), (4, 1)); // (3 would be 7 symbols)
         assert_eq!(sent("narrow-bpsk", None, 2000).0, 8);
         assert_eq!(sent("narrow-bpsk", Some(8), 35), (8, 1));
-        assert_eq!((sent("room-qpsk", None, 35).0, sent("air-16qam", None, 35).0), (4, 24));
+        for m in ["room-qpsk", "air-16qam", "wide-room-16qam"] {
+            assert_eq!(sent(m, None, 35).0, TxParams::new(m, None, None, None).unwrap().depth, "{m}: its default");
+        }
     }
 
     /// One codeword (DESIGN E62): a one-packet content on fsk4 / M-FSK goes out without a

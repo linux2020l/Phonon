@@ -534,11 +534,11 @@ fn a_file_is_cut_for_the_code_chosen() {
 #[test]
 fn too_many_blocks_are_refused_with_words() {
     let t = Transmitter::new();
-    file(&t, "data.bin", "room-4096qam", &noise(4_000_000));
-    let o = |depth| BuildOptions { fec: "ldpc12".into(), depth, repair_pct: 100.0, ..plain("room-4096qam") };
+    file(&t, "data.bin", "ultra-4096qam", &noise(4_000_000));
+    let o = |depth| BuildOptions { fec: "ldpc12".into(), depth, repair_pct: 100.0, ..plain("ultra-4096qam") };
     let e = t.build(&o(1), &Station::new()).unwrap_err().to_string();
     assert!(e.contains("at most 65535") && e.contains("longer block"), "{e}");
-    assert_eq!(t.airtime_with("room-4096qam", "ldpc12", 1, 100.0).unwrap_err().to_string(), e);
+    assert_eq!(t.airtime_with("ultra-4096qam", "ldpc12", 1, 100.0).unwrap_err().to_string(), e);
     assert!(build(&t, o(4)).airtime > 3600.0);
 }
 

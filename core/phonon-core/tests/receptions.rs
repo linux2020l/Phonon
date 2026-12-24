@@ -19,7 +19,12 @@ const LEVEL: f64 = 0.03;
 
 /// `bytes` random bytes by `modem`, its blocks' mean level LEVEL, silence around it.
 fn transmission(modem: &str, bytes: usize) -> Vec<f64> {
-    let p = TxParams::new(modem, None, None, Some(0.0)).unwrap();
+    transmission_of(modem, bytes, None)
+}
+
+/// The same with a depth of the block.
+fn transmission_of(modem: &str, bytes: usize, depth: Option<usize>) -> Vec<f64> {
+    let p = TxParams::new(modem, None, depth, Some(0.0)).unwrap();
     let mut r = Rng::new(7);
     let payload: Vec<u8> = (0..bytes).map(|_| r.next_u64() as u8).collect();
     let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
@@ -29,6 +34,12 @@ fn transmission(modem: &str, bytes: usize) -> Vec<f64> {
     x.extend(sig.iter().map(|v| v * g));
     x.extend(vec![0.0; 2 * SR]);
     x
+}
+
+/// With an echo of 0.6 of the direct sound `ms` later.
+fn in_an_echo(x: &[f64], ms: f64) -> Vec<f64> {
+    let d = (ms * SR as f64 / 1000.0) as usize;
+    (0..x.len()).map(|i| x[i] + if i >= d { 0.6 * x[i - d] } else { 0.0 }).collect()
 }
 
 /// `power`: the signal's, that the SNR is counted from.
@@ -93,29 +104,36 @@ fn a_whistle_inside_narrow() {
     assert!(complete && 100 * ok > 95 * all, "{ok} of {all} codewords");
 }
 
-/// A content of one block by room-64qam (5 symbols, the pilots repeat every 4) in an echo of 13 ms:
-/// two of the five symbols were erased, at any SNR.
+/// A block of 5 symbols (a depth the user chose; the pilots repeat every 4) in an echo of 13 ms: two of
+/// the five symbols were erased, at any SNR. (Until 2026-12-24 room-64qam's default block.)
 #[test]
-fn a_short_room_block_in_an_echo() {
-    let dry = transmission("room-64qam", 300);
-    let d = 13_300 * SR / 1_000_000;
-    let x: Vec<f64> = (0..dry.len()).map(|i| dry[i] + if i >= d { 0.6 * dry[i - d] } else { 0.0 }).collect();
-    let (ok, all, complete) = hear(&[noisy(&x, LEVEL * LEVEL * 1.36, 31.0, 95)]);
+fn a_short_block_in_an_echo() {
+    let name = "wide-room-64qam";
+    let RxModem::Ofdm(m) = RxModem::by_name(name).unwrap() else { unreachable!() };
+    let depth = 32;
+    assert_eq!(m.n_symbols(depth * ic::ldpc::CODEWORD_BYTES), 5, "the test needs 5");
+    let x = in_an_echo(&transmission_of(name, 300, Some(depth)), 13.3);
+    let (ok, all, complete) = hear(&[noisy(&x, LEVEL * LEVEL * 1.36, 34.0, 95)]);
     assert!(complete && ok == all, "{ok} of {all} codewords");
 }
 
-/// The three densest room modems with their default block in the same echo: with blocks of 4
-/// codewords (until TX-28) nothing was received at any SNR.
+/// Room and wide-room in the echo they are made for: 40 ms late, inside their 45 ms prefix and
+/// outside air's 20 ms (air-64qam, wide-room-64qam's speed, does not decode it even at 40 dB; air-16qam does
+/// only once the receiver has taken the echo out, not in the first pass).
 #[test]
-fn dense_room_modems_in_an_echo() {
-    let d = 13_300 * SR / 1_000_000;
-    std::thread::scope(|s| for (modem, snr) in [("room-256qam", 30.0), ("room-1024qam", 35.0), ("room-4096qam", 42.0)] {
-        s.spawn(move || {
-            let dry = transmission(modem, 6_000);
-            let x: Vec<f64> = (0..dry.len()).map(|i| dry[i] + if i >= d { 0.6 * dry[i - d] } else { 0.0 }).collect();
-            let (ok, all, complete) = hear(&[noisy(&x, LEVEL * LEVEL * 1.36, snr, 96)]);
-            assert!(complete && 100 * ok > 90 * all, "{modem}: {ok} of {all} codewords");
-        });
+fn a_late_echo_in_the_room_modems() {
+    let run = |modem: &str, snr: f64| {
+        let x = in_an_echo(&transmission(modem, 6_000), 39.7);
+        hear(&[noisy(&x, LEVEL * LEVEL * 1.36, snr, 96)])
+    };
+    std::thread::scope(|s| {
+        for (modem, snr) in [("room-bpsk", 6.0), ("room-qpsk", 10.0), ("wide-room-qpsk", 16.0), ("wide-room-16qam", 25.0), ("wide-room-64qam", 32.0)] {
+            s.spawn(move || {
+                let (ok, all, complete) = run(modem, snr);
+                assert!(complete && 100 * ok > 90 * all, "{modem}: {ok} of {all} codewords");
+            });
+        }
+        s.spawn(|| assert!(!run("air-64qam", 40.0).2, "air-64qam received it: the test shows nothing"));
     });
 }
 
@@ -160,7 +178,7 @@ fn a_foreign_tone_near_the_pilot() {
     };
     std::thread::scope(|s| for (modem, bytes, snr, tone_db) in [
             ("narrow-qpsk", 1_500, 6.0, -10.0), ("narrow-64qam", 2_000, 20.0, -20.0),
-            ("room-16qam", 1_500, 20.0, -20.0), ("fsk4", 400, 6.0, -10.0)] {
+            ("room-qpsk", 1_500, 12.0, -20.0), ("fsk4", 400, 6.0, -10.0)] {
         s.spawn(move || {
             let x = noisy(&tone(&transmission(modem, bytes), tone_db), LEVEL * LEVEL, snr, 60);
             assert!(hear(&[x.clone()]).2, "{modem}");

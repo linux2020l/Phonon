@@ -29,9 +29,9 @@ class RecentModemsTest {
     @Test
     fun placesStayPut() {
         assertEquals(emptyList(), shown(), "nothing before the first choice")
-        for (id in listOf("air-16qam", "room-16qam", "narrow-bpsk", "air-16qam", "narrow-bpsk")) t.pick(id)
+        for (id in listOf("air-16qam", "room-qpsk", "narrow-bpsk", "air-16qam", "narrow-bpsk")) t.pick(id)
         assertEquals("narrow-bpsk", t.modem)
-        assertEquals(listOf("air-16qam", "room-16qam", "narrow-bpsk"), shown())
+        assertEquals(listOf("air-16qam", "room-qpsk", "narrow-bpsk"), shown())
     }
 
     /** At most two rows: a seventh modem takes the place of the one used longest ago. */
@@ -58,9 +58,9 @@ class RecentModemsTest {
 
     @Test
     fun hiddenModemsAndTheSwitch() {
-        for (id in listOf("room-16qam", "air-16qam")) t.pick(id)
+        for (id in listOf("room-qpsk", "air-16qam")) t.pick(id)
         SettingsStore.update { it.copy(hidden = setOf("air-16qam")) }
-        assertEquals(listOf("room-16qam"), shown())
+        assertEquals(listOf("room-qpsk"), shown())
         SettingsStore.update { it.copy(recentRow = false) }
         assertEquals(emptyList(), shown(), "Settings turn the row off")
     }

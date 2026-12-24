@@ -45,9 +45,9 @@ internal fun onPlot(v: Float, levels: Int): Float = (v / 1000f * (levels - 1) / 
 internal fun modulationOf(modem: String): String = modemParts(modem).getOrElse(1) { modem }.uppercase()
 
 /** A modem's name in its parts, the profile first: "air-1024qam-lo64" -> air, 1024qam, lo64.
- *  The profile ultra-room has a "-" of its own: "ultra-room-qpsk" -> "ultra room", qpsk. */
+ *  Two profiles have a "-" of their own: "ultra-room-qpsk" -> "ultra room", qpsk; wide-room the same. */
 internal fun modemParts(modem: String): List<String> =
-    modem.replaceFirst(Regex("^ultra-room-"), "ultra room-").split('-')
+    modem.replaceFirst(Regex("^(ultra|wide)-room-"), "$1 room-").split('-')
 
 /**
  * The receive screen's panel: the waterfall or the constellation (Settings; a tap switches).

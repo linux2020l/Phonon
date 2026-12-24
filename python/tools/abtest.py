@@ -89,8 +89,8 @@ def _dense_plan():
     """The densest modems (and 1024QAM / air controls) at 0, -6 and -12 dB, the levels taken
     in turn: are they limited by the speaker's distortion (better when quieter) or by the
     noise (worse)? Run 29 lost narrow-1024qam / *-4096qam at the usual volume."""
-    names = ("narrow-1024qam", "narrow-4096qam", "room-4096qam", "ultra-4096qam",
-             "room-1024qam", "ultra-1024qam", "air-4096qam")
+    names = ("narrow-1024qam", "narrow-4096qam", "ultra-4096qam",
+             "ultra-1024qam", "air-4096qam")
     plan = []
     for name in names:
         for g in (0, -6, -12):
@@ -132,7 +132,7 @@ CARD_SMALL, CARD_FULL = (320, 240), (640, 480)
 NEURAL = "air-jscc-h16-ml"     # the newer neural modem (V2, E27); its networks' limit is 480p
 NEURAL_SIZE = (854, 480)
 _FAST = ["air-16qam", "air-64qam", "air-256qam", "air-1024qam", "air-1024qam-lo64"]
-_MEDIUM = ["air-qpsk", "air-bpsk", "room-16qam", "room-qpsk", "narrow-16qam",
+_MEDIUM = ["air-qpsk", "air-bpsk", "wide-room-16qam", "room-qpsk", "narrow-16qam",
            "ultra-16qam", "ultra-64qam", "ultra-256qam"]
 _SLOW = ["fsk4", "narrow-bpsk", "ultra-bpsk", "room-bpsk", "narrow-qpsk", "ultra-qpsk"]
 

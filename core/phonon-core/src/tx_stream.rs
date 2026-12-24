@@ -221,11 +221,11 @@ impl TxStream {
                 None => s.fm_peak_scale()?,
             });
         }
-        // the Doppler pilot (PROTOCOL 14): the air profile's in its notch, every ultra OFDM
+        // the Doppler pilot (PROTOCOL 14): air's and wide-room's in the notch, every ultra OFDM
         // modem's at 17.2 kHz; none for M-FSK, audible or ultrasonic (TX-24, PROTOCOL 19.6:
         // E66 measured no gain from it, and it costs ~0.7 dB of peak)
         if p.mfsk_sf().is_none() {
-            s.pilot_hz = if ultra { Some(signals::ULTRA_PILOT_HZ) } else { air_pilot_hz(&p.modem_obj()) };
+            s.pilot_hz = if ultra { Some(signals::ULTRA_PILOT_HZ) } else if crate::rx_status::has_pilot(&p.modem) { notch_hz(&p.modem_obj()) } else { None };
         } else if ultra && crate::slow::is_slow(&p.modem) {
             // (EXPERIMENT: coherent, so it needs one)
             s.pilot_hz = Some(signals::ULTRA_PILOT_HZ);
@@ -487,8 +487,8 @@ fn blocks_len(m: &RxModem, p: &TxParams, n: usize) -> usize {
     }
 }
 
-/// The Doppler pilot of a modem whose profile has one in its band (air), else none.
-fn air_pilot_hz(modem: &RxModem) -> Option<f64> {
+/// The middle of the notch, the audible Doppler pilot's place, of a modem whose band holds it.
+fn notch_hz(modem: &RxModem) -> Option<f64> {
     let RxModem::Ofdm(m) = modem else { return None };
     let (n0, n1) = m.profile.notch_hz?;
     let c = (n0 + n1) / 2.0;
@@ -574,7 +574,7 @@ mod tests {
             assert_eq!(s.as_ref().err(), a.as_ref().err(), "{} {l:?}", p.modem);
             s
         };
-        for (modem, depth) in [("room-4096qam", 1), ("ultra-4096qam", 4), ("fsk16", 1)] {
+        for (modem, depth) in [("air-4096qam", 1), ("ultra-4096qam", 4), ("fsk16", 1)] {
             let p = TxParams::new(modem, None, Some(depth), Some(0.0)).unwrap();
             // 255 objects of 257 blocks: 65535; of a byte more each, that is a packet more: too many
             let size = 257 * depth * p.symbol_size();
@@ -597,7 +597,7 @@ mod tests {
             }
             assert!(both(&[&data], &picture(64, 48), &p).is_ok(), "{modem}");
         }
-        let deep = |d| both(&[&data], &file(1), &TxParams::new("room-16qam", None, Some(d), None).unwrap()).err();
+        let deep = |d| both(&[&data], &file(1), &TxParams::new("wide-room-16qam", None, Some(d), None).unwrap()).err();
         assert_eq!((deep(64), deep(63), deep(256)), (None, Some(TxError::Depth(63)), Some(TxError::Depth(256))));
     }
 

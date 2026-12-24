@@ -97,7 +97,7 @@ pub fn vectors() -> Value {
     put("fountain_repair_symbol",
         bytes(&fountain::encode_symbol(&fountain::split_source(&m, 113), 0xBEEF, 40)));
 
-    for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]),
+    for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]), ("wide-room", &["16qam"][..]),
                             ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..]), ("ultra-room", &["qpsk"][..])] {
         for md in mods {
             put(&format!("ofdm_{}_{md}", profile.replace('-', "_")), signal(&bare_ofdm(profile, md).modulate_block(&m[..510])));

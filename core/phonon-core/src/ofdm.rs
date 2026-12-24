@@ -89,15 +89,16 @@ impl Profile {
 
 /// The profile a DATA modem uses (EXPERIMENT, the next format): every 6th cell a pilot instead of every 4th, +11 %
 /// speed, where the channel estimate from the cells around (wiener.rs) loses less than that is worth: narrow from 64QAM
-/// on, room's and air's BPSK and QPSK (notes 2026-12-24: 0-0.5 dB). 1/4 stays, codewords lost at 1/6 against 1/4:
+/// on, the BPSK and QPSK of room, wide-room and air (notes 2026-12-24: 0-0.5 dB). 1/4 stays, codewords lost at 1/6
+/// against 1/4:
 /// - narrow up to 16QAM: short-wave fading (paths 4 ms apart, 2 Hz spread) 20-90 % against 0-5 %;
-/// - room from 16QAM on: in a hand 2 dB; from 64QAM a block has 5 symbols, carriers without a pilot, 1-1.7 dB;
+/// - wide-room from 16QAM on: not measured (the room's 16QAM of 80 ms symbols lost 2 dB in a hand);
 /// - air from 16QAM on: in a hand (34 dB, 12 rooms) 26 % against 4 %; still, 1024QAM loses 0.2-0.4 dB;
 /// - ultra: 16QAM in a hand did not decode.
 /// The headers and the analog pictures keep [`profile`].
 pub fn data_profile(name: &str, modulation: &str) -> Option<Profile> {
     let mut p = profile(name)?;
-    if matches!((name, modulation), ("narrow", "64qam" | "256qam" | "1024qam" | "4096qam") | ("room", "bpsk" | "qpsk") | ("air", "bpsk" | "qpsk")) {
+    if matches!((name, modulation), ("narrow", "64qam" | "256qam" | "1024qam" | "4096qam") | ("room" | "wide-room" | "air", "bpsk" | "qpsk")) {
         p.pilot_spacing = 6;
         // one carrier more, for a multiple of 6 (90: 400-2625 Hz)
         if name == "narrow" { p.band_hz.1 = 2625.0; }
@@ -132,8 +133,16 @@ pub fn profile(name: &str) -> Option<Profile> {
                               default_depth: 8, ..base },
         // room / air: freq_smooth 2 is the upper limit, choose_freq_smooth picks 0..2 per
         // block (RX-35, DECISIONS B17, DESIGN E58): a fixed 0 cost 0.5-1.2 dB at threshold
-        "room" => Profile { name: "room", band_hz: (800.0, 6000.0), cp: 2160, backoff: 144,
-                            fft_size: 3840, ..base },
+        // EXPERIMENT (notes/format-v-next/room-shape, 2026-12-24; until then 800-6000 Hz, 80 ms + 45 ms): the symbol twice as
+        // long at the same prefix, for a room's long echo; the band up to 8 kHz, above it a hand's Doppler costs QPSK
+        // ~5 dB. The notch stays empty: the 7 kHz tone helped room in a hand at 2-3 m (QPSK 3 dB) and harmed it at 1 m
+        // (BPSK 2 dB), so it is not sent (rx_status::has_pilot).
+        "room" => Profile { name: "room", band_hz: (800.0, 8000.0), cp: 2160, backoff: 144,
+                            fft_size: 7680, min_block_symbols: 8, ..base },
+        // EXPERIMENT (the same notes): room's symbol in air's band, for speed with the phone lying still: air's speed,
+        // and 1-5 dB better than air at 1-3 m; in a hand 1-9 dB worse
+        "wide-room" => Profile { name: "wide-room", band_hz: (300.0, 20000.0), cp: 2160, backoff: 144,
+                                 fft_size: 7680, min_block_symbols: 8, ..base },
         "air" => Profile { name: "air", band_hz: (300.0, 20000.0), cp: 960, backoff: 96,
                            fft_size: 3840, min_block_symbols: 8, early_backoff: Some(480), ..base },
         "ultra" => Profile { name: "ultra", band_hz: (400.0, 3400.0), cp: 768, backoff: 192,
@@ -217,28 +226,27 @@ impl Modulation {
     }
 }
 
-/// "air-16qam" -> ("air", "16qam"); the profile ultra-room has a "-" in its own name:
-/// "ultra-room-qpsk" -> ("ultra-room", "qpsk"). None: no "-" (fsk4).
+/// "air-16qam" -> ("air", "16qam"); two profiles have a "-" in their own name:
+/// "ultra-room-qpsk" -> ("ultra-room", "qpsk"), "wide-room-qpsk" -> ("wide-room", "qpsk"). None: no "-" (fsk4).
 pub fn split_name(modem: &str) -> Option<(&str, &str)> {
-    match modem.strip_prefix("ultra-room-") {
-        Some(m) => Some((&modem[.."ultra-room".len()], m)),
-        None => modem.split_once('-'),
+    for profile in ["ultra-room", "wide-room"] {
+        if let Some(m) = modem.strip_prefix(profile).and_then(|m| m.strip_prefix('-')) {
+            return Some((profile, m));
+        }
     }
+    modem.split_once('-')
 }
 
 /// PAPR target by profile and modulation; None = not clipped (transmitter policy,
 /// DECISIONS B7). Chosen in DESIGN E37 item 8 on a peak-limited channel (the noise fixed
 /// against full scale), each the best within 0.2 dB of its measured optimum: BPSK / QPSK
-/// 4 dB, 16QAM 7, 64QAM 8, 256QAM 9; room keeps 9 / 11 for 64 / 256QAM (its 256QAM loses
-/// 2 dB at 9) and ultra takes 10 for 256QAM; 1024 / 4096QAM stay unclipped (any target
+/// 4 dB, 16QAM 7, 64QAM 8, 256QAM 9; ultra takes 10 for 256QAM; 1024 / 4096QAM stay unclipped (any target
 /// costs them >= 1 dB). narrow 16QAM keeps 8: narrow is the radio profile, and through the
 /// FM model 7 lost ~0.5 dB (DESIGN E18, E37 item 8: the louder mean drives the radio's
 /// limiter harder); a live A/B through a radio decides (HARDWARE_TESTS 4).
 pub fn default_papr_db(profile: &str, modulation: &str) -> Option<f64> {
     match (profile, modulation) {
         ("narrow", "16qam") => return Some(8.0),
-        ("room", "64qam") => return Some(9.0),
-        ("room", "256qam") => return Some(11.0),
         ("ultra", "256qam") => return Some(10.0),
         _ => {}
     }
@@ -593,8 +601,9 @@ mod tests {
 
     #[test]
     fn carrier_counts() {
-        // PROTOCOL 6.3: narrow 88, room 416, air 1564, ultra 120
-        for (name, n) in [("narrow", 88), ("room", 416), ("air", 1564), ("ultra", 120), ("ultra-room", 240)] {
+        // PROTOCOL 6.3: narrow 88, air 1564, ultra 120. EXPERIMENT: room 1128 (800 .. 8000 Hz every 6.25 = 1153, less the
+        // 25 of the notch), wide-room 3128 (300 .. 20000 = 3153, less 25)
+        for (name, n) in [("narrow", 88), ("room", 1128), ("wide-room", 3128), ("air", 1564), ("ultra", 120), ("ultra-room", 240)] {
             assert_eq!(profile(name).unwrap().carriers().len(), n, "{name}");
         }
     }

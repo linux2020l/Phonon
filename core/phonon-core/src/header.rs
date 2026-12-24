@@ -28,12 +28,12 @@ pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// Modem ids (on air: append only; None = retired, PROTOCOL 5.1 / 16).
-pub const MODEM_IDS: [Option<&str>; 45] = [
+pub const MODEM_IDS: [Option<&str>; 48] = [
     Some("fsk4"),
     Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
     None, None, None, // acoustic-* (retired)
     None, None, None, // wide-* (retired)
-    Some("room-bpsk"), Some("room-qpsk"), Some("room-16qam"),
+    Some("room-bpsk"), Some("room-qpsk"), None, // room-16qam (retired 2026-12-24 with the denser ones: wide-room)
     Some("air-bpsk"), Some("air-qpsk"), Some("air-16qam"),
     None, Some("air-64qam"),
     None, None, // narrow-analog, the DCT air-analog (retired; the name now = the line scan, 2026-11-29)
@@ -47,10 +47,12 @@ pub const MODEM_IDS: [Option<&str>; 45] = [
     // every profile with every modulation (the author 2026-12-10, DECISIONS B15): narrow-16qam
     // passed every time through two FRS handhelds (HARDWARE_TESTS run 23)
     Some("narrow-64qam"), Some("narrow-256qam"), Some("narrow-1024qam"), Some("narrow-4096qam"),
-    Some("room-64qam"), Some("room-256qam"), Some("room-1024qam"), Some("room-4096qam"),
+    None, None, None, None, // room-64qam .. -4096qam (retired)
     Some("ultra-1024qam"), Some("ultra-4096qam"),
     // ultra for a room's long echo (DECISIONS B24, 2026-12-22)
     Some("ultra-room-bpsk"), Some("ultra-room-qpsk"), Some("ultra-room-16qam"),
+    // EXPERIMENT: room's symbol in air's band (2026-12-24)
+    Some("wide-room-qpsk"), Some("wide-room-16qam"), Some("wide-room-64qam"),
 ];
 /// FEC ids (on air: append only; None = retired). 0 was packet Reed-Solomon, removed
 /// 2026-12-10 (DECISIONS D1, DESIGN E38: LDPC never worse at the same rate). 1-3: the

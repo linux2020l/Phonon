@@ -88,7 +88,7 @@ fn snr_bias_db(profile: &str) -> f64 {
     match profile {
         "narrow" | "ultra" | "ultra-room" => 1.0,
         "room" => 1.6,
-        "air" => 2.1,
+        "air" | "wide-room" => 2.1,
         _ => 1.5,
     }
 }
@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn clean_loopback_every_modulation() {
-        for name in ["narrow-bpsk", "narrow-qpsk", "room-16qam", "air-64qam", "air-1024qam",
+        for name in ["narrow-bpsk", "narrow-qpsk", "room-qpsk", "wide-room-16qam", "air-64qam", "air-1024qam",
                      "air-1024qam-lo64", "ultra-qpsk"] {
             // (whole codewords' bytes, 8 symbols at least, as every block of air: in fewer some carriers have
             // no pilot in any symbol)

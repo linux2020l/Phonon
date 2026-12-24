@@ -111,7 +111,7 @@ pub fn net_rate(modem: &str) -> Result<f64> {
 pub fn self_test() -> String {
     let t0 = Instant::now();
     let payload: Vec<u8> = (0..1024).map(|i| (i % 256) as u8).collect();
-    let p = params("room-16qam").expect("a known modem");
+    let p = params("wide-room-16qam").expect("a known modem");
     let raw = Layout { mode: ic::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
     let (sig, _) = ic::tx::transmit_objects(&[&payload], &raw, ic::packet::CODEC_WEBP, &p, 0, MORE_FRACTION).expect("transmit");
     let r = ic::receiver::receive(&sig, false, None).result;

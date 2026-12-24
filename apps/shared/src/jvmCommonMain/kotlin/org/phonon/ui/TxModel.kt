@@ -356,11 +356,11 @@ object TxModel {
     }
 
     /** The channel folder of a Phonon modem: every audible FSK and narrow = Radio, every
-     *  ultra (its FSK too) = Ultrasound, every room (its FSK too, room-fsk*) = Room, air (with
+     *  ultra (its FSK too) = Ultrasound, every room (its FSK too, room-fsk*; wide-room) = Room, air (with
      *  lo64 and the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
-        id.startsWith("room-") || isSlow(id) -> "room"
+        id.startsWith("room-") || id.startsWith("wide-room-") || isSlow(id) -> "room"
         isFsk(id) || id.startsWith("narrow-") -> "radio"
         else -> "close"
     }
@@ -435,10 +435,10 @@ object TxModel {
             f.key.startsWith("ch:") -> when {
                 isFsk(id) -> fskName(id, prefix = "")
                 id.endsWith("-analog") -> tr("Analog")
-                // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room")
+                // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room"; "wide-room-qpsk" in Room: "QPSK wide")
                 isSlow(id) -> "Slow " + id.substringAfter("slow")
                 else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + p.drop(2) +
-                    (if (p[0].endsWith(" room")) listOf("room") else emptyList())).joinToString(" ") }
+                    (when (p[0]) { "ultra room" -> listOf("room"); "wide room" -> listOf("wide"); else -> emptyList() })).joinToString(" ") }
             }
             f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ")
                 else if (isSlow(id)) (if (id.startsWith("ultra-")) "Ultra " else "Room ") + id.substringAfter("slow") else modemParts(id).let { p ->

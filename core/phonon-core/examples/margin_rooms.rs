@@ -95,7 +95,7 @@ const NEAR_ECHO_S: f64 = 0.0025;
 /// an echo of exactly 20 or 40 ms puts whole symbols' pilots into a notch (audit a5).
 fn late_echo_s(modem: &str) -> f64 {
     let profile = modem.rsplit_once('-').map_or(modem, |(p, _)| p);
-    match profile { "narrow" => 0.0037, "ultra" => 0.0073, "ultra-room" => 0.0177, "room" => 0.0133, _ => 0.0087 }
+    match profile { "narrow" => 0.0037, "ultra" => 0.0073, "ultra-room" => 0.0177, "room" | "wide-room" => 0.0133, _ => 0.0087 }
 }
 
 fn with_echo(x: &[f64], delay_s: f64) -> Vec<f64> {

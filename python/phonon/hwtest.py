@@ -41,8 +41,8 @@ PIECE = 48000                     # samples read from the core at a time
 # fsk4 is left out: its 4 ms symbols drown in room echoes and it takes 114 s; add it for
 # radio tests with `hwtest.py make --modems ... fsk4`. Since 2026-11-26: air for close
 # range, room for a distance.
-MODEMS = ["air-16qam/ldpc", "room-16qam/ldpc", "air-16qam/ldpc23",
-          "room-16qam/ldpc23", "air-16qam/ldpc12", "room-16qam/ldpc12",
+MODEMS = ["air-16qam/ldpc", "wide-room-16qam/ldpc", "air-16qam/ldpc23",
+          "wide-room-16qam/ldpc23", "air-16qam/ldpc12", "wide-room-16qam/ldpc12",
           "air-qpsk/ldpc", "room-qpsk/ldpc"]
 
 

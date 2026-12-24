@@ -42,6 +42,9 @@ class ModemFoldersTest {
         // the room FSK (PROTOCOL 19.7) in Room, after its OFDM, the line above them
         val room = fs[1].modems.map { it.id }
         val rfsk = listOf("room-fsk64", "room-fsk256")
+        // wide-room (EXPERIMENT) there too, the faster ones above room's
+        assertEquals(listOf("wide-room-64qam" to "64QAM wide", "wide-room-16qam" to "16QAM wide", "wide-room-qpsk" to "QPSK wide",
+            "room-qpsk" to "QPSK", "room-bpsk" to "BPSK"), fs[1].modems.take(5).map { it.id to t.nameInFolder(fs[1], it) })
         assertEquals(rfsk, room.takeLast(2))
         assertEquals("room-fsk64", t.fskLineBefore(fs[1]))
         // the slow OFDM (EXPERIMENT) before them, though as slow
@@ -69,26 +72,26 @@ class ModemFoldersTest {
         val (modem, content) = t.modem to t.content
         try {
             t.content = "picture"
-            t.pick("room-64qam")
+            t.pick("wide-room-64qam")
             t.pick("narrow-16qam")
             val s = SettingsStore.current
-            assertEquals("room-64qam", s.folderModems["ch:room"])
+            assertEquals("wide-room-64qam", s.folderModems["ch:room"])
             assertEquals("narrow-16qam", s.folderModems["mod:16QAM"])   // both groupings remember
             assertEquals("narrow-16qam", s.lastModem)                   // taken again at the start
             val folders = t.folders("digital")!!
             val room = folders.first { it.key == "ch:room" }
-            assertEquals("room-64qam", room.chosen.id)
+            assertEquals("wide-room-64qam", room.chosen.id)
             t.openedFolder = null
             // 1st tap on a folder without the modem: its last mode picked, nothing opens
             t.clickFolder(room, open = false)
-            assertEquals("room-64qam", t.modem)
+            assertEquals("wide-room-64qam", t.modem)
             assertNull(t.openFolder(folders))
             // closed folders: only each one's chosen gets a time on air
             assertTrue(t.airtimeList("digital").none { it.id == "room-qpsk" })
             // 2nd tap (it holds the modem now): it opens, the modem stays
             t.clickFolder(room, open = false)
             assertEquals("ch:room", t.openFolder(folders))
-            assertEquals("room-64qam", t.modem)
+            assertEquals("wide-room-64qam", t.modem)
             assertTrue(t.airtimeList("digital").map { it.id }.containsAll(room.modems.map { it.id }))
             // a mode chosen inside keeps it open; a tap on its row closes it
             t.pick("room-qpsk")
@@ -137,7 +140,8 @@ class ModemFoldersTest {
         assertEquals("QPSK room", name(ch, "ch:ultra", "ultra-room-qpsk"))
         assertEquals("Ultra room", name(mod, "mod:QPSK", "ultra-room-qpsk"))
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
-        assertEquals("Room", name(mod, "mod:4096QAM", "room-4096qam"))
+        assertEquals("Room", name(mod, "mod:QPSK", "room-qpsk"))
+        assertEquals("Wide room", name(mod, "mod:64QAM", "wide-room-64qam"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))
         assertEquals("Air", name(mod, "mod:Analog", "air-analog"))
         // the slow FSK's raw rate in bit/s (the label's "0.062 kbit/s" would read "0.1")

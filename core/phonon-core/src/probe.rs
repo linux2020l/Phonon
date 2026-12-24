@@ -51,10 +51,7 @@ pub const PROFILE_NAMES: [&str; 4] = ["narrow", "room", "air", "ultra"];
 
 /// (MODEM/FEC, probe band, lowest effective SNR it decoded at live, hardware run), fastest
 /// first (probe.KNOWN_WORKING_DB). To be recalibrated from live results (ROADMAP 24.3).
-pub const KNOWN_WORKING_DB: [(&str, &str, f64, u32); 6] = [
-    ("room-16qam/ldpc", "room", 21.5, 7),
-    ("room-16qam/ldpc23", "room", 21.5, 7),
-    ("room-16qam/ldpc12", "room", 21.5, 6),
+pub const KNOWN_WORKING_DB: [(&str, &str, f64, u32); 3] = [
     ("room-qpsk", "room", 19.5, 5),
     ("narrow-qpsk/ldpc12", "narrow", 13.0, 6),
     ("fsk4", "narrow", 7.5, 2),
