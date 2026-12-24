@@ -36,8 +36,9 @@ fn mb(v: &AtomicIsize) -> isize {
 /// object said to be of the largest size: 530 MB were kept after the first, 4 GB after eight.
 #[test]
 fn packets_that_promise_much_keep_little() {
-    let p = BlockParams { fec: ic::ldpc::name_of("ldpc").unwrap(), depth: 1, rv: 0 };
+    let mut p = BlockParams { fec: ic::ldpc::name_of("ldpc").unwrap(), depth: 1, rv: 0, contents: ic::packet::Contents::NONE };
     let size = p.symbol_size();
+    p.contents = ic::packet::Contents { codec: ic::packet::CODEC_FILE, first: None, n: 256, rest: (256 * ic::packet::MAX_K * size) as u32 };
     let layout = Layout { mode: ic::picture::LAYOUT_FILE, width: 255, height: 0, cols: 1, rows: 1 };
     let main = PartParams { modem: "air-256qam".into(), fec: "ldpc".into(), block: p };
     let anchor = Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: None, span: None };

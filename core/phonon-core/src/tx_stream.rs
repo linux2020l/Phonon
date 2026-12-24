@@ -119,6 +119,10 @@ impl TxStream {
         let total_blocks: usize = plans.iter().map(|b| b.n_blocks()).sum();
         // (from here on the header's `as u8` / `as u16` cut nothing)
         tx::check_limits(l, &part_list, total_blocks)?;
+        // (an M-FSK transmission has no header: its packets say it all)
+        let carried = if part_list.iter().all(|p| p.params.mfsk_sf().is_some()) { Default::default() } else {
+            crate::header::Carried::of(l, codec, objects).map_err(TxError::Layout)?
+        };
         let mut s = TxStream {
             pieces: Vec::new(), parts: Vec::new(), codec, image_id, lengths: Vec::new(), total: 0, timeline: Vec::new(),
             fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None, pilot_amplitude: signals::PILOT_AMPLITUDE,
@@ -139,7 +143,7 @@ impl TxStream {
                 let (bs, n) = (tx::mfsk_block_samples(objects, l, pp), plan.n_blocks());
                 for b in 0..n {
                     let pk = plan.packets(b);
-                    let ks = vec![(pk[0].0, crate::packet::n_source(objects[pk[0].0].len(), pp.packet_size()))];
+                    let ks = vec![(pk[0].0, crate::packet::n_source(objects[pk[0].0].len(), pp.symbol_size()))];
                     s.timeline.push(BlockOnAir { start: at + b * bs, end: at + (b + 1) * bs, block: block_index + b,
                                                  segment, modem: pp.modem.clone(), packets: pk, n_source: ks });
                 }
@@ -153,14 +157,14 @@ impl TxStream {
             let per_seg = pp.blocks_per_segment();
             let bs = pp.block_samples();
             let n_blocks = plan.n_blocks();
-            let k_of = |o: usize| crate::packet::n_source(objects[o].len(), pp.packet_size());
+            let k_of = |o: usize| crate::packet::n_source(objects[o].len(), pp.symbol_size());
             for first in (0..n_blocks).step_by(per_seg) {
                 let n = per_seg.min(n_blocks - first);
                 let h = Header {
                     modem: pp.modem.clone(), fec: pp.fec.clone(),
                     depth: pp.depth as u8, n_blocks: n as u8, first_block: (block_index + first) as u16,
-                    image_id, layout: *l, total_blocks: total_blocks as u16, postamble: false, round: more.min(255) as u8,
-                    rv: pp.rv,
+                    image_id, layout: *l, total_blocks: total_blocks as u16, postamble: false,
+                    round: crate::header::round_of(more), rv: pp.rv, carried,
                 };
                 let kind = pp.header_kind();
                 let sl = sync_piece_len(&mut sync_len, &h, kind, gap)?;
@@ -506,8 +510,8 @@ mod tests {
             let mut p = TxParams::new(modem, None, None, None).unwrap();
             p.lead_in_s = lead;
             p.fm_emphasis_comp = fm;
-            let (whole, _) = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
-            let mut s = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap();
+            let (whole, _) = TxStream::new(&[&data], &raw, crate::packet::CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
+            let mut s = TxStream::new(&[&data], &raw, crate::packet::CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap();
             assert_eq!(s.total_samples(), whole.len(), "{modem}");
             let mut got = Vec::new();
             for step in [1usize, 997, 31, 48000, 7].iter().cycle() {
@@ -528,7 +532,7 @@ mod tests {
     fn papr_override_changes_only_the_data() {
         let data: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
         let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
-        let run = |p: &TxParams| TxStream::new(&[&data], &raw, 0, p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
+        let run = |p: &TxParams| TxStream::new(&[&data], &raw, crate::packet::CODEC_WEBP, p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
         let same = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
         let base = TxParams::new("narrow-16qam", None, None, None).unwrap();
         let (x0, tl) = run(&base);
@@ -550,13 +554,13 @@ mod tests {
         let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
         let mut p = TxParams::new("narrow-bpsk", None, None, None).unwrap();
         p.fm_emphasis_comp = true;
-        let first = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap();
+        let first = TxStream::new(&[&data], &raw, crate::packet::CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap();
         let k = first.fm_scale().expect("FM on");
         let (a, _) = first.collect().unwrap();
-        let (b, _) = TxStream::new_with_fm_scale(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION, Some(k)).unwrap().collect().unwrap();
+        let (b, _) = TxStream::new_with_fm_scale(&[&data], &raw, crate::packet::CODEC_WEBP, &p, 0, tx::MORE_FRACTION, Some(k)).unwrap().collect().unwrap();
         assert!(a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()));
         p.fm_emphasis_comp = false;
-        assert_eq!(TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap().fm_scale(), None);
+        assert_eq!(TxStream::new(&[&data], &raw, crate::packet::CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap().fm_scale(), None);
     }
 
     /// Audit a3-4 (PROTOCOL 5.1, 16.3): what the header's fields cannot hold is refused, by the signal
@@ -565,18 +569,19 @@ mod tests {
     fn what_no_header_holds_is_refused() {
         let file = |n: usize| Layout { mode: 3, width: n as u16, height: 0, cols: 1, rows: 1 };
         let both = |objs: &[&[u8]], l: &Layout, p: &TxParams| {
-            let (s, a) = (TxStream::new(objs, l, 2, p, 0, 0.3), tx::airtime_objects(objs, l, p, 0, 0.3));
+            let codec = if l.mode == 3 { crate::packet::CODEC_FILE } else { crate::packet::CODEC_WEBP };
+            let (s, a) = (TxStream::new(objs, l, codec, p, 0, 0.3), tx::airtime_objects(objs, l, p, 0, 0.3));
             assert_eq!(s.as_ref().err(), a.as_ref().err(), "{} {l:?}", p.modem);
             s
         };
         for (modem, depth) in [("room-4096qam", 1), ("ultra-4096qam", 4), ("fsk16", 1)] {
             let p = TxParams::new(modem, None, Some(depth), Some(0.0)).unwrap();
-            let one = vec![7u8; 2048 * p.symbol_size()];
-            // 32 objects of 2048 packets at depth 1: 65536 blocks; the last a packet shorter: 65535
-            let mut objs: Vec<&[u8]> = vec![&one; 32 * depth];
-            assert_eq!(both(&objs, &file(objs.len()), &p).err(), Some(TxError::TooManyBlocks(65536)), "{modem}");
-            *objs.last_mut().unwrap() = &one[..(2048 - depth) * p.symbol_size()];
-            let s = both(&objs, &file(objs.len()), &p).unwrap();
+            // 255 objects of 257 blocks: 65535; of a byte more each, that is a packet more: too many
+            let size = 257 * depth * p.symbol_size();
+            let one = vec![7u8; size + 1];
+            let over = (255 * (257 * depth + 1)).div_ceil(depth);
+            assert_eq!(both(&vec![&one[..]; 255], &file(255), &p).err(), Some(TxError::TooManyBlocks(over)), "{modem}");
+            let s = both(&vec![&one[..size]; 255], &file(255), &p).unwrap();
             assert_eq!(s.timeline().len(), 65535, "{modem}");
             let last = s.pieces.iter().rev().find_map(|q| match q { Piece::Sync(h, _) if !h.postamble => Some(h), _ => None });
             if let Some(h) = last {
@@ -593,7 +598,7 @@ mod tests {
             assert!(both(&[&data], &picture(64, 48), &p).is_ok(), "{modem}");
         }
         let deep = |d| both(&[&data], &file(1), &TxParams::new("room-16qam", None, Some(d), None).unwrap()).err();
-        assert_eq!((deep(255), deep(256)), (None, Some(TxError::Depth(256))));
+        assert_eq!((deep(64), deep(63), deep(256)), (None, Some(TxError::Depth(63)), Some(TxError::Depth(256))));
     }
 
     /// tx::airtime_objects (the plan only, no encoding: what the apps' modem list shows,
@@ -604,9 +609,10 @@ mod tests {
     fn airtime_from_the_plan_equals_the_signal() {
         let obj = |n: usize, s: usize| -> Vec<u8> { (0..n).map(|i| ((i * 31 + s * 7) % 251) as u8).collect() };
         let one = vec![obj(3000, 0)];
-        let file = vec![obj(5000, 1), obj(5000, 2), obj(1200, 3)];
-        let hybrid = vec![obj(700, 4), obj(4000, 5), obj(3900, 6), obj(4100, 7), obj(3800, 8)];
-        let tiles = vec![obj(2500, 9), obj(2600, 10), obj(2400, 11), obj(2700, 12)];
+        // (cut evenly, as the header says it: Contents::obj_len)
+        let file = vec![obj(3734, 1), obj(3734, 2), obj(3732, 3)];
+        let hybrid = vec![obj(700, 4), obj(3950, 5), obj(3950, 6), obj(3950, 7), obj(3949, 8)];
+        let tiles = vec![obj(2550, 9), obj(2550, 10), obj(2550, 11), obj(2550, 12)];
         let contents: [(&str, Vec<Vec<u8>>, Layout); 4] = [
             ("raw", one, Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 }),
             ("file", file, Layout { mode: 3, width: 3, height: 0, cols: 1, rows: 1 }),
@@ -624,7 +630,8 @@ mod tests {
                         continue; // (no lead-in tone on the ultra modems)
                     }
                     p.lead_in_s = lead;
-                    let s = TxStream::new(&refs, l, 0, &p, more, tx::MORE_FRACTION).unwrap();
+                    let codec = if *what == "file" { crate::packet::CODEC_FILE } else { crate::packet::CODEC_WEBP };
+                    let s = TxStream::new(&refs, l, codec, &p, more, tx::MORE_FRACTION).unwrap();
                     let plan = tx::airtime_objects(&refs, l, &p, more, tx::MORE_FRACTION).unwrap();
                     let signal = s.total_samples() as f64 / SR;
                     assert!(plan == signal, "{modem} {what} more {more} lead {lead}: plan {plan} s, signal {signal} s");

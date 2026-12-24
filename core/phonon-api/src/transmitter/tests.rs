@@ -77,11 +77,11 @@ fn no_size_limit_by_modem_speed() {
     let o = t.encode_file(&data, "big.bin", false, "narrow-qpsk", false).unwrap();
     assert!(!o.size_text.as_deref().unwrap().contains("LARGE"), "{:?}", o.size_text);
     assert!(build(&t, plain("narrow-qpsk")).airtime > 3600.0);
-    // 60 MB of noise (zeros would shrink in zlib) > 59.01 MB = 255 x 2048 x 113 B
+    // 64 MB of noise (zeros would shrink in zlib) > 62.67 MB = 255 x 2048 x 120 B
     let mut x = 1u32;
-    let huge: Vec<u8> = (0..60_000_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+    let huge: Vec<u8> = (0..64_000_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
     let e = t.encode_file(&huge, "huge.bin", false, "narrow-qpsk", false).err().unwrap().to_string();
-    assert!(e.contains("too large") && e.contains("59.01 MB"), "{e}");
+    assert!(e.contains("too large") && e.contains("62.67 MB"), "{e}");
 }
 
 /// E2c: a build with FM compensation keeps its rescaling for Send (no second pass
@@ -316,11 +316,11 @@ fn av1_picture_with_preview_through_the_api() {
 /// grey) and the exact rows stay the picture's own.
 #[test]
 fn av1_picture_with_preview_cut_short() {
-    let (w, h) = (128usize, 192usize);
+    let (w, h) = (256usize, 384usize);
     // smooth (a preview can only show what a quarter size keeps)
     let rgb: Vec<u8> = (0..w * h).flat_map(|i| {
         let (x, y) = (i % w, i / w);
-        [(x * 2) as u8, y as u8, ((x + y) / 2) as u8]
+        [x as u8, (y / 2) as u8, ((x + y) / 4) as u8]
     }).collect();
     let t = Transmitter::new();
     t.set_picture_av1(&rgb, w, h, 80.0, 3, true).unwrap();
@@ -329,7 +329,7 @@ fn av1_picture_with_preview_cut_short() {
     let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
     let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
     let r = Station::new().receiver();
-    r.feed(&x[..x.len() * 2 / 5]);
+    r.feed(&x[..x.len() / 2]);
     r.feed(&vec![0.0; 3 * 48000]);
     r.flush();
     while r.next_event().is_some() {}
@@ -534,7 +534,7 @@ fn a_file_is_cut_for_the_code_chosen() {
 #[test]
 fn too_many_blocks_are_refused_with_words() {
     let t = Transmitter::new();
-    file(&t, "data.bin", "room-4096qam", &noise(3_800_000));
+    file(&t, "data.bin", "room-4096qam", &noise(4_000_000));
     let o = |depth| BuildOptions { fec: "ldpc12".into(), depth, repair_pct: 100.0, ..plain("room-4096qam") };
     let e = t.build(&o(1), &Station::new()).unwrap_err().to_string();
     assert!(e.contains("at most 65535") && e.contains("longer block"), "{e}");

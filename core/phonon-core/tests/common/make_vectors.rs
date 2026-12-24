@@ -13,7 +13,7 @@
 // (each user takes the parts it needs: the test does not write, the writer does not compare)
 #![allow(dead_code)]
 
-use phonon_core::header::{self, Header, Kind, Layout};
+use phonon_core::header::{self, Carried, Header, Kind, Layout};
 use phonon_core::{analog, filedata, fountain, interleave, ldpc, mfsk, ofdm, packet, receiver, signals};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -52,12 +52,13 @@ pub fn vector_header() -> Header {
     Header { modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 24, n_blocks: 7,
              first_block: 14, image_id: 0xBEEF,
              layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
-             total_blocks: 30, postamble: true, round: 2, rv: 2 }
+             total_blocks: 30, postamble: true, round: 2, rv: 2,
+             carried: Carried { codec: packet::CODEC_WEBP, first: 700, rest: 30_000 } }
 }
 
 /// An OFDM modem WITHOUT PAPR reduction (as every OFDM vector but the uneven one).
 fn bare_ofdm(profile: &str, modulation: &str) -> ofdm::OfdmModem {
-    ofdm::OfdmModem::new(ofdm::profile(profile).unwrap(), ofdm::modulation(modulation).unwrap(), None, None)
+    ofdm::OfdmModem::new(ofdm::data_profile(profile, modulation).unwrap(), ofdm::modulation(modulation).unwrap(), None, None)
 }
 
 /// Every vector by name (a sorted map, as the file stores them).
@@ -138,7 +139,8 @@ pub fn vectors() -> Value {
     // byte 5, grid = 1 object << 4 | 2 strips), and the preview (object 0): a stream of one
     // strip at ceil(64/4) x ceil(48/4) = 16 x 12 (its strip is 16 x 16: 10.1 pads to 8 rows;
     // the reference encoder's bytes, as above), with its decoded planes.
-    let hp = Header { layout: Layout { mode: 5, width: 64, height: 48, cols: 1, rows: 2 }, ..vector_header() };
+    let hp = Header { layout: Layout { mode: 5, width: 64, height: 48, cols: 1, rows: 2 },
+                      carried: Carried { codec: packet::CODEC_AV1, first: 400, rest: 9_000 }, ..vector_header() };
     put("header_stream_preview", bytes(&header::encode(&hp).unwrap()));
     let pre = phonon_core::av1_picture::encode_preview(&rgb, 64, 48, 400).unwrap();
     put("av1_preview_16x12", bytes(&pre));

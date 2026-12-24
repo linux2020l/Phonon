@@ -41,6 +41,7 @@ pub mod ofdm;
 pub mod ofdm_rx;
 pub mod packet;
 pub mod picture;
+pub mod polar;
 pub mod probe;
 pub mod profile;
 pub mod receiver;

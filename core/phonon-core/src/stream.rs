@@ -1538,7 +1538,7 @@ impl BandReceiver {
             self.done_last = sess.part.as_ref().map(|p| {
                 let (modem, fec, depth, round) = p.key.clone();
                 (Header { modem, fec, depth, round, n_blocks: 0, first_block: sess.first_block as u16, image_id: sess.image_id,
-                          layout: sess.layout, total_blocks: 0, postamble: false, rv: 0 }, sess.seg_from)
+                          layout: sess.layout, total_blocks: 0, postamble: false, rv: 0, carried: p.params.carried() }, sess.seg_from)
             });
             sh.memory.lock().forget(sess.image_id);
         }
@@ -1808,7 +1808,8 @@ mod tests {
         for id in 1..=5 {
             let h = Header { modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 1, n_blocks: 1, first_block: 60_000, image_id: id,
                              layout: Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 }, total_blocks: 0,
-                             postamble: false, round: 0, rv: 0 };
+                             postamble: false, round: 0, rv: 0,
+                             carried: crate::header::Carried { codec: crate::packet::CODEC_FILE, first: 0, rest: 1000 } };
             x.extend(crate::signals::preamble(true));
             x.extend(vec![0.0; (crate::tx::GAP_S * SR) as usize]);
             x.extend(crate::header::modulate(&h, header_kind(&h.modem)).unwrap());

@@ -386,7 +386,9 @@ impl Transmitter {
 
     /// A picture to send: `layout` (from picture_plan), its objects in object order, the
     /// whole picture as one WebP (sent as a file when sealed or signed).
-    pub fn set_picture(&self, l: Layout, objects: Vec<Vec<u8>>, whole_webp: Vec<u8>) -> Result<ContentSet> {
+    /// EXPERIMENT (the next format): the header says only how many tiles and their bytes together, so they go
+    /// equally long, filled up with zeros (a WebP file says its own length, a decoder stops there).
+    pub fn set_picture(&self, l: Layout, mut objects: Vec<Vec<u8>>, whole_webp: Vec<u8>) -> Result<ContentSet> {
         if let Some(why) = l.problem() {
             return Err(invalid(why));
         }
@@ -394,6 +396,9 @@ impl Transmitter {
         if objects.len() != n {
             return Err(invalid(format!("{n} objects + the whole picture expected, got {}", objects.len() + 1)));
         }
+        let tiles = &mut objects[usize::from(l.mode == ic::picture::LAYOUT_PREVIEW)..];
+        let longest = tiles.iter().map(|o| o.len()).max().unwrap_or(0);
+        tiles.iter_mut().for_each(|o| o.resize(longest, 0));
         let parts: Vec<(String, usize)> = objects.iter().enumerate()
             .map(|(o, b)| (ic::picture::object_label(Some(&l), o), b.len())).collect();
         let bytes: usize = objects.iter().map(|o| o.len()).sum();
@@ -423,7 +428,8 @@ impl Transmitter {
         let stream = ic::av1_picture::encode(rgb, w, h, quality, strips, threads).map_err(invalid)?;
         let pic = ic::av1_picture::decode(&stream, w, h, strips).map_err(invalid)?;
         let pre = if preview {
-            let target = (stream.len() as f64 * ic::av1_picture::PREVIEW_SHARE).ceil() as usize;
+            // (the header has 13 bits for its length)
+            let target = ((stream.len() as f64 * ic::av1_picture::PREVIEW_SHARE).ceil() as usize).min(ic::header::MAX_FIRST as usize);
             Some(ic::av1_picture::encode_preview(rgb, w, h, target).map_err(invalid)?)
         } else {
             None

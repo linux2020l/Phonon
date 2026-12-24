@@ -114,40 +114,46 @@ type Target = fn(&mut Rng, &Ctx);
 
 // ------------------------------------------------------------------ header
 const HL: &[&str] = &["tried", "decoded", "modem built", "analog", "raw layout", "stream layout"];
-/// Header fields -> 40 coded bytes with a right CRC and RS, whatever the fields say.
-fn code_header(f: &[u8]) -> Vec<u8> {
-    let mut f = f.to_vec();
-    let crc = ic::crc::crc16_ccitt(&f, 0xFFFF);
-    f.extend_from_slice(&crc.to_be_bytes());
-    ic::rs::encode(&f, 16).unwrap()
+/// The header's fields (header.rs), whatever they say, with a right CRC.
+#[derive(Clone)]
+struct Fields { v: [u32; 18] }
+const BITS: [u32; 18] = [3, 1, 6, 3, 2, 4, 8, 16, 16, 16, 4, 13, 13, 4, 4, 3, 13, 23];
+const MODEM_ID: usize = 2;
+const FEC: usize = 3;
+const DEPTH: usize = 5;
+const N_BLOCKS: usize = 6;
+const FIRST: usize = 7;
+const TOTAL: usize = 8;
+const ID: usize = 9;
+const KIND: usize = 10;
+const WIDTH: usize = 11;
+const HEIGHT: usize = 12;
+const PREVIEW: usize = 16;
+const REST: usize = 17;
+fn code_header(f: &Fields) -> Vec<u8> {
+    let bits: Vec<u8> = f.v.iter().zip(BITS).flat_map(|(&v, n)| (0..n).rev().map(move |i| (v >> i) as u8 & 1)).collect();
+    ic::polar::encode(&bits).chunks(8).map(|c| c.iter().fold(0, |a, b| a << 1 | b)).collect()
 }
-fn random_fields(r: &mut Rng) -> Vec<u8> {
-    let modem = if r.chance(0.95) { loop { let i = r.below(45); if ic::header::MODEM_IDS[i].is_some() { break i as u8 } } } else { r.u64() as u8 };
-    let mut f = vec![ic::header::VERSION, modem, 1 + r.below(6) as u8, 0, 1 + r.below(8) as u8, r.u64() as u8];
-    if r.chance(0.2) { f[3] = r.below(5) as u8 }
-    if r.chance(0.2) { f[4] = *r.pick(&[0, 1, 64, 255]) }
-    f.extend_from_slice(&r.odd16().to_be_bytes());
-    f.extend_from_slice(&(r.u64() as u16).to_be_bytes());
-    let mode = r.below(6) as u8;
-    f.push(mode);
-    let (w, h) = if r.chance(0.5) { (1 + r.below(2000) as u16, 1 + r.below(2000) as u16) } else { (r.odd16(), r.odd16()) };
-    let (w, h) = if mode == 3 && r.chance(0.8) { (1 + r.below(255) as u16, 0) } else { (w, h) };
-    f.extend_from_slice(&w.to_be_bytes());
-    f.extend_from_slice(&h.to_be_bytes());
-    f.push(r.u64() as u8);
-    f.extend_from_slice(&[0, 0]);
-    f.extend_from_slice(&if r.chance(0.7) { 0u16 } else { r.odd16() }.to_be_bytes());
-    f.push(r.below(2) as u8);
-    f.push(r.u64() as u8);
+fn random_fields(r: &mut Rng) -> Fields {
+    let mut f = Fields { v: std::array::from_fn(|i| r.u64() as u32 & ((1 << BITS[i]) - 1)) };
+    if r.chance(0.95) { f.v[0] = ic::header::VERSION as u32; }
+    if r.chance(0.95) { f.v[MODEM_ID] = loop { let i = r.below(45); if ic::header::MODEM_IDS[i].is_some() { break i as u32 } }; }
+    f.v[FEC] = 1 + r.below(6) as u32;
+    if r.chance(0.8) { f.v[4] = 0; }
+    f.v[FIRST] = r.odd16() as u32;
+    f.v[TOTAL] = if r.chance(0.7) { 0 } else { r.odd16() as u32 };
+    if r.chance(0.9) { f.v[KIND] = r.below(ic::header::KINDS.len()) as u32; }
+    if r.chance(0.5) { f.v[WIDTH] = r.below(2000) as u32; f.v[HEIGHT] = r.below(2000) as u32; }
+    if r.chance(0.6) { f.v[PREVIEW] = r.below(3) as u32 * 100; f.v[REST] = r.below(20_000) as u32; }
     f
 }
 fn t_header(r: &mut Rng, c: &Ctx) {
     c.hit(0);
     let n = random_fields(r);
-    let coded = code_header(&n);
-    let q: Vec<f64> = (0..coded.len()).map(|_| r.f()).collect();
+    let mut coded = code_header(&n);
+    for _ in 0..r.below(12) { let i = r.below(coded.len() * 8); coded[i / 8] ^= 1 << (i % 8); }
     let mut newer = vec![];
-    let Some(h) = ic::header::decode(&coded, if r.chance(0.5) { Some(&q) } else { None }, &mut newer) else { return };
+    let Some(h) = ic::header::decode(&coded, &mut newer) else { return };
     c.hit(1);
     use ic::receiver::*;
     let kind = header_kind(&h.modem);
@@ -169,10 +175,15 @@ fn t_header(r: &mut Rng, c: &Ctx) {
 
 // ------------------------------------------------------------------ packets -> objects
 const PL: &[&str] = &["packets", "taken", "objects known", "partial events", "result made", "prefix"];
+fn wild_contents(r: &mut Rng) -> ic::packet::Contents {
+    ic::packet::Contents { codec: r.below(6) as u8, first: r.chance(0.3).then(|| r.below(8192) as u32), n: *r.pick(&[1, 2, 3, 15, 255]),
+                           rest: if r.chance(0.7) { r.below(100_000) as u32 } else { r.odd32() } }
+}
 fn t_packets(r: &mut Rng, c: &Ctx) {
     use ic::rx::*;
     let fecs = ["ldpc", "ldpc23", "ldpc12", "ldpc-reg", "ldpc12-reg"];
-    let mut p = BlockParams { fec: ic::ldpc::name_of(r.pick(&fecs)).unwrap(), depth: 1 + r.below(8), rv: 0 };
+    let mut p = BlockParams { fec: ic::ldpc::name_of(r.pick(&fecs)).unwrap(), depth: 1 + r.below(8), rv: 0,
+                              contents: wild_contents(r) };
     let mut st = RxState::default();
     st.listening = r.chance(0.9);
     st.current_params = Some(ic::receiver::PartParams { modem: "air-16qam".into(), fec: p.fec.into(), block: p });
@@ -192,13 +203,19 @@ fn t_packets(r: &mut Rng, c: &Ctx) {
         c.hit(0);
         let raw = if !real.is_empty() && r.chance(0.8) {
             let (obj, codec, b) = r.pick(&real).clone();
+            // (the header of its own transmission: one object)
+            p.contents = ic::packet::Contents { codec, first: None, n: 1, rest: b.len() as u32 };
+            let obj = if r.chance(0.9) { 0 } else { obj };
             let src = ic::fountain::split_source(&b, size);
             let esi = if r.chance(0.7) { r.below(src.len() + 1) as u16 } else { r.u64() as u16 };
             ic::packet::build_packet(codec, id, obj, b.len() as u32, esi as u32, &ic::fountain::encode_symbol(&src, id, esi)).unwrap()
         } else {
             let len = match r.below(4) { 0 => r.below(5) as u32, 1 => r.odd32() & 0xFF_FFFF, 2 => (size * (8190 + r.below(5))) as u32 & 0xFF_FFFF, _ => r.below(20_000) as u32 };
             let d = if r.chance(0.8) { r.bytes(size) } else { vec![0; size] };
-            ic::packet::build_packet(r.below(7) as u8, id, r.u64() as u8, len, r.odd16() as u32, &d).unwrap()
+            // (what the header says of the object, now and then something else)
+            let obj = if r.chance(0.7) { r.below(3) as u8 } else { r.u64() as u8 };
+            let (codec, len) = if r.chance(0.9) { (p.contents.codec, p.contents.obj_len(obj).map_or(len, |l| l & 0xFF_FFFF)) } else { (r.below(7) as u8, len) };
+            ic::packet::build_packet(codec, id, obj, len, r.odd16() as u32, &d).unwrap()
         };
         if RxState::codeword_usable(Some(&raw), &p, id) && st.add_codeword(Some(&raw), r.below(50) as i64 - 1, &p, id, r.below(1000) as i64) { c.hit(1); }
         for e in std::mem::take(&mut st.events) {
@@ -470,20 +487,24 @@ fn t_air(r: &mut Rng, c: &Ctx) {
         let id = *r.pick(&ids);
         let &(mid, name) = r.pick(&modems);
         let mut f = random_fields(r);
-        f[1] = mid;
-        f[8..10].copy_from_slice(&id.to_be_bytes());
-        if r.chance(0.7) { f[4] = 1 + r.below(3) as u8; f[5] = r.below(4) as u8; f[6] = 0; f[18] = 0; f[19] = 0; }
+        f.v[MODEM_ID] = mid as u32;
+        f.v[ID] = id as u32;
+        if r.chance(0.7) { f.v[DEPTH] = r.below(3) as u32; f.v[N_BLOCKS] = r.below(4) as u32; f.v[FIRST] = 0; f.v[TOTAL] = 0; }
         let kind = ic::receiver::header_kind(name);
-        sync(&mut x, &code_header(&f), kind);
-        let Some(fec) = ic::header::FEC_IDS.get(f[2] as usize).copied().flatten() else { continue };
+        let coded = code_header(&f);
+        sync(&mut x, &coded, kind);
+        let Some(fec) = ic::header::FEC_IDS.get(f.v[FEC] as usize).copied().flatten() else { continue };
         let Some(m) = ic::ofdm::OfdmModem::by_name(name) else { continue };
-        let p = ic::rx::BlockParams { fec: ic::ldpc::name_of(fec).unwrap(), depth: f[4].clamp(1, 4) as usize, rv: 0 };
+        let p = ic::rx::BlockParams { fec: ic::ldpc::name_of(fec).unwrap(), depth: ic::header::DEPTHS[f.v[DEPTH] as usize].min(4) as usize, rv: 0,
+                                      contents: ic::header::decode(&coded, &mut vec![]).map_or(ic::packet::Contents::NONE, |h| h.carried.contents(&h.layout)) };
         for _ in 0..r.below(4) {
             let cws: Vec<Vec<u8>> = (0..p.depth).map(|_| {
                 let len = match r.below(4) { 0 => 1 + r.below(5) as u32, 1 => r.odd32() & 0xFF_FFFF, _ => r.below(2000) as u32 };
                 let mut d = r.bytes(p.symbol_size());
                 if r.chance(0.5) { d[0] = *r.pick(&[1, 2, 0x81, 0x83]) }
-                let pk = ic::packet::build_packet(r.below(5) as u8, id, r.below(3) as u8, len, r.below(3) as u32, &d).unwrap();
+                let obj = r.below(3) as u8;
+                let (codec, len) = if r.chance(0.9) { (p.contents.codec, p.contents.obj_len(obj).map_or(len, |l| l & 0xFF_FFFF)) } else { (r.below(5) as u8, len) };
+                let pk = ic::packet::build_packet(codec, id, obj, len, r.below(3) as u32, &d).unwrap();
                 codeword(fec, &pk)
             }).collect();
             let refs: Vec<&[u8]> = cws.iter().map(|v| v.as_slice()).collect();
@@ -504,12 +525,13 @@ fn t_analog(r: &mut Rng, c: &Ctx) {
     let name = *r.pick(&["air-analog", "air-analog", "air-jscc-c16-ml", "air-jscc-h16-ml"]);
     let mid = ic::header::MODEM_IDS.iter().position(|m| *m == Some(name)).unwrap() as u8;
     let mut f = random_fields(r);
-    f[1] = mid;
-    f[10] = r.below(6) as u8;
+    f.v[MODEM_ID] = mid as u32;
     let small = |r: &mut Rng| *r.pick(&[0u16, 1, 2, 3, 16, 31, 32, 33, 48, 64]);
     let (w, h) = if r.chance(0.8) { (small(r), small(r)) } else { (r.odd16(), r.odd16()) };
-    f[11..13].copy_from_slice(&w.to_be_bytes());
-    f[13..15].copy_from_slice(&h.to_be_bytes());
+    // (nearly always the one layout an analog body has: a whole picture)
+    if r.chance(0.9) { f.v[0] = ic::header::VERSION as u32; f.v[KIND] = 1; f.v[13] = 0; f.v[14] = 0; }
+    f.v[WIDTH] = (w as u32).wrapping_sub(1) & 0x1FFF;
+    f.v[HEIGHT] = (h as u32).wrapping_sub(1) & 0x1FFF;
     let kind = ic::receiver::header_kind(name);
     sync(&mut x, &code_header(&f), kind);
     let m = modem();

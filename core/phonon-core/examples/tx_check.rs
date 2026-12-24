@@ -57,12 +57,13 @@ fn obj(n: usize, s: usize) -> Vec<u8> {
 }
 
 fn hash(out: &str) {
+    // (EXPERIMENT: cut evenly, the last object the rest: the header says no more, packet::Contents)
     let contents: Vec<(&str, Vec<Vec<u8>>, Layout)> = vec![
         ("raw", vec![obj(3000, 0)], Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 }),
-        ("file", vec![obj(5000, 1), obj(5000, 2), obj(1200, 3)], Layout { mode: 3, width: 3, height: 0, cols: 1, rows: 1 }),
-        ("hybrid", vec![obj(700, 4), obj(4000, 5), obj(3900, 6), obj(4100, 7), obj(3800, 8)],
+        ("file", vec![obj(3734, 1), obj(3734, 2), obj(3732, 3)], Layout { mode: 3, width: 3, height: 0, cols: 1, rows: 1 }),
+        ("hybrid", vec![obj(700, 4), obj(4000, 5), obj(4000, 6), obj(4000, 7), obj(3997, 8)],
          Layout { mode: 2, width: 640, height: 480, cols: 2, rows: 2 }),
-        ("tiles", vec![obj(2500, 9), obj(2600, 10), obj(2400, 11), obj(2700, 12)],
+        ("tiles", vec![obj(2600, 9), obj(2600, 10), obj(2600, 11), obj(2597, 12)],
          Layout { mode: 1, width: 640, height: 480, cols: 2, rows: 2 }),
         // a short text's size (one packet): the short-content policies (DECISIONS D3,
         // tx::one_codeword); since TX-21, listed after the older cases
@@ -76,7 +77,8 @@ fn hash(out: &str) {
             let mut p = TxParams::new(modem, fec, None, None).unwrap();
             p.lead_in_s = lead;
             p.fm_emphasis_comp = fm;
-            let s = TxStream::new(refs, l, 2, &p, more, tx::MORE_FRACTION).unwrap();
+            let codec = if l.mode == 3 { 2 } else { 1 }; // a file, or WebP
+            let s = TxStream::new(refs, l, codec, &p, more, tx::MORE_FRACTION).unwrap();
             let (sig, timeline) = s.collect().unwrap();
             let (mut hs, mut ht) = (0xCBF2_9CE4_8422_2325u64, 0xCBF2_9CE4_8422_2325u64);
             sig.iter().for_each(|x| fnv(&mut hs, x.to_bits()));

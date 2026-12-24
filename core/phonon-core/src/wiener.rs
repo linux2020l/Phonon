@@ -273,9 +273,9 @@ pub struct Cells {
 }
 
 /// The channel of a block of `n_sym` symbols and carriers `bins`: `x` = each pilot's
-/// channel, `seen` = which cells hold a pilot to believe.
-pub fn estimate(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], fft_size: usize) -> Cells {
-    estimate_with(x, seen, n_sym, bins, fft_size, &PLAIN)
+/// channel, `seen` = which cells hold a pilot to believe, `spacing` = the pilots' own.
+pub fn estimate(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], fft_size: usize, spacing: usize) -> Cells {
+    estimate_with(x, seen, n_sym, bins, fft_size, &Reach { group: spacing, ..PLAIN })
 }
 
 /// As [`estimate`], from the pilots `r` says.
@@ -393,7 +393,7 @@ mod tests {
         for (turn, noise, share) in [(0.0, 0.01, 1.0), (0.0, 0.3, 0.5), (0.8, 0.01, 0.33)] {
             for seed in 1..=4 {
                 let (truth, x, seen, bins) = scene(11, turn, noise, seed);
-                let c = estimate(&x, &seen, 11, &bins, 3840);
+                let c = estimate(&x, &seen, 11, &bins, 3840, 4);
                 let err = mean_error(&truth, &c.h);
                 let mean: Vec<Complex64> = (0..x.len()).map(|i| {
                     let pilots: Vec<usize> = (0..11).map(|s| s * bins.len() + i % bins.len()).filter(|&p| seen[p]).collect();
@@ -421,7 +421,7 @@ mod tests {
                 let pilots: Vec<usize> = (s.saturating_sub(16)..(s + 17).min(n_sym)).map(|r| r * nc + i % nc).filter(|&p| seen[p]).collect();
                 pilots.iter().map(|&p| x[p]).sum::<Complex64>() / pilots.len() as f64
             }).collect();
-            let (err, plain) = (mean_error(&truth, &estimate(&x, &seen, n_sym, &bins, 3840).h), mean_error(&truth, &mean));
+            let (err, plain) = (mean_error(&truth, &estimate(&x, &seen, n_sym, &bins, 3840, 4).h), mean_error(&truth, &mean));
             println!("seed {seed}: {:.2} of the mean's error", err / plain);
             assert!(err < 0.9 * plain, "seed {seed}: error {err:.5}, plain {plain:.5}");
         }
@@ -435,7 +435,7 @@ mod tests {
         for s in 0..11 {
             x[s * nc + 100] += if seen[s * nc + 100] { Complex64::from_polar(1.0, s as f64) } else { ZERO };
         }
-        let c = estimate(&x, &seen, 11, &bins, 3840);
+        let c = estimate(&x, &seen, 11, &bins, 3840, 4);
         let mean = |j: usize| {
             let v: Vec<f64> = (0..11).filter(|s| seen[s * nc + j]).map(|s| c.surprise[s * nc + j]).collect();
             v.iter().sum::<f64>() / v.len() as f64
@@ -453,7 +453,7 @@ mod tests {
         let seen: Vec<bool> = (0..n_sym * nc).map(|i| (i / nc + i % nc) % 4 == 0 && !(100..160).contains(&(i / nc))).collect();
         let x: Vec<Complex64> = seen.iter().map(|&p| if p { ONE } else { ZERO }).collect();
         let t = std::time::Instant::now();
-        let c = estimate(&x, &seen, n_sym, &bins, 1920);
+        let c = estimate(&x, &seen, n_sym, &bins, 1920, 4);
         let took = t.elapsed().as_secs_f64();
         assert!(took < 10.0, "{took:.1} s"); // 0.03 s; 125 s with all of the block's pilots
         assert!(c.error.iter().all(|e| e.is_finite()));
@@ -469,13 +469,13 @@ mod tests {
         let nc = bins.len();
         let finite = |c: &Cells| c.h.iter().all(|h| h.is_finite()) && c.error.iter().all(|e| e.is_finite() && *e > 0.0)
             && c.surprise.iter().all(|s| s.is_finite());
-        assert!(finite(&estimate(&vec![ZERO; 11 * nc], &seen, 11, &bins, 3840)));
-        assert!(finite(&estimate(&x, &vec![false; 11 * nc], 11, &bins, 3840)));
-        assert!(finite(&estimate(&x[..nc], &seen[..nc], 1, &bins, 3840)));
+        assert!(finite(&estimate(&vec![ZERO; 11 * nc], &seen, 11, &bins, 3840, 4)));
+        assert!(finite(&estimate(&x, &vec![false; 11 * nc], 11, &bins, 3840, 4)));
+        assert!(finite(&estimate(&x[..nc], &seen[..nc], 1, &bins, 3840, 4)));
         let few = |v: &[Complex64]| (0..11).flat_map(|s| v[s * nc..s * nc + 8].to_vec()).collect::<Vec<_>>();
         let few_seen: Vec<bool> = (0..11).flat_map(|s| seen[s * nc..s * nc + 8].to_vec()).collect();
-        assert!(finite(&estimate(&few(&x), &few_seen, 11, &bins[..8], 3840)));
-        let (a, b) = (estimate(&x, &seen, 11, &bins, 3840), estimate(&x, &seen, 11, &bins, 3840));
+        assert!(finite(&estimate(&few(&x), &few_seen, 11, &bins[..8], 3840, 4)));
+        let (a, b) = (estimate(&x, &seen, 11, &bins, 3840, 4), estimate(&x, &seen, 11, &bins, 3840, 4));
         assert!(a.h == b.h && a.error == b.error && a.surprise == b.surprise);
     }
 }

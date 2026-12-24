@@ -196,7 +196,7 @@ impl TxParams {
     }
 
     pub fn symbol_size(&self) -> usize {
-        packet::data_size(self.packet_size())
+        if self.mfsk_sf().is_some() { mfsk::SYMBOL_BYTES } else { packet::data_size(self.packet_size()) }
     }
 
     pub fn block_bytes(&self) -> usize {
@@ -325,7 +325,7 @@ impl std::fmt::Display for TxError {
             TxError::EsiOverflow => write!(f, "Object too large for 16-bit symbol IDs"),
             TxError::TooManyBlocks(n) => write!(f, "{n} blocks, at most {MAX_BLOCKS} in one transmission: choose a longer \
                                                     block or less repair, or send it in parts"),
-            TxError::Depth(d) => write!(f, "{d} codewords in a block (at most {})", u8::MAX),
+            TxError::Depth(d) => write!(f, "{d} codewords in a block (one of {:?})", header::DEPTHS),
             TxError::Layout(why) => write!(f, "nobody could receive this: {why}"),
             TxError::NotForUltra(w) => write!(f, "{w}"),
             TxError::BadModem(m) => write!(f, "unknown modem {m:?}"),
@@ -344,7 +344,7 @@ pub(crate) fn check_limits(l: &Layout, parts: &[TxPart], n_blocks: usize) -> Res
     if let Some(why) = l.problem() {
         return Err(TxError::Layout(why));
     }
-    if let Some(p) = parts.iter().find(|p| p.params.depth > u8::MAX as usize) {
+    if let Some(p) = parts.iter().find(|p| p.params.mfsk_sf().is_none() && !header::DEPTHS.iter().any(|&d| d as usize == p.params.depth)) {
         return Err(TxError::Depth(p.params.depth));
     }
     if n_blocks > MAX_BLOCKS { Err(TxError::TooManyBlocks(n_blocks)) } else { Ok(()) }
@@ -357,7 +357,7 @@ pub fn schedule(sizes: &[usize], repairs: &[f64], p: &TxParams, first_esi: Optio
     let mut entries: Vec<((i64, f64), usize, usize)> = Vec::new();
     let mut counts = Vec::new();
     for (o, (&size, &r)) in sizes.iter().zip(repairs).enumerate() {
-        let k = packet::n_source(size, p.packet_size());
+        let k = packet::n_source(size, p.symbol_size());
         if k > MAX_K {
             return Err(TxError::TooManySymbols { obj: o, size, k });
         }
@@ -423,7 +423,7 @@ pub fn send_order(l: &Layout) -> Vec<usize> {
 pub fn one_codeword(sizes: &[usize], p: &TxParams) -> bool {
     p.auto_repair
         && (p.modem == "fsk4" || mfsk::is_mfsk(&p.modem))
-        && sizes.iter().map(|&s| packet::n_source(s, p.packet_size())).sum::<usize>() == 1
+        && sizes.iter().map(|&s| packet::n_source(s, p.symbol_size())).sum::<usize>() == 1
 }
 
 /// The short M-FSK block's record for this content, or None (transmitter policy, PROTOCOL
@@ -464,7 +464,7 @@ pub fn object_repairs(l: &Layout, sizes: &[usize], p: &TxParams) -> Vec<f64> {
     }
     let mut r = vec![p.repair_fraction; sizes.len()];
     if (l.mode == LAYOUT_PREVIEW || l.mode == crate::picture::LAYOUT_STREAM_PREVIEW) && !sizes.is_empty() {
-        let k = packet::n_source(sizes[0], p.packet_size()) as f64;
+        let k = packet::n_source(sizes[0], p.symbol_size()) as f64;
         r[0] = PREVIEW_REPAIR_FRACTION.max(PREVIEW_MIN_REPAIR / k).max(p.repair_fraction);
     }
     r
@@ -499,7 +499,7 @@ fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&
     let need: usize = match n_packets {
         Some(n) => n.iter().sum(),
         None => sizes.iter().zip(repairs).map(|(&s, &r)| {
-            let k = packet::n_source(s, p.packet_size());
+            let k = packet::n_source(s, p.symbol_size());
             k + (k as f64 * r).ceil() as usize
         }).sum(),
     };
@@ -508,7 +508,8 @@ fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&
         RxModem::Fsk(_) => true,
     };
     let least = if n_packets.is_none() && one_codeword(sizes, &p) { 1 } else { MIN_PACKETS };
-    if let Some(d) = (need.max(least)..p.depth).find(|&d| long_enough(d)) {
+    // (only the depths a header can say)
+    if let Some(d) = header::DEPTHS.iter().map(|&d| d as usize).find(|&d| d >= need.max(least) && d < p.depth && long_enough(d)) {
         p.depth = d;
     }
     p
@@ -555,7 +556,7 @@ pub fn more_part(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, fract
             used[o] = used[o].max(esi + 1);
         }
     }
-    let n: Vec<usize> = objects.iter().map(|o| (packet::n_source(o.len(), p.packet_size()) as f64 * fraction).ceil() as usize).collect();
+    let n: Vec<usize> = objects.iter().map(|o| (packet::n_source(o.len(), p.symbol_size()) as f64 * fraction).ceil() as usize).collect();
     let first: Vec<usize> = (0..objects.len()).map(|o| used[o] + (more - 1) * (n[o] + p.depth)).collect();
     let params = fit_depth(p, &[], &[], Some(&n));
     Ok(vec![TxPart { params, objs: (0..objects.len()).collect(), repairs: vec![fraction; objects.len()],
@@ -780,7 +781,7 @@ mod tests {
         assert_eq!(sent("fsk4", None, 35), (1, 1));
         assert_eq!(sent("fsk4", None, 250), (4, 1)); // 3 source packets + 1: as before
         assert_eq!(sent("narrow-bpsk", None, 250), (4, 1)); // 3 source packets + 1
-        assert_eq!(sent("narrow-4096qam", None, 35), (3, 1)); // (2 would be 6 symbols)
+        assert_eq!(sent("narrow-4096qam", None, 35), (4, 1)); // (3 would be 7 symbols)
         assert_eq!(sent("narrow-bpsk", None, 2000).0, 8);
         assert_eq!(sent("narrow-bpsk", Some(8), 35), (8, 1));
         assert_eq!((sent("room-qpsk", None, 35).0, sent("air-16qam", None, 35).0), (4, 24));

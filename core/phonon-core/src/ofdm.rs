@@ -87,6 +87,24 @@ impl Profile {
 
 }
 
+/// The profile a DATA modem uses (EXPERIMENT, the next format): every 6th cell a pilot instead of every 4th, +11 %
+/// speed, where the channel estimate from the cells around (wiener.rs) loses less than that is worth: narrow from 64QAM
+/// on, room's and air's BPSK and QPSK (notes 2026-12-24: 0-0.5 dB). 1/4 stays, codewords lost at 1/6 against 1/4:
+/// - narrow up to 16QAM: short-wave fading (paths 4 ms apart, 2 Hz spread) 20-90 % against 0-5 %;
+/// - room from 16QAM on: in a hand 2 dB; from 64QAM a block has 5 symbols, carriers without a pilot, 1-1.7 dB;
+/// - air from 16QAM on: in a hand (34 dB, 12 rooms) 26 % against 4 %; still, 1024QAM loses 0.2-0.4 dB;
+/// - ultra: 16QAM in a hand did not decode.
+/// The headers and the analog pictures keep [`profile`].
+pub fn data_profile(name: &str, modulation: &str) -> Option<Profile> {
+    let mut p = profile(name)?;
+    if matches!((name, modulation), ("narrow", "64qam" | "256qam" | "1024qam" | "4096qam") | ("room", "bpsk" | "qpsk") | ("air", "bpsk" | "qpsk")) {
+        p.pilot_spacing = 6;
+        // one carrier more, for a multiple of 6 (90: 400-2625 Hz)
+        if name == "narrow" { p.band_hz.1 = 2625.0; }
+    }
+    Some(p)
+}
+
 /// The profiles of PROTOCOL 6.3.
 pub fn profile(name: &str) -> Option<Profile> {
     let base = Profile {
@@ -330,21 +348,23 @@ impl OfdmModem {
     }
 
     /// The same modem without the carrier turn: the fast and air headers (and analog's
-    /// meta frame) stay real BPSK (PROTOCOL 6.3).
-    pub fn unturned(mut self) -> OfdmModem {
-        self.turn = None;
-        self
+    /// meta frame) stay real BPSK (PROTOCOL 6.3), with the profile's own pilots.
+    pub fn unturned(self) -> OfdmModem {
+        let name = self.profile.name;
+        let mut m = OfdmModem::new(profile(name).expect("a profile's name"), modulation("bpsk").expect("bpsk"), self.papr_db, None);
+        m.turn = None;
+        m
     }
 
     /// By name: "air-16qam", "air-1024qam-lo64".
     pub fn by_name(name: &str) -> Option<OfdmModem> {
         let base = name;
         if let Some((p, m, low, low_hz)) = uneven(base) {
-            return Some(OfdmModem::new(profile(p)?, modulation(m)?, default_papr_db(p, m),
+            return Some(OfdmModem::new(data_profile(p, m)?, modulation(m)?, default_papr_db(p, m),
                                        Some((modulation(low)?, low_hz))));
         }
         let (p, m) = split_name(base)?;
-        Some(OfdmModem::new(profile(p)?, modulation(m)?, default_papr_db(p, m), None))
+        Some(OfdmModem::new(data_profile(p, m)?, modulation(m)?, default_papr_db(p, m), None))
     }
 
     pub fn uniform(&self) -> bool {

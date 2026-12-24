@@ -6,14 +6,16 @@
 
 use crate::crc::crc16_ccitt;
 use crate::hash::fmix32;
-use crate::header::{HEADER_PARITY, PAYLOAD_SIZE};
 use crate::rs;
 
 pub const TRAIN_EVERY: usize = 16;
 pub const BLOCK_SYMBOLS: usize = 48;
 const TRAIN_KEY: u32 = 0xE4E4E4E4;
 /// meta frame payload before its CRC-16: the header's payload size minus the CRC
-const FRAME_BYTES: usize = PAYLOAD_SIZE - 2; // 22
+/// The meta frame: 22 bytes and a CRC-16, coded in RS(40, 24).
+const FRAME_BYTES: usize = 22;
+const FRAME_PARITY: usize = 16;
+const FRAME_CODED: usize = FRAME_BYTES + 2 + FRAME_PARITY;
 const META_BYTES: usize = 1 + 2 + 1 + 18;
 
 /// The meta frame's fields (analog.Meta).
@@ -56,7 +58,7 @@ pub fn meta_coded(meta: &Meta) -> Vec<u8> {
     payload.resize(FRAME_BYTES, 0);
     let crc = crc16_ccitt(&payload, 0xFFFF);
     payload.extend_from_slice(&crc.to_be_bytes());
-    rs::encode(&payload, HEADER_PARITY).expect("40 bytes fit one RS codeword")
+    rs::encode(&payload, FRAME_PARITY).expect("40 bytes fit one RS codeword")
 }
 
 /// Whether body symbol `s` is a training symbol.
@@ -617,7 +619,7 @@ impl AnalogStream {
         let m = modem();
         let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
         let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), depth: 1, n_blocks: 1, first_block: 0,
-                          image_id, layout, total_blocks: 0, postamble: false, round: 0, rv: 0 };
+                          image_id, layout, total_blocks: 0, postamble: false, round: 0, rv: 0, carried: Default::default() };
         let kind = crate::receiver::header_kind(modem_name);
         let gap = (crate::tx::GAP_S * FS) as usize;
         let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];
@@ -712,7 +714,7 @@ pub fn image_id(meta: &Meta, rgb: &[u8], w: usize, h: usize) -> u16 {
 pub fn frame_seconds(modem_name: &str) -> f64 {
     let kind = crate::receiver::header_kind(modem_name);
     crate::tx::LEAD_SILENCE_S + crate::tx::TAIL_SILENCE_S + crate::receiver::sync_samples(kind) as f64 / FS
-        + crate::header::n_samples(kind) as f64 / FS + crate::tx::GAP_S
+        + crate::header::n_samples_of(kind, FRAME_CODED) as f64 / FS + crate::tx::GAP_S
 }
 
 /// Seconds on air (analog.airtime); None if the picture is too large.
@@ -721,17 +723,17 @@ pub fn airtime(w: usize, h: usize, grey: bool, quality: u32) -> Option<f64> {
     let kind = crate::receiver::header_kind(MODEM);
     let n = n_symbols(&m, reals_per_channel(w, h, grey, keep_for(quality)))?;
     Some(crate::tx::LEAD_SILENCE_S + crate::tx::TAIL_SILENCE_S + crate::receiver::sync_samples(kind) as f64 / FS
-         + crate::header::n_samples(kind) as f64 / FS + crate::tx::GAP_S + (n * m.profile.symbol()) as f64 / FS)
+         + crate::header::n_samples_of(kind, FRAME_CODED) as f64 / FS + crate::tx::GAP_S + (n * m.profile.symbol()) as f64 / FS)
 }
 
 // --- receiver ---------------------------------------------------------------------------
 
 /// The meta frame after the header: (22 payload bytes or None, timing offset).
 fn meta_decode(samples: &[f64], start: usize, df: f64, kind: Kind) -> (Option<Vec<u8>>, f64) {
-    let Some(d) = crate::header::demodulate_coded(samples, start, df, kind) else { return (None, 0.0) };
+    let Some(d) = crate::header::demodulate_coded(samples, start, df, kind, FRAME_CODED) else { return (None, 0.0) };
     let weak: Vec<usize> = (0..d.quality.len()).filter(|&i| d.quality[i] < 0.4).collect();
     for erasures in [Some(weak.as_slice()), None] {
-        let Some((payload, _)) = rs::decode(&d.data, HEADER_PARITY, erasures) else { continue };
+        let Some((payload, _)) = rs::decode(&d.data, FRAME_PARITY, erasures) else { continue };
         let (body, crc) = (&payload[..FRAME_BYTES], &payload[FRAME_BYTES..FRAME_BYTES + 2]);
         if u16::from_be_bytes([crc[0], crc[1]]) == crc16_ccitt(body, 0xFFFF) {
             return (Some(body.to_vec()), d.timing_offset);
@@ -811,7 +813,7 @@ impl Receiver {
         let kind = crate::receiver::header_kind(&header.modem);
         let m = modem();
         let nd = n_data(&m);
-        let step_len = crate::header::n_samples(kind) as i64 + (crate::tx::GAP_S * FS) as i64;
+        let step_len = crate::header::n_samples_of(kind, FRAME_CODED) as i64 + (crate::tx::GAP_S * FS) as i64;
         Receiver { header, df, kind, m, nd, data_start, step_len, meta: None, lost: false, too_big: false,
                    finished: false, result: None, defer_neural: false, neural_input: None, ratio: None, z: vec![], h2: vec![], done_sym: 0, block: 0, shown_sym: 0, pos: 0,
                    blocks: vec![], chan_cols: vec![], keep_groups: false }
@@ -1162,7 +1164,7 @@ mod stream_tests {
         let nd = n_data(&m);
         let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
         let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), depth: 1, n_blocks: 1, first_block: 0,
-                          image_id, layout, total_blocks: 0, postamble: false, round: 0, rv: 0 };
+                          image_id, layout, total_blocks: 0, postamble: false, round: 0, rv: 0, carried: Default::default() };
         let kind = crate::receiver::header_kind(modem_name);
         let gap = (crate::tx::GAP_S * FS) as usize;
         let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];

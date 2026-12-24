@@ -1144,14 +1144,15 @@ mod tests {
     fn a_damaged_file_is_not_given_as_received() {
         let (modem, fec) = ("air-16qam", ic::ldpc::name_of("ldpc23").unwrap());
         let layout = Layout { mode: ic::picture::LAYOUT_FILE, width: 2, height: 0, cols: 1, rows: 1 };
-        let size = ic::rx::BlockParams { fec, depth: 1, rv: 0 }.symbol_size();
+        let size = ic::rx::BlockParams { fec, depth: 1, rv: 0, contents: ic::packet::Contents::NONE }.symbol_size();
         let mut w = ic::filedata::wrap(b"meet at noon", "note.txt", true, false, false);
         w.resize(2 * size, 0); // (two objects of one packet)
         let parts: Vec<&[u8]> = w.chunks(size).collect();
         let right = ic::packet::make_image_id(&parts);
         for id in [right, right ^ 1] {
             let h = ic::header::Header { modem: modem.into(), fec: "ldpc23".into(), depth: 1, n_blocks: 2, first_block: 0, image_id: id,
-                                         layout, total_blocks: 2, postamble: false, round: 0, rv: 0 };
+                                         layout, total_blocks: 2, postamble: false, round: 0, rv: 0,
+                                         carried: ic::header::Carried::of(&layout, ic::packet::CODEC_FILE, &parts).unwrap() };
             let kind = ic::receiver::header_kind(modem);
             let mut x = vec![0.0; 24_000];
             x.extend(ic::signals::preamble(true));
@@ -1236,7 +1237,7 @@ mod tests {
             if spoil {
                 w[at - 2] ^= 1; // the last byte of the content's CRC-32
             }
-            let objects: Vec<&[u8]> = w.chunks(40).collect();
+            let objects: Vec<&[u8]> = w.chunks(w.len().div_ceil(w.len().div_ceil(40))).collect(); // (cut evenly)
             let l = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
             let p = ic::tx::TxParams::new("air-16qam", None, None, None).unwrap();
             ic::tx::transmit_objects(&objects, &l, ic::packet::CODEC_FILE, &p, 0, ic::tx::MORE_FRACTION).unwrap().0

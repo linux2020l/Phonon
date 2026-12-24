@@ -1,17 +1,29 @@
-//! Segment header (PROTOCOL 5): 24 bytes, CRC-16, shortened
-//! RS(40, 24), sent in one of three kinds (robust 4-FSK with hopping, fast narrow BPSK,
-//! air: air BPSK with 29 copies). This file: the fields, encode / decode with the receiver
-//! limits, the modem and FEC id tables, and the TRANSMITTER of the kinds.
+//! Segment header (EXPERIMENT, the next format; PROTOCOL 5 describes the old one): 152 bits of fields and a CRC-24 in a
+//! polar code of 256 bits (polar.rs), sent in one of three kinds (robust 4-FSK with hopping, fast narrow BPSK, air: air
+//! BPSK with 36 copies). This file: the fields, encode / decode with the receiver limits, the modem and FEC id tables,
+//! and the TRANSMITTER of the kinds.
+//!
+//! The fields, most significant bit first: version 3, postamble 1, modem 6, fec 3, rv 2, depth 4 (DEPTHS), n_blocks 8,
+//! first_block 16, total_blocks 16, image_id 16, kind 4 (KINDS: layout and codec), width - 1 13, height - 1 13, grid 8,
+//! round 3, first 13, rest 23: the objects' bytes (packet::Contents). A layout without a first object of its own has
+//! rest's upper bits in `first`.
 
-use crate::crc::crc16_ccitt;
 use crate::ofdm::OfdmModem;
-use crate::rs;
+use crate::packet::{Contents, CODEC_AV1, CODEC_BILEVEL, CODEC_FILE, CODEC_WEBP};
+use crate::polar;
 use crate::signals::{fsk_modulate, FskParams};
 
-pub const VERSION: u8 = 8;
-pub const HEADER_PARITY: usize = 16;
-pub const PAYLOAD_SIZE: usize = 24;
-pub const CODED_SIZE: usize = PAYLOAD_SIZE + HEADER_PARITY; // 40 bytes on air
+pub const VERSION: u8 = 1;
+/// Bytes on air of a header; of analog's meta frame, in the same kinds (analog.rs).
+pub const CODED_SIZE: usize = polar::N / 8;
+/// The interleaving depths a header can say.
+pub const DEPTHS: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 24, 32, 48, 64];
+/// (layout, codec) by the header's kind (append only).
+pub const KINDS: [(u8, u8); 9] = [(0, CODEC_WEBP), (1, CODEC_WEBP), (2, CODEC_WEBP), (3, CODEC_FILE), (4, CODEC_AV1), (4, CODEC_BILEVEL),
+                                  (5, CODEC_AV1), (5, CODEC_BILEVEL), (0, CODEC_FILE)];
+/// The most bytes of a preview, and of the other objects together (a picture; a file: MAX_REST).
+pub const MAX_FIRST: u32 = (1 << 13) - 1;
+pub const MAX_PICTURE: u32 = (1 << 23) - 1;
 pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 1 << 25;
 
@@ -73,6 +85,46 @@ impl Layout {
     }
 }
 
+/// The objects' codec and bytes (the header's kind, `first` and `rest`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Carried {
+    pub codec: u8,
+    /// the preview (layouts 2 and 5), else 0
+    pub first: u32,
+    /// all other objects together
+    pub rest: u32,
+}
+
+/// Nothing: a header that carries no packets (analog).
+impl Default for Carried {
+    fn default() -> Carried { Carried { codec: CODEC_WEBP, first: 0, rest: 0 } }
+}
+
+/// Does the layout have a first object of its own length?
+fn has_first(mode: u8) -> bool {
+    mode == crate::picture::LAYOUT_PREVIEW || mode == crate::picture::LAYOUT_STREAM_PREVIEW
+}
+
+impl Carried {
+    /// What a header says of these objects; Err when it could not (they must be one string cut evenly).
+    pub fn of(l: &Layout, codec: u8, objects: &[&[u8]]) -> Result<Carried, String> {
+        let own = usize::from(has_first(l.mode)).min(objects.len());
+        let bytes = |o: &[&[u8]]| u32::try_from(o.iter().map(|v| v.len()).sum::<usize>()).map_err(|_| "over 4 GB".to_string());
+        let c = Carried { codec, first: bytes(&objects[..own])?, rest: bytes(&objects[own..])? };
+        let says = c.contents(l);
+        match (0..objects.len()).find(|&o| says.obj_len(o as u8) != Some(objects[o].len() as u32)) {
+            Some(o) => Err(format!("object {o} of {}: {} bytes, the header would say {:?}", objects.len(), objects[o].len(), says.obj_len(o as u8))),
+            None => Ok(c),
+        }
+    }
+
+    pub fn contents(&self, l: &Layout) -> Contents {
+        let own = has_first(l.mode);
+        let n = crate::receiver::n_objects(l) - usize::from(own);
+        Contents { codec: self.codec, first: own.then_some(self.first), n: n.max(1) as u16, rest: self.rest }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     pub modem: String,
@@ -88,6 +140,12 @@ pub struct Header {
     /// redundancy version 0..3 of the codewords (PROTOCOL 7.2, DECISIONS D5): 0 = the
     /// transmission itself; a repeat may send 1..3 (other bits of the same code)
     pub rv: u8,
+    pub carried: Carried,
+}
+
+/// "Send more" round `more` in the header's 3 bits: 0 the transmission itself, then 1..7 again and again.
+pub fn round_of(more: usize) -> u8 {
+    if more == 0 { 0 } else { ((more - 1) % 7 + 1) as u8 }
 }
 
 /// Why a layout from a header is refused ("" = fine).
@@ -133,7 +191,7 @@ pub fn check_layout(mode: u8, width: u16, height: u16, grid: u8) -> Result<Layou
     Ok(Layout { mode, width, height, cols: cols.max(1), rows: rows.max(1) })
 }
 
-/// 40 coded bytes. Err: a modem or FEC name not in the tables, or fields every receiver refuses
+/// The coded bytes. Err: a modem or FEC name not in the tables, or fields every receiver refuses
 /// (PROTOCOL 5.1, 16.3): a transmitter does not send what nobody can read (audit a3-4).
 pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     if let Some(why) = h.layout.problem() {
@@ -153,29 +211,61 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     pack(h)
 }
 
-/// The 40 coded bytes of any fields, also of a header [`encode`] refuses: what anybody can send
-/// (the receiver's tests). Our own transmitters call `encode`.
+/// The coded bytes of any fields that fit their bits, also of a header [`encode`] refuses: what anybody can send (the
+/// receiver's tests). Our own transmitters call `encode`.
 pub fn pack(h: &Header) -> Result<Vec<u8>, String> {
+    Ok(to_bytes(&polar::encode(&fields(h)?)))
+}
+
+fn to_bytes(bits: &[u8]) -> Vec<u8> {
+    bits.chunks(8).map(|c| c.iter().fold(0, |a, b| a << 1 | b)).collect()
+}
+
+fn fields(h: &Header) -> Result<Vec<u8>, String> {
     let base = h.modem.as_str();
     let modem_id = MODEM_IDS.iter().position(|m| *m == Some(base)).ok_or(format!("unknown modem {base:?}"))?;
     let fec_id = FEC_IDS.iter().position(|f| *f == Some(h.fec.as_str())).ok_or(format!("unknown FEC {:?}", h.fec))?;
-    let l = &h.layout;
-    let mut f = Vec::with_capacity(PAYLOAD_SIZE);
-    // byte 3: the redundancy version (since 2026-12-12; the RS parity until 2026-12-10)
-    f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, h.rv, h.depth, h.n_blocks]);
-    f.extend_from_slice(&h.first_block.to_be_bytes());
-    f.extend_from_slice(&h.image_id.to_be_bytes());
-    f.push(l.mode);
-    f.extend_from_slice(&l.width.to_be_bytes());
-    f.extend_from_slice(&l.height.to_be_bytes());
-    f.push((l.cols << 4) | l.rows);
-    // bytes 16, 17: the custom band until 2026-12-10 (DECISIONS B8, superseded), now 0
-    f.extend_from_slice(&[0, 0]);
-    f.extend_from_slice(&h.total_blocks.to_be_bytes());
-    f.extend_from_slice(&[h.postamble as u8, h.round]);
-    let crc = crc16_ccitt(&f, 0xFFFF);
-    f.extend_from_slice(&crc.to_be_bytes());
-    Ok(rs::encode(&f, HEADER_PARITY).expect("40 bytes fit"))
+    let depth = DEPTHS.iter().position(|&d| d == h.depth).ok_or(format!("depth {}: the header can say {DEPTHS:?}", h.depth))?;
+    let (l, c) = (&h.layout, &h.carried);
+    let kind = KINDS.iter().position(|&k| k == (l.mode, c.codec)).ok_or(format!("layout {} with codec {}", l.mode, c.codec))?;
+    // a raw object has no size, a file has only its number of objects
+    let (w, h_) = match l.mode {
+        0 => (1, 1),
+        3 => (l.width, 1),
+        _ => (l.width, l.height),
+    };
+    if w == 0 || h_ == 0 || (l.mode == 0 && (l.width, l.height) != (0, 0)) || (l.mode == 3 && l.height != 0) {
+        return Err(format!("layout {} of {} x {}", l.mode, l.width, l.height));
+    }
+    let (first, rest) = if has_first(l.mode) { (c.first, c.rest) } else { (c.rest >> 23, c.rest & MAX_PICTURE) };
+    if !has_first(l.mode) && c.first != 0 {
+        return Err(format!("layout {} has no preview", l.mode));
+    }
+    let mut f = Vec::with_capacity(polar::FIELD_BITS);
+    let mut put = |what: &str, v: u32, bits: u32| {
+        if v >> bits != 0 { return Err(format!("{what} {v} does not fit the header")); }
+        f.extend((0..bits).rev().map(|i| (v >> i) as u8 & 1));
+        Ok(())
+    };
+    put("version", VERSION as u32, 3)?;
+    put("postamble", h.postamble as u32, 1)?;
+    put("modem", modem_id as u32, 6)?;
+    put("FEC", fec_id as u32, 3)?;
+    put("redundancy version", h.rv as u32, 2)?;
+    put("depth", depth as u32, 4)?;
+    put("blocks", h.n_blocks as u32, 8)?;
+    put("first block", h.first_block as u32, 16)?;
+    put("total blocks", h.total_blocks as u32, 16)?;
+    put("id", h.image_id as u32, 16)?;
+    put("kind", kind as u32, 4)?;
+    put("width", w as u32 - 1, 13)?;
+    put("height", h_ as u32 - 1, 13)?;
+    put("columns", l.cols as u32, 4)?;
+    put("rows", l.rows as u32, 4)?;
+    put("round", h.round as u32, 3)?;
+    put("preview's bytes", first, 13)?;
+    put("bytes", rest, 23)?;
+    Ok(f)
 }
 
 /// What decoding found besides the header: a sound header of a NEWER version, or one
@@ -191,85 +281,65 @@ pub enum Newer {
 /// The highest layout mode this receiver knows (0..=5, PROTOCOL 10).
 const MAX_LAYOUT: u8 = 5;
 
-fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>) -> Option<Header> {
-    let (payload, _) = rs::decode(coded, HEADER_PARITY, erasures)?;
-    let (fields, crc) = payload.split_at(PAYLOAD_SIZE - 2);
-    if u16::from_be_bytes([crc[0], crc[1]]) != crc16_ccitt(fields, 0xFFFF) {
-        return None;
-    }
-    let u16_at = |i: usize| u16::from_be_bytes([fields[i], fields[i + 1]]);
-    let (version, modem_id, fec_id, rv, depth, n_blocks) =
-        (fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
-    let (first_block, image_id) = (u16_at(6), u16_at(8));
-    let (mode, width, height, grid) = (fields[10], u16_at(11), u16_at(13), fields[15]);
-    let (lo, hi, total, flags, rnd) = (fields[16], fields[17], u16_at(18), fields[20], fields[21]);
+/// The header of soft bits in the order on air (positive: a 0): CRC and field checks.
+pub fn decode_soft(llr: &[f64], newer: &mut Vec<Newer>) -> Option<Header> {
+    let bits = polar::decode(llr)?;
+    let mut at = 0;
+    let mut get = |n: usize| { at += n; bits[at - n..at].iter().fold(0u32, |a, &b| a << 1 | b as u32) };
+    let (version, postamble, modem_id, fec_id, rv, depth) = (get(3) as u8, get(1) == 1, get(6) as usize, get(3) as usize, get(2) as u8, get(4));
+    let (n_blocks, first_block, total, image_id) = (get(8) as u8, get(16) as u16, get(16) as u16, get(16) as u16);
+    let (kind, w, h, grid, round) = (get(4) as usize, get(13) as u16 + 1, get(13) as u16 + 1, get(8) as u8, get(3) as u8);
+    let (first, rest) = (get(13), get(23));
     if version > VERSION {
         newer.push(Newer::Version(version));
     }
-    let fec = FEC_IDS.get(fec_id as usize).copied().flatten();
-    if version == VERSION && modem_id as usize >= MODEM_IDS.len() && fec.is_some()
-        && depth != 0 && rv <= 3 && mode <= MAX_LAYOUT {
-        newer.push(Newer::ModemId(modem_id));
+    if version != VERSION {
+        return None;
     }
-    // the same for a layout added after this receiver (RX-29 was silent on layout 5): all
-    // else in the header is right, only the mode is unknown. (The reserved bytes must be 0
-    // too, so random bytes that passed RS and CRC are not taken for a newer sender.)
-    if version == VERSION && (modem_id as usize) < MODEM_IDS.len() && fec.is_some()
-        && depth != 0 && rv <= 3 && lo == 0 && hi == 0 && mode > MAX_LAYOUT {
-        newer.push(Newer::Layout(mode));
+    let fec = FEC_IDS.get(fec_id).copied().flatten();
+    if modem_id >= MODEM_IDS.len() && fec.is_some() && kind < KINDS.len() {
+        newer.push(Newer::ModemId(modem_id as u8));
     }
-    // a retired FEC id (0, packet RS), rv > 3 or rv != 0 with a code that has no
-    // redundancy versions (the regular ones), a reserved byte other than 0: garbage (PROTOCOL 5.1)
-    let has_rv = fec.is_some_and(|f| crate::ldpc::full_of(f).is_some());
-    if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec.is_none()
-        || depth == 0 || rv > 3 || (rv != 0 && !has_rv)
-        // the old custom-band bytes must be 0: anything else is garbage (PROTOCOL 5.2)
-        || lo != 0 || hi != 0 {
+    if modem_id < MODEM_IDS.len() && fec.is_some() && kind >= KINDS.len() {
+        newer.push(Newer::Layout(kind as u8));
+    }
+    // a retired FEC id (0, packet RS), or rv != 0 with a code that has no redundancy versions
+    // (the regular ones): garbage (PROTOCOL 5.1)
+    let fec = fec?;
+    if rv != 0 && crate::ldpc::full_of(fec).is_none() {
         return None;
     }
     if total != 0 && first_block as u32 + n_blocks as u32 > total as u32 {
         return None;
     }
-    let modem = MODEM_IDS[modem_id as usize]?.to_string();
+    let modem = MODEM_IDS.get(modem_id).copied().flatten()?.to_string();
+    let &(mode, codec) = KINDS.get(kind)?;
+    let (width, height) = match mode { 0 => (0, 0), 3 => (w, 0), _ => (w, h) };
     let layout = check_layout(mode, width, height, grid).ok()?;
     // an analog or neural body is one picture (PROTOCOL 12); as another layout its size would not
     // have been checked: 0 x 0 stopped the receiver (audit a2-2)
     if crate::analog::is_analog(&modem) && mode != crate::picture::LAYOUT_IMAGE {
         return None;
     }
-    Some(Header { modem, fec: fec?.to_string(), depth, n_blocks,
-                  first_block, image_id, layout, total_blocks: total, postamble: flags & 1 == 1,
-                  round: rnd, rv })
+    let carried = if has_first(mode) { Carried { codec, first, rest } } else { Carried { codec, first: 0, rest: rest | first.checked_mul(1 << 23)? } };
+    Some(Header { modem, fec: fec.to_string(), depth: DEPTHS[depth as usize], n_blocks,
+                  first_block, image_id, layout, total_blocks: total, postamble, round, rv, carried })
 }
 
-/// RS decode, CRC and field checks. Weak bytes (quality < 0.4) are tried as erasures
-/// first, then only the HEADER_PARITY / 2 weakest, then none.
-pub fn decode(coded: &[u8], quality: Option<&[f64]>, newer: &mut Vec<Newer>) -> Option<Header> {
-    let mut tries: Vec<Option<Vec<usize>>> = vec![None];
-    if let Some(q) = quality {
-        let weak: Vec<usize> = (0..q.len()).filter(|&i| q[i] < 0.4).collect();
-        let mut by_q = weak.clone();
-        by_q.sort_by(|&a, &b| q[a].total_cmp(&q[b])); // weakest first (stable)
-        let mut weakest: Vec<usize> = by_q.into_iter().take(HEADER_PARITY / 2).collect();
-        weakest.sort();
-        tries = vec![Some(weak), Some(weakest), None];
-    }
-    for e in &tries {
-        if let Some(h) = decode_with(coded, e.as_deref(), newer) {
-            return Some(h);
-        }
-    }
-    None
+/// The header of the bytes [`pack`] gave (tests; from the air: [`decode_soft`]).
+pub fn decode(coded: &[u8], newer: &mut Vec<Newer>) -> Option<Header> {
+    let llr: Vec<f64> = coded.iter().flat_map(|b| (0..8).rev().map(move |i| 1.0 - 2.0 * (b >> i & 1) as f64)).collect();
+    decode_soft(&llr, newer)
 }
 
 /// The header's kind on air (the preamble's blip says which follows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// 4-FSK, 62.5 baud, frequency hopping (2.56 s)
+    /// 4-FSK, 62.5 baud, frequency hopping (2.05 s)
     Robust,
-    /// narrow-bpsk, 5 OFDM symbols (0.24 s)
+    /// narrow-bpsk, 4 OFDM symbols (0.19 s)
     Fast,
-    /// air-bpsk, 8 symbols, the 40 bytes 29 times (0.8 s; header v8)
+    /// air-bpsk, 8 symbols, the 32 bytes 36 times (0.8 s)
     Air,
 }
 
@@ -279,41 +349,44 @@ fn air_modem() -> OfdmModem {
     OfdmModem::by_name("air-bpsk").expect("air-bpsk").unturned()
 }
 
-/// (modem, block bytes, copies) of the air kind.
-fn air() -> (OfdmModem, usize, usize) {
+/// (modem, block bytes) of the air kind; the frame goes as many times as it fits.
+fn air() -> (OfdmModem, usize) {
     let m = air_modem();
     let n_bytes = AIR_HEADER_SYMBOLS * m.row_bits[0] / 8;
-    (m, n_bytes, n_bytes / CODED_SIZE)
+    (m, n_bytes)
 }
 
-/// 40 coded bytes (a header or analog's meta frame) in header kind `kind`.
+/// The coded bytes of a header or of analog's meta frame in header kind `kind`.
 pub fn modulate_coded(coded: &[u8], kind: Kind) -> Vec<f64> {
     match kind {
         Kind::Robust => fsk_modulate(coded, &FskParams::header()),
         Kind::Fast => OfdmModem::by_name("narrow-bpsk").expect("narrow-bpsk").unturned().modulate_block(coded),
         Kind::Air => {
-            let (m, n_bytes, copies) = air();
-            let mut block: Vec<u8> = coded.repeat(copies);
-            block.resize(n_bytes, 0);
-            m.modulate_block(&block)
+            let (m, _) = air();
+            m.modulate_block(&air_block(coded))
         }
     }
 }
 
-/// The 40 bytes of the air kind's block, repeated, zero-padded (for the vector).
+/// The air kind's block: the frame repeated, zero-padded.
 pub fn air_block(coded: &[u8]) -> Vec<u8> {
-    let (_, n_bytes, copies) = air();
-    let mut block = coded.repeat(copies);
+    let (_, n_bytes) = air();
+    let mut block = coded.repeat(n_bytes / coded.len());
     block.resize(n_bytes, 0);
     block
 }
 
 pub fn n_samples(kind: Kind) -> usize {
+    n_samples_of(kind, CODED_SIZE)
+}
+
+/// Samples of a frame of `coded` bytes.
+pub fn n_samples_of(kind: Kind, coded: usize) -> usize {
     match kind {
-        Kind::Robust => FskParams::header().samples_for_bytes(CODED_SIZE),
-        Kind::Fast => OfdmModem::by_name("narrow-bpsk").unwrap().unturned().samples_for_bytes(CODED_SIZE),
+        Kind::Robust => FskParams::header().samples_for_bytes(coded),
+        Kind::Fast => OfdmModem::by_name("narrow-bpsk").unwrap().unturned().samples_for_bytes(coded),
         Kind::Air => {
-            let (m, n_bytes, _) = air();
+            let (m, n_bytes) = air();
             m.samples_for_bytes(n_bytes)
         }
     }
@@ -331,20 +404,21 @@ mod tests {
         Header { modem: "narrow-qpsk".into(), fec: "ldpc23".into(), depth: 24,
                  n_blocks: 7, first_block: 14, image_id: 0xBEEF,
                  layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
-                 total_blocks: 30, postamble: true, round: 2, rv: 3 }
+                 total_blocks: 30, postamble: true, round: 2, rv: 3, carried: Carried { codec: CODEC_WEBP, first: 900, rest: 70_000 } }
     }
 
+    fn with(f: &dyn Fn(&mut Header)) -> Header { let mut h = sample(); f(&mut h); h }
+
     /// A header with a right CRC but impossible numbers (blocks after the end, a picture of no
-    /// or too many pixels, a file of no parts) is refused: they size the receiver's memory. The
-    /// transmitter refuses to send exactly those (audit a3-4).
+    /// or too many pixels, strips that do not fit) is refused: they size the receiver's memory. The
+    /// transmitter refuses to send exactly those (audit a3-4). What the bits cannot say is refused before.
     #[test]
     fn impossible_headers_refused() {
         let seen = |h: &Header| {
-            let read = decode(&pack(h).unwrap(), None, &mut vec![]).is_some();
+            let read = pack(h).ok().and_then(|c| decode(&c, &mut vec![])).is_some();
             assert_eq!(encode(h).is_ok(), read, "sent = received: {h:?}");
             read
         };
-        let with = |f: &dyn Fn(&mut Header)| { let mut h = sample(); f(&mut h); h };
         assert!(seen(&sample()));
         assert!(seen(&with(&|h| (h.first_block, h.n_blocks, h.total_blocks) = (23, 7, 30))));
         assert!(!seen(&with(&|h| (h.first_block, h.n_blocks, h.total_blocks) = (24, 7, 30))), "blocks after the end");
@@ -352,13 +426,18 @@ mod tests {
         for (w, h_) in [(0, 240), (320, 0), (8193, 240), (320, 65535), (8192, 8192)] {
             assert!(!seen(&with(&|h| (h.layout.width, h.layout.height) = (w, h_))), "{w} x {h_}");
         }
+        let file = |w, h_| with(&|h| { h.layout = Layout { mode: 3, width: w, height: h_, cols: 1, rows: 1 }; h.carried = Carried { codec: CODEC_FILE, first: 0, rest: 5 } });
+        assert!(seen(&file(1, 0)) && seen(&file(255, 0)));
         for (w, h_) in [(0, 0), (256, 0), (5, 1)] {
-            assert!(!seen(&with(&|h| h.layout = Layout { mode: 3, width: w, height: h_, cols: 1, rows: 1 })), "file {w} {h_}");
+            assert!(!seen(&file(w, h_)), "file {w} {h_}");
         }
-        for l in [Layout { mode: 6, ..sample().layout }, Layout { mode: 4, rows: 0, ..sample().layout }] {
-            assert!(!seen(&with(&|h| h.layout = l)), "{l:?}");
+        let strips = |rows| with(&|h| { h.layout = Layout { mode: 4, rows, ..sample().layout }; h.carried = Carried { codec: CODEC_AV1, first: 0, rest: 5 } });
+        assert!(seen(&strips(2)) && !seen(&strips(0)));
+        assert!(!seen(&with(&|h| h.layout.mode = 6)));
+        for f in [&(|h: &mut Header| h.depth = 0) as &dyn Fn(&mut Header), &|h| h.depth = 9, &|h| h.round = 8, &|h| h.carried.first = MAX_FIRST + 1,
+                  &|h| h.carried.rest = MAX_PICTURE + 1, &|h| h.carried.codec = CODEC_AV1] {
+            assert!(!seen(&with(f)));
         }
-        assert!(!seen(&with(&|h| h.depth = 0)));
     }
 
     /// The one check of the layout fields, for headers and M-FSK descriptions; an analog modem
@@ -375,9 +454,11 @@ mod tests {
         assert_eq!(check_layout(6, 64, 48, 0), Err(LayoutError::Newer(6)));
         for (modem, mode, want) in [("air-analog", 1, true), ("air-analog", 0, false), ("air-analog", 2, false), ("air-analog", 3, false),
                                     ("air-jscc-c16-ml", 1, true), ("air-jscc-c16-ml", 0, false), ("air-16qam", 0, true)] {
-            let layout = Layout { mode, width: 64, height: if mode == 3 { 0 } else { 48 }, cols: 1, rows: 1 };
-            let h = Header { modem: modem.into(), rv: 0, fec: "ldpc".into(), layout, ..sample() };
-            assert_eq!(decode(&pack(&h).unwrap(), None, &mut vec![]).is_some(), want, "{modem}, layout {mode}");
+            let (width, height) = match mode { 0 => (0, 0), 3 => (64, 0), _ => (64, 48) };
+            let layout = Layout { mode, width, height, cols: 1, rows: 1 };
+            let carried = Carried { codec: if mode == 3 { CODEC_FILE } else { CODEC_WEBP }, first: 0, rest: 0 };
+            let h = Header { modem: modem.into(), rv: 0, fec: "ldpc".into(), layout, carried, ..sample() };
+            assert_eq!(decode(&pack(&h).unwrap(), &mut vec![]).is_some(), want, "{modem}, layout {mode}");
             assert_eq!(encode(&h).is_ok(), want, "{modem}, layout {mode}");
         }
     }
@@ -385,105 +466,104 @@ mod tests {
     /// More than 15 tiles either way does not fit the 4 bits: refused, not cut.
     #[test]
     fn too_many_tiles_refused() {
-        let mut h = sample();
-        for (c, r) in [(15, 15), (1, 1)] {
-            h.layout.cols = c;
-            h.layout.rows = r;
-            assert!(encode(&h).is_ok(), "{c} x {r}");
-        }
-        for (c, r) in [(15, 17), (16, 1), (1, 16)] {
-            h.layout.cols = c;
-            h.layout.rows = r;
-            assert!(encode(&h).is_err(), "{c} x {r}");
+        for (c, r, ok) in [(15, 15, true), (1, 1, true), (15, 17, false), (16, 1, false), (1, 16, false)] {
+            assert_eq!(encode(&with(&|h| (h.layout.cols, h.layout.rows) = (c, r))).is_ok(), ok, "{c} x {r}");
         }
     }
 
+    /// Every field at its ends comes back, 12 wrong bits of the 256 do not matter.
     #[test]
     fn round_trip_with_errors() {
-        let h = sample();
-        let mut c = encode(&h).unwrap();
-        assert_eq!(c.len(), CODED_SIZE);
-        for i in 0..8 {
-            c[i * 5] ^= 0x33;
+        let file = Header { modem: "ultra-room-16qam".into(), fec: "ldpc12".into(), depth: 64, n_blocks: 255, first_block: 65_000, image_id: 0,
+                            layout: Layout { mode: 3, width: 255, height: 0, cols: 1, rows: 1 }, total_blocks: 65_535, postamble: false,
+                            round: 7, rv: 0, carried: Carried { codec: CODEC_FILE, first: 0, rest: u32::MAX } };
+        let picture = with(&|h| { h.layout = Layout { mode: 5, width: 8192, height: 4096, cols: 15, rows: 15 };
+                                  h.carried = Carried { codec: CODEC_AV1, first: MAX_FIRST, rest: MAX_PICTURE } });
+        for h in [sample(), file, picture] {
+            let mut c = encode(&h).unwrap();
+            assert_eq!(c.len(), CODED_SIZE);
+            assert_eq!(decode(&c, &mut vec![]), Some(h.clone()));
+            for i in 0..12 { c[(i * 21 + 5) / 8] ^= 0x80 >> ((i * 21 + 5) % 8); }
+            assert_eq!(decode(&c, &mut vec![]), Some(h));
         }
-        let mut newer = vec![];
-        assert_eq!(decode(&c, None, &mut newer), Some(h));
     }
 
-    /// Bytes 16, 17 (the custom band until 2026-12-10) other than 0, byte 3 (rv) above 3,
-    /// or fec_id 0 (packet RS, retired): garbage, refused.
+    /// The coded bytes of `h` with the bits from `at` on changed to the `n` low bits of `v`.
+    fn changed(h: &Header, at: usize, n: usize, v: u32) -> Vec<u8> {
+        let mut f = fields(h).unwrap();
+        (0..n).for_each(|i| f[at + i] = (v >> (n - 1 - i)) as u8 & 1);
+        to_bytes(&polar::encode(&f))
+    }
+
+    /// fec_id 0 (packet RS) and retired modems: garbage, refused, and nothing newer.
     #[test]
     fn retired_fields_refused() {
-        let (payload, _) = rs::decode(&encode(&sample()).unwrap(), HEADER_PARITY, None).unwrap();
-        for (i, v) in [(16, 10u8), (17, 20u8), (3, 4u8), (3, 32u8), (2, 0u8)] {
-            let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
-            f[i] = v;
-            let crc = crc16_ccitt(&f, 0xFFFF);
-            f.extend_from_slice(&crc.to_be_bytes());
-            let c = rs::encode(&f, HEADER_PARITY).unwrap();
-            assert_eq!(decode(&c, None, &mut vec![]), None, "byte {i}");
+        for (at, n, v) in [(10, 3, 0), (4, 6, 4)] {
+            let mut newer = vec![];
+            assert_eq!(decode(&changed(&sample(), at, n, v), &mut newer), None, "bits {at}");
+            assert!(newer.is_empty(), "{newer:?}");
         }
     }
 
-    /// A header right in all but an unknown layout mode (6, 255): not decoded, reported as
-    /// newer; a known mode reports nothing; garbage in a reserved byte is not "newer".
+    /// A header right in all but an unknown version, modem or kind: not decoded, reported as newer.
     #[test]
-    fn unknown_layout_says_newer() {
-        let (payload, _) = rs::decode(&encode(&sample()).unwrap(), HEADER_PARITY, None).unwrap();
-        let coded = |edits: &[(usize, u8)]| {
-            let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
-            for &(i, v) in edits { f[i] = v; }
-            let crc = crc16_ccitt(&f, 0xFFFF);
-            f.extend_from_slice(&crc.to_be_bytes());
-            rs::encode(&f, HEADER_PARITY).unwrap()
-        };
-        for mode in [6u8, 255] {
+    fn unknown_values_say_newer() {
+        let modem = MODEM_IDS.len() as u32;
+        let kind = KINDS.len() as u32;
+        for (at, n, v, want) in [(0, 3, 2, Newer::Version(2)), (4, 6, modem, Newer::ModemId(modem as u8)), (75, 4, kind, Newer::Layout(kind as u8)), (75, 4, 15, Newer::Layout(15))] {
             let mut newer = vec![];
-            assert_eq!(decode(&coded(&[(10, mode)]), None, &mut newer), None);
-            assert!(newer.contains(&Newer::Layout(mode)), "{mode}: {newer:?}");
+            assert_eq!(decode(&changed(&sample(), at, n, v), &mut newer), None);
+            assert_eq!(newer, [want]);
         }
         let mut newer = vec![];
-        assert!(decode(&coded(&[]), None, &mut newer).is_some());
-        assert!(newer.is_empty(), "{newer:?}");
-        let mut newer = vec![];
-        decode(&coded(&[(10, 6), (16, 1)]), None, &mut newer);
-        assert!(newer.is_empty(), "a reserved byte set: garbage, {newer:?}");
+        assert!(decode(&changed(&sample(), 0, 3, VERSION as u32), &mut newer).is_some() && newer.is_empty());
     }
 
     /// rv 0..3 travels with the 5G NR codes; the regular codes have no redundancy
     /// versions: rv != 0 with them is refused by the transmitter and by the receiver.
     #[test]
     fn redundancy_version_field() {
-        let mut h = sample();
         for rv in 0..4 {
-            h.rv = rv;
-            assert_eq!(decode(&encode(&h).unwrap(), None, &mut vec![]), Some(h.clone()), "rv {rv}");
+            let h = with(&|h| h.rv = rv);
+            assert_eq!(decode(&encode(&h).unwrap(), &mut vec![]), Some(h), "rv {rv}");
         }
-        h.rv = 4;
-        assert!(encode(&h).is_err());
-        h.fec = "ldpc23-reg".into();
-        h.rv = 1;
-        assert!(encode(&h).is_err());
-        h.rv = 0;
-        let (payload, _) = rs::decode(&encode(&h).unwrap(), HEADER_PARITY, None).unwrap();
-        let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
-        f[3] = 1;
-        let crc = crc16_ccitt(&f, 0xFFFF);
-        f.extend_from_slice(&crc.to_be_bytes());
-        assert_eq!(decode(&rs::encode(&f, HEADER_PARITY).unwrap(), None, &mut vec![]), None);
+        assert!(encode(&with(&|h| h.rv = 4)).is_err());
+        let old = |rv| with(&|h| (h.fec, h.rv) = ("ldpc23-reg".into(), rv));
+        assert!(encode(&old(1)).is_err() && encode(&old(0)).is_ok());
+        assert_eq!(decode(&pack(&old(1)).unwrap(), &mut vec![]), None);
+    }
+
+    /// What the header says of the objects gives back their lengths; objects not cut evenly cannot be said.
+    #[test]
+    fn carried_objects() {
+        let o = |n: usize| vec![7u8; n];
+        let file = Layout { mode: 3, width: 3, height: 0, cols: 1, rows: 1 };
+        let (a, b, c) = (o(500), o(500), o(499));
+        assert_eq!(Carried::of(&file, CODEC_FILE, &[&a, &b, &c]), Ok(Carried { codec: CODEC_FILE, first: 0, rest: 1499 }));
+        assert!(Carried::of(&file, CODEC_FILE, &[&c, &b, &a]).is_err());
+        let picture = Layout { mode: 5, width: 640, height: 480, cols: 2, rows: 4 };
+        let small = o(77);
+        let got = Carried::of(&picture, CODEC_AV1, &[&small, &a, &c]).unwrap();
+        assert_eq!(got, Carried { codec: CODEC_AV1, first: 77, rest: 999 });
+        assert_eq!((0..4).map(|i| got.contents(&picture).obj_len(i)).collect::<Vec<_>>(), [Some(77), Some(500), Some(499), None]);
     }
 
     #[test]
     fn air_kind_sizes() {
-        // 1564 carriers, 1173 data per symbol: 8 x 1173 / 8 = 1173 bytes, 29 copies
-        let (_, n, copies) = air();
-        assert_eq!((n, copies), (1173, 29));
+        // 1564 carriers, 1173 data per symbol: 8 x 1173 / 8 = 1173 bytes, 36 copies of a header
+        let (_, n) = air();
+        assert_eq!((n, n / CODED_SIZE), (1173, 36));
+    }
+
+    #[test]
+    fn rounds_fit_their_bits() {
+        assert_eq!([0, 1, 2, 7, 8, 14, 15].map(round_of), [0, 1, 2, 7, 1, 7, 1]);
     }
 }
 
 // --- receiver -------------------------------------------------------------------------
 
-/// What demodulating the 40 coded bytes of one kind gives.
+/// What demodulating the coded bytes of one frame gives.
 #[derive(Debug, Clone)]
 pub struct Coded {
     pub data: Vec<u8>,
@@ -492,39 +572,40 @@ pub struct Coded {
     pub llr: Vec<f64>,
 }
 
-/// The 40 coded bytes at `start`; None past the end of the audio. Air kind: the copies'
+/// The frame of `n_coded` bytes at `start`; None past the end of the audio. Air kind: the copies'
 /// soft bits added, quality = each byte's weakest |sum| over the median (clipped to 0..1).
-pub fn demodulate_coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind) -> Option<Coded> {
-    coded(samples, start, freq_offset_hz, kind, false)
+pub fn demodulate_coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, n_coded: usize) -> Option<Coded> {
+    coded(samples, start, freq_offset_hz, kind, n_coded, false)
 }
 
 /// `early`: the air kind read in the profile's other window (OfdmModem::other_window).
-fn coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, early: bool) -> Option<Coded> {
+fn coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, n_coded: usize, early: bool) -> Option<Coded> {
     match kind {
         Kind::Robust => {
-            let (data, quality, t, llr) = crate::signals::fsk_demodulate_block(
-                samples, start, CODED_SIZE, &FskParams::header(), freq_offset_hz)?;
-            Some(Coded { data, quality, timing_offset: t, llr })
+            let (mags, t) = crate::signals::fsk_block_magnitudes(samples, start, n_coded, &FskParams::header(), freq_offset_hz)?;
+            let (data, quality, _) = crate::signals::fsk_decide(&mags);
+            Some(Coded { data, quality, timing_offset: t, llr: crate::signals::fsk_soft(&mags) })
         }
         Kind::Fast => {
             let m = OfdmModem::by_name("narrow-bpsk").unwrap().unturned();
-            let d = m.demodulate_block(samples, start, CODED_SIZE, freq_offset_hz, None, None).ok()?;
+            let d = m.demodulate_block(samples, start, n_coded, freq_offset_hz, None, None).ok()?;
             Some(Coded { data: d.data, quality: d.quality, timing_offset: d.timing_offset, llr: d.llr })
         }
         Kind::Air => {
-            let (mut m, n_bytes, copies) = air();
+            let (mut m, n_bytes) = air();
+            let copies = n_bytes / n_coded;
             if early {
                 m = m.other_window()?;
             }
             let d = m.demodulate_block(samples, start, n_bytes, freq_offset_hz, None, None).ok()?;
-            let nb = CODED_SIZE * 8;
+            let nb = n_coded * 8;
             let mut llr = vec![0.0f64; nb];
             for c in 0..copies {
                 for (i, l) in llr.iter_mut().enumerate() {
                     *l += d.llr[c * nb + i];
                 }
             }
-            let mut data = vec![0u8; CODED_SIZE];
+            let mut data = vec![0u8; n_coded];
             for (i, &l) in llr.iter().enumerate() {
                 if l < 0.0 {
                     data[i / 8] |= 0x80 >> (i % 8);
@@ -541,14 +622,14 @@ fn coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, early: 
 /// The header that should start at `start`: (header or None, timing offset).
 pub fn demodulate(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind,
                   newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
-    match demodulate_coded(samples, start, freq_offset_hz, kind) {
+    match demodulate_coded(samples, start, freq_offset_hz, kind, CODED_SIZE) {
         None => (None, 0.0),
         Some(c) => {
-            let h = decode(&c.data, Some(&c.quality), newer);
+            let h = decode_soft(&c.llr, newer);
             if h.is_none() && kind == Kind::Air {
                 // a room whose first arrivals come well before the strongest (DECISIONS B23)
-                if let Some(e) = coded(samples, start, freq_offset_hz, kind, true) {
-                    if let Some(h) = decode(&e.data, Some(&e.quality), newer) {
+                if let Some(e) = coded(samples, start, freq_offset_hz, kind, CODED_SIZE, true) {
+                    if let Some(h) = decode_soft(&e.llr, newer) {
                         return (Some(h), e.timing_offset);
                     }
                 }
@@ -567,7 +648,7 @@ mod rx_tests {
         let h = Header { modem: "air-1024qam".into(), fec: "ldpc23".into(), depth: 24,
                          n_blocks: 3, first_block: 0, image_id: 77,
                          layout: Layout { mode: 1, width: 1920, height: 1080, cols: 1, rows: 1 },
-                         total_blocks: 3, postamble: false, round: 0, rv: 0 };
+                         total_blocks: 3, postamble: false, round: 0, rv: 0, carried: Carried { codec: CODEC_WEBP, first: 0, rest: 123_456 } };
         for kind in [Kind::Robust, Kind::Fast, Kind::Air] {
             let mut x = vec![0.0; 500];
             x.extend(modulate(&h, kind).unwrap());

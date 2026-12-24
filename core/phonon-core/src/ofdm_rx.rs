@@ -463,7 +463,7 @@ impl OfdmModem {
             }
         }
 
-        let is_pilot = |s: usize, j: usize| (j + s) % ps == 0;
+        let is_pilot = |s: usize, j: usize| self.is_pilot(s, j);
         let mut obs = vec![Complex64::new(0.0, 0.0); n_sym * nc];
         for s in 0..n_sym {
             for j in 0..nc {
@@ -642,7 +642,7 @@ impl OfdmModem {
         let mut cell_error: Option<Vec<f64>> = None;
         if self.wiener && prior.is_none() && capture.is_none() && any_good {
             let seen_pilot: Vec<bool> = w.iter().map(|&v| v > 0.0).collect();
-            let cells = wiener::estimate(&aligned, &seen_pilot, n_sym, &self.carriers, n);
+            let cells = wiener::estimate(&aligned, &seen_pilot, n_sym, &self.carriers, n, ps);
             let by_carrier: Vec<f64> = (0..nc).map(|j| (0..n_sym).map(|s| cells.surprise[s * nc + j]).sum()).collect();
             let carrier = if p.name == "narrow" { noise_beside_tones(&by_carrier, &looks, NOISE_SMOOTH_CARRIERS) }
                           else { smooth_carriers(&by_carrier, &looks, NOISE_SMOOTH_CARRIERS) };
@@ -900,21 +900,26 @@ mod tests {
     fn clean_loopback_every_modulation() {
         for name in ["narrow-bpsk", "narrow-qpsk", "room-16qam", "air-64qam", "air-1024qam",
                      "air-1024qam-lo64", "ultra-qpsk"] {
-            let data: Vec<u8> = (0..2040u32).map(|i| (i * 7 + 3) as u8).collect();
+            // (whole codewords' bytes, 8 symbols at least, as every block of air: in fewer some carriers have
+            // no pilot in any symbol)
+            let modem = OfdmModem::by_name(name).unwrap();
+            let len = (1..).map(|k| 2040 * k).find(|&n| modem.n_symbols(n) >= 8).unwrap();
+            let data: Vec<u8> = (0..len as u32).map(|i| (i * 7 + 3) as u8).collect();
             let loopback = |m: &OfdmModem| {
                 let mut x = vec![0.0; 1000];
                 x.extend(m.modulate_block(&data));
                 x.extend(vec![0.0; 1000]);
                 m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap()
             };
-            // Without PAPR reduction the modulator and the demodulator are exact inverses.
+            // Without PAPR reduction the modulator and the demodulator are exact inverses. (Peaks of 20 dB:
+            // nothing to reduce. `None` is a level at which full scale cuts the peaks of 1560 carriers: -34 dB)
             let mut exact = OfdmModem::by_name(name).unwrap();
-            exact.papr_db = None;
+            exact.papr_db = Some(20.0);
             assert_eq!(loopback(&exact).data, data, "{name}");
             // With the default targets (TX-10, DECISIONS B7) the clipping noise may flip a
             // rare raw bit even on a clean channel (the LDPC code fixes it); only its level
             // is checked here.
-            let r = loopback(&OfdmModem::by_name(name).unwrap());
+            let r = loopback(&modem);
             assert!(r.snr_db.unwrap() > 12.0, "{name}: snr {:?}", r.snr_db); // PAPR clipping noise
         }
     }

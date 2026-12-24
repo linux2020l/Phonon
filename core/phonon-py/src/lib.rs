@@ -86,25 +86,25 @@ fn ofdm_modulate_block(name: &str, data: &[u8], papr_reduction: bool) -> PyResul
         ic::ofdm::OfdmModem::by_name(name).ok_or_else(unknown)?
     } else {
         let (p, md) = ic::ofdm::split_name(name).ok_or_else(unknown)?;
-        ic::ofdm::OfdmModem::new(ic::ofdm::profile(p).ok_or_else(unknown)?,
+        ic::ofdm::OfdmModem::new(ic::ofdm::data_profile(p, md).ok_or_else(unknown)?,
                                  ic::ofdm::modulation(md).ok_or_else(unknown)?, None, None)
     };
     Ok(m.modulate_block(data))
 }
 
-/// The segment header's 40 bytes on air (header.encode), from its fields; layout =
+/// The segment header's 32 bytes on air (header.encode), from its fields; layout =
 /// (mode, width, height, cols, rows).
 #[pyfunction]
 #[pyo3(signature = (modem, fec, depth, n_blocks, first_block, image_id, layout, total_blocks,
-                    postamble=false, round=0, rv=0))]
+                    postamble=false, round=0, rv=0, codec=1, first=0, rest=0))]
 #[allow(clippy::too_many_arguments)]
 fn header_encode<'py>(py: Python<'py>, modem: &str, fec: &str, depth: u8, n_blocks: u8,
                       first_block: u16, image_id: u16, layout: (u8, u16, u16, u8, u8), total_blocks: u16,
-                      postamble: bool, round: u8, rv: u8) -> PyResult<Bound<'py, PyBytes>> {
+                      postamble: bool, round: u8, rv: u8, codec: u8, first: u32, rest: u32) -> PyResult<Bound<'py, PyBytes>> {
     let (mode, width, height, cols, rows) = layout;
     let h = ic::header::Header { modem: modem.into(), fec: fec.into(), depth, n_blocks, first_block,
                                  image_id, layout: ic::header::Layout { mode, width, height, cols, rows },
-                                 total_blocks, postamble, round, rv };
+                                 total_blocks, postamble, round, rv, carried: ic::header::Carried { codec, first, rest } };
     ic::header::encode(&h).map(|b| PyBytes::new(py, &b)).map_err(PyValueError::new_err)
 }
 

@@ -47,16 +47,17 @@ fn text_came(done: &[Done], after: &str) {
     assert!(f.is_ok_and(|f| f.data == TEXT), "{after}: the text after it was not received");
 }
 
-/// An analog header of a picture without pixels, or of a file (audit a2-2): it stopped the receiver
-/// until Stop, with an error at every piece of sound.
+/// An analog header of a file, or of the smallest pictures (audit a2-2: one without pixels stopped the
+/// receiver until Stop, with an error at every piece of sound; the header has no such size now).
 #[test]
 fn an_analog_picture_of_no_size() {
     let modem = "air-analog";
-    std::thread::scope(|s| [(0, 0, 0), (0, 16, 0), (0, 0, 16), (3, 5, 0)].map(|(mode, w, h)| s.spawn(move || {
+    std::thread::scope(|s| [(1, 1, 1), (1, 16, 1), (1, 1, 16), (3, 5, 0)].map(|(mode, w, h)| s.spawn(move || {
         let (m, kind) = (ic::analog::modem(), ic::receiver::header_kind(modem));
         let header = Header { modem: modem.into(), fec: "ldpc12".into(), depth: 1, n_blocks: 1, first_block: 0, image_id: 5,
                               layout: Layout { mode, width: w, height: h, cols: 1, rows: 1 }, total_blocks: 0,
-                              postamble: false, round: 0, rv: 0 };
+                              postamble: false, round: 0, rv: 0,
+                              carried: ic::header::Carried { codec: if mode == 3 { ic::packet::CODEC_FILE } else { ic::packet::CODEC_WEBP }, ..Default::default() } };
         let (ng, kinds) = ic::analog::layout(w as usize, h as usize, true);
         let n = ic::analog::n_symbols(&m, ng.div_ceil(4).div_ceil(3) * kinds.len()).unwrap();
         let meta = ic::analog::Meta { grey: true, n_sym: n as u16, keep: 1, lam: [30; 18] };

@@ -377,7 +377,7 @@ pub const HEADER_BYTES: usize = 5;
 /// The packet behind it (packet.rs, its CRC-32 over the whole message): 122 bytes.
 pub const PACKET_BYTES: usize = MESSAGE_BYTES - HEADER_BYTES;
 /// Fountain symbol bytes per block: 108.
-pub const SYMBOL_BYTES: usize = PACKET_BYTES - crate::packet::OVERHEAD;
+pub const SYMBOL_BYTES: usize = PACKET_BYTES - crate::packet::WHOLE_OVERHEAD;
 /// The only format of the header this receiver reads (flags bits 1-0).
 pub const FORMAT: u8 = 0;
 /// Rounds 0..7 on air (flags bits 6-4): the transmitter writes round mod 8.

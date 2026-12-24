@@ -271,6 +271,54 @@ const DRIFT_GAIN: f64 = 0.25;
 /// Returns (data, quality, timing offset, llr) or None if the audio ends too early.
 pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &FskParams,
                             freq_offset_hz: f64) -> Option<(Vec<u8>, Vec<f64>, f64, Vec<f64>)> {
+    let (mags, off) = fsk_block_magnitudes(samples, start, n_bytes, p, freq_offset_hz)?;
+    let (mut data, mut quality, mut llr) = (Vec::new(), Vec::new(), Vec::new());
+    for m in mags.chunks(SEGMENT_BYTES * 4) {
+        let (d, q, l) = fsk_decide(m);
+        data.extend(d);
+        quality.extend(q);
+        llr.extend(l);
+    }
+    Some((data, quality, off, llr))
+}
+
+/// ln I0(x), x >= 0 (Abramowitz & Stegun 9.8.1, 9.8.2: within 2e-7).
+pub fn ln_i0(x: f64) -> f64 {
+    if x < 3.75 {
+        let t = (x / 3.75).powi(2);
+        (1.0 + t * (3.5156229 + t * (3.0899424 + t * (1.2067492 + t * (0.2659732 + t * (0.0360768 + t * 0.0045813)))))).ln()
+    } else {
+        let t = 3.75 / x;
+        let p = 0.39894228 + t * (0.01328592 + t * (0.00225319 + t * (-0.00157565 + t * (0.00916281
+            + t * (-0.02057706 + t * (0.02635537 + t * (-0.01647633 + t * 0.00392377)))))));
+        x + (p / x.sqrt()).ln()
+    }
+}
+
+/// The 4-FSK symbols' LLRs (log P(0) / P(1), 2 a symbol) for one short frame, whose noise and tone level are
+/// taken from it as a whole: a tone's likelihood is I0(2 sqrt(E Es) / sigma^2). fsk_decide's difference of energies
+/// is its limit in strong noise; for a header's polar code this is the better one.
+pub fn fsk_soft(mags: &[[f64; 4]]) -> Vec<f64> {
+    let e: Vec<[f64; 4]> = mags.iter().map(|m| m.map(|v| v * v)).collect();
+    let n = e.len().max(1) as f64;
+    let top = |v: &[f64; 4]| v.iter().cloned().fold(0.0, f64::max);
+    let noise = (e.iter().map(|v| v.iter().sum::<f64>() - top(v)).sum::<f64>() / (3.0 * n)).max(1e-30);
+    let tone = (e.iter().map(top).sum::<f64>() / n - noise).max(1e-3 * noise);
+    let mut llr = Vec::with_capacity(e.len() * 2);
+    for v in &e {
+        let m = v.map(|x| ln_i0(2.0 * (x * tone).sqrt() / noise));
+        let of = |bit: usize, value: usize| {
+            let l: Vec<f64> = (0..4).filter(|&t| GRAY_INV[t] >> bit & 1 == value).map(|t| m[t]).collect();
+            l[0].max(l[1]) + (-(l[0] - l[1]).abs()).exp().ln_1p()
+        };
+        llr.extend([of(1, 0) - of(1, 1), of(0, 0) - of(0, 1)]);
+    }
+    llr
+}
+
+/// The tones' magnitudes of a block, 4 symbols a byte, and its timing offset (fsk_demodulate_block).
+pub fn fsk_block_magnitudes(samples: &[f64], start: usize, n_bytes: usize, p: &FskParams,
+                            freq_offset_hz: f64) -> Option<(Vec<[f64; 4]>, f64)> {
     let need = |n: usize| p.samples_for_bytes(n);
     let best = |seg_start: usize, n: usize, around: i64, search: &[i64], k0: usize| -> Option<i64> {
         let mut best_off = None;
@@ -293,7 +341,7 @@ pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &F
     let first_search: Vec<i64> = (-48..=48).step_by(4).collect();
     let track_search: Vec<i64> = (-16..=16).step_by(2).collect();
     let mut drift = 0.0;
-    let (mut data, mut quality, mut llr) = (Vec::new(), Vec::new(), Vec::new());
+    let mut all = Vec::with_capacity(n_bytes * 4);
     let mut off: Option<i64> = None;
     let mut first = 0;
     while first < n_bytes {
@@ -310,14 +358,10 @@ pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &F
             }
         });
         let s = (seg_start as i64 + off.unwrap()) as usize;
-        let mags = tone_magnitudes(&samples[s..], n, p, freq_offset_hz, k0)?;
-        let (d, q, l) = fsk_decide(&mags);
-        data.extend(d);
-        quality.extend(q);
-        llr.extend(l);
+        all.extend(tone_magnitudes(&samples[s..], n, p, freq_offset_hz, k0)?);
         first += SEGMENT_BYTES;
     }
-    Some((data, quality, off.unwrap_or(0) as f64, llr))
+    Some((all, off.unwrap_or(0) as f64))
 }
 
 /// [`fsk_demodulate_block`] of a data block, the scrambler taken off the bytes and the LLRs

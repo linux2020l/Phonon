@@ -412,6 +412,8 @@ impl RxStatus {
             self.hint = None;
             self.preamble = Lamp { state: "warn", ended: Some(self.now) };
         }
+        let pilot_merged = !self.tx_modem.is_empty() && !has_pilot(&self.tx_modem)
+            && (self.active || self.tx_ended.is_some_and(|t| self.now - t < FADE_S));
         let mut pale = vec![];
         let mut show = |name: &'static str, l: &Lamp, hold: bool| {
             let (s, p) = if hold { l.shown(self.now) } else { l.shown_now(self.now) };
@@ -421,15 +423,15 @@ impl RxStatus {
             s
         };
         let input = show("input", &self.input, false);
-        let pilot = show("pilot", &self.pilot, false);
+        // (a tracker may hold on to a click of a sound without a pilot: such a lamp says nothing)
+        let pilot = if pilot_merged { "off" } else { show("pilot", &self.pilot, false) };
         let preamble = show("preamble", &self.preamble, true);
         let header = show("header", &self.header, true);
         let data = show("data", &self.data, true);
         let picture = show("picture", &self.picture, true);
         Lamps { input, pilot,
                 preamble, header, data, picture, content: self.content(), pale,
-                pilot_merged: !self.tx_modem.is_empty() && !has_pilot(&self.tx_modem)
-                    && (self.active || self.tx_ended.is_some_and(|t| self.now - t < FADE_S)),
+                pilot_merged,
                 snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text(),
                 progress: self.progress(), picture_share: self.share(),
                 hint: self.hint.as_ref().map(|(m, end)| (m.clone(), (end - self.now).max(0.0))),
@@ -518,7 +520,7 @@ mod tests {
     fn header(modem: &str, image_id: u16, mode: u8, postamble: bool) -> Header {
         Header { modem: modem.into(), fec: "ldpc23".into(), depth: 1, n_blocks: 1, first_block: 0,
                  image_id, layout: Layout { mode, width: 960, height: 720, cols: 1, rows: 1 },
-                 total_blocks: 1, postamble, round: 0, rv: 0 }
+                 total_blocks: 1, postamble, round: 0, rv: 0, carried: Default::default() }
     }
 
     fn preamble(h: Option<Header>) -> Event {
@@ -766,6 +768,11 @@ mod tests {
         assert!(!s.lamps(None, false).pilot_merged);
         s.event(&preamble(Some(header("narrow-bpsk", 1, 1, false))));
         assert!(s.lamps(None, false).pilot_merged);
+        // a tracker that took a click for a pilot does not show
+        s.set_time(8.0);
+        assert_eq!(s.lamps(None, true).pilot, "off");
+        s.set_time(9.0);
+        assert!(!s.lamps(None, false).pale.contains(&"pilot"));
         s.set_time(10.0);
         s.done(Some(true), None);
         // still merged while its lamps fade ...

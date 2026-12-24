@@ -107,7 +107,7 @@ def build_h(k, n=2040):
 
 def test_tables_from_spec():
     """The tables of PROTOCOL 5.1 and 7.2 the tests below take their names from."""
-    assert TABLES["header_version"] == 8
+    assert TABLES["header_version"] == 1            # EXPERIMENT (exp/slow-ofdm): the next format counts anew
     # 0: packet RS, retired; 1-3 the regular codes (received only); 4-6 5G NR (DECISIONS D1)
     assert TABLES["fec_ids"] == [None, "ldpc-reg", "ldpc23-reg", "ldpc12-reg", "ldpc", "ldpc23", "ldpc12"]
     assert TABLES["ldpc_n"] == 2040
@@ -285,7 +285,8 @@ def test_packet_from_spec():
         data = bytes(rng.randrange(256) for _ in range(113))
         body = (bytes([4, codec]) + iid.to_bytes(2, "big") + bytes([obj])
                 + olen.to_bytes(3, "big") + esi.to_bytes(2, "big") + data)
-        assert (body + zlib.crc32(body).to_bytes(4, "big")
+        # EXPERIMENT (packet.rs): on air only object, esi, data and that CRC; the rest is in the header
+        assert (bytes([obj]) + esi.to_bytes(2, "big") + data + zlib.crc32(body).to_bytes(4, "big")
                 == core.build_packet(codec, iid, obj, olen, esi, data))
 
 
@@ -295,6 +296,7 @@ def test_image_id_from_spec():
     rng = random.Random(5)
     content = bytes(rng.randrange(256) for _ in range(3000))
     for cut in (3000, 1300):
+        cut = math.ceil(3000 / math.ceil(3000 / cut))   # (evenly: the header says only how many objects)
         objects = [content[i:i + cut] for i in range(0, 3000, cut)]
         sig, _ = core.transmit_objects([*objects], (3, len(objects), 0, 1, 1), 2, "air-16qam")
         r, reason, _ = core.receive(sig)
@@ -303,28 +305,80 @@ def test_image_id_from_spec():
         assert b"".join(r["objects"][i] for i in range(len(objects))) == content
 
 
+def polar_info(fields):
+    """EXPERIMENT (polar.rs): 152 bits with their CRC-24 (0xB2B117, from ones), and how good each of the 256 places is."""
+    crc = 0xFFFFFF
+    for b in fields:
+        top = (crc >> 23) ^ b
+        crc = (crc << 1) & 0xFFFFFF ^ (0xB2B117 if top else 0)
+    info = fields + [(crc >> i) & 1 for i in range(23, -1, -1)]
+    # Bhattacharyya's bound of place i: its bits from the top, 0 = the worse half, 1 = the better one
+    bound = []
+    for i in range(256):
+        z = 0.5
+        for k in range(7, -1, -1):
+            z = z * z if i >> k & 1 else 2 * z - z * z
+        bound.append(z)
+    return info, bound
+
+
+def polar_transform(u):
+    """x = u G, G = [[1, 0], [1, 1]] to the 8th Kronecker power: x[j] = the sum of u[i] with j's bits all in i's."""
+    return [sum(u[i] for i in range(256) if i & j == j) & 1 for j in range(256)]
+
+
+def air_order():
+    order, x = list(range(256)), 0x9E3779B9
+    for i in range(255, 0, -1):
+        x = (x ^ x << 13) & M32
+        x ^= x >> 17
+        x = (x ^ x << 5) & M32
+        k = x % (i + 1)
+        order[i], order[k] = order[k], order[i]
+    return order
+
+
+DEPTHS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 24, 32, 48, 64]
+KINDS = [(0, 1), (1, 1), (2, 1), (3, 2), (4, 3), (4, 4), (5, 3), (5, 4), (0, 2)]     # (layout, codec)
+
+
 def test_header_from_spec():
+    """EXPERIMENT (header.rs): the fields bit by bit, the polar code, the order on air."""
     rng = random.Random(4)
     ids, fecs = TABLES["modem_ids"], TABLES["fec_ids"]
     names = [n for n in ids if n]
-    for i in range(30):
-        modem = rng.choice(names)
-        lay = (1, rng.randrange(1, 4097), rng.randrange(1, 4097), rng.randrange(1, 16), rng.randrange(1, 16))
-        if i < 2:  # an AV1 stream (10.1) and the same with a preview (10.2): 1 object, 2 strips
-            lay = (4 + i, 64, 48, 1, 2)
-        fec, depth = rng.choice([f for f in fecs if f]), rng.randrange(1, 256)
+    order = air_order()
+    assert sorted(order) == list(range(256))
+    for _ in range(40):
+        modem, kind = rng.choice(names), rng.randrange(len(KINDS))
+        if "analog" in modem or "jscc" in modem:
+            kind = 1                                # (an analog body is one picture)
+        mode, codec = KINDS[kind]
+        width, height = {0: (0, 0), 3: (rng.randrange(1, 256), 0)}.get(mode, (rng.randrange(1, 4097), rng.randrange(1, 4097)))
+        cols, rows = rng.randrange(1, 16), rng.randrange(1, 16)
+        if mode in (4, 5):                          # (objects | strips: these must fit the rows, 10.1)
+            height, cols, rows = height + 480, 1, rng.randrange(1, 5)
+        fec, depth = rng.choice([f for f in fecs if f]), rng.randrange(16)
         rv = 0 if fec.endswith("-reg") else rng.randrange(4)  # 5G NR codes only (7.2)
-        # (the blocks lie inside the total, 0 = not known: others are not sent, 16.3)
-        n_blocks, first, image_id = rng.randrange(256), rng.randrange(65280), rng.randrange(65536)
-        total = rng.choice([0, rng.randrange(first + n_blocks, 65536)])
-        coded = core.header_encode(modem, fec, depth, n_blocks, first, image_id, lay, total, rv=rv)
-        mode, width, height, cols, rows = lay
-        fields = struct.pack(">BBBBBBHHBHHBBBHH", TABLES["header_version"], ids.index(modem),
-                             fecs.index(fec), rv, depth, n_blocks, first, image_id,
-                             mode, width, height, (cols << 4) | rows, 0, 0, total,
-                             coded[20] << 8 | coded[21])
-        payload = fields + struct.pack(">H", crc16(fields))
-        assert payload + rs_parity(payload, 16) == coded
+        n_blocks, at, image_id = rng.randrange(256), rng.randrange(65280), rng.randrange(65536)
+        total = rng.choice([0, rng.randrange(at + n_blocks, 65536)])
+        post, rnd = rng.random() < 0.5, rng.randrange(8)
+        first, rest = (rng.randrange(1 << 13), rng.randrange(1 << 23)) if mode in (2, 5) else (0, rng.randrange(1 << 28))
+        coded = core.header_encode(modem, fec, DEPTHS[depth], n_blocks, at, image_id, (mode, width, height, cols, rows),
+                                   total, post, rnd, rv, codec, first, rest)
+        fields = [(TABLES["header_version"], 3), (post, 1), (ids.index(modem), 6), (fecs.index(fec), 3), (rv, 2), (depth, 4),
+                  (n_blocks, 8), (at, 16), (total, 16), (image_id, 16), (kind, 4), (max(width, 1) - 1, 13),
+                  (max(height, 1) - 1, 13), (cols, 4), (rows, 4), (rnd, 3),
+                  (first if mode in (2, 5) else rest >> 23, 13), (rest & 0x7FFFFF, 23)]
+        assert sum(n for _, n in fields) == 152
+        info, bound = polar_info([int(v) >> i & 1 for v, n in fields for i in range(n - 1, -1, -1)])
+        u = [0] * 256
+        for place, bit in zip(sorted(sorted(range(256), key=lambda i: bound[i])[:176]), info):
+            u[place] = bit
+        air = [0] * 256
+        for j, bit in enumerate(polar_transform(u)):
+            air[order[j]] = bit
+        assert bytes(int("".join(map(str, air[i:i + 8])), 2) for i in range(0, 256, 8)) == coded
 
 
 # --- 5.2 robust header (hopping) and 6.2 fsk4 -----------------------------------------------
@@ -354,11 +408,17 @@ BPC = {"bpsk": 1, "qpsk": 2, "16qam": 4, "64qam": 6, "256qam": 8, "1024qam": 10,
 SCALE = {"qpsk": 2, "16qam": 10, "64qam": 42, "256qam": 170, "1024qam": 682, "4096qam": 2730}
 
 
-def _carriers(lo, hi, fft, notch):
+def _spacing(profile, mod):
+    """EXPERIMENT (ofdm.rs, data_profile): which cells are pilots, (carrier + symbol) mod this = 0."""
+    return 6 if mod in {"narrow": ("64qam", "256qam", "1024qam", "4096qam"), "room": ("bpsk", "qpsk"),
+                        "air": ("bpsk", "qpsk")}.get(profile, ()) else 4
+
+
+def _carriers(lo, hi, fft, notch, ps):
     sp = 48000 / fft
     bins = [b for b in range(math.ceil(lo / sp), math.floor(hi / sp) + 1)
             if notch is None or not (notch[0] <= b * sp <= notch[1])]
-    return bins[: len(bins) // 4 * 4]
+    return bins[: len(bins) // ps * ps]
 
 
 def _pam(bits):
@@ -371,14 +431,17 @@ def _pam(bits):
 def ofdm_block(profile, mod, data, low=None):
     """low: (modulation, Hz) of an uneven modem (6.3): carriers below Hz carry that one."""
     lo, hi, fft, cp, notch = PROF[profile]
-    car = _carriers(lo, hi, fft, notch)
+    ps = _spacing(profile, mod)
+    if profile == "narrow" and ps == 6:
+        hi = 2625                                    # (one carrier more, for a multiple of 6)
+    car = _carriers(lo, hi, fft, notch, ps)
     n = len(car)
     mods = [low[0] if low and b * 48000 / fft < low[1] else mod for b in car]
     # data bits of symbol s: every carrier that is not a pilot in s, by its class
-    sym_bits = [sum(BPC[mods[j]] for j in range(n) if (j + s) % 4) for s in range(4)]
+    sym_bits = [sum(BPC[mods[j]] for j in range(n) if (j + s) % ps) for s in range(ps)]
     nsym, have = 0, 0
     while have < len(data) * 8:
-        have += sym_bits[nsym % 4]
+        have += sym_bits[nsym % ps]
         nsym += 1
     padded = data + bytes(math.ceil(have / 8) - len(data))
     scr = bytes(b ^ (fmix32(i + 0xA5A5) & 0xFF) for i, b in enumerate(padded))
@@ -387,7 +450,7 @@ def ofdm_block(profile, mod, data, low=None):
     for s in range(nsym):
         X = np.zeros(fft // 2 + 1, complex)
         for j, b in enumerate(car):
-            if (j + s) % 4 == 0:
+            if (j + s) % ps == 0:
                 X[b] = 1 - 2 * (fmix32((s << 12) | j) & 1)
                 continue
             md = mods[j]
@@ -432,7 +495,7 @@ def _join(bodies, cp):
 
 
 @pytest.mark.parametrize("profile,mod", [
-    ("narrow", "bpsk"), ("narrow", "qpsk"), ("narrow", "16qam"), ("room", "qpsk"),
+    ("narrow", "bpsk"), ("narrow", "qpsk"), ("narrow", "16qam"), ("narrow", "64qam"), ("room", "qpsk"), ("room", "16qam"),
     ("room", "64qam"), ("air", "bpsk"), ("air", "16qam"), ("air", "1024qam"),
     ("air", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam"),
     ("ultra-room", "bpsk"), ("ultra-room", "qpsk")])

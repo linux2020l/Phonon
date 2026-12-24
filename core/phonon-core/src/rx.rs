@@ -40,6 +40,8 @@ pub struct BlockParams {
     pub fec: &'static str,
     pub depth: usize,
     pub rv: u8,
+    /// the transmission's objects as its header says them
+    pub contents: packet::Contents,
 }
 
 impl BlockParams {
@@ -417,9 +419,9 @@ impl RxState {
     /// codeword alone, not on the state (the second pass decides on its own thread and
     /// the receiver adds them later, segment.rs).
     pub fn codeword_usable(message: Option<&[u8]>, p: &BlockParams, image_id: u16) -> bool {
-        let Some(pkt) = message.and_then(packet::parse_packet) else { return false };
-        let k = packet::n_source(pkt.obj_len as usize, p.packet_size());
-        pkt.image_id == image_id && k <= MAX_K && (!packet::is_known_codec(pkt.codec) || k >= 1)
+        let Some(pkt) = message.and_then(|m| packet::parse_packet(m, &p.contents, image_id)) else { return false };
+        let k = packet::n_source(pkt.obj_len as usize, p.symbol_size());
+        k <= MAX_K && (!packet::is_known_codec(pkt.codec) || k >= 1)
     }
 
     /// Hand one decoded codeword to the fountain decoder (_add_codeword). false = not
@@ -427,8 +429,8 @@ impl RxState {
     pub fn add_codeword(&mut self, message: Option<&[u8]>, n_fixed: i64, p: &BlockParams,
                         image_id: u16, block: i64) -> bool {
         let _p = crate::profile::span(crate::profile::Stage::Fountain);
-        let Some(pkt) = message.and_then(packet::parse_packet) else { return false };
-        if pkt.image_id != image_id || packet::n_source(pkt.obj_len as usize, p.packet_size()) > MAX_K {
+        let Some(pkt) = message.and_then(|m| packet::parse_packet(m, &p.contents, image_id)) else { return false };
+        if packet::n_source(pkt.obj_len as usize, p.symbol_size()) > MAX_K {
             return false;
         }
         if !packet::is_known_codec(pkt.codec) {
@@ -780,7 +782,7 @@ mod tests {
     #[test]
     fn margin_classes() {
         // ldpc12: 127-byte packets: <= 2.54 bytes easy, <= 20.32 some margin
-        let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0 };
+        let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0, contents: packet::Contents::NONE };
         let c: Vec<u8> = [0, 2, 3, 20, 21, 127].iter().map(|&n| margin_class(n, &p)).collect();
         assert_eq!(c, [0, 0, 1, 1, 2, 2]);
         // M-FSK: the LDPC's iterations (DESIGN E86)

@@ -168,7 +168,7 @@ pub const SHORT_FEC: &str = "short192";
 /// The part parameters an M-FSK result names (one codeword a block).
 fn params(sf: u32, b: Block, ultra: bool) -> PartParams {
     PartParams { modem: mfsk::modem_name(sf, b, ultra).to_string(), fec: fec_of(b).to_string(),
-                 block: BlockParams { fec: fec_of(b), depth: 1, rv: 0 } }
+                 block: BlockParams { fec: fec_of(b), depth: 1, rv: 0, contents: crate::packet::Contents::NONE } }
 }
 
 /// A short block's text as the packets of a one-object file (what the apps send for a
@@ -371,6 +371,7 @@ impl MfskListener {
             modem: modem.clone(), fec: fec.into(), depth: 1, n_blocks: 1, first_block: h.block_no,
             image_id, layout: sess.layout.unwrap_or_default(),
             total_blocks: sess.desc.total_blocks().unwrap_or(0), postamble: h.last, round: h.round, rv: 0,
+            carried: Default::default(), // (its packets say it)
         };
         out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
                                    header: Some(header), newer: None, fast_header: None });

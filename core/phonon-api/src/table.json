@@ -27,19 +27,23 @@
   ],
   [
    "ultra-4096qam",
-   "ultra-4096qam  (19.3 kbit/s, ~6 s/4 kB)"
+   "ultra-4096qam  (19.3 kbit/s, ~5 s/4 kB)"
+  ],
+  [
+   "narrow-4096qam",
+   "narrow-4096qam  (18.8 kbit/s, ~5 s/4 kB)"
   ],
   [
    "room-4096qam",
    "room-4096qam  (30.0 kbit/s, ~6 s/4 kB)"
   ],
   [
-   "narrow-4096qam",
-   "narrow-4096qam  (16.5 kbit/s, ~6 s/4 kB)"
-  ],
-  [
    "room-1024qam",
    "room-1024qam  (25.0 kbit/s, ~6 s/4 kB)"
+  ],
+  [
+   "narrow-1024qam",
+   "narrow-1024qam  (15.6 kbit/s, ~6 s/4 kB)"
   ],
   [
    "ultra-1024qam",
@@ -50,40 +54,36 @@
    "room-256qam  (20.0 kbit/s, ~7 s/4 kB)"
   ],
   [
-   "narrow-1024qam",
-   "narrow-1024qam  (13.8 kbit/s, ~7 s/4 kB)"
+   "air-qpsk",
+   "air-qpsk  (26.0 kbit/s, ~7 s/4 kB)"
+  ],
+  [
+   "narrow-256qam",
+   "narrow-256qam  (12.5 kbit/s, ~7 s/4 kB)"
   ],
   [
    "ultra-256qam",
    "ultra-256qam  (12.9 kbit/s, ~7 s/4 kB)"
   ],
   [
-   "air-qpsk",
-   "air-qpsk  (23.5 kbit/s, ~7 s/4 kB)"
-  ],
-  [
-   "narrow-256qam",
-   "narrow-256qam  (11.0 kbit/s, ~8 s/4 kB)"
-  ],
-  [
    "room-64qam",
-   "room-64qam  (15.0 kbit/s, ~8 s/4 kB)"
+   "room-64qam  (15.0 kbit/s, ~7 s/4 kB)"
+  ],
+  [
+   "narrow-64qam",
+   "narrow-64qam  (9.4 kbit/s, ~9 s/4 kB)"
   ],
   [
    "ultra-64qam",
    "ultra-64qam  (9.6 kbit/s, ~9 s/4 kB)"
   ],
   [
-   "narrow-64qam",
-   "narrow-64qam  (8.2 kbit/s, ~10 s/4 kB)"
-  ],
-  [
    "room-16qam",
-   "room-16qam  (10.0 kbit/s, ~10 s/4 kB)"
+   "room-16qam  (10.0 kbit/s, ~9 s/4 kB)"
   ],
   [
    "air-bpsk",
-   "air-bpsk  (11.7 kbit/s, ~12 s/4 kB)"
+   "air-bpsk  (13.0 kbit/s, ~10 s/4 kB)"
   ],
   [
    "ultra-16qam",
@@ -99,35 +99,35 @@
   ],
   [
    "room-qpsk",
-   "room-qpsk  (5.0 kbit/s, ~21 s/4 kB)"
+   "room-qpsk  (5.5 kbit/s, ~18 s/4 kB)"
   ],
   [
    "ultra-qpsk",
-   "ultra-qpsk  (3.2 kbit/s, ~33 s/4 kB)"
+   "ultra-qpsk  (3.2 kbit/s, ~32 s/4 kB)"
   ],
   [
    "ultra-room-qpsk",
-   "ultra-room-qpsk  (3.2 kbit/s, ~33 s/4 kB)"
-  ],
-  [
-   "narrow-qpsk",
-   "narrow-qpsk  (2.8 kbit/s, ~34 s/4 kB)"
+   "ultra-room-qpsk  (3.2 kbit/s, ~32 s/4 kB)"
   ],
   [
    "room-bpsk",
-   "room-bpsk  (2.5 kbit/s, ~38 s/4 kB)"
+   "room-bpsk  (2.8 kbit/s, ~33 s/4 kB)"
+  ],
+  [
+   "narrow-qpsk",
+   "narrow-qpsk  (2.8 kbit/s, ~33 s/4 kB)"
   ],
   [
    "ultra-bpsk",
-   "ultra-bpsk  (1.6 kbit/s, ~63 s/4 kB)"
+   "ultra-bpsk  (1.6 kbit/s, ~62 s/4 kB)"
   ],
   [
    "ultra-room-bpsk",
-   "ultra-room-bpsk  (1.6 kbit/s, ~64 s/4 kB)"
+   "ultra-room-bpsk  (1.6 kbit/s, ~63 s/4 kB)"
   ],
   [
    "narrow-bpsk",
-   "narrow-bpsk  (1.4 kbit/s, ~67 s/4 kB)"
+   "narrow-bpsk  (1.4 kbit/s, ~66 s/4 kB)"
   ],
   [
    "ultra-slow400",
@@ -147,7 +147,7 @@
   ],
   [
    "fsk4",
-   "fsk4  (0.500 kbit/s, ~179 s/4 kB)"
+   "fsk4  (0.500 kbit/s, ~177 s/4 kB)"
   ],
   [
    "ultra-fsk16",

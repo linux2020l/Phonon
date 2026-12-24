@@ -438,8 +438,10 @@ mod tests {
     use crate::packet::{build_packet, make_image_id, CODEC_FILE, CODEC_WEBP};
     use crate::rx::{BlockParams, RxMemory, SharedState};
 
-    fn params(fec: &str) -> BlockParams {
-        BlockParams { fec: crate::ldpc::name_of(fec).unwrap(), depth: 1, rv: 0 }
+    /// ... of a transmission of `n` objects cut evenly from `len` bytes.
+    fn params(fec: &str, codec: u8, n: usize, len: usize) -> BlockParams {
+        BlockParams { fec: crate::ldpc::name_of(fec).unwrap(), depth: 1, rv: 0,
+                      contents: crate::packet::Contents { codec, first: None, n: n as u16, rest: len as u32 } }
     }
 
     fn noise(n: usize, seed: u64) -> Vec<u8> {
@@ -450,7 +452,7 @@ mod tests {
     /// The packets `share` (of each object's K source symbols, from .. to; past 1 = repair) of
     /// `objects` sent with `fec`, 8 to a segment.
     fn hear(st: &SharedState, objects: &[&[u8]], codec: u8, fec: &str, share: std::ops::Range<f64>) {
-        let p = params(fec);
+        let p = params(fec, codec, objects.len(), objects.iter().map(|o| o.len()).sum());
         let id = make_image_id(objects);
         let mut s = st.lock();
         for (o, data) in objects.iter().enumerate() {
@@ -468,7 +470,7 @@ mod tests {
 
     /// A segment of a stranger's packets under this image_id: wrong bytes, `len` long object.
     fn stranger(st: &SharedState, id: u16, codec: u8, fec: &str, len: usize, esis: impl Iterator<Item = u32>, seed: u64) {
-        let p = params(fec);
+        let p = params(fec, codec, 1, len);
         let mut s = st.lock();
         s.tag = s.new_tag();
         for esi in esis {
@@ -572,7 +574,7 @@ mod tests {
         assert_eq!(id, make_image_id(&two));
         let mut mem = RxMemory::default();
         let (st, _) = mem.state(id, Some(3), true);
-        let p = params("ldpc12");
+        let p = params("ldpc12", CODEC_FILE, 3, file.len());
         for (o, data) in three[..2].iter().enumerate() {
             let src = split_source(data, p.symbol_size());
             for (esi, sym) in src.iter().enumerate() {
@@ -593,7 +595,7 @@ mod tests {
     fn a_picture_that_fails_its_check_is_damaged() {
         let raw = crate::header::Layout { mode: crate::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let anchor = crate::receiver::Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: None, span: None };
-        let main = crate::receiver::PartParams { modem: "air-16qam".into(), fec: "ldpc23".into(), block: params("ldpc23") };
+        let main = crate::receiver::PartParams { modem: "air-16qam".into(), fec: "ldpc23".into(), block: params("ldpc23", CODEC_WEBP, 1, 0) };
         let result = |st: &SharedState, id: u16| crate::receiver::make_result(&mut st.lock(), &raw, id, 1, 1, &anchor, &main);
         let st = SharedState::default();
         st.lock().listening = true;
@@ -655,7 +657,7 @@ mod tests {
     fn the_row_follows_the_set_that_is_heard() {
         let pic = noise(20_000, 7);
         let id = make_image_id(&[&pic]);
-        let k = |fec| 20_000usize.div_ceil(params(fec).symbol_size());
+        let k = |fec| 20_000usize.div_ceil(params(fec, CODEC_WEBP, 1, 0).symbol_size());
         let mut mem = RxMemory::default();
         let (st, _) = mem.state(id, Some(1), true);
         let rows = |st: &SharedState| -> Vec<(usize, usize)> {

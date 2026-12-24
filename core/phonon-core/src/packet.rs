@@ -1,6 +1,11 @@
-//! Packet layer (PROTOCOL 8): self-describing packets with a CRC.
+//! Packet layer (PROTOCOL 8): packets with a CRC.
 //!
-//! Format, all integers big-endian, total = packet size:
+//! EXPERIMENT (the next format): the segment header says the codec, the transmission and every object's length
+//! ([`Contents`]), so an OFDM or fsk4 packet carries only object (1), esi (2), data and the CRC-32 (4): 7 bytes instead of
+//! 14. The CRC is still that of the whole packet below, so it vouches for the header's part too. An M-FSK or slow OFDM
+//! block has no header: its packet is the whole one.
+//!
+//! Whole packet, all integers big-endian, total = packet size:
 //! ```text
 //! offset size field
 //! 0      1    version   4
@@ -43,7 +48,10 @@ pub fn unknown_codec_text(codec: u8) -> String {
 }
 pub const HEADER_SIZE: usize = 10;
 pub const CRC_SIZE: usize = 4;
-pub const OVERHEAD: usize = HEADER_SIZE + CRC_SIZE;
+/// Of the whole packet (M-FSK).
+pub const WHOLE_OVERHEAD: usize = HEADER_SIZE + CRC_SIZE;
+/// Of a packet whose segment has a header: object, esi, CRC.
+pub const OVERHEAD: usize = 3 + CRC_SIZE;
 pub const MAX_ESI: u32 = 0xFFFF;
 pub const MAX_OBJ_LEN: u32 = 0xFF_FFFF;
 /// Source symbols per object a receiver accepts (PROTOCOL 16.3): the fountain decoder
@@ -69,14 +77,46 @@ pub enum BuildError {
     ObjectTooLarge(u32),
 }
 
+/// What a segment header says of the transmission's objects, so that its packets need not. The objects are one byte
+/// string cut into `n` equal pieces (the last one the rest: filedata::split_refs), after a first one of its own
+/// length (a preview).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Contents {
+    pub codec: u8,
+    /// the preview's length; None: this layout has none
+    pub first: Option<u32>,
+    /// the other objects: how many, bytes together
+    pub n: u16,
+    pub rest: u32,
+}
+
+impl Contents {
+    /// No header: the packets say it themselves (M-FSK).
+    pub const NONE: Contents = Contents { codec: 0, first: None, n: 1, rest: 0 };
+
+    pub fn obj_len(&self, obj: u8) -> Option<u32> {
+        let i = match self.first {
+            Some(len) if obj == 0 => return Some(len),
+            Some(_) => obj as u32 - 1,
+            None => obj as u32,
+        };
+        if i >= self.n as u32 { return None; }
+        let step = self.rest.div_ceil(self.n as u32);
+        let from = i as u64 * step as u64;
+        // (no bytes at all: one empty object)
+        if from >= self.rest as u64 && i > 0 { return None; }
+        Some((self.rest as u64 - from).min(step as u64) as u32)
+    }
+}
+
 /// Symbol bytes carried by one packet of `packet_size` bytes.
 pub fn data_size(packet_size: usize) -> usize {
     packet_size - OVERHEAD
 }
 
 /// K = source symbols of an object of `obj_len` bytes (at least 1).
-pub fn n_source(obj_len: usize, packet_size: usize) -> usize {
-    obj_len.div_ceil(data_size(packet_size)).max(1)
+pub fn n_source(obj_len: usize, symbol_size: usize) -> usize {
+    obj_len.div_ceil(symbol_size).max(1)
 }
 
 /// 16-bit transmission id from the content: the same picture gives the same id.
@@ -88,14 +128,16 @@ pub fn make_image_id(objects: &[&[u8]]) -> u16 {
     (c & 0xFFFF) as u16
 }
 
+/// A packet as an OFDM or fsk4 block carries it: the whole one without what the header says.
 pub fn build_packet(codec: u8, image_id: u16, obj: u8, obj_len: u32, esi: u32,
                     data: &[u8]) -> Result<Vec<u8>, BuildError> {
-    build_packet_after(&[], codec, image_id, obj, obj_len, esi, data)
+    let whole = build_packet_after(&[], codec, image_id, obj, obj_len, esi, data)?;
+    Ok([&whole[4..5], &whole[8..]].concat())
 }
 
 /// A packet behind `prefix` bytes in the same codeword (the M-FSK block header, mfsk.rs):
 /// its CRC-32 runs over the prefix too, so it vouches for the whole message. Returned:
-/// prefix + packet. An empty prefix = build_packet.
+/// prefix + the whole packet.
 pub fn build_packet_after(prefix: &[u8], codec: u8, image_id: u16, obj: u8, obj_len: u32, esi: u32,
                           data: &[u8]) -> Result<Vec<u8>, BuildError> {
     if esi > MAX_ESI {
@@ -104,7 +146,7 @@ pub fn build_packet_after(prefix: &[u8], codec: u8, image_id: u16, obj: u8, obj_
     if obj_len > MAX_OBJ_LEN {
         return Err(BuildError::ObjectTooLarge(obj_len));
     }
-    let mut p = Vec::with_capacity(prefix.len() + OVERHEAD + data.len());
+    let mut p = Vec::with_capacity(prefix.len() + WHOLE_OVERHEAD + data.len());
     p.extend_from_slice(prefix);
     p.push(VERSION);
     p.push(codec);
@@ -118,17 +160,26 @@ pub fn build_packet_after(prefix: &[u8], codec: u8, image_id: u16, obj: u8, obj_
     Ok(p)
 }
 
-/// The packet, or None if it is too short, the CRC is wrong or the version unknown.
-/// (Input shorter than the header is simply invalid, not an error: the receiver parses
-/// bytes from the air.)
-pub fn parse_packet(raw: &[u8]) -> Option<Packet> {
-    parse_packet_after(raw, 0)
+/// The packet of a segment whose header says `c` and `image_id`, or None if it is too short, the CRC is wrong (also:
+/// it is of another transmission) or there is no such object. (Input too short is simply invalid, not an error: the
+/// receiver parses bytes from the air.)
+pub fn parse_packet(raw: &[u8], c: &Contents, image_id: u16) -> Option<Packet> {
+    if raw.len() < OVERHEAD {
+        return None;
+    }
+    let len = c.obj_len(raw[0]).filter(|&l| l <= MAX_OBJ_LEN)?.to_be_bytes();
+    let mut whole = Vec::with_capacity(raw.len() + WHOLE_OVERHEAD - OVERHEAD);
+    whole.extend_from_slice(&[VERSION, c.codec]);
+    whole.extend_from_slice(&image_id.to_be_bytes());
+    whole.extend_from_slice(&[raw[0], len[1], len[2], len[3]]);
+    whole.extend_from_slice(&raw[1..]);
+    parse_packet_after(&whole, 0)
 }
 
 /// The packet that starts at byte `prefix` of `raw`, its CRC-32 over the whole of `raw`
-/// before it (build_packet_after). None as parse_packet.
+/// before it (build_packet_after). None if it is too short, the CRC is wrong or the version unknown.
 pub fn parse_packet_after(raw: &[u8], prefix: usize) -> Option<Packet> {
-    if raw.len() < prefix + OVERHEAD {
+    if raw.len() < prefix + WHOLE_OVERHEAD {
         return None;
     }
     let (all, crc) = raw.split_at(raw.len() - CRC_SIZE);
@@ -154,29 +205,59 @@ pub fn parse_packet_after(raw: &[u8], prefix: usize) -> Option<Packet> {
 mod tests {
     use super::*;
 
+    const C: Contents = Contents { codec: 1, first: Some(700), n: 3, rest: 14_000 };
+
     #[test]
     fn round_trip_and_damage() {
-        let p = build_packet(1, 0xBEEF, 2, 5000, 300, b"hello").unwrap();
-        let got = parse_packet(&p).unwrap();
-        assert_eq!((got.codec, got.image_id, got.obj, got.obj_len, got.esi),
-                   (1, 0xBEEF, 2, 5000, 300));
+        // objects 1, 2: ceil(14000 / 3) = 4667 bytes, object 3 the rest
+        assert_eq!((0..5).map(|o| C.obj_len(o)).collect::<Vec<_>>(), [Some(700), Some(4667), Some(4667), Some(4666), None]);
+        let p = build_packet(1, 0xBEEF, 2, 4667, 300, b"hello").unwrap();
+        assert_eq!(p.len(), 5 + OVERHEAD);
+        let got = parse_packet(&p, &C, 0xBEEF).unwrap();
+        assert_eq!((got.codec, got.image_id, got.obj, got.obj_len, got.esi), (1, 0xBEEF, 2, 4667, 300));
         assert_eq!(got.data, b"hello");
-        let mut bad = p.clone();
-        bad[12] ^= 1;
-        assert_eq!(parse_packet(&bad), None);
-        assert_eq!(parse_packet(&p[..5]), None);
+        assert_eq!(parse_packet(&p[..5], &C, 0xBEEF), None);
         assert_eq!(build_packet(1, 0, 0, 0, 70000, b""), Err(BuildError::EsiOutOfRange(70000)));
+    }
+
+    /// What the header says is under the CRC too: another transmission, codec or length, and the packet is refused.
+    #[test]
+    fn the_headers_part_counts() {
+        let p = build_packet(1, 0xBEEF, 2, 4667, 300, b"hello").unwrap();
+        assert!(parse_packet(&p, &C, 0xBEEF).is_some());
+        assert!(parse_packet(&p, &C, 0xBEEE).is_none());
+        for c in [Contents { codec: 2, ..C }, Contents { rest: 14_003, ..C }, Contents { n: 4, ..C }, Contents { n: 1, ..C }, Contents { first: None, ..C }] {
+            assert!(parse_packet(&p, &c, 0xBEEF).is_none() || c.obj_len(2) == Some(4667), "{c:?}");
+        }
+        // (the preview's length is not this packet's)
+        assert!(parse_packet(&p, &Contents { first: Some(9), ..C }, 0xBEEF).is_some());
+    }
+
+    /// The objects' lengths as filedata::split_refs cuts them; numbers from the air that fit nothing give None.
+    #[test]
+    fn lengths_as_they_are_cut() {
+        for (len, symbol) in [(0usize, 100), (1, 100), (204_800, 100), (204_801, 100), (1_000_000, 113), (5_000_000, 120)] {
+            let bytes = vec![0u8; len];
+            let cut = crate::filedata::split_refs(&bytes, symbol).unwrap();
+            let c = Contents { codec: 2, first: None, n: cut.len() as u16, rest: len as u32 };
+            for (o, piece) in cut.iter().enumerate() { assert_eq!(c.obj_len(o as u8), Some(piece.len() as u32), "{len} bytes, object {o}"); }
+            assert_eq!(c.obj_len(cut.len() as u8), None);
+        }
+        let odd = Contents { codec: 2, first: None, n: 255, rest: 3 };
+        assert_eq!((odd.obj_len(2), odd.obj_len(3), odd.obj_len(254)), (Some(1), None, None));
+        assert_eq!(Contents { rest: u32::MAX, n: 2, ..odd }.obj_len(1), Some(u32::MAX / 2));
     }
 
     /// One wrong bit anywhere, the CRC's own 32 included, and the packet is refused.
     #[test]
     fn every_bit_of_a_packet_counts() {
-        let p = build_packet(0, 7, 1, 100, 3, &[9; 40]).unwrap();
-        assert!(parse_packet(&p).is_some());
+        let c = Contents { codec: 1, first: None, n: 2, rest: 200 };
+        let p = build_packet(1, 7, 1, 100, 3, &[9; 40]).unwrap();
+        assert!(parse_packet(&p, &c, 7).is_some());
         for bit in 0..8 * p.len() {
             let mut q = p.clone();
             q[bit / 8] ^= 1 << (bit % 8);
-            assert!(parse_packet(&q).is_none(), "bit {bit} of {}", 8 * p.len());
+            assert!(parse_packet(&q, &c, 7).is_none(), "bit {bit} of {}", 8 * p.len());
         }
     }
 }

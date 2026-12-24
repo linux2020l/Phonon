@@ -97,7 +97,10 @@ pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
         let p = signals::FskParams::data();
         return Some((p.base_freq - p.spacing / 2.0, p.base_freq + 3.5 * p.spacing));
     }
-    let (lo, hi) = ofdm::profile(modem.split('-').next()?)?.band_hz;
+    let (lo, hi) = match ofdm::OfdmModem::by_name(modem) {
+        Some(m) => m.profile.band_hz,
+        None => ofdm::profile(modem.split('-').next()?)?.band_hz, // (analog and the neural pictures)
+    };
     let shift = if is_ultra(modem) { signals::ULTRA_SHIFT_HZ } else { 0.0 };
     Some((lo + shift, hi + shift))
 }
@@ -126,7 +129,13 @@ impl PartParams {
         let fec = ldpc::name_of(&h.fec)?;
         // (a header's depth is never 0: the transmitter writes the depth it used)
         Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(),
-                          block: BlockParams { fec, depth: (h.depth as usize).max(1), rv: h.rv } })
+                          block: BlockParams { fec, depth: (h.depth as usize).max(1), rv: h.rv, contents: h.carried.contents(&h.layout) } })
+    }
+
+    /// The header's `carried` again.
+    pub fn carried(&self) -> header::Carried {
+        let c = self.block.contents;
+        header::Carried { codec: c.codec, first: c.first.unwrap_or(0), rest: c.rest }
     }
 
     pub fn block_samples(&self, m: &RxModem) -> i64 {
@@ -884,6 +893,7 @@ mod tests {
         }
         assert_eq!(on_air_band_hz("fsk4"), Some((875.0, 1875.0)));
         assert_eq!(on_air_band_hz("narrow-qpsk"), Some((400.0, 2600.0)));
+        assert_eq!(on_air_band_hz("narrow-64qam"), Some((400.0, 2625.0)));
         assert_eq!(on_air_band_hz("ultra-bpsk"), Some((17400.0, 20400.0)));
         assert_eq!(on_air_band_hz("nothing"), None);
     }

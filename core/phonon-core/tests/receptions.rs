@@ -129,11 +129,12 @@ fn a_slightly_wrong_clock_costs_nothing() {
     let mut r = Rng::new(3);
     let payload: Vec<u8> = (0..4 * p.depth * p.symbol_size()).map(|_| r.next_u64() as u8).collect();
     let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
-    let block = BlockParams { fec: ic::ldpc::name_of(&p.fec).unwrap(), depth: p.depth, rv: 0 };
-    // a receiver without a clock error; only the estimate it is given is wrong. (33 dB: near the
+    let block = BlockParams { fec: ic::ldpc::name_of(&p.fec).unwrap(), depth: p.depth, rv: 0,
+                              contents: ic::packet::Contents { codec: CODEC_WEBP, first: None, n: 1, rest: payload.len() as u32 } };
+    // a receiver without a clock error; only the estimate it is given is wrong. (32.75 dB: near the
     // threshold. Far above it the channel estimate of RX-58 follows a wrong clock and loses nothing)
     let power = sig[tl[0].start..tl[0].end].iter().map(|v| v * v).sum::<f64>() / (tl[0].end - tl[0].start) as f64;
-    let x = Channel::run(ChannelParams { snr_db: Some(33.0), signal_power: power, clock_ppm: 0.0, seed: 5, ..Default::default() }, &sig);
+    let x = Channel::run(ChannelParams { snr_db: Some(32.75), signal_power: power, clock_ppm: 0.0, seed: 5, ..Default::default() }, &sig);
     let start = tl[0].start as i64;
     let good = |ratio: Option<f64>| {
         let d = modem.demodulate(&x, start, block.block_bytes(), 0.0, ratio, None).unwrap();
