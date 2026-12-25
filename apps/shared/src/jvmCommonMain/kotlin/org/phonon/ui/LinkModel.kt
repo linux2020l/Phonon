@@ -11,6 +11,7 @@ import org.phonon.app.CorePictures
 import org.phonon.app.CoreReceiver
 import org.phonon.app.CoreTransmitter
 import org.phonon.app.Jobs
+import org.phonon.app.LatestWorker
 import org.phonon.app.LinkView
 import org.phonon.app.PcmSink
 import org.phonon.app.Pictures
@@ -24,8 +25,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.ceil
 
-/** One line of a talk on the Link screen: a message, a picture, a file of ours or the partner's, or a note. */
+/** One line of a talk on the Link screen: a message, a picture (its words are the caption), a file of ours or the
+ *  partner's, or a note. */
 data class LinkLine(
     val n: Long,
     /** "text", "picture", "file", "note" */
@@ -45,11 +48,29 @@ data class LinkLine(
     /** ours, waiting: the partner it is for */
     val to: String = "",
     val picture: ImageBitmap? = null,
+    /** a picture, a file: where it is; "": nowhere */
+    val file: String = "",
     /** it goes, or came, with that ("": not begun) */
     val modem: String = "",
     /** a coming picture's size: its place is there before it is */
     val size: List<Int> = listOf(0, 0),
 )
+
+/** A picture about to be sent, on its sheet: it is encoded as it will go while the caption is typed, so the sheet can
+ *  say how long it takes. */
+class LinkDraft internal constructor(internal val bytes: ByteArray, internal val name: String) {
+    /** what goes, as the partner will see it; null: being encoded */
+    var picture by mutableStateOf<ImageBitmap?>(null)
+        internal set
+    var size by mutableStateOf(listOf(0, 0))
+        internal set
+    /** bytes on air; 0: being encoded */
+    var length by mutableStateOf(0L)
+        internal set
+    var error by mutableStateOf("")
+        internal set
+    internal var png = ByteArray(0)
+}
 
 /**
  * The two-way link (EXPERIMENT exp/two-way): a call, an answer, messages, files and pictures both ways. The
@@ -70,9 +91,16 @@ object LinkModel {
     private const val CUT_S = 3.0
     /** Pictures go as AV1 in strips with a preview: all of it shows blurred first, then sharp from the top. */
     private const val PICTURE_MODE = "av1-8p"
+    /** About a burst at its longest, and the turn to a receipt and back: for [seconds]. */
+    private const val BURST_S = 45.0
+    private const val REPLY_S = 4.0
     /** The pause before a reply without a radio: nothing has to be switched. */
     private const val PAUSE_AIR_S = 0.5
     private const val PICTURE_QUALITY = 50
+    /** Bytes of UTF-8 a caption can have (the core's picture::CAPTION_MAX). */
+    const val CAPTION_MAX = 255
+    /** The sizes a picture can go in, at most (CorePictures.sizePresets). */
+    val PICTURE_SIZES = listOf("240p", "480p", "720p")
 
     var view by mutableStateOf(LinkView())
         internal set                                     // (a test shows a state of its own)
@@ -129,15 +157,87 @@ object LinkModel {
         hand(add("text", t)) { it.linkText(t) }
     }
 
-    fun pickPicture() = UiHooks.openFile("image/*") { b, name -> if (b != null) RxModel.post { sendPicture(b, name ?: "") } }
+    fun pickPicture() = UiHooks.openFile("image/*") { b, name -> if (b != null) RxModel.post { attach(b, name ?: "") } }
 
     fun pickFile() = UiHooks.openFile("*/*") { b, name -> if (b != null) RxModel.post { sendFile(b, name ?: "file") } }
 
-    fun sendPicture(bytes: ByteArray, name: String) = prepare("picture", name.ifEmpty { tr("Picture") }) { tx, n ->
-        val box = CorePictures.sizePresets().sizes.firstOrNull { it.name == SettingsStore.current.linkPicture }?.limit ?: listOf(854, 480)
-        val c = Pictures.encodePicture(tx, bytes, PICTURE_MODE, 0, 0, box[0], box[1], PICTURE_QUALITY, false, "")
-        val small = c.previewPng().takeIf { it.isNotEmpty() }?.let { PlatformImages.decode(it) }?.let(::thumbnail)
-        RxModel.post { change(n) { it.copy(picture = small) } }
+    /** The picture on the sheet; null: no sheet. */
+    var draft by mutableStateOf<LinkDraft?>(null)
+        private set
+
+    /** A picture was chosen: its sheet (the caption, the size, how long it goes). */
+    fun attach(bytes: ByteArray, name: String) {
+        if (preparing) return
+        draft = LinkDraft(bytes, name).also(::encode)
+    }
+
+    fun draftSize(size: String) {
+        SettingsStore.update { it.copy(linkPicture = size) }
+        draft?.let(::encode)
+    }
+
+    fun draftAway() { draft = null }
+
+    /** One at a time, the last asked for; [draftTx] holds what the sheet shows, until the station has taken it. */
+    private fun encode(d: LinkDraft) {
+        d.length = 0
+        d.error = ""
+        val size = SettingsStore.current.linkPicture
+        drafts.submit {
+            var why = ""
+            try {
+                val box = CorePictures.sizePresets().sizes.firstOrNull { it.name == size }?.limit ?: listOf(854, 480)
+                val c = Pictures.encodePicture(draftTx, d.bytes, PICTURE_MODE, 0, 0, box[0], box[1], PICTURE_QUALITY, false, "")
+                val png = c.previewPng()
+                val small = png.takeIf { it.isNotEmpty() }?.let { PlatformImages.decode(it) }?.let(::thumbnail)
+                RxModel.post {
+                    if (draft === d && size == SettingsStore.current.linkPicture) {
+                        d.picture = small; d.png = png; d.size = c.sent ?: listOf(0, 0); d.length = c.bytes
+                    }
+                }
+            } catch (e: OutOfMemoryError) {
+                why = tr("not enough memory")
+            } catch (e: Exception) {
+                AppLog.error("link: picture", e)
+                why = e.message ?: "$e"
+            }
+            if (why.isNotEmpty()) RxModel.post { d.error = why }
+        }
+    }
+
+    /** The sheet's Send. */
+    fun sendDraft(caption: String) {
+        val d = draft?.takeIf { it.length > 0 && !preparing } ?: return
+        draft = null
+        error = ""
+        preparing = true
+        val words = caption.trim()
+        val n = add("picture", words)
+        change(n) { it.copy(picture = d.picture, size = d.size) }
+        val name = d.name.substringBeforeLast('.').ifEmpty { "picture" }
+        val dir = Talks.folder(view.partner)
+        ask { r -> try { take(r, n) { it.linkContent(draftTx, name, words) } } finally { RxModel.post { preparing = false } } }
+        keep(n) { Talks.save(dir, "$name.png", d.png) }
+    }
+
+    /** A caption's end is cut where the core would refuse it. */
+    fun captionOf(typed: String): String {
+        var s = typed
+        while (s.toByteArray().size > CAPTION_MAX) s = s.dropLast(if (s.last().isLowSurrogate()) 2 else 1)
+        return s
+    }
+
+    /** Seconds [bytes] take with the modem our data go with now, about: the receipts too. */
+    fun seconds(bytes: Long): Double? = view.speed.takeIf { it > 0 }?.let { v -> (bytes / v).let { it + REPLY_S * ceil(it / BURST_S) } }
+
+    /** Line [n]'s picture or file on the disk; what fails there is told, the line stays. */
+    private fun keep(n: Long, save: () -> File) {
+        val job = {
+            runCatching { save() }.onSuccess { f -> RxModel.post { change(n) { it.copy(file = f.path) } } }
+                .onFailure { AppLog.error("link: save", it); RxModel.post { error = trf("Not saved: %s", it.message ?: "$it") } }
+            Unit
+        }
+        if (!Jobs.submit("link-save", job)) error = trf("Not saved: %s", tr("Busy, try again"))
     }
 
     fun sendFile(bytes: ByteArray, name: String) = prepare("file", name) { tx, _ ->
@@ -160,6 +260,9 @@ object LinkModel {
     @Volatile private var rx: CoreReceiver? = null
     /** Seconds of sound [rx] was given: its clock. */
     @Volatile private var fed = 0.0
+    /** In a link: the folder for what comes from the partner; null: receptions are not the link's. */
+    @Volatile internal var folder: File? = null
+        private set
     @Volatile private var old = false                    // the settings changed during a link
     /** Something of ours is on its way to the speaker. */
     @Volatile var sending = false
@@ -187,6 +290,7 @@ object LinkModel {
         asked.clear()
         // (the next listening's station is a new one: not in that link, nothing put off for it)
         busy = false
+        folder = null
         old = false
         player?.stop()
         RxModel.post {
@@ -230,6 +334,7 @@ object LinkModel {
 
     private fun show(v: LinkView) {
         busy = v.state != "idle"
+        folder = if (v.state == "linked" || v.state == "ending") folder ?: Talks.folder(v.partner) else null
         if (!busy && old) rx?.let { r -> old = false; ask { open(r) } }
         RxModel.post {
             view = v
@@ -262,9 +367,9 @@ object LinkModel {
     private fun theirs(id: Int) = lines.indexOfLast { !it.mine && it.id == id && (it.state == "coming" || it.state == "stopped") }
 
     /** RxModel has drawn what there is of a picture (UI thread). */
-    internal fun drawn(p: ImageBitmap) {
+    internal fun drawn(p: ImageBitmap, caption: String) {
         val i = lines.indexOfLast { it.state == "coming" && it.kind == "picture" }
-        if (i >= 0) lines[i] = lines[i].copy(picture = p)
+        if (i >= 0) lines[i] = lines[i].copy(picture = p, text = caption.ifEmpty { lines[i].text })
     }
 
     private fun news(r: CoreReceiver, e: RxEvent.LinkNews) {
@@ -282,21 +387,30 @@ object LinkModel {
         }
     }
 
-    /** The partner's object is whole: RxModel has opened and saved it as any reception, its changes are in the queue
-     *  before ours. */
+    /** The partner's object is whole. A file is opened and saved already (RxModel, into [folder]). */
     private fun received(r: CoreReceiver, e: RxEvent.LinkNews) {
         // (a short text came in frames: RxModel knows nothing of it)
         if (e.text.isNotEmpty()) return RxModel.post {
             here(e, "text", e.text)
             Notices.received(Notices.Got("Message", e.name, true, null))
         }
-        val info = runCatching { r.fileInfo(RxModel.receivedDir.path, "") }.getOrNull()?.takeIf { !it.isEmpty() }
+        val dir = folder ?: Talks.folder(e.name)
+        val info = runCatching { r.fileInfo(dir.path, "") }.getOrNull()?.takeIf { !it.isEmpty() }
+        // (here, before a next picture can come into the receiver)
+        val picture = if (info == null) runCatching { r.savePicture() }.onFailure { AppLog.error("link: picture", it) }.getOrNull() else null
+        val words = if (info == null) runCatching { r.pictureCaption() }.getOrDefault("") else ""
         RxModel.post {
             when {
                 info?.text == true -> here(e, "text", info.message ?: "")
-                info != null -> here(e, "file", RxModel.savedFile?.let { File(it).name } ?: info.name ?: tr("File"))
+                info != null -> {
+                    val f = info.saved?.takeIf { it.isNotEmpty() }?.let(::File)
+                    val n = here(e, "file", f?.name ?: info.name ?: tr("File"))
+                    change(n) { it.copy(file = f?.path ?: "") }
+                    info.saveError?.let { error = trf("Not saved: %s", it) }
+                }
                 else -> {
-                    val n = here(e, "picture", "")
+                    val n = here(e, "picture", words)
+                    if (picture != null) keep(n) { Talks.save(dir, stamp() + "." + picture.second, picture.first) }
                     Jobs.submit("link-picture") {
                         val p = runCatching { r.picturePixels()?.let(::thumbnail) }.getOrNull()
                         RxModel.post { change(n) { it.copy(picture = p) } }
@@ -317,6 +431,8 @@ object LinkModel {
 
     private val soundTx by lazy { CoreTransmitter() }
     private val contentTx by lazy { CoreTransmitter() }
+    private val draftTx by lazy { CoreTransmitter() }
+    private val drafts = LatestWorker("link-draft")
     @Volatile private var player: SignalPlayback? = null
     /** How long it is; infinite until it is open: an end asked for in that moment must cut it too. */
     @Volatile private var soundS = 0.0
@@ -396,6 +512,9 @@ object LinkModel {
         if (lines.size > LINES_MAX) lines.removeAt(0)
         return count
     }
+
+    /** A received picture has no name of its own. */
+    private fun stamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
     private fun note(text: String) { add("note", text, mine = false) }
 

@@ -184,6 +184,7 @@ impl Session {
             "av1_png" => Ok(Out::Bytes(r.av1_png())),
             // the row between the exact rows and the preview below them (-1: none), after av1_png
             "av1_front" => Ok(js(&r.av1_front().map_or(-1, |y| y as i64))),
+            "picture_caption" => Ok(js(&r.picture_caption())),
             "file_avif_png" => Ok(Out::Bytes(r.file_avif_png())),
             "status_json" => Ok(js(&r.status(a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0)))),
             "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
@@ -203,8 +204,8 @@ impl Session {
             "link_end" => Ok(js(&r.link_end()?)),
             "link_drop" => Ok(js(&r.link_drop(a.field(0)?)?)),
             "link_text" => Ok(js(&r.link_text(&a.str(0)?)?)),
-            // link_content(transmitter, label); link_take(transmitter, speaker, level) -> the signal, to be read from it
-            "link_content" => Ok(js(&r.link_content(&*self.transmitter(a.i64(0)?)?, &a.str(1)?)?)),
+            // link_content(transmitter, label, caption); link_take(transmitter, speaker, level) -> the signal, to be read from it
+            "link_content" => Ok(js(&r.link_content(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, &a.str(2)?)?)),
             "link_take" => Ok(js(&r.link_take(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, a.f64(2)?)?)),
             // link_sent(seconds of sound recorded and not fed yet)
             "link_sent" => Ok(js(&r.link_sent(a.f64(0)?)?)),

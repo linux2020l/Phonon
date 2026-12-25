@@ -889,15 +889,17 @@ object RxModel {
         // a file / message: complete ones are opened and saved by the core into receivedDir
         // (a text message's start too: its text shows as it arrives; a picture's partial gives
         // an empty FileInfo, dropped below)
+        // (in a two-way link: into the talk's folder)
+        val talk = LinkModel.folder
         val file = if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Done ||
                        (e is org.phonon.app.RxEvent.Partial && e.obj == 0)) runCatching {
-            r.fileInfo(receivedDir.path, "").takeIf { !it.isEmpty() }
+            r.fileInfo((talk ?: receivedDir).path, "").takeIf { !it.isEmpty() }
         }.getOrNull() else null
         var savedName: String? = null
         var pictureLeft: Pair<String, ByteArray>? = null   // a picture that could not be saved, and why
         var again = false                                  // the same partial picture is saved already
         var why = file?.saveError ?: ""
-        if (e is org.phonon.app.RxEvent.Done && SettingsStore.current.autoSave && file == null) {
+        if (e is org.phonon.app.RxEvent.Done && SettingsStore.current.autoSave && file == null && talk == null) {
             runCatching { r.savePicture() }.getOrNull()?.let { (bytes, ext) ->
                 // the modem THIS transmission came by: the end's text starts with it (the first
                 // preamble's used to name every later file of the same listening)
@@ -969,13 +971,13 @@ object RxModel {
                     // (a text message's words are on the file card, where they can be copied:
                     // not again here; the author, 2026-12-02: it was shown twice)
                     val saveName = file?.saved?.takeIf { it.isNotEmpty() }
-                        ?.let { dated(it) } ?: savedName
+                        ?.let { if (talk == null) dated(it) else File(it).name } ?: savedName
                     // what Storage shows about it (the line, the SNR, who signed it)
                     val meta = ItemMeta(what.substringBefore(' ').lowercase(), ok, e.complete, n, humanFec(e.text),
                         status?.snrDb, file?.signature?.callsign ?: "", file?.signature?.status ?: "")
                     voicePath = null
                     savedFile = null
-                    if (saveName != null) {
+                    if (saveName != null && talk == null) {
                         lines.add(trf(if (again) "The same as already saved: %s" else "Saved: %s", saveName))
                         if (!again) savedAs(saveName, what, meta)
                     }
@@ -986,7 +988,7 @@ object RxModel {
                     result = RxResult(title, ok, lines, if (unsaved != null) notSaved(why) else "")
                     if (ok || e.complete > 0) Notices.received(Notices.Got(what,
                         saveName ?: status?.progress?.substringBefore(" — ")?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }, ok,
-                        saveName?.let { File(receivedDir, it).path }))
+                        saveName?.let { File(talk ?: receivedDir, it).path }))
                     val name = status?.progress?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }
                     caption = if (ok) name else "$name · ${if (e.damaged) "damaged" else "partial"}, kept for the next transmission"
@@ -1044,8 +1046,9 @@ object RxModel {
         } catch (e: Exception) {
             null
         }
+        val words = if (LinkModel.folder != null) runCatching { r.pictureCaption() }.getOrDefault("") else ""
         // the fronts also without a picture yet (the parts are known before any is drawn)
-        post { if (receiver === r) { if (pic != null) { picture = pic; LinkModel.drawn(pic) }; fronts = f } }
+        post { if (receiver === r) { if (pic != null) { picture = pic; LinkModel.drawn(pic, words) }; fronts = f } }
     }
 
     private val painter = org.phonon.app.LatestWorker("picture")

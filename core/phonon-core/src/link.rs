@@ -276,6 +276,11 @@ impl Step {
         self.head_s + self.block_s * packets as f64 / self.per_block as f64
     }
 
+    /// Content bytes a second while its blocks sound.
+    pub fn speed(&self) -> f64 {
+        (self.per_block * self.symbol) as f64 / self.block_s
+    }
+
     /// What goes on air for `wanted` packets: whole blocks, or one shallower block for a few.
     pub fn whole(&self, wanted: usize) -> usize {
         self.shallow.iter().copied().find(|&d| d >= wanted).unwrap_or(wanted.div_ceil(self.per_block).max(1) * self.per_block)
@@ -321,7 +326,7 @@ fn needs(ladder: &[Step], i: usize, margin_db: f64, second: f64) -> f64 {
 pub fn step_by_yield(ladder: &[Step], snrs: impl Iterator<Item = f64> + Clone, slack_db: f64) -> u8 {
     let brings = |i: usize| {
         let s = &ladder[i];
-        snrs.clone().filter(|&v| v >= needs(ladder, i, slack_db, 0.0)).count() as f64 * (s.per_block * s.symbol) as f64 / s.block_s
+        snrs.clone().filter(|&v| v >= needs(ladder, i, slack_db, 0.0)).count() as f64 * s.speed()
     };
     // (the first of equals: with nothing coming through at any step, the slowest)
     let mut best = (0, brings(0));
@@ -1119,8 +1124,7 @@ mod tests {
     fn the_ladders_climb() {
         for l in ladders() {
             assert!(l.windows(2).all(|w| w[0].need_db < w[1].need_db), "{l:?}");
-            let speed = |s: &Step| (s.per_block * s.symbol) as f64 / s.block_s;
-            assert!(l.windows(2).all(|w| speed(&w[0]) < speed(&w[1])), "{:?}", l.iter().map(speed).collect::<Vec<_>>());
+            assert!(l.windows(2).all(|w| w[0].speed() < w[1].speed()), "{:?}", l.iter().map(Step::speed).collect::<Vec<_>>());
             // one code: the packets of all steps but the lowest add up
             assert!(l[1..].iter().all(|s| s.symbol == l[1].symbol && s.symbol < 256));
         }

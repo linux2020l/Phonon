@@ -335,6 +335,15 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     trial where the first choice was right), at 12 dB 100 -> 103. 12,000 random sessions without a fault. Not live yet.
   - A header from the middle of a burst, heard after its picture was whole, opened the picture again as "coming": fixed.
 
+  **Pictures as in a messenger, 2026-12-25** (the author, after run 51: "look how Telegram does it"):
+  - Ours and the partner's equally large, edge to edge in the bubble (0.76 of a phone's width, at most 430 on the PC), the
+    time, the modem and the state on the corner; a tap opens the file. One paper clip; a picture gets a sheet first: how it
+    will look there, a caption, 240p / 480p / 720p and about how long it takes with the modem in use.
+  - The caption goes at the front of the picture's object: `[u8 length][UTF-8][u16 preview length][preview][stream]`, at
+    most 255 bytes (`picture::join_preview`); it shows with the preview. It costs one byte when there is none.
+  - What comes in a link is kept in a folder for each partner (`talks/`), not among the one-way receptions, and no partial
+    picture is saved after every burst any more.
+
 ## 2. Release 1.0
 
 **Beta first** (the author 2026-12-05): v0.3.0-beta as a GitHub pre-release with the MSI and

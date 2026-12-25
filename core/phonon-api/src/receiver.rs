@@ -608,6 +608,14 @@ impl Receiver {
         self.with(|r| r.status_view(level_db))
     }
 
+    /// The words that came with the two-way link's picture (picture::joined_caption); "": none, or not here yet.
+    pub fn picture_caption(&self) -> String {
+        self.with(|r| {
+            let joined = r.layout.as_ref().is_some_and(ic::picture::is_joined).then(|| r.joined()).flatten();
+            joined.and_then(|(d, k)| ic::picture::joined_caption(&d, &k)).unwrap_or_default()
+        })
+    }
+
     /// What is known of a file; once complete it is opened (with the passphrase if sealed)
     /// and saved into dir. Opening (Argon2id for a sealed file: 1-3 s on a phone;
     /// decompressing) runs WITHOUT the receiver's lock, so feeding the live audio and the
@@ -742,7 +750,7 @@ impl RxApp {
         if ic::picture::is_joined(l) {
             // (one object: the stream comes after the preview; before the first packet nothing says where)
             let (d, k) = self.joined()?;
-            let at = ic::picture::joined_at(&d, &k)?.min(d.len());
+            let at = ic::picture::joined_at(&d, &k)?.1.min(d.len());
             return Some((d[at..].to_vec(), k[at..].to_vec()));
         }
         let n = ic::receiver::n_objects(l);
@@ -780,8 +788,8 @@ impl RxApp {
         if l.mode != ic::picture::LAYOUT_STREAM_PREVIEW { return None; }
         if !ic::picture::is_joined(l) { return self.objects.get(&0).cloned(); }
         let (d, k) = self.joined()?;
-        let at = ic::picture::joined_at(&d, &k)?;
-        (at > 2 && at <= d.len() && k[..at].iter().all(|k| *k)).then(|| d[2..at].to_vec())
+        let (from, to) = ic::picture::joined_at(&d, &k)?;
+        (to > from && to <= d.len() && k[from..to].iter().all(|k| *k)).then(|| d[from..to].to_vec())
     }
 
     fn apply(&mut self, e: StreamEvent) -> RxEvent {

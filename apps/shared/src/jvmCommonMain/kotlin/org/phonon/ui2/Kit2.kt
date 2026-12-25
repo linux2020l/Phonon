@@ -189,6 +189,7 @@ enum class Ico(val stroke: Float, vararg val paths: Pair<String, Boolean>) {
     Grid(2f, "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" to false),
     Send(2f, "M4 12h15M13 6l6 6-6 6" to false),
     Close(2.4f, "M6 6l12 12M18 6L6 18" to false),
+    Clip(2f, "M20.5 11.5l-8.6 8.6a5.3 5.3 0 0 1-7.5-7.5l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.6a1.8 1.8 0 0 1-2.5-2.5l7.9-7.9" to false),
     More(2f, "M12 5v.5M12 12v.5M12 19v.5" to false),
     ;
     /** Parsed once (paths are only read when drawn). */

@@ -524,6 +524,8 @@ data class LinkView(
     val kind: Int = 0,
     /** the modem our data go with now */
     val modem: String = "",
+    /** ... and their bytes a second while they sound */
+    val speed: Double = 0.0,
     /** something of ours is on air */
     val sending: Boolean = false,
     /** the PTT must be down: on air, or about to be */

@@ -110,6 +110,7 @@ class LinkTest : RxRig() {
         RxModel.recorder = mic
         LinkModel.sink = { Speaker().also { speaker = it } }         // (a new one for each sound, as the app has)
         LinkLog.dir = { File(home, "links") }
+        Talks.root = { File(home, "talks") }
         LinkModel.lines.clear()
     }
 
@@ -121,6 +122,7 @@ class LinkTest : RxRig() {
         LinkModel.sink = { Player() }
         LinkLog.next()
         LinkLog.dir = { File(org.phonon.app.appDataDir(), "links") }
+        Talks.root = { File(org.phonon.app.appDataDir(), "talks") }
     }
 
     /** The log's lines without the clock and the seconds. */
@@ -178,19 +180,33 @@ class LinkTest : RxRig() {
         assertEquals(long, p.message())
         assertTrue("room" in mine().last().modem, mine().last().modem)
 
-        LinkModel.sendPicture(File("../../samples/test_card.png").readBytes(), "card.png")
-        talk(p, "our picture", 120.0) { mine().last().let { it.kind == "picture" && it.state == "delivered" } }
+        // our picture: its sheet says what it costs, another size costs less, then it goes with its caption
+        LinkModel.draftSize("480p")
+        LinkModel.attach(File("../../samples/test_card.png").readBytes(), "card.png")
+        val d = LinkModel.draft!!
+        until("encoded") { d.length > 0 }
+        val (large, seconds) = d.length to LinkModel.seconds(d.length)!!
+        LinkModel.draftSize("240p")
+        until("encoded again") { d.length > 0 }
+        assertTrue(d.length < large && LinkModel.seconds(d.length)!! < seconds && d.size[1] <= 240, "${d.size} ${d.length} of $large")
+        LinkModel.sendDraft(" Тестова картка ")
+        assertEquals(null, LinkModel.draft)
+        assertEquals("Тестова картка" to d.size, mine().last().let { it.text to it.size })
         assertNotNull(mine().last().picture)
+        talk(p, "our picture", 120.0) { mine().last().let { it.kind == "picture" && it.state == "delivered" } }
+        assertEquals("Тестова картка", p.rx.pictureCaption())
+        assertEquals("card.png" to d.size, File(mine().last().file).let { it.name to org.phonon.app.PlatformImages.bounds(it.readBytes())?.toList() })
         assertTrue(p.rx.av1Png().isNotEmpty())
         p.tx.encodeFile(ByteArray(700) { (it * 31 % 251).toByte() }, "a.bin", false, "room-qpsk")
         p.rx.linkContent(p.tx, "a.bin")
         talk(p, "their file") { theirs().size == 2 && theirs().last().state == "" }
         assertEquals("file", theirs().last().kind)
-        assertTrue(theirs().last().text.endsWith("a.bin") && File(received, theirs().last().text).isFile, theirs().last().text)
+        assertTrue(theirs().last().text.endsWith("a.bin"), theirs().last().text)
+        assertEquals(700L to "ivan", File(theirs().last().file).let { it.length() to it.parentFile.name })
 
         // their picture: its place first, then the rows that are here over the preview; one line all the time
         Pictures.encodePicture(p.tx, File("../../samples/test_card.png").readBytes(), "av1-8p", 0, 0, 640, 480, 90, false, "")
-        p.rx.linkContent(p.tx, "card")
+        p.rx.linkContent(p.tx, "card", "Моя картка")
         val seen = mutableListOf<String>()
         talk(p, "their picture", 120.0) {
             val l = theirs().last()
@@ -203,6 +219,13 @@ class LinkTest : RxRig() {
         assertEquals(listOf("place", "rows", "here"), seen)
         assertEquals(3, theirs().size)
         assertTrue(theirs().last().let { it.size == listOf(640, 480) && "room" in it.modem && it.missing == 0 }, "${theirs().last().copy(picture = null)}")
+
+        until("saved") { theirs().last().file.isNotEmpty() }
+        assertEquals("Моя картка", theirs().last().text)
+        assertEquals(listOf(640, 480), org.phonon.app.PlatformImages.bounds(File(theirs().last().file).readBytes())?.toList())
+        // (all of it is in the talk's folder, nothing among the one-way receptions)
+        assertEquals(emptyList(), received.listFiles().orEmpty().map { it.name })
+        assertEquals("", LinkModel.captionOf("a".repeat(255)).drop(255) + LinkModel.captionOf("ї".repeat(200)).drop(127))
 
         // (ended at once: the receipt they wait for goes with the goodbye)
         LinkModel.end()

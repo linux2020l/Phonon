@@ -348,8 +348,11 @@ class CoreReceiver(private val listener: RxListener) {
     fun linkDrop(id: Int): LinkView = link("link_drop", id)
     fun linkText(text: String): LinkView = link("link_text", text)
 
-    /** The picture or file [tx] holds, as one object. */
-    fun linkContent(tx: CoreTransmitter, label: String): LinkView = link("link_content", tx.handle, label)
+    /** The picture or file [tx] holds, as one object; [caption]: words that come with a picture. */
+    fun linkContent(tx: CoreTransmitter, label: String, caption: String = ""): LinkView = link("link_content", tx.handle, label, caption)
+
+    /** The words that came with the link's picture; "": none, or not here yet. */
+    fun pictureCaption(): String = CoreJson.decodeFromString<String>(Core.rxCallStr(handle, "picture_caption", "[]"))
 
     /** The sound asked for by RxEvent.LinkSend, opened in [tx] to be read (signalRead). */
     fun linkTake(tx: CoreTransmitter, speaker: String, level: Double): SignalInfo =

@@ -907,11 +907,17 @@ impl Transmitter {
     }
 
     /// The content as ONE object, for the two-way link (Receiver::link_content): its layout, bytes, codec.
-    pub(crate) fn one_object(&self) -> Result<(Layout, Arc<Vec<u8>>, u8)> {
+    /// `caption`: words that go in front of a picture.
+    pub(crate) fn one_object(&self, caption: &str) -> Result<(Layout, Arc<Vec<u8>>, u8)> {
         let t = self.tx();
         match (&t.strips, &t.file_plain) {
-            (Some((stream, l, None, codec)), _) => Ok((*l, stream.clone(), *codec)),
-            (Some((stream, l, Some(preview), codec)), _) => Ok((Layout { cols: 0, ..*l }, Arc::new(ic::picture::join_preview(preview, stream)), *codec)),
+            (Some((stream, l, None, codec)), _) if caption.is_empty() => Ok((*l, stream.clone(), *codec)),
+            (Some((stream, l, Some(preview), codec)), _) => {
+                let joined = ic::picture::join_preview(caption, preview, stream)
+                    .ok_or_else(|| invalid(format!("a caption has at most {} bytes", ic::picture::CAPTION_MAX)))?;
+                Ok((Layout { cols: 0, ..*l }, Arc::new(joined), *codec))
+            }
+            (_, Some(_)) | (Some(_), _) if !caption.is_empty() => Err(invalid("a caption goes with a picture that has a preview")),
             (None, Some(bytes)) => Ok((file_layout(1), bytes.clone(), ic::packet::CODEC_FILE)),
             _ => Err(state("the link takes a picture in strips, or a file")),
         }

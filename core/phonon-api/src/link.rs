@@ -80,6 +80,8 @@ pub struct LinkView {
     pub kind: u8,
     /// the modem our data go with now
     pub modem: String,
+    /// ... and their bytes a second while they sound
+    pub speed: f64,
     /// something of ours is on air
     pub sending: bool,
     /// the PTT must be down: something of ours is on air, or is about to be
@@ -308,7 +310,7 @@ impl LinkApp {
             State::Linked | State::Sending => "linked",
         };
         let soon = self.st.sends_next().is_some_and(|t| t - now <= self.settings.pause_s + 0.05);
-        LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), sending: self.sending,
+        LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), sending: self.sending,
                    ptt: self.sending || soon, items: self.st.waiting().filter_map(item).collect(),
                    incoming: self.incoming.map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
@@ -458,8 +460,9 @@ impl Receiver {
 
     /// The picture or file `tx` holds (Transmitter::set_picture_av1, set_picture_bilevel, encode_file), as one object whatever
     /// its strips; a preview goes in front of its picture (picture::is_joined).
-    pub fn link_content(&self, tx: &Transmitter, label: &str) -> Result<LinkView> {
-        let (layout, bytes, codec) = tx.one_object()?;
+    /// `caption`: words that come with a picture ("": none).
+    pub fn link_content(&self, tx: &Transmitter, label: &str, caption: &str) -> Result<LinkView> {
+        let (layout, bytes, codec) = tx.one_object(caption)?;
         self.link(|a, now| a.send(now, layout, codec, bytes, label)).map(|v| v.1)
     }
 
@@ -594,13 +597,14 @@ mod tests {
         // (some noise: the bytes of several blocks)
         let rgb: Vec<u8> = (0..320 * 240 * 3).map(|i| ((i / 960 + i % 960 / 3) as f64 * 0.4 + 60.0 + 12.0 * r.normal()) as u8).collect();
         two[0].tx.set_picture_av1(&rgb, 320, 240, 40.0, 4, true).unwrap();
-        let v = two[0].rx.link_content(&two[0].tx, "photo").unwrap();
+        let v = two[0].rx.link_content(&two[0].tx, "photo", "Оце кіт").unwrap();
         assert_eq!((v.items.len(), v.items[0].label.as_str()), (1, "photo"));
-        assert!(two[0].rx.link_content(&two[0].tx, "photo").is_err(), "waiting already");
+        assert!(two[0].rx.link_content(&two[0].tx, "photo", "Оце кіт").is_err(), "waiting already");
         talk(&mut two, &mut r, 90.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 2);
         assert_eq!((told(&two[0]).last(), told(&two[1]).last()), (Some(&"delivered"), Some(&"received")));
         let p = two[1].rx.av1_picture().unwrap();
         assert!(p.complete() && (p.width, p.height) == (320, 240));
+        assert_eq!((two[1].rx.picture_caption().as_str(), two[0].rx.picture_caption().as_str()), ("Оце кіт", ""));
         let parts = two[1].rx.parts();
         assert_eq!(parts.layout.as_ref().map(|l| (l.labels.clone(), l.n_objects)), Some((vec!["picture".to_string()], 1)));
         // from the first block on all of it shows: the exact rows and under them the preview (front: Some)
@@ -608,7 +612,7 @@ mod tests {
         assert!(d.iter().all(|d| d.0) && matches!(d[0].1, Some(1..240)) && d.last().unwrap().1.is_none(), "{d:?}");
         assert!(two[1].seen.iter().any(|i| i.kind == "picture" && i.size == [320, 240] && i.modem.contains("room")), "{:?}", two[1].seen);
         // sent once more: asked for first, and it is there: no data
-        two[0].rx.link_content(&two[0].tx, "again").unwrap();
+        two[0].rx.link_content(&two[0].tx, "again", "Оце кіт").unwrap();
         let s = talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
         assert!(s < 10.0, "{s} s");
         two[1].rx.link_end().unwrap();
@@ -621,11 +625,12 @@ mod tests {
     #[test]
     fn what_the_link_refuses() {
         let a = app("a", false);
-        assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x").is_err());
+        assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x", "").is_err());
         assert!(Home::new().receiver().link_view().is_err(), "not open");
         assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false }).is_err());
         a.tx.encode_file(&(0..1_200_000u32).map(|i| (i * 2654435761u32.wrapping_mul(i) >> 13) as u8).collect::<Vec<_>>(), "big.bin", false, "room-qpsk", false).unwrap();
-        assert!(a.rx.link_content(&a.tx, "big").unwrap_err().message().contains("at most"));
+        assert!(a.rx.link_content(&a.tx, "big", "words").is_err());
+        assert!(a.rx.link_content(&a.tx, "big", "").unwrap_err().message().contains("at most"));
         // (one not begun can be dropped)
         let id = a.rx.link_text("no").unwrap().items[0].id;
         // (other settings between two links: what waits stays; not during one)

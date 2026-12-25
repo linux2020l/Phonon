@@ -8,8 +8,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import org.phonon.app.LinkItem
 import org.phonon.app.LinkView
 import org.phonon.app.PictureFront
@@ -46,11 +48,20 @@ class LinkScreenTest : RxRig() {
             setContent { CompositionLocalProvider(LocalDensity provides Density(2f)) { PhononMain("test") } }
             waitForIdle()
             see()
-            val img = onRoot().captureToImage()
+            val img = onAllNodes(isRoot()).onLast().captureToImage()        // (a sheet is a root of its own)
             val px = IntArray(img.width * img.height).also { img.readPixels(it) }
             File("build/reports/link").mkdirs()
             File("build/reports/link/$name.png").writeBytes(PlatformImages.png(Pixels(img.width, img.height, px)))
         }
+
+    @Test
+    fun photoSizes() {
+        fun size(w: Int, h: Int) = org.phonon.ui2.photoSize(w, h, 300.dp, 400.dp).let { Math.round(it.width.value) to Math.round(it.height.value) }
+        assertEquals(300 to 225, size(640, 480))
+        assertEquals(size(640, 480), size(64, 48), "a small one is as large")
+        assertEquals(225 to 400, size(480, 854))
+        assertEquals(listOf(300 to 100, 200 to 400), listOf(size(4000, 100), size(100, 4000)), "a very long one is cut")
+    }
 
     private fun talk() {
         val card = PlatformImages.imageBitmap(PlatformImages.decode(File("../../samples/test_card.png").readBytes())!!)
@@ -59,7 +70,7 @@ class LinkScreenTest : RxRig() {
             LinkLine(1, "note", false, trf("Linked with %s", "Ivan"), "14:02"),
             LinkLine(2, "text", true, "Привіт! Чуєш мене?", "14:02", 5, "delivered", to = "Ivan"),
             LinkLine(3, "text", false, "Так, чую добре. Надішли, будь ласка, фото антени.", "14:03"),
-            LinkLine(4, "picture", true, "antenna.jpg", "14:04", 6, "sending", missing = 30, of = 120, to = "Ivan", picture = card),
+            LinkLine(4, "picture", true, "", "14:04", 6, "sending", missing = 30, of = 120, to = "Ivan", picture = card, modem = "wide-room-16qam", size = listOf(320, 240)),
             LinkLine(5, "file", true, "file.pdf", "14:04", 7, "waiting", to = "Ivan"),
             LinkLine(6, "text", true, "Не дійшло", "13:10", 8, "failed", why = tr("not sent")))
     }
@@ -124,6 +135,22 @@ class LinkScreenTest : RxRig() {
         shot("10_coming_rows") { onNodeWithText("14:05 · wide-room-qpsk · 58 %").assertExists() }
         LinkModel.lines.removeAt(LinkModel.lines.size - 1)
         RxModel.mapRows.clear(); RxModel.mapCells.clear(); RxModel.fronts = emptyMap()
+        // pictures as in Telegram: ours and theirs equally large, a caption under them, a tap opens the file
+        val cats = LinkModel.lines.first { it.picture != null }.picture
+        val f = File(home, "p.png").apply { writeBytes(File("../../samples/test_card.png").readBytes()) }
+        LinkModel.lines.clear()
+        LinkModel.lines += listOf(
+            LinkLine(21, "picture", false, "", "14:06", 11, picture = cats, modem = "wide-room-qpsk", size = listOf(640, 480), file = f.path),
+            LinkLine(22, "picture", true, "Антена на даху, вид зі сходу", "14:07", 12, "delivered", picture = cats, modem = "wide-room-16qam", size = listOf(320, 240), file = f.path),
+            LinkLine(23, "picture", true, "", "14:08", 13, "waiting", to = "Ivan", picture = cats, size = listOf(240, 427)))
+        shot("11_pictures") { onNodeWithText("Антена на даху, вид зі сходу").assertExists() }
+        shot("12_pictures_pc", 1280, 800)
+        LinkModel.view = linked(false).copy(speed = 400.0)
+        LinkModel.attach(f.readBytes(), "p.png")
+        until("encoded") { LinkModel.draft!!.length > 0 }
+        shot("13_sheet") { onNodeWithText(tr("Caption")).assertExists() }
+        LinkModel.draftAway()
+        talk()
         shot("7_pc", 1280, 800) { onNodeWithText(tr("End the link")).assertIsEnabled() }
         SettingsStore.update { it.copy(theme = "Light") }
         shot("8_pc_light", 1280, 800)

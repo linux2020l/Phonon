@@ -22,20 +22,35 @@ pub const LAYOUT_STREAM_PREVIEW: u8 = 5;
 pub fn is_stream(mode: u8) -> bool {
     mode == LAYOUT_STREAM || mode == LAYOUT_STREAM_PREVIEW
 }
-/// Layout 5 with 0 objects of stream (EXPERIMENT, the two-way link): ONE object, the preview's length (2 bytes, big
-/// endian), the preview, the stream. A burst of the link carries one object, and its packets go in order: the
-/// preview comes first by itself.
+/// Layout 5 with 0 objects of stream (EXPERIMENT, the two-way link): ONE object, the caption's length (1 byte, 0: none),
+/// the caption (UTF-8), the preview's length (2 bytes, big endian), the preview, the stream. A burst of the link carries
+/// one object, and its packets go in order: the words and the preview come first by themselves.
 pub fn is_joined(l: &Layout) -> bool {
     l.mode == LAYOUT_STREAM_PREVIEW && l.cols == 0
 }
 
-pub fn join_preview(preview: &[u8], stream: &[u8]) -> Vec<u8> {
-    [&(preview.len() as u16).to_be_bytes()[..], preview, stream].concat()
+/// Bytes a caption can have.
+pub const CAPTION_MAX: usize = 255;
+
+/// None: the caption is too long.
+pub fn join_preview(caption: &str, preview: &[u8], stream: &[u8]) -> Option<Vec<u8>> {
+    let n = u8::try_from(caption.len()).ok()?;
+    Some([&[n], caption.as_bytes(), &(preview.len() as u16).to_be_bytes()[..], preview, stream].concat())
 }
 
-/// Where the stream begins in such an object; None: its first bytes are not known yet.
-pub fn joined_at(d: &[u8], known: &[bool]) -> Option<usize> {
-    (d.len() >= 2 && known.len() >= 2 && known[0] && known[1]).then(|| 2 + u16::from_be_bytes([d[0], d[1]]) as usize)
+/// Where the preview and the stream are in such an object: (the preview's first byte, the stream's); None: the bytes that
+/// say it are not known yet. The stream's can lie past the end of a damaged object.
+pub fn joined_at(d: &[u8], known: &[bool]) -> Option<(usize, usize)> {
+    let at = |i: usize| known.get(i).copied().unwrap_or(false).then(|| d.get(i).copied()).flatten();
+    let preview = 3 + at(0)? as usize;
+    Some((preview, preview + u16::from_be_bytes([at(preview - 2)?, at(preview - 1)?]) as usize))
+}
+
+/// The caption, once it is all here ("": there is none). It came over the air: no control characters.
+pub fn joined_caption(d: &[u8], known: &[bool]) -> Option<String> {
+    let n = 1 + *d.first()? as usize;
+    if d.len() < n || known.len() < n || !known[..n].iter().all(|k| *k) { return None; }
+    Some(String::from_utf8_lossy(&d[1..n]).chars().filter(|c| !c.is_control() || *c == '\n').collect())
 }
 
 pub const PREVIEW_SCALE: u32 = 4;

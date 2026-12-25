@@ -569,14 +569,23 @@ mod tests {
     fn joined_preview() {
         let l = Layout { mode: 5, width: 160, height: 120, cols: 0, rows: 2 };
         assert!(crate::picture::is_joined(&l) && l.problem().is_none());
-        let object = crate::picture::join_preview(&[1; 40], &[2; 300]);
+        let object = crate::picture::join_preview("Кіт", &[1; 40], &[2; 300]).unwrap();
         let carried = Carried::of(&l, CODEC_AV1, &[&object]).unwrap();
-        assert_eq!((carried.first, carried.rest), (0, 342));
+        assert_eq!((carried.first, carried.rest), (0, 349));
         let h = Header { modem: "room-qpsk".into(), fec: "ldpc12".into(), depth: 8, n_blocks: 1, first_block: 0, image_id: 7, layout: l, total_blocks: 1, postamble: false, round: 0, rv: 0, carried };
         let back = decode(&encode(&h).unwrap(), &mut vec![]).unwrap();
         assert_eq!((&back, crate::receiver::n_objects(&back.layout)), (&h, 1));
-        assert_eq!(crate::picture::joined_at(&object, &vec![true; object.len()]), Some(42));
-        assert_eq!(crate::picture::joined_at(&object, &[true, false, true]), None);
+        let known = |n: usize| (0..object.len()).map(|i| i < n).collect::<Vec<_>>();
+        assert_eq!([0, 8, 9, 349].map(|n| crate::picture::joined_at(&object, &known(n))), [None, None, Some((9, 49)), Some((9, 49))]);
+        assert_eq!([0, 6, 7].map(|n| crate::picture::joined_caption(&object, &known(n))), [None, None, Some("Кіт".into())]);
+        // (no words; too many; an object cut short, or one that lies about its lengths)
+        let plain = crate::picture::join_preview("", &[1; 40], &[2; 300]).unwrap();
+        assert_eq!((crate::picture::joined_at(&plain, &[true; 343]), crate::picture::joined_caption(&plain, &[true; 343])), (Some((3, 43)), Some(String::new())));
+        assert_eq!(crate::picture::join_preview(&"ї".repeat(128), &[], &[]), None);
+        for bad in [&[][..], &[200], &[2, 65], &[1, 65, 9]] {
+            assert_eq!(crate::picture::joined_at(bad, &vec![true; bad.len()]), None);
+        }
+        assert_eq!(crate::picture::joined_at(&[0, 255, 255], &[true; 3]), Some((3, 65538)));
     }
 
     #[test]

@@ -681,9 +681,10 @@ val UK: Map<String, String> = mapOf(
     "Pause before a reply, for the hand and the radio" to "Пауза перед відповіддю, для руки й рації",
     "The two stations agree on the longer pause of theirs. With VOX a tone goes first and opens the radio." to
         "Діє довша з пауз двох станцій. З VOX спершу йде тон, що відкриває рацію.",
-    "Pictures, at most" to "Картинки, не більші за",
-    "Send a picture" to "Надіслати картинку",
-    "Send a file" to "Надіслати файл",
+    "Attach" to "Прикріпити",
+    "Caption" to "Підпис",
+    "about %s" to "приблизно %s",
+    "min" to "хв",
     "Send the message" to "Надіслати повідомлення",
     "Do not send" to "Не надсилати",
     "next" to "наступне",
