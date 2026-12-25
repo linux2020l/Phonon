@@ -29,7 +29,6 @@ use crate::wiener::{estimate_with, Reach};
 const ZERO: Complex64 = Complex64 { re: 0.0, im: 0.0 };
 /// The pilots' spacing in the grid.
 const PS: usize = 4;
-const N_BITS: usize = 2040;
 
 /// One modem.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,23 +38,32 @@ pub struct Mode {
     pub sf: u32,
     pub ultra: bool,
     pub n_sym: usize,
+    /// what it carries: a packet (Slow), or a record of 24 bytes (Short: its code and permutation)
+    pub block: Block,
 }
 
 /// The names (the author, 2026-12-25): x and how many times every bit goes out, rounded; x3 is ~400 bit/s net (108 bytes of
 /// a file a block), x23 / x21 ~50.
 pub const MODES: [Mode; 8] = [
-    Mode { name: "room-qpsk-x23", sf: 101, ultra: false, n_sym: 48 },
-    Mode { name: "room-qpsk-x11", sf: 102, ultra: false, n_sym: 24 },
-    Mode { name: "room-qpsk-x6", sf: 103, ultra: false, n_sym: 12 },
-    Mode { name: "room-qpsk-x3", sf: 104, ultra: false, n_sym: 6 },
-    Mode { name: "ultra-qpsk-x21", sf: 111, ultra: true, n_sym: 90 },
-    Mode { name: "ultra-qpsk-x11", sf: 112, ultra: true, n_sym: 45 },
-    Mode { name: "ultra-qpsk-x5", sf: 113, ultra: true, n_sym: 22 },
-    Mode { name: "ultra-qpsk-x3", sf: 114, ultra: true, n_sym: 11 },
+    Mode { name: "room-qpsk-x23", sf: 101, ultra: false, n_sym: 48, block: Block::Slow },
+    Mode { name: "room-qpsk-x11", sf: 102, ultra: false, n_sym: 24, block: Block::Slow },
+    Mode { name: "room-qpsk-x6", sf: 103, ultra: false, n_sym: 12, block: Block::Slow },
+    Mode { name: "room-qpsk-x3", sf: 104, ultra: false, n_sym: 6, block: Block::Slow },
+    Mode { name: "ultra-qpsk-x21", sf: 111, ultra: true, n_sym: 90, block: Block::Slow },
+    Mode { name: "ultra-qpsk-x11", sf: 112, ultra: true, n_sym: 45, block: Block::Slow },
+    Mode { name: "ultra-qpsk-x5", sf: 113, ultra: true, n_sym: 22, block: Block::Slow },
+    Mode { name: "ultra-qpsk-x3", sf: 114, ultra: true, n_sym: 11, block: Block::Slow },
+];
+
+/// The two-way link's frames (EXPERIMENT exp/two-way, link.rs): a record of 24 bytes in the short code, every bit 6.7 times,
+/// as long as fsk16's short block. For an echo, where those are lost (run 53); not modems anybody chooses.
+pub const FRAMES: [Mode; 2] = [
+    Mode { name: "room-qpsk-x7", sf: 105, ultra: false, n_sym: 4, block: Block::Short },
+    Mode { name: "ultra-qpsk-x7", sf: 115, ultra: true, n_sym: 8, block: Block::Short },
 ];
 
 pub fn mode(sf: u32) -> Option<&'static Mode> {
-    MODES.iter().find(|m| m.sf == sf)
+    MODES.iter().chain(&FRAMES).find(|m| m.sf == sf)
 }
 
 pub fn is_slow(modem: &str) -> bool {
@@ -79,6 +87,12 @@ impl Mode {
 
     pub fn block_samples(&self) -> usize {
         self.n_sym * self.symbol()
+    }
+
+    /// The symbol whose spectrum pairs must be in before the block is tried. A packet's: the last one. A frame's: the one
+    /// before it (its pairs reach the last), for its partner waits for the reply: told 0.2 s after its end, not 0.9.
+    fn last(&self) -> usize {
+        self.n_sym - if self.block == Block::Short { 2 } else { 1 }
     }
 }
 
@@ -112,8 +126,9 @@ fn is_pilot(s: usize, j: usize) -> bool {
 }
 
 /// The codeword bit the stream's bit i carries.
-fn source(i: usize) -> usize {
-    Block::Slow.permutation()[(i + 577 * (i / N_BITS)) % N_BITS]
+fn source(b: Block, i: usize) -> usize {
+    let n = b.coded_bits();
+    b.permutation()[(i + 577 * (i / n)) % n]
 }
 
 /// Is the stream's bit i sent inverted (-1)?
@@ -121,11 +136,11 @@ fn turned(sf: u32, i: usize) -> f64 {
     sign(fmix32(i as u32 + 65536 * sf))
 }
 
-/// One block's audio at 48 kHz: its 127 message bytes in. None: the wrong length.
+/// One block's audio at 48 kHz: its 127 (a frame: 24) message bytes in. None: the wrong length.
 pub fn modulate_block(message: &[u8], sf: u32) -> Option<Vec<f64>> {
     let m = mode(sf)?;
-    let cw = Block::Slow.code().encode(message)?;
-    let bit = |i: usize| { let b = source(i); sign((cw[b / 8] >> (7 - b % 8)) as u32) * turned(sf, i) * FRAC_1_SQRT_2 };
+    let cw = m.block.code().encode(message)?;
+    let bit = |i: usize| { let b = source(m.block, i); sign((cw[b / 8] >> (7 - b % 8)) as u32) * turned(sf, i) * FRAC_1_SQRT_2 };
     let o = modem(m.ultra);
     let nc = o.carriers.len();
     let mut i = 0;
@@ -224,7 +239,7 @@ impl Detector {
     fn n4(&self) -> usize { shape(self.ultra).0 / DECIM }
     /// steps in a symbol
     fn sym(&self) -> usize { (shape(self.ultra).0 + shape(self.ultra).1) / DECIM / STEP }
-    fn modes(&self) -> impl Iterator<Item = &'static Mode> + use<> { let u = self.ultra; MODES.iter().filter(move |m| m.ultra == u) }
+    fn modes(&self) -> impl Iterator<Item = &'static Mode> + use<> { let u = self.ultra; MODES.iter().chain(&FRAMES).filter(move |m| m.ultra == u) }
 
     /// The carriers' values of a window starting at 4 kHz sample `t` (absolute; whole, a part goes into the phase),
     /// turned back by `hz`, one more carrier at each side.
@@ -280,24 +295,32 @@ impl Detector {
         self.spectra.push(x);
         self.steps += 1;
         let sym = self.sym();
-        // the pairs of step t - 2 symbols: all their spectra are in now
-        if t >= 2 * sym {
-            let a = t - 2 * sym;
-            for (h, &shift) in self.shifts.iter().enumerate() {
-                let p = self.pairs_at(a, shift);
+        // the pairs of step t - 1 symbol, but for those that reach two symbols on: these come a symbol later
+        if t >= sym {
+            for h in 0..self.shifts.len() {
+                let mut p = [[ZERO; PAIRS.len()]; PS];
+                self.add_pairs(t - sym, self.shifts[h], 0..=1, &mut p);
                 self.pairs[h].push(p);
             }
-            self.score(a, out);
+        }
+        if t >= 2 * sym {
+            let a = t - 2 * sym;
+            for h in 0..self.shifts.len() {
+                let mut p = self.pairs[h][a - self.pairs0];
+                self.add_pairs(a, self.shifts[h], 2..=2, &mut p);
+                self.pairs[h][a - self.pairs0] = p;
+            }
+            self.score(t, out);
         }
         while self.sp0 + 2 * sym < self.steps { self.spectra.remove(0); self.sp0 += 1; }
     }
 
-    fn pairs_at(&self, a: usize, shift: i32) -> Pairs {
+    /// Step a's sums of the pairs that lie `apart` symbols from each other.
+    fn add_pairs(&self, a: usize, shift: i32, apart: std::ops::RangeInclusive<usize>, out: &mut Pairs) {
         let nc = modem(self.ultra).carriers.len() as i32;
         static B: OnceLock<Vec<f64>> = OnceLock::new();
         let b = B.get_or_init(|| (0..1024).map(by_carrier).collect());
-        let mut out = [[ZERO; PAIRS.len()]; PS];
-        for (k, &(ds, dj)) in PAIRS.iter().enumerate() {
+        for (k, &(ds, dj)) in PAIRS.iter().enumerate().filter(|(_, p)| apart.contains(&p.0)) {
             let x = &self.spectra[a - self.sp0];
             let y = &self.spectra[a + ds * self.sym() - self.sp0];
             for j in (-dj).max(0)..nc - dj.max(0) {
@@ -307,7 +330,6 @@ impl Detector {
                 out[((PS as i32 - j % PS as i32) % PS as i32) as usize][k] += x[u].conj() * y[v] * b[j as usize] * b[(j + dj) as usize];
             }
         }
-        out
     }
 
     /// The mean of a chunk's sum of pair `k` squared, in units of noise's, over `n_sym` symbols from step `at`; and the
@@ -332,7 +354,7 @@ impl Detector {
         let (mut same, mut chunks) = (0.0f64, 1.0);
         for o in (at.saturating_sub(half).max(self.pairs0)..=at + half).step_by(4) {
             for h in 0..self.shifts.len() {
-                let (v, n) = self.agreement(m, o, h, n_sym, 0);
+                let (v, n) = self.agreement(m, o, h, n_sym.min(m.last() + 1), 0);
                 (same, chunks) = (same.max(v), n);
             }
         }
@@ -365,13 +387,14 @@ impl Detector {
         deviations(whole / k, k).max(deviations(parts / n_parts, n_parts))
     }
 
-    /// The blocks whose last pairs step `a` completed; the best start of each neighbourhood is decoded.
-    fn score(&mut self, a: usize, out: &mut Vec<Found>) {
+    /// The blocks whose last pairs step `t`'s spectrum completed; the best start of each neighbourhood is decoded.
+    fn score(&mut self, t: usize, out: &mut Vec<Found>) {
         let sym = self.sym();
+        // (the last symbols need only the pairs one symbol apart, and these are in; those two apart lie before them)
+        let a = t - sym;
         let (mut new, mut hints) = (vec![], vec![]);
         for m in self.modes() {
-            // the pair of the last symbol lies one symbol before it
-            let span = (m.n_sym - 1) * sym;
+            let span = m.last() * sym;
             for h in 0..self.shifts.len() {
                 if a >= span && (a - span) * STEP >= self.done_to {
                     let score = self.fit(m, a - span, h, m.n_sym);
@@ -394,8 +417,8 @@ impl Detector {
         self.waiting.extend(new);
         // half a symbol later no better start of the same block can come. (Only what is ready competes: a weak one
         // must not wait behind a run of better ones until its spectra are gone.)
-        let last = |c: &Candidate| c.at + (mode(c.sf).expect("a mode's sf").n_sym - 1) * sym + sym / 2;
-        while let Some(i) = (0..self.waiting.len()).filter(|&i| last(&self.waiting[i]) <= a)
+        let ready = |c: &Candidate| { let m = mode(c.sf).expect("a mode's sf"); c.at + m.last() * sym + sym / 2 <= a };
+        while let Some(i) = (0..self.waiting.len()).filter(|&i| ready(&self.waiting[i]))
             .max_by(|&x, &y| self.waiting[x].score.total_cmp(&self.waiting[y].score)) {
             let c = self.waiting[i].clone();
             let m = mode(c.sf).expect("a mode's sf");
@@ -439,7 +462,7 @@ impl Detector {
         // every pair's phase: -2 pi dj d / N of the arrival d (samples after the window's start), 2 pi ds T f of the offset
         let sum = |k: usize| -> Complex64 {
             let ds = PAIRS[k].0;
-            (0..m.n_sym - ds).map(|s| self.pairs[c.shift][c.at + s * sym - self.pairs0][s % PS][k]
+            (0..(m.n_sym - ds).min(m.last() + 1)).map(|s| self.pairs[c.shift][c.at + s * sym - self.pairs0][s % PS][k]
                                       * if ds == 0 { 1.0 } else { by_symbol(m.sf, s) * by_symbol(m.sf, s + ds) }).sum()
         };
         // (known up to n4 / 4; the pilots agree best from the prefix's start to its end: d = 0 .. cp4, so -cp4 / 2 .. 3 cp4 / 2 at least)
@@ -463,23 +486,26 @@ impl Detector {
             }
         }
         let e = estimate_with(&x, &seen, m.n_sym, bins, shape(self.ultra).0, &REACH);
-        let mut llr = vec![0.0; N_BITS];
+        let mut llr = vec![0.0; m.block.coded_bits()];
         let mut i = 0;
         for c in (0..y.len()).filter(|&c| !seen[c]) {
             let v = e.h[c].conj() * y[c] * (4.0 * FRAC_1_SQRT_2 / e.error[c]);
-            llr[source(i)] += v.re * turned(m.sf, i);
-            llr[source(i + 1)] += v.im * turned(m.sf, i + 1);
+            llr[source(m.block, i)] += v.re * turned(m.sf, i);
+            llr[source(m.block, i + 1)] += v.im * turned(m.sf, i + 1);
             i += 2;
         }
         // for the apps' points: each bit pair with its copies added up, the mean point where QPSK's is
-        let mean = llr.iter().map(|v| v.abs()).sum::<f64>() / N_BITS as f64;
+        let mean = llr.iter().map(|v| v.abs()).sum::<f64>() / llr.len() as f64;
         let points = llr.iter().map(|v| (v / mean.max(1e-9) * 1000.0) as i16).collect();
         llr.iter_mut().for_each(|v| *v = v.clamp(-50.0, 50.0));
-        let (message, iterations) = Block::Slow.code().decode(&llr);
-        // the CRC-32 is part of the message (mfsk::parse_message)
-        let message = message.filter(|v| crate::mfsk::parse_message(v).is_some())?;
+        let (message, iterations) = m.block.code().decode(&llr);
+        // the CRC is part of the message
+        let message = message.filter(|v| if m.block == Block::Short { crate::mfsk::parse_record(v).is_some() } else { crate::mfsk::parse_message(v).is_some() })?;
+        // the SNR in 3 kHz, by the pilots: every cell's power over what the estimate leaves
+        let ratio = e.h.iter().zip(&e.error).map(|(h, n)| h.norm_sqr() / n.max(1e-30)).sum::<f64>() / e.h.len() as f64;
+        let snr_db = Some(10.0 * (ratio * nc as f64 * 48000.0 / shape(self.ultra).0 as f64 / 3000.0).log10());
         let start = ((first - cp4) * DECIM as f64).round() as i64;
-        Some(Found { sf: m.sf, block: Block::Slow, start, offset_hz: hz, score: c.score, message, iterations, map: None, points, snr_db: None })
+        Some(Found { sf: m.sf, block: m.block, start, offset_hz: hz, score: c.score, message, iterations, map: None, points, snr_db })
     }
 
     /// What no block needs any more: the longest one, and two symbols.
@@ -527,7 +553,7 @@ mod tests {
             let o = modem(m.ultra);
             assert_eq!(o.carriers[o.carriers.len() / 2] as f64 * 48000.0 / shape(m.ultra).0 as f64, FC, "{}", m.name);
             assert_eq!(m.symbol() / DECIM % STEP, 0);
-            let copies = (m.n_sym * o.carriers.len() * 3 / 4 * 2) as f64 / N_BITS as f64;
+            let copies = (m.n_sym * o.carriers.len() * 3 / 4 * 2) as f64 / m.block.coded_bits() as f64;
             assert!(m.name.ends_with(&format!("-qpsk-x{}", copies.round())), "{}: {copies}", m.name);
             println!("{}: {:.2} s, {:.1} copies, {:.0} bit/s", m.name, m.block_samples() as f64 / 48000.0, copies, 864.0 * 48000.0 / m.block_samples() as f64);
             assert!(copies > 2.0);
@@ -561,6 +587,40 @@ mod tests {
                 for (k, f) in got.iter().enumerate() {
                     assert_eq!((f.sf, &f.message), (m.sf, &msg));
                     assert!((f.start - (lead + k * block.len()) as i64).abs() < 200, "{}: start {} for {}", m.name, f.start, lead + k * block.len());
+                }
+            }
+        }
+    }
+
+    /// The link's frames, likewise: told soon after their end, with the SNR the noise made.
+    #[test]
+    fn frames_are_found_and_decoded() {
+        for m in &FRAMES {
+            let rec = crate::link::Frame::Ask { session: 0x1234, id: 0x5678, silent: 9 }.to_bytes();
+            let block = modulate_block(&rec, m.sf).unwrap();
+            assert_eq!(block.len(), m.block_samples());
+            let copies = (m.n_sym * modem(m.ultra).carriers.len() * 3 / 4 * 2) as f64 / m.block.coded_bits() as f64;
+            assert!(m.name.ends_with(&format!("-qpsk-x{}", copies.round())), "{}: {copies}", m.name);
+            for snr in [60.0, 20.0, 10.0, 0.0, -4.5] {
+                let lead = 20_011;
+                let mut x = vec![0.0; lead];
+                for _ in 0..2 { x.extend(&block); }
+                x.extend(vec![0.0; 30_000]);
+                let mut d = Detector::new(m.ultra);
+                let mut got = vec![];
+                for (k, c) in noisy(&x, snr, 3).chunks(480).enumerate() { got.extend(d.feed(c).into_iter().map(|f| ((k + 1) * 480, f))); }
+                println!("{} at {snr} dB: {:?}", m.name, got.iter().map(|(_, f)| (f.score.round(), f.snr_db)).collect::<Vec<_>>());
+                assert_eq!(got.len(), 2, "{} at {snr} dB", m.name);
+                for (k, (at, f)) in got.iter().enumerate() {
+                    assert_eq!((f.sf, f.block, &f.message[..]), (m.sf, Block::Short, &rec[..]));
+                    assert!((f.start - (lead + k * block.len()) as i64).abs() < 200);
+                    // its partner waits for the reply
+                    let late = *at as f64 / 48000.0 - (lead + (k + 1) * block.len()) as f64 / 48000.0;
+                    assert!(late < 0.25, "{} told {late:.2} s after its end", m.name);
+                    // (on the scale of fsk16's frames, whose mean at this peak is 3 / 5.3 dB higher)
+                    let told = crate::link::Way::Qpsk.on_frames_scale(f.snr_db.unwrap(), m.ultra);
+                    let own = snr + if m.ultra { 5.3 } else { 3.0 };
+                    assert!(if snr < 15.0 { (told - own).abs() < 1.7 } else { told > 18.0 }, "{} at {snr}: {told:.1}, not {own:.1}", m.name);
                 }
             }
         }

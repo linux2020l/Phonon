@@ -360,7 +360,7 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             Event::Hint { modem, start, end, freq_offset_hz, score } =>
                 ("hint", modem, start, end, freq_offset_hz, score).into_pyobject(py).unwrap().into_any(),
             // (the two-way link's frame, EXPERIMENT: its text)
-            Event::Link { frame, start, snr_db } => ("link", format!("{frame:?}"), start, snr_db).into_pyobject(py).unwrap().into_any(),
+            Event::Link { frame, start, snr_db, .. } => ("link", format!("{frame:?}"), start, snr_db).into_pyobject(py).unwrap().into_any(),
             // (display only: its modem, block start, first symbol, symbols here)
             Event::SymbolRows { modem, start, first, picked, .. } =>
                 ("symbol_rows", modem, start, first, picked.len()).into_pyobject(py).unwrap().into_any(),

@@ -330,11 +330,13 @@ impl MfskListener {
             Block::Short => match mfsk::parse_record(&f.message) {
                 None => return, // the CRC-16 failed (or a length over 21)
                 Some(Record::Newer(v)) => {
-                    if let Some(frame) = crate::link::Frame::parse(&f.message) {
-                        return out.emit(Event::Link { frame, start: f.start, snr_db: f.snr_db });
+                    if let (Some(frame), Some(way)) = (crate::link::Frame::parse(&f.message), crate::link::Way::of(f.sf)) {
+                        return out.emit(Event::Link { frame, way, start: f.start, snr_db: f.snr_db.map(|v| way.on_frames_scale(v, self.ultra)) });
                     }
                     return newer(format!("M-FSK record format {v}"), out);
                 }
+                // (no modem sends a text in the robust QPSK's record)
+                Some(Record::Text(_)) if crate::slow::mode(f.sf).is_some() => return,
                 Some(Record::Text(text)) => {
                     // the record's own CRC-16 (bytes 22-23) as its id: the CRC of the whole
                     // record, its CRC included, would be the same constant for every text

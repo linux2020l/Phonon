@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use crate::link::{text_id, Blocks, Do, Frame, Lack, Station, TEXT_PARTS};
+use crate::link::{text_id, Blocks, Do, Frame, Lack, Station, Way, TEXT_PARTS};
 use crate::rx::{Event, Locked, RxMemory};
 use crate::stream::StreamEvent;
 use crate::tx::TxParams;
@@ -36,6 +36,7 @@ struct Texting {
     parts: [Option<Vec<u8>>; TEXT_PARTS],
     /// how many there are, by the last one
     of: Option<usize>,
+    way: Way,
     snr_db: f64,
     /// no next frame by then: it was lost
     until: f64,
@@ -77,10 +78,11 @@ impl Ear {
         let mut out = vec![];
         for e in events {
             match e {
-                StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, more, letters }, snr_db, .. }) => {
+                StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, more, letters }, way, snr_db, .. }) => {
                     // (a text whose last frame was lost, and the next one here already)
                     if self.texting.as_ref().is_some_and(|t| (t.session, t.n) != (*session, *n)) { out.extend(self.text_over(now, st)); }
-                    let t = self.texting.get_or_insert_with(|| Texting { session: *session, n: *n, parts: Default::default(), of: None, snr_db: f64::INFINITY, until: 0.0 });
+                    let t = self.texting.get_or_insert_with(|| Texting { session: *session, n: *n, parts: Default::default(), of: None, way: *way, snr_db: f64::INFINITY, until: 0.0 });
+                    t.way = *way;
                     t.parts[*part as usize] = Some(letters.clone());
                     t.snr_db = t.snr_db.min(snr_db.unwrap_or(SNR_UNKNOWN_DB));
                     let block_s = crate::mfsk::block_samples(4, crate::mfsk::Block::Short) as f64 / SR;
@@ -93,12 +95,12 @@ impl Ear {
                         out.extend(self.text_over(now, st));
                     }
                 }
-                StreamEvent::Rx(Event::Link { frame, snr_db, .. }) => {
+                StreamEvent::Rx(Event::Link { frame, way, snr_db, .. }) => {
                     let whole = &self.whole;
                     let have = |id: u16| if whole.contains(&id) { Some(Lack { missing: 0, symbol: 0 }) } else { memory.lock().lack(id) };
-                    out.extend(st.frame(now, frame, snr_db.unwrap_or(SNR_UNKNOWN_DB), &have));
+                    out.extend(st.frame(now, frame, *way, snr_db.unwrap_or(SNR_UNKNOWN_DB), &have));
                 }
-                StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
+                StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) => {
                     let step = st.ladder().iter().find(|s| s.modem == h.modem);
                     let ours = step.is_some();
                     self.latest = Some((h.image_id, ours));
@@ -114,10 +116,13 @@ impl Ear {
                     // (a postamble is told as it ends: that is the end of the burst, whatever its first header promised)
                     self.end = if postamble { now }
                         else if mfsk && last < 0 { now + 1.5 * block_s }
-                        else if mfsk { now + left + 0.5 }
+                        // (by where the block lay, not by when it was told: the robust QPSK's 0.6 s after its end, fsk16's 0.1)
+                        else if mfsk && left > 0.0 { *start as f64 / SR + block_s + left + 0.6 }
+                        else if mfsk { now }
                         else { now + left + step.map_or(TAIL_S, |s| s.head_s / 2.0) };
                     st.busy(self.end);
-                    if postamble { st.quiet(now); }
+                    // (an M-FSK block that says it is the last: over too, sooner than the one before it promised)
+                    if postamble || mfsk && last >= 0 && left == 0.0 { st.quiet(now); }
                     if same { continue; }
                     // (whole already: the rest of the burst that completed it, or the partner missed the receipt, and that
                     // Event::Repeat says. Taken for a new one it stayed "coming" for good, run 51)
@@ -197,7 +202,7 @@ impl Ear {
                 if self.texts.len() > WHOLE_MAX { self.texts.pop_front(); }
             }
         }
-        st.text(now, t.session, id, missing, t.snr_db, again)
+        st.text(now, t.session, id, missing, t.way, t.snr_db, again)
     }
 
     /// The words of a short text received (link::Tell::Received).
@@ -258,7 +263,7 @@ mod tests {
 
         fn says(&mut self) -> Frame {
             let at = self.st.due();
-            let Do::Send(f) = self.st.tick(at).remove(0) else { panic!("a frame") };
+            let Do::Send(f, _) = self.st.tick(at).remove(0) else { panic!("a frame") };
             self.st.sent(at);
             f
         }
@@ -279,7 +284,7 @@ mod tests {
             h.ear.hear(h.now, &ev, &memory, &mut h.st);
             if h.now >= over { h.st.sent(h.now); over = f64::INFINITY; }
             if h.st.due() <= h.now {
-                for d in h.st.tick(h.now) { if let Do::Send(f) = d { says.push((h.now, f)); over = h.now + 2.0; } }
+                for d in h.st.tick(h.now) { if let Do::Send(f, _) = d { says.push((h.now, f)); over = h.now + 2.0; } }
             }
         }
     }
@@ -287,9 +292,9 @@ mod tests {
     #[test]
     fn a_burst_gets_one_receipt_after_its_end() {
         let l = ladders();
-        for (step, blocks, k_more) in [(2, 10, 8), (2, 3, 0), (1, 1, 4), (3, 2, 24), (2, 1, 0)] {
+        for (step, blocks, k_more) in [(3, 10, 8), (3, 3, 0), (2, 1, 4), (4, 2, 24), (3, 1, 0), (1, 6, 0), (1, 4, 5)] {
             let s = l[KIND_AIR as usize][step].clone();
-            let cfg = Config { ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+            let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
             let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
             b.hear(&[0.0; 48000]);
             b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
@@ -312,7 +317,8 @@ mod tests {
             println!("{} x {blocks}: the sound {sound:.1} s; from its end {at:?}", s.modem);
             assert_eq!(says.len(), 1, "{at:?}");
             assert!(matches!(says[0].1, Frame::Receipt { missing, .. } if (missing == 0) == (k_more == 0)), "{at:?}");
-            assert!((0.9..1.6).contains(&(says[0].0 - t0 - sound)), "{at:?}");
+            // (the robust QPSK's block is told 0.9 s after its end)
+            assert!((0.9..if step == 1 { 2.1 } else { 1.6 }).contains(&(says[0].0 - t0 - sound)), "{at:?}");
         }
     }
 
@@ -321,8 +327,8 @@ mod tests {
     #[test]
     fn whole_before_its_burst_ends_it_does_not_begin_again() {
         let l = ladders();
-        let s = l[KIND_AIR as usize][3].clone();
-        let cfg = Config { ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+        let s = l[KIND_AIR as usize][4].clone();
+        let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
         let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
         b.hear(&[0.0; 48000]);
         b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
@@ -346,7 +352,7 @@ mod tests {
     fn bursts_through_the_receiver() {
         let l = ladders();
         let s = l[KIND_AIR as usize][2].clone(); // room-qpsk
-        let cfg = Config { ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 2.0, decode_s: 1.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+        let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 2.0, decode_s: 1.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
         let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
         let frame = |f: Frame| TxStream::frame(f.to_bytes(), 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0;
         let call = frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() });
@@ -372,7 +378,7 @@ mod tests {
         assert_eq!(b.hear(&burst(16, 8, 1)), [Do::Tell(Tell::Received(id))]);
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));
         // its receipt was lost: the partner asks, or sends again; told once
-        assert_eq!(b.hear(&frame(Frame::Ask { session: 5, id })), []);
+        assert_eq!(b.hear(&frame(Frame::Ask { session: 5, id, silent: 0 })), []);
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));
         assert_eq!(b.hear(&burst(24, 8, 2)), []);
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));

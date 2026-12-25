@@ -360,8 +360,26 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - Why: the lost receipt was 26 dB over the quiet, but 63 % of its energy came later than 10 ms, and a symbol of fsk16 is 8 ms.
     That echo (deconvolved from the recording, 0.5-2.5 kHz) put on new frames at 20 and 5 dB: fsk16 0 of 24, fsk64's short block
     0 of 24, **room-fsk64 11 of 12**. The author's idea, and what E74 had found: a frame for a room must hop.
-  - Proposed: a SHORT room block (24 bytes, 4 tone groups, 172 symbols of 32 ms = 5.5 s; the long one is 17 s) for a frame that
-    was not answered in fsk16.
+  - Through the same echo the robust QPSK is as sure and far faster (the author): room-qpsk-x3 / -x6 / -x11 18 of 18 each at 20, 5
+    and 0 dB. It dies of motion instead (1 m/s: 0 of 24; fsk16 24 of 24). So the frames got both (next entry).
+
+  **Frames of two kinds, and a step for echo** (2026-12-26, DONE, to be tried live):
+  - `room-qpsk-x7` (`ultra-qpsk-x7`): a frame's 24 bytes in the short code (short192), 4 symbols of 340 ms (8 of 180), every bit 6.7
+    times: 1.36 s (1.44), as long as fsk16's. Not modems anybody chooses (slow::FRAMES).
+  - Heard of 24, fsk16 / room-qpsk-x7: run 53's echo at 20, 5, 0, -3 dB 0 / 24 each; synthetic echoes of 0.4 and 0.8 s at 15 dB
+    0 / 24; motion of 0.3 m/s 24 / 24, 1 m/s 24 / 0. Half of them heard in plain noise at -8 / -7.5 dB of their own power, which at the
+    same peak is 3 dB lower: 3.5 dB less sensitive. Ultra, of 12: echo 0 / 12, 1 m/s 12 / 12, noise alike (5.3 dB of power less).
+  - The kind follows what became of the last frames: unanswered -> the other one; asked for what was just told -> the other one (an
+    Ask says for how many seconds the asker has heard nothing, so the partner knows whether its receipt was lost or the data); the
+    first reply in the kind that was heard. A radio: fsk16 alone. Without sound, 20 kB and a text back, delivered with fsk16 alone ->
+    with both: echo all the time 0 -> 100 %, half of the time 62 -> 100, echo and motion by turns 85 -> 100, each direction its
+    own 74 -> 100; with neither the same 62 s (link_sim kinds).
+  - The ladder by air had nothing for that echo either (under room-bpsk came fsk16): room-qpsk-x3, 53 bytes/s, with fsk16's packets.
+    With real sound through the measured echo: no link at all -> 3 kB in 105 s, 12 of 12 (20 kB: 500 s). Weak with an echo (5 dB,
+    0.4 s): 144 -> 104 s. Without an echo nothing changed (22 and 33 s).
+  - The robust QPSK is told one symbol sooner, with the same scores; `margin quick`: every modem as before (3814 codewords).
+  - **A version in the call and the answer** (link::LINK_VERSION): two builds that differ say so at once (run 52 was an old build on
+    one side: a broken picture and no reason told).
 
 ## 2. Release 1.0
 

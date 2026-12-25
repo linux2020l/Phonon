@@ -710,6 +710,7 @@ val UK: Map<String, String> = mapOf(
     "Linked with %s" to "Є зв'язок: %s",
     "Nobody answered" to "Ніхто не відповів",
     "%s does not answer" to "%s не відповідає",
+    "%s has another version of Phonon: a link needs the same one on both" to "%s має іншу версію Phonon: для зв'язку потрібна однакова на обох",
     "%s is not heard any more. What did not arrive goes on at the next link with them." to
         "%s більше не чути. Те, що не дійшло, піде далі при наступному зв'язку з цією станцією.",
     "The link is over" to "Зв'язок завершено",

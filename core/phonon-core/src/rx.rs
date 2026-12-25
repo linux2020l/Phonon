@@ -355,7 +355,7 @@ pub enum Event {
     /// block decodes by its end, it was nothing
     Hint { modem: String, start: i64, end: i64, freq_offset_hz: f64, score: f64 },
     /// a frame of the two-way link (EXPERIMENT, link.rs), where its block starts, its SNR (mfsk::frame_snr_db)
-    Link { frame: crate::link::Frame, start: i64, snr_db: Option<f64> },
+    Link { frame: crate::link::Frame, way: crate::link::Way, start: i64, snr_db: Option<f64> },
     /// an M-FSK block's symbols as they arrive (mfsk::LiveRows), for the apps' symbol map
     /// before the block decodes: the block (its modem, start in samples of the audio fed,
     /// symbols, tones, the first symbol of each Costas array), the first symbol here, each

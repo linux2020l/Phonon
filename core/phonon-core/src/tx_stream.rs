@@ -125,6 +125,10 @@ impl TxStream {
         }).collect();
         s.total = s.lengths.iter().sum();
         s.pieces = pieces;
+        s.ultra = is_ultra(&p.modem);
+        if s.ultra && crate::slow::mode(sf).is_some() {
+            (s.pilot_hz, s.pilot_amplitude) = (Some(signals::ULTRA_PILOT_HZ), crate::slow::TONE);
+        }
         if p.fm_emphasis_comp { s.fm_scale = Some(s.fm_peak_scale()?); }
         Ok(s)
     }

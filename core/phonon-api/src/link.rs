@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use phonon_core as ic;
 use ic::header::Layout;
-use ic::link::{self, Config, Do, Frame, State, Station, Step, Tell};
+use ic::link::{self, Config, Do, Frame, State, Station, Step, Tell, Way};
 use ic::link_ear::Ear;
 use ic::rx::Event;
 use ic::rx::{Locked, RxMemory};
@@ -95,7 +95,7 @@ pub struct LinkView {
 /// What a station's user is told once.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkNews {
-    /// "ringing", "linked", "no_answer", "delivered", "received", "lost", "ended"
+    /// "ringing", "linked", "no_answer", "other_version", "delivered", "received", "lost", "ended"
     pub what: &'static str,
     /// the partner
     pub name: String,
@@ -128,8 +128,8 @@ struct Content {
 /// What waits to be played.
 #[derive(Clone)]
 enum Order {
-    Frame(Frame),
-    Text(Vec<Frame>),
+    Frame(Frame, Way),
+    Text(Vec<Frame>, Way),
     Burst { layout: Layout, codec: u8, bytes: Arc<Vec<u8>>, step: Step, first: usize, packets: usize, round: usize },
 }
 
@@ -156,6 +156,8 @@ pub(crate) struct LinkApp {
     deaf_until: f64,
     incoming: Option<u16>,
     coming: Coming,
+    /// the modem of the partner's last frame
+    heard_by: &'static str,
     shown: LinkView,
     /// lines for the link's log ([`RxEvent::LinkLog`]) since the last step
     log: Vec<(f64, String)>,
@@ -176,8 +178,8 @@ fn sound(o: &Order, s: &LinkSettings) -> Result<TxStream> {
     };
     let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, None, None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
     Ok(match o {
-        Order::Frame(f) => TxStream::frame(f.to_bytes(), 4, &modem("fsk16", None)?),
-        Order::Text(f) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), 4, &modem("fsk16", None)?),
+        Order::Frame(f, way) => TxStream::frame(f.to_bytes(), way.sf(false), &modem("fsk16", None)?),
+        Order::Text(f, way) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), way.sf(false), &modem("fsk16", None)?),
         Order::Burst { layout, codec, bytes, step, first, packets, round } =>
             TxStream::burst(&[bytes.as_slice()], layout, *codec, &modem(&step.modem, Some(&step.fec))?, *first, *packets, *round),
     }.map_err(|e| e.to_string())?)
@@ -186,14 +188,14 @@ fn sound(o: &Order, s: &LinkSettings) -> Result<TxStream> {
 impl LinkApp {
     fn config(settings: &LinkSettings) -> Result<Config> {
         if link::name_on_air(&settings.name).is_empty() { return Err(invalid("a name is needed: the partner sees who calls")); }
-        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() })?;
-        Ok(Config { ladders: link::ladders(), turn_s: settings.pause_s.max(settings.lead_in_s), lead_s: settings.lead_in_s, frame_s: bye.total_samples() as f64 / FS, decode_s: DECODE_S,
+        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() })?;
+        Ok(Config { ladders: link::ladders(), ways: link::ways(), turn_s: settings.pause_s.max(settings.lead_in_s), lead_s: settings.lead_in_s, frame_s: bye.total_samples() as f64 / FS, decode_s: DECODE_S,
                            burst_s: BURST_S, extra: 0.1, margin_db: 2.0 })
     }
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
         Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
-                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, coming: Coming::default(), shown: LinkView::default(), log: vec![] })
+                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_by: "", shown: LinkView::default(), log: vec![] })
     }
 
     /// The receiver must not hear now: it is our own sound.
@@ -205,8 +207,10 @@ impl LinkApp {
     pub(crate) fn step(&mut self, now: f64, events: &[StreamEvent], memory: &Locked<RxMemory>) -> Vec<RxEvent> {
         for e in events {
             match e {
-                StreamEvent::Rx(Event::Link { frame, snr_db, start, .. }) =>
-                    self.log.push((now, format!("heard {}, SNR {:.1}, begun at {:.2}", frame.words(), snr_db.unwrap_or(f64::NAN), *start as f64 / FS))),
+                StreamEvent::Rx(Event::Link { frame, way, snr_db, start }) => {
+                    self.heard_by = way.modem(false);
+                    self.log.push((now, format!("heard {} by {}, SNR {:.1}, begun at {:.2}", frame.words(), self.heard_by, snr_db.unwrap_or(f64::NAN), *start as f64 / FS)));
+                }
                 StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
                     let picture = h.layout.mode != ic::picture::LAYOUT_FILE;
                     // (an M-FSK block's header says the content only after a few of them: its size is 0 until then)
@@ -229,19 +233,21 @@ impl LinkApp {
         for d in todo {
             match d {
                 Do::Tell(t) => out.extend(self.news(now, t)),
-                Do::Send(f) => {
-                    self.log.push((now, format!("say {}", f.words())));
-                    (self.order, self.sending) = (Some(Order::Frame(f)), true);
-                    out.push(RxEvent::LinkSend { data: false, id: 0, modem: "fsk16".into(), packets: 0, of: 0 });
+                Do::Send(f, way) => {
+                    let modem = way.modem(false);
+                    self.log.push((now, format!("say {} by {modem}", f.words())));
+                    (self.order, self.sending) = (Some(Order::Frame(f, way)), true);
+                    out.push(RxEvent::LinkSend { data: false, id: 0, modem: modem.into(), packets: 0, of: 0 });
                 }
-                Do::Text { id } => {
+                Do::Text { id, way } => {
+                    let modem = way.modem(false);
                     let c = self.contents.get_mut(&id).expect("the station sends what it was given");
                     let (n, text) = c.text.as_ref().expect("a short text");
                     let f = link::text_frames(self.st.session(), *n, text, link::TEXT_PARTS).expect("checked when it was given");
-                    self.log.push((now, format!("send {id:04x}, a text in {} frames of fsk16", f.len())));
-                    c.modem = "fsk16".into();
-                    (self.order, self.sending) = (Some(Order::Text(f)), true);
-                    out.push(RxEvent::LinkSend { data: true, id, modem: "fsk16".into(), packets: 0, of: 0 });
+                    self.log.push((now, format!("send {id:04x}, a text in {} frames of {modem}", f.len())));
+                    c.modem = modem.into();
+                    (self.order, self.sending) = (Some(Order::Text(f, way)), true);
+                    out.push(RxEvent::LinkSend { data: true, id, modem: modem.into(), packets: 0, of: 0 });
                 }
                 Do::Data { id, packets, step } => {
                     let step = self.st.ladder()[step as usize].clone();
@@ -283,6 +289,7 @@ impl LinkApp {
             Tell::Ringing(n) => ("ringing", n, 0),
             Tell::Linked(n) => ("linked", n, 0),
             Tell::NoAnswer => ("no_answer", self.st.partner().to_string(), 0),
+            Tell::OtherVersion(n) => ("other_version", n, 0),
             Tell::Lost => ("lost", self.st.partner().to_string(), 0),
             Tell::Ended => ("ended", self.st.partner().to_string(), 0),
             Tell::Delivered(id) => ("delivered", self.st.partner().to_string(), id),
@@ -295,7 +302,7 @@ impl LinkApp {
         self.log.push((now, if id == 0 { what.to_string() } else { format!("{what} {id:04x}") }));
         let (label, modem) = if what == "delivered" { self.contents.remove(&id).map(|c| (c.label, c.modem)) } else { None }.unwrap_or_default();
         let text = if what == "received" { self.ear.text(id).unwrap_or_default().to_string() } else { String::new() };
-        let modem = if what != "received" { modem } else if text.is_empty() { self.coming.modem.clone() } else { "fsk16".into() };
+        let modem = if what != "received" { modem } else if text.is_empty() { self.coming.modem.clone() } else { self.heard_by.into() };
         if what == "received" && self.incoming == Some(id) { self.incoming = None; }
         Some(RxEvent::LinkNews(LinkNews { what, name, id, label, text, modem }))
     }

@@ -463,7 +463,7 @@ sealed interface RxEvent {
     data class LinkState(val view: LinkView) : OfLink
     /** a line for the link's log; [t]: seconds of sound */
     @Serializable data class LinkLog(val t: Double = 0.0, val line: String = "") : OfLink
-    /** told once: "ringing", "linked", "no_answer", "delivered", "received", "lost", "ended"; [name]: the partner;
+    /** told once: "ringing", "linked", "no_answer", "other_version", "delivered", "received", "lost", "ended"; [name]: the partner;
      *  [text]: received, a short text's words; [modem]: delivered or received with it */
     @Serializable data class LinkNews(val what: String = "", val name: String = "", val id: Int = 0, val label: String = "", val text: String = "", val modem: String = "") : OfLink
 

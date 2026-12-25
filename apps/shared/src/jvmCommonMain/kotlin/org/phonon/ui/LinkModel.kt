@@ -473,8 +473,12 @@ object LinkModel {
                     note(trf("Linked with %s", t.name))
                     next()
                 }
-                "no_answer" -> {
-                    val words = if (e.name.isEmpty()) tr("Nobody answered") else trf("%s does not answer", e.name)
+                "no_answer", "other_version" -> {
+                    val words = when {
+                        e.what == "other_version" -> trf("%s has another version of Phonon: a link needs the same one on both", e.name.ifEmpty { "?" })
+                        e.name.isEmpty() -> tr("Nobody answered")
+                        else -> trf("%s does not answer", e.name)
+                    }
                     val t = Talks.find(e.name)
                     if (t == null) said = words else add(t, "note", words, LinkLine(0, "", false, "", 0))
                 }

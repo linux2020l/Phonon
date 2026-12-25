@@ -311,7 +311,7 @@ pub fn modulate(symbols: &[u16], sf: u32) -> Vec<f64> {
 
 /// One block's audio: its message bytes (127 or 24) in.
 pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
-    if b == Block::Slow { return crate::slow::modulate_block(message, sf); }
+    if crate::slow::mode(sf).is_some() { return crate::slow::modulate_block(message, sf); }
     Some(modulate(&frame_symbols(&data_symbols(message, sf, b)?, sf, b), sf))
 }
 

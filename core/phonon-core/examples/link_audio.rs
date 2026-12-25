@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use phonon_core::channel::{noise_sigma, Channel, ChannelParams, Rng};
 use phonon_core::header::Layout;
-use phonon_core::link::{self, ladders, Config, Do, Frame, Station, Step, Tell};
+use phonon_core::link::{self, ladders, Config, Do, Frame, Station, Step, Tell, Way};
 use phonon_core::link_ear::Ear;
 use phonon_core::packet::{make_image_id, CODEC_FILE};
 use phonon_core::picture::LAYOUT_FILE;
@@ -60,7 +60,11 @@ fn params(s: &Step) -> TxParams {
 }
 
 fn frame_sound(f: &Frame) -> Vec<f64> {
-    TxStream::frame(f.to_bytes(), 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0
+    frame_in(f, Way::Fsk)
+}
+
+fn frame_in(f: &Frame, way: Way) -> Vec<f64> {
+    TxStream::frame(f.to_bytes(), way.sf(false), &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0
 }
 
 fn burst(bytes: &[u8], s: &Step, first: usize, packets: usize, round: usize) -> TxStream {
@@ -108,7 +112,7 @@ fn levels() {
     for snr in [-6.0, -3.0, 0.0, 3.0, 6.0, 10.0, 15.0, 20.0, 25.0] {
         let v = on_all_cores(8, |i| {
             let mut x = vec![0.0; SR * 3 + i * 777];
-            x.extend(frame_sound(&Frame::Ask { session: 77, id: i as u16 * 911 }));
+            x.extend(frame_sound(&Frame::Ask { session: 77, id: i as u16 * 911, silent: 9 }));
             x.resize(x.len() + 5 * SR, 0.0);
             let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: frame, clock_ppm: 30.0, seed: i as u64, ..Default::default() }, &x);
             let mut rx = StreamReceiver::new(true, false, None);
@@ -161,7 +165,7 @@ fn frames_told() {
         let v = on_all_cores(16, |i| {
             let mut x = vec![0.0; SR * 3 + i * 777];
             let start = x.len() as f64 / SR as f64;
-            x.extend(frame_sound(&Frame::Ask { session: 77, id: i as u16 }));
+            x.extend(frame_sound(&Frame::Ask { session: 77, id: i as u16, silent: 9 }));
             let end = x.len() as f64 / SR as f64;
             x.resize(x.len() + 6 * SR, 0.0);
             let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: block_power(&ladders()[0][0]), clock_ppm: 30.0, seed: i as u64, ..Default::default() }, &x);
@@ -215,11 +219,17 @@ struct Side {
 
 /// A room: the direct sound and 1/8 to 1/2 of its energy again as noise that falls 60 dB in `rt60` seconds, from 3 ms on.
 fn room(x: &[f64], rt60: f64, seed: u64) -> Vec<f64> {
-    use rustfft::{num_complex::Complex64, FftPlanner};
     let mut r = Rng::new(seed ^ 0x2004);
     let tail: Vec<f64> = (0..(rt60 * SR as f64) as usize).map(|i| if i < 144 { 0.0 } else { r.normal() * 10f64.powf(-3.0 * i as f64 / (rt60 * SR as f64)) }).collect();
     let g = ((0.125 + 0.375 * r.uniform()) / tail.iter().map(|v| v * v).sum::<f64>()).sqrt();
-    let n = (x.len() + tail.len()).next_power_of_two();
+    let h: Vec<f64> = tail.iter().enumerate().map(|(i, v)| if i == 0 { 1.0 } else { v * g }).collect();
+    through(x, &h)
+}
+
+/// x through the impulse response h.
+fn through(x: &[f64], h: &[f64]) -> Vec<f64> {
+    use rustfft::{num_complex::Complex64, FftPlanner};
+    let n = (x.len() + h.len()).next_power_of_two();
     let mut p = FftPlanner::new();
     let spectrum = |v: &mut dyn Iterator<Item = f64>, p: &mut FftPlanner<f64>| {
         let mut z: Vec<Complex64> = v.map(|v| Complex64::new(v, 0.0)).collect();
@@ -227,19 +237,19 @@ fn room(x: &[f64], rt60: f64, seed: u64) -> Vec<f64> {
         p.plan_fft_forward(n).process(&mut z);
         z
     };
-    let h = spectrum(&mut tail.iter().enumerate().map(|(i, v)| if i == 0 { 1.0 } else { v * g }), &mut p);
+    let s = spectrum(&mut h.iter().copied(), &mut p);
     let mut z = spectrum(&mut x.iter().copied(), &mut p);
-    z.iter_mut().zip(&h).for_each(|(a, b)| *a *= b);
+    z.iter_mut().zip(&s).for_each(|(a, b)| *a *= b);
     p.plan_fft_inverse(n).process(&mut z);
-    z[..x.len() + tail.len()].iter().map(|v| v.re / n as f64).collect()
+    z[..x.len() + h.len()].iter().map(|v| v.re / n as f64).collect()
 }
 
 struct Talk { seconds: Option<f64>, bursts: usize, frames: usize, wrong: bool }
 
 /// One object of `bytes` from A to B; seconds: from the link to "delivered".
-fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, rt60: f64) -> Talk {
+fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, rt60: f64, echo: &[f64]) -> Talk {
     let l = ladders()[kind as usize].clone();
-    let cfg = Config { ladders: ladders(), turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+    let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![false; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
     let side = |name: &str, s: u64| Side { st: Station::new(name, cfg.clone(), seed * 2 + s), rx: StreamReceiver::new(true, false, None), ear: Ear::default(), out: None,
                                            objects: BTreeMap::new(), next: BTreeMap::new(), bursts: 0, got: vec![], done: vec![] };
     let mut s = [side("A", 0), side("B", 1)];
@@ -269,14 +279,14 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
                     if trace { println!("{now:7.1} {} -> {d:?}", side.st.name); }
                     match d {
                         Do::Tell(t) => side.done.push((now, t)),
-                        Do::Send(f) => {
+                        Do::Send(f, way) => {
                             frames += 1;
-                            side.out = Some((frame_sound(&f), 0));
+                            side.out = Some((frame_in(&f, way), 0));
                         }
-                        Do::Text { .. } => {
+                        Do::Text { way, .. } => {
                             bursts += 1;
                             let f: Vec<_> = link::text_frames(side.st.session(), 7, TEXT, 2).unwrap().iter().map(|f| f.to_bytes()).collect();
-                            side.out = Some((TxStream::frames(&f, 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
+                            side.out = Some((TxStream::frames(&f, way.sf(false), &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
                         }
                         Do::Data { id, packets, step, .. } => {
                             bursts += 1;
@@ -292,6 +302,7 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
                 }
             }
             if let (Some((x, 0)), true) = (&mut side.out, rt60 > 0.0) { *x = room(x, rt60, seed); }
+            if let (Some((x, 0)), false) = (&mut side.out, echo.is_empty()) { *x = through(x, echo); }
             if let Some((x, at)) = &mut side.out {
                 let g = 10f64.powf(snr_at(now) / 20.0);
                 let mut piece: Vec<f64> = x[*at..(*at + STEP).min(x.len())].iter().map(|v| v * g).collect();
@@ -342,9 +353,11 @@ fn main() {
         Some("frame") => frames_told(),
         Some("session") => {
             let (kind, snr, fade, bytes, seeds): (u8, f64, f64, usize, usize) = (a[1].parse().unwrap(), a[2].parse().unwrap(), a[3].parse().unwrap(), a[4].parse().unwrap(), a[5].parse().unwrap());
+            // a room's measured impulse response (48 kHz f32), instead of a synthetic one
+            let echo: Vec<f64> = a.iter().position(|v| v == "echo").map_or(vec![], |i| std::fs::read(&a[i + 1]).expect("the echo's file").chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()) as f64).collect());
             let rt60: f64 = a.iter().position(|v| v == "room").map_or(0.0, |i| a[i + 1].parse().unwrap());
-            if a.get(6).is_some_and(|v| v == "trace") { println!("{:?} s", talk(kind, snr, fade, bytes, seeds as u64, true, rt60).seconds); return; }
-            let v = on_all_cores(seeds, |i| talk(kind, snr, fade, bytes, i as u64, false, rt60));
+            if a.get(6).is_some_and(|v| v == "trace") { println!("{:?} s", talk(kind, snr, fade, bytes, seeds as u64, true, rt60, &echo).seconds); return; }
+            let v = on_all_cores(seeds, |i| talk(kind, snr, fade, bytes, i as u64, false, rt60, &echo));
             let mut t: Vec<f64> = v.iter().filter_map(|v| v.seconds).collect();
             t.sort_by(|a, b| a.total_cmp(b));
             println!("   seed:seconds {}", v.iter().enumerate().map(|(i, v)| format!("{i}:{:.0}", v.seconds.unwrap_or(f64::NAN))).collect::<Vec<_>>().join(" "));
@@ -352,6 +365,6 @@ fn main() {
                      t.len(), t.get(t.len() / 2).unwrap_or(&f64::NAN), t.last().unwrap_or(&f64::NAN), v.iter().map(|v| v.bursts).sum::<usize>() as f64 / seeds as f64,
                      v.iter().map(|v| v.frames).sum::<usize>() as f64 / seeds as f64, v.iter().filter(|v| v.wrong).count());
         }
-        _ => println!("levels | latency | frame | session KIND SNR FADE_DB BYTES SEEDS [trace]"),
+        _ => println!("levels | latency | frame | session KIND SNR FADE_DB BYTES SEEDS [trace] [room RT60 | echo FILE] [fsk: frames of one kind]"),
     }
 }
