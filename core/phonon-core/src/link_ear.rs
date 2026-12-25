@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use crate::link::{text_id, Do, Frame, Lack, Station, TEXT_PARTS};
+use crate::link::{text_id, Blocks, Do, Frame, Lack, Station, TEXT_PARTS};
 use crate::rx::{Event, Locked, RxMemory};
 use crate::stream::StreamEvent;
 use crate::tx::TxParams;
@@ -26,9 +26,7 @@ const HINT_MAX_S: f64 = 6.0;
 struct Hearing {
     id: u16,
     last_block: i64,
-    /// the level of its modem's data against a frame's (link::Step::level_db)
-    level_db: f64,
-    snrs: Vec<f64>,
+    blocks: Blocks,
 }
 
 /// A short text being heard, frame by frame.
@@ -48,8 +46,7 @@ struct Texting {
 pub struct Heard {
     pub id: u16,
     pub lack: Option<Lack>,
-    /// of its blocks, on the frames' scale
-    pub snrs: Vec<f64>,
+    pub blocks: Blocks,
 }
 
 #[derive(Default)]
@@ -103,7 +100,7 @@ impl Ear {
                 }
                 StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
                     let step = st.ladder().iter().find(|s| s.modem == h.modem);
-                    let (ours, level_db) = (step.is_some(), step.map_or(0.0, |s| s.level_db));
+                    let ours = step.is_some();
                     self.latest = Some((h.image_id, ours));
                     // (an M-FSK block's header is told when the block is over, says "the last" in the postamble's place, and
                     // its first ones do not say how many there are)
@@ -122,18 +119,24 @@ impl Ear {
                     st.busy(self.end);
                     if postamble { st.quiet(now); }
                     if same { continue; }
+                    // (whole already: the rest of the burst that completed it, or the partner missed the receipt, and that
+                    // Event::Repeat says. Taken for a new one it stayed "coming" for good, run 51)
+                    if self.whole.contains(&h.image_id) { continue; }
                     self.told = None;
+                    let at = st.ladder().iter().position(|s| s.modem == h.modem);
                     if ours && self.hearing.as_ref().is_none_or(|b| b.id != h.image_id) {
-                        self.hearing = Some(Hearing { id: h.image_id, last_block: last, level_db, snrs: vec![] });
+                        self.hearing = Some(Hearing { id: h.image_id, last_block: last, blocks: Blocks::default() });
                         (self.ended, self.closed) = (false, false);
                     }
                     if let Some(b) = self.hearing.as_mut().filter(|b| b.id == h.image_id && ours) {
-                        b.level_db = level_db;
+                        b.blocks.step = at;
                         if last >= 0 { b.last_block = last; }
                     }
                 }
-                StreamEvent::Rx(Event::Block { block, snr_db, .. }) => if let Some(b) = &mut self.hearing {
-                    b.snrs.extend(snr_db.map(|v| v - b.level_db));
+                StreamEvent::Rx(Event::Block { block, snr_db, ok, n, .. }) => if let Some(b) = &mut self.hearing {
+                    if let Some(s) = b.blocks.step.and_then(|i| st.ladder().get(i)) { b.blocks.snrs.extend(snr_db.map(|v| s.on_frames_scale(v))); }
+                    b.blocks.came += ok;
+                    b.blocks.of += n;
                     self.ended |= b.last_block >= 0 && *block >= b.last_block;
                 },
                 StreamEvent::Rx(Event::Object { obj: 0, .. }) => if let Some((id, true)) = self.latest {
@@ -173,8 +176,8 @@ impl Ear {
         let b = self.hearing.take().expect("above");
         self.ended = false;
         self.told = Some(b.id);
-        self.heard = Some(Heard { id: b.id, lack, snrs: b.snrs.clone() });
-        out.extend(st.data(now, b.id, lack, &b.snrs));
+        self.heard = Some(Heard { id: b.id, lack, blocks: b.blocks.clone() });
+        out.extend(st.data(now, b.id, lack, &b.blocks));
         out
     }
 
@@ -215,7 +218,7 @@ impl Ear {
 
     /// A burst of `id` that needs no more waiting.
     fn over(&mut self, id: u16) {
-        if self.hearing.as_ref().is_none_or(|b| b.id != id) { self.hearing = Some(Hearing { id, last_block: 0, level_db: 0.0, snrs: vec![] }); }
+        if self.hearing.as_ref().is_none_or(|b| b.id != id) { self.hearing = Some(Hearing { id, last_block: 0, blocks: Blocks::default() }); }
         self.ended = true;
     }
 }
@@ -311,6 +314,31 @@ mod tests {
             assert!(matches!(says[0].1, Frame::Receipt { missing, .. } if (missing == 0) == (k_more == 0)), "{at:?}");
             assert!((0.9..1.6).contains(&(says[0].0 - t0 - sound)), "{at:?}");
         }
+    }
+
+    /// Run 51: the receiver has the picture whole two blocks before the burst's end, and a header in the middle of the
+    /// burst comes after that: the object must not begin again (it stayed "coming" for good).
+    #[test]
+    fn whole_before_its_burst_ends_it_does_not_begin_again() {
+        let l = ladders();
+        let s = l[KIND_AIR as usize][3].clone();
+        let cfg = Config { ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+        let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
+        b.hear(&[0.0; 48000]);
+        b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+        b.st.answer(b.now);
+        b.says();
+        let mut r = crate::channel::Rng::new(3);
+        let noise: Vec<u8> = (0..(14 * s.per_block + 3) * s.symbol - 60).map(|_| r.next_u64() as u8).collect();
+        let object = crate::filedata::wrap(&noise, "a.bin", false, false, false);
+        let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
+        p.end_sound = false;
+        let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, 18 * s.per_block, 0).unwrap().collect().unwrap().0;
+        let mut says = vec![];
+        talk(&mut b, &x, &mut says);
+        assert!(matches!(says[..], [(_, Frame::Receipt { missing: 0, .. })]), "{says:?}");
+        assert_eq!(b.ear.hears(), None);
     }
 
     /// The real receiver's events: a call, a burst with a part of an object, the rest of it, the same once more.

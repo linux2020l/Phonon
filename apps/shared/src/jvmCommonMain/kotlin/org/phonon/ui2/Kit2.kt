@@ -311,11 +311,11 @@ fun Notice(text: String, bad: Boolean = false, modifier: Modifier = Modifier) {
 
 // ------------------------------------------------------------------ controls
 
-enum class BtnKind { Primary, Stop, Plain, Ghost }
+enum class BtnKind { Primary, Soft, Stop, Plain, Ghost }
 
 /**
  * A button (.btn): 48 dp (xl: 60 dp, 18 sp), 12 dp corners, an icon before the word.
- * Primary = the accent; Stop = the "on air" orange (the mockup's .btn.stop); Ghost = only
+ * Primary = the accent; Soft = the accent's tint, a second main action beside a Primary one; Stop = the "on air" orange (the mockup's .btn.stop); Ghost = only
  * the line.
  */
 @Composable
@@ -324,6 +324,7 @@ fun Btn2(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind:
     val t = tok()
     val (bg, fg, edge) = when (kind) {
         BtnKind.Primary -> Triple(t.accent, t.onAccent, t.accent)
+        BtnKind.Soft -> Triple(t.accentSoft, t.accent, t.accent)
         BtnKind.Stop -> Triple(t.air, Color(0xFF1A0B00), t.air)
         BtnKind.Plain -> Triple(t.raised, t.fg, t.line)
         BtnKind.Ghost -> Triple(Color.Transparent, t.fg, t.line)

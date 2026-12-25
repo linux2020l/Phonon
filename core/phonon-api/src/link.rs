@@ -220,7 +220,7 @@ impl LinkApp {
             // (one that was here already is told of no more)
             if h.lack.is_some_and(|l| l.missing == 0) && self.incoming == Some(h.id) { self.incoming = None; }
             let left = h.lack.map_or("nothing of it".to_string(), |l| if l.missing == 0 { "whole".into() } else { format!("missing {} of {} B", l.missing, l.symbol) });
-            self.log.push((now, format!("heard a burst of {:04x}: {left}; on a frame's scale {}", h.id, snr_words(&h.snrs))));
+            self.log.push((now, format!("heard a burst of {:04x}: {left}; {} of {} codewords; on a frame's scale {}", h.id, h.blocks.came, h.blocks.of, snr_words(&h.blocks.snrs))));
         }
         if self.st.due() <= now { todo.extend(self.st.tick(now)); }
         let mut out = vec![];

@@ -20,7 +20,7 @@ use std::sync::Mutex;
 
 use phonon_core::channel::Rng;
 use phonon_core::fountain::Decoder;
-use phonon_core::link::{self, Config, Do, Frame, Lack, State, Station, Step, Tell, CALL_TRIES, TRIES};
+use phonon_core::link::{self, Blocks, Config, Do, Frame, Lack, State, Station, Step, Tell, CALL_TRIES, TRIES};
 use phonon_core::mfsk::{self, Block};
 use phonon_core::tx::TxParams;
 
@@ -269,7 +269,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             for b in 0..packets.div_ceil(s.per_block) {
                                 let mid = a.start + s.head_s * 0.7 + (b as f64 + 0.5) * s.block_s;
                                 let snr = (0..5).map(|q| w.snr(to, mid + (q as f64 - 2.0) / 5.0 * s.block_s)).sum::<f64>() / 5.0;
-                                snrs.push(snr + 0.7 * w.r.normal());
+                                // (the receiver tells no more than the modem lets it see)
+                                snrs.push((snr + 0.7 * w.r.normal()).min(s.on_frames_scale(f64::INFINITY)));
                                 good.extend(w.block(snr, s.need_db, of_block(b)));
                             }
                             let k = w.bytes[&id].div_ceil(s.symbol);
@@ -280,7 +281,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let lack = if w.whole.contains(&id) { Some(Lack { missing: 0, symbol: 0 }) } else {
                                 w.front.get(&id).map(|&symbol| { let d = &w.have[&(id, symbol)]; Lack { missing: d.k() - d.rank(), symbol } })
                             };
-                            w.st[to].data(now, id, lack, &snrs)
+                            w.st[to].data(now, id, lack, &Blocks { step: Some(step), snrs, came: good.iter().filter(|g| **g).count(), of: good.len() })
                         }
                     };
                     w.doing(to, now, d, &mut tells);

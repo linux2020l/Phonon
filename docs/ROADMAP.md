@@ -321,6 +321,19 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - **Echo is not solved** (simulated rooms, 15 dB, share heard): fsk16's frames 0 % at 3 m in a room of RT 0.4 s and 0 %
     from another room, while fsk64's short block (4 s) passes 100 / 80 %, room-bpsk 100 / 100 %, room-qpsk-x3 and -x6
     100 / 100 %, wide-room-qpsk 23 / 13 %. The link dies of its frames where its data would still pass.
+  **The step chosen by the channel, not by the receiver's ceiling, 2026-12-25** (run 51, by air: 9 of 9 contents
+  delivered, but a picture of 90 kB took 238 s):
+  - The SNR told of a block ends at the noise the transmitter makes itself by cutting peaks (room-qpsk 10.8 dB however
+    good the channel), and the step above asked for 11.0: by room-qpsk's bursts the link could never climb. It was also
+    told in the modem's own band against thresholds in 3 kHz (4.4 dB too low for room, 9-10 for wide-room). Both are now
+    taken off (`Step::on_frames_scale`, numbers from `link_audio levels`).
+  - The first choice comes from one fsk16 frame, whose SNR an echo pulls down (5 dB told, 25 or more there for OFDM). A step not
+    tried in the session yet goes out as a burst of two turns (~8 s by air) when all of it would take three times that.
+  - From one band to a wider one: its slowest modem first. A step that lost most of a burst is not told for 4 bursts.
+  - Median of 8-12 sessions with sound before -> after, s: 90 kB in a room with RT 0.4 s at 30 dB 232 -> 70, 20 kB there
+    74 -> 33; without echo 20 kB at 17 dB 22 -> 22, at 11 dB 73 -> 43, 5 kB at 7 dB 28 -> 28; radio 20 kB at 20 dB 47 -> 52 (a
+    trial where the first choice was right), at 12 dB 100 -> 103. 12,000 random sessions without a fault. Not live yet.
+  - A header from the middle of a burst, heard after its picture was whole, opened the picture again as "coming": fixed.
 
 ## 2. Release 1.0
 

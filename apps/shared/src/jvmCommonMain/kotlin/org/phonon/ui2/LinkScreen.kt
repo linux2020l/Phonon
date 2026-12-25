@@ -163,7 +163,7 @@ private fun NowCard() {
                     Btn2(tr("Call"), { LinkModel.call(to) }, Modifier.weight(1f), BtnKind.Primary, enabled = s.linkName.isNotBlank() && v.state == "idle" && !RxModel.stopping)
                     // (the same place and width for both words: nothing jumps)
                     if (RxModel.listening) Btn2(tr("Stop listening"), { RxModel.stop() }, Modifier.weight(1f))
-                    else Btn2(tr("Wait for a call"), { RxModel.listen() }, Modifier.weight(1f), enabled = s.linkName.isNotBlank())
+                    else Btn2(tr("Wait for a call"), { RxModel.listen() }, Modifier.weight(1f), BtnKind.Soft, enabled = s.linkName.isNotBlank())
                 }
                 Sub(if (RxModel.listening && s.linkName.isNotBlank()) trf("Listening: you can be called as %s", s.linkName) else tr("Not listening: nobody can call you"))
             }
