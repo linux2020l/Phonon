@@ -288,6 +288,8 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
                             let f: Vec<_> = link::text_frames(side.st.session(), 7, TEXT, 2).unwrap().iter().map(|f| f.to_bytes()).collect();
                             side.out = Some((TxStream::frames(&f, way, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
                         }
+                        // (a session here has one object: nobody has a text to send beside another's)
+                        Do::SendText(..) => unreachable!("one object in a session"),
                         Do::Data { id, packets, step, fresh } => {
                             bursts += 1;
                             let st = &l[step as usize];

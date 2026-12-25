@@ -408,9 +408,36 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
       `link::ladders` (-11 dB) is an estimate: to measure (`margin -- db room-fsk64`, over 7 min).
     - A failed step is forgotten when the SNR is 4 dB better; an object the partner has nothing of begins from its first packet, not with
       repair packets (the author: "0 % arrived"); after a goodbye both stop listening, who said it 12 s later.
+  - **Run 56, 2026-12-25** (still the build before that): a burst of wide-room-16qam lost live (31 of 144) comes whole with the new
+    receiver. **Open**: a burst of one block of wide-room-qpsk, 0 of 24 with the new one too, in a clean signal; the author's question
+    why a text was lost where pictures passed. The cut: out/hwtest/run56/cuts/c56_m7869.wav.
+  - **Run 57, 2026-12-26: this build live**: all 24 texts and pictures, 21 of 23 bursts whole at the first try, wide-room-16qam from the
+    other end of the room without a lost codeword in 8 pictures; room-fsk64 frames kept the link where room-qpsk-x7 was not heard, and the
+    link came back to the short ones by itself. **Open**: three bursts lost in runs 56 and 57 were all of one block, at a steady level, with
+    a low SNR in that block alone (cuts in out/hwtest/run56, run57): the phone moving after the tap, or a fault of the receiver.
+  - The author's remarks in the talk of run 56: a map of the partner's packets (the receipt has 13 spare bytes: 104 cells for nothing);
+    a message cannot be copied; one lost block of a one-block burst must not ban a modem for 4 bursts; fewer spare fountain packets
+    (`Config::extra`, 10 %) on a good channel; the code rate is always ldpc12 in the link (to look at: a step with less of it).
   - To do next: a short text goes with the receipt while the partner's picture is still coming (the author; now it waits for all of it).
   - Later (the author): why a text of 70 letters goes by a fast modem. It is over two frames, so it goes as an object, in the step of the
     link, a whole block of wide-room-16qam at least (5.3 s; four frames would take about as long). A surer modem of the same duration.
+
+  **Added 2026-12-26 (LINK_VERSION 3)**, after runs 56 and 57:
+  - A receipt's 13 spare bytes are a map of the partner's packets (104 cells): the progress of a sending, under the picture.
+  - A sending can be stopped: the burst is cut and the partner is told that the rest will not come.
+  - A short text does not wait for the end of a picture: its receiver sends it in one transmission with the receipt, its sender before
+    the next burst.
+  - Reply, edit, delete, copy (a tap on a message; on a PC the right button). What a message says of an earlier one is 4 letters
+    before its words (`link::Mark`), so a short reply still fits one frame, and receipts and repeats are the text's own.
+  - A burst of one block that is lost bans its modem for one burst, not for four.
+  link_sim stress, 4000 sessions: no faults, 5962 objects delivered.
+
+  **Dense QAM for a room, and movement** (the author, 2026-12-26; not begun, a design first). wide-room has qpsk, 16qam, 64qam; to
+  try 256qam. If wide-room is as good as air at every density, air-* goes and its tab is joined with "close range".
+  - Peaks: the clipping of the transmitter sets the best SNR a block can show, and 256qam needs more than that: clip less, play softer.
+  - Movement: an even speed stretches the whole sound, and the receiver could measure that within a block and take it back (no change
+    on air): first. Paths that move differently cannot be put right so: denser pilots or a shorter symbol, both cost speed.
+  - To check with it: the single blocks lost in runs 56 and 57.
 
   **To add to the link** (the author, 2026-12-25; each: a design first):
   - **Each other's location**: send where I am to the partner, on a tap. Two coordinates to about a metre are 7 bytes, so it could go

@@ -1,9 +1,11 @@
 package org.phonon.ui
 
 import org.phonon.app.AudioDevice
+import org.phonon.app.CoreLink
 import org.phonon.app.CoreReceiver
 import org.phonon.app.CoreTransmitter
 import org.phonon.app.LinkView
+import org.phonon.app.LinkWords
 import org.phonon.app.Pictures
 import org.phonon.app.PcmFeed
 import org.phonon.app.PcmSink
@@ -247,6 +249,77 @@ class LinkTest : RxRig() {
             assertTrue(log.any { it.startsWith(w) }, "\"$w\" is not in the log: $log")
         assertTrue(log.none { "Ivan" in it || "Оля" in it || "Привіт" in it || "a.bin" in it }, "no names, no contents: $log")
         assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** An answer, a changed and a deleted message, both ways; and all of it is there after the app's end. */
+    @Test
+    fun wordsAboutEarlierOnes() {
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        p.rx.linkText("Де ти?")
+        talk(p, "their message") { theirs().size == 1 }
+        val asked = theirs().single()
+        user { LinkModel.answerTo(asked); LinkModel.sendText("Дома") }
+        assertEquals(asked.n to null, mine().last().re to LinkModel.open!!.answers)
+        talk(p, "our answer") { mine().last().state == "delivered" }
+        assertEquals(LinkWords("reply", asked.id, false, "Дома"), CoreLink.unmark(p.texts.last()))
+        val ours = mine().last()
+        // they answer ours, change their first one, and take the answer away
+        p.rx.linkText(CoreLink.mark("reply", ours.air, false, "Добре"))
+        talk(p, "their answer") { theirs().size == 2 }
+        assertEquals("Добре" to ours.n, theirs().last().let { it.text to it.re })
+        val answer = theirs().last().id
+        p.rx.linkText(CoreLink.mark("edit", asked.id, true, "Де ти зараз?"))
+        talk(p, "their change") { theirs().first().edited }
+        assertEquals(listOf("Де ти зараз?", "Добре"), theirs().map { it.text })
+        p.rx.linkText(CoreLink.mark("delete", answer, true, ""))
+        talk(p, "their deletion") { theirs().size == 1 }
+        // (ours is not theirs to change or to delete)
+        p.rx.linkText(CoreLink.mark("delete", ours.air, false, ""))
+        p.rx.linkText("Агов")
+        talk(p, "the next one") { theirs().last().text == "Агов" }
+        assertEquals(listOf("Дома"), mine().map { it.text })
+        // ours is changed, then deleted
+        user { LinkModel.change(mine().single()) }
+        assertEquals("Дома", LinkModel.open!!.typed)
+        user { LinkModel.sendText("Вдома") }
+        assertEquals(listOf("Вдома" to true), mine().filter { !it.hidden }.map { it.text to it.edited })
+        talk(p, "our change") { mine().none { it.hidden } }
+        assertEquals(LinkWords("edit", ours.air, true, "Вдома"), CoreLink.unmark(p.texts.last()))
+        Talks.written()
+        val kept = File(LinkModel.talk!!.dir, "talk.jsonl").readLines()
+        assertTrue(kept.any { "\"edited\":true" in it && "\"air\":${ours.air}" in it }, "$kept")
+        user { LinkModel.delete(mine().single()) }
+        talk(p, "our deletion") { mine().isEmpty() }
+        assertEquals(LinkWords("delete", ours.air, true, ""), CoreLink.unmark(p.texts.last()))
+        assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** A file on its way, stopped by our user: its burst is cut, the partner is told, the next message goes. */
+    @Test
+    fun aSendingStopped() {
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        user { LinkModel.sendFile(ByteArray(160_000).also { rnd.nextBytes(it) }, "big.bin") }
+        talk(p, "the second burst", 90.0) { log().count { it.startsWith("send ") } == 2 && LinkModel.sending && mine().last().packets > 0 }
+        val l = mine().last()
+        assertTrue(l.state == "sending" && '1' in l.cells && '0' in l.cells && l.first > 0, "$l")
+        user { LinkModel.drop(l) }
+        val t = talk(p, "the partner knows", 30.0) { p.count("cancelled") == 1 }
+        assertTrue(t < 12.0 && mine().isEmpty() && p.view.incoming == null, "$t s, ${mine()}")
+        user { LinkModel.sendText("далі") }
+        talk(p, "the next message") { mine().lastOrNull()?.state == "delivered" }
+        assertEquals("" to "далі", LinkModel.error to p.texts.last())
         p.rx.close()
     }
 

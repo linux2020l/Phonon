@@ -511,6 +511,22 @@ data class LinkItem(
     /** the partner's: "picture" with its size, "file" (a longer text too), "" (not known yet) */
     val kind: String = "",
     val size: List<Int> = listOf(0, 0),
+    /** ours: which parts of it the partner has, a '1' or a '0' for each; "": not told */
+    val cells: String = "",
+    /** ours, while a burst of it sounds: its packets [first] until [first] + [packets] ([of] and on: repair packets) */
+    val first: Int = 0,
+    val packets: Int = 0,
+)
+
+/** The words of a message, and what they say of an earlier one (phonon-core link.rs Mark). */
+@Serializable
+data class LinkWords(
+    /** "reply", "edit", "delete", "cancel", "" */
+    val mark: String = "",
+    /** the earlier message's number, and is it the writer's own */
+    val re: Int = 0,
+    val own: Boolean = false,
+    val text: String = "",
 )
 
 /** The two-way link as it is now (phonon-api link.rs LinkView). */

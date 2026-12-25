@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use phonon_core as ic;
 use ic::header::Layout;
+use ic::link::Mark;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -260,6 +261,17 @@ impl Session {
                 let grid = if cols == 0 { None } else { Some((cols as u32, a.i64(4)? as u32)) };
                 js(&pictures::picture_plan((a.i64(0)? as u32, a.i64(1)? as u32), &a.str(2)?, grid,
                                            (a.i64(5)? as u32, a.i64(6)? as u32))?)
+            }
+            // (EXPERIMENT exp/two-way: words that say something of an earlier message, phonon_core::link::Mark)
+            "link_mark" => {
+                let mark = match a.str(0)?.as_str() { "reply" => Mark::Reply, "edit" => Mark::Edit, "delete" => Mark::Delete, m => return Err(format!("unknown mark {m}")) };
+                js(&phonon_core::link::marked(mark, a.field(1)?, a.bool(2), &a.str(3)?))
+            }
+            "link_unmark" => {
+                let text = a.str(0)?;
+                let (mark, words) = phonon_core::link::unmark(&text);
+                let (what, re, own) = mark.map_or(("", 0, false), |(m, re, own)| (match m { Mark::Reply => "reply", Mark::Edit => "edit", Mark::Delete => "delete", Mark::Cancel => "cancel" }, re, own));
+                js(&serde_json::json!({ "mark": what, "re": re, "own": own, "text": words }))
             }
             "size_presets" => js(&pictures::size_presets()),
             _ => return self.transmit(&self.tx, name, a, blobs),

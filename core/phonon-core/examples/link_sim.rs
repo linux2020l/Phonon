@@ -111,8 +111,9 @@ enum What {
     Data { id: u16, first: usize, packets: usize, step: usize },
 }
 
+/// `last`: its sender is free after it (a receipt with a text after it is two of these)
 #[derive(Clone, Debug)]
-struct OnAir { from: usize, start: f64, end: f64, what: What }
+struct OnAir { from: usize, start: f64, end: f64, what: What, last: bool }
 
 /// What a user does and when.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +199,16 @@ impl World {
                     (What::Frame(f, way), way_s(way))
                 }
                 Do::Text { id, way } => (What::Text { id, way }, 2.0 * way_s(way)),
+                Do::SendText(f, way, id) => {
+                    // (two transmissions one right after the other for the model: heard, or not, each for itself)
+                    let secs = way_s(way);
+                    if self.trace { println!("{now:8.1} {} -> {:?} and a text, {:.1} s", self.st[who].name, f, 3.0 * secs); }
+                    self.out.transmissions += 1;
+                    self.out.air_s += secs;
+                    self.air.push(OnAir { from: who, start: now, end: now + secs, what: What::Frame(f, way), last: false });
+                    self.air.push(OnAir { from: who, start: now + secs, end: now + 3.0 * secs, what: What::Text { id, way }, last: true });
+                    continue;
+                }
                 Do::Data { id, packets, step, fresh } => {
                     let s = &self.cfg.ladders[0][step as usize];
                     let next = self.next.entry((id, s.symbol)).or_insert(0);
@@ -212,7 +223,7 @@ impl World {
             if self.air.iter().any(|a| a.from == who && a.end > now) { self.out.fault = Some(format!("{who} starts at {now:.1} while it transmits")); }
             self.out.transmissions += 1;
             self.out.air_s += secs;
-            self.air.push(OnAir { from: who, start: now, end: now + secs, what });
+            self.air.push(OnAir { from: who, start: now, end: now + secs, what, last: true });
         }
     }
 }
@@ -281,8 +292,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let f = Frame::parse(&f.to_bytes()).expect("a frame");
                             let guess = snr + 1.5 * w.r.normal();
                             let (have, front, whole) = (&w.have, &w.front, &w.whole);
-                            let of = |id: u16| if whole.contains(&id) { Some(Lack { missing: 0, symbol: 0 }) } else {
-                                front.get(&id).map(|&symbol| { let d = &have[&(id, symbol)]; Lack { missing: d.k() - d.rank(), symbol } })
+                            let of = |id: u16| if whole.contains(&id) { Some(Lack::of(0, 0)) } else {
+                                front.get(&id).map(|&symbol| { let d = &have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
                             };
                             w.st[to].frame(now, &f, way, guess, &of)
                         }
@@ -312,8 +323,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             for (i, _) in good.iter().enumerate().filter(|g| *g.1) { d.add((first + i) as u16, &[0]); }
                             if good.contains(&true) { w.front.insert(id, s.symbol); }
                             if d.k() == d.rank() { w.whole.insert(id); }
-                            let lack = if w.whole.contains(&id) { Some(Lack { missing: 0, symbol: 0 }) } else {
-                                w.front.get(&id).map(|&symbol| { let d = &w.have[&(id, symbol)]; Lack { missing: d.k() - d.rank(), symbol } })
+                            let lack = if w.whole.contains(&id) { Some(Lack::of(0, 0)) } else {
+                                w.front.get(&id).map(|&symbol| { let d = &w.have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
                             };
                             w.st[to].data(now, id, lack, &Blocks { step: Some(step), snrs, came: good.iter().filter(|g| **g).count(), of: good.len() })
                         }
@@ -343,7 +354,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
         }
         for a in n_air..w.air.len() {
             let (start, end, data) = (w.air[a].start, w.air[a].end, matches!(w.air[a].what, What::Data { .. }));
-            events.push((end, 1, a));
+            if w.air[a].last { events.push((end, 1, a)); }
             events.push((end + if data { DATA_TOLD_S } else { FRAME_TOLD_S } - 0.01, 2, a));
             if data { events.push((start + 1.5, 3, a)); } else {
                 // (a hopping frame's first array is as long as 7 of its symbols: seen later)

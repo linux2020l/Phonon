@@ -163,6 +163,13 @@ object CorePictures {
     fun sizePresets(): SizePresets = typed(Core.str("size_presets"))
 }
 
+/** Words that answer, change or take away an earlier message of the link (phonon-core link.rs Mark). */
+object CoreLink {
+    /** [mark]: "reply", "edit", "delete"; [re]: that message's number, [own]: it is ours. */
+    fun mark(mark: String, re: Int, own: Boolean, text: String): String = CoreJson.decodeFromString(Core.str("link_mark", mark, re, own, text))
+    fun unmark(text: String): LinkWords = CoreJson.decodeFromString(Core.str("link_unmark", text))
+}
+
 /**
  * The station's signing keys, typed (DECISIONS I2 step 3c): my key (made once, its secret
  * half never leaves the device) and the keys I trust (a signature from one shows green).

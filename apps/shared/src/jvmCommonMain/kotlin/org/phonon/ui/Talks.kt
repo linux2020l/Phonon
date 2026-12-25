@@ -33,6 +33,10 @@ internal data class KeptLine(
     val source: String = "",
     val box: String = "",
     val gone: Boolean = false,
+    val air: Int = -1,
+    val re: Long = 0,
+    val edited: Boolean = false,
+    val mark: Int = -1,
 )
 
 /** What was said with one partner, in all the links with them: their name, the lines, the folder with the pictures and files. */
@@ -47,8 +51,13 @@ class Talk internal constructor(name: String, val dir: File) {
         internal set
     /** typed and not sent yet: it stays when the user looks at another talk */
     var typed by mutableStateOf("")
+    /** the message that what is typed answers, or changes (one of the two) */
+    var answers by mutableStateOf<LinkLine?>(null)
+    var edits by mutableStateOf<LinkLine?>(null)
     /** the last line that says something; for the list of talks */
-    val last: LinkLine? get() = lines.lastOrNull { it.kind != "note" } ?: lines.lastOrNull()
+    val last: LinkLine? get() = lines.lastOrNull { it.kind != "note" && !it.hidden } ?: lines.lastOrNull { !it.hidden }
+    /** The message with number [key], ours or the partner's: the numbers come round again, the last one is meant. */
+    internal fun named(key: Int, mine: Boolean) = if (key < 0) null else lines.lastOrNull { it.mine == mine && it.key == key && !it.hidden && it.kind != "note" }
     val at: Long get() = lines.lastOrNull()?.at ?: 0
 }
 
@@ -132,7 +141,7 @@ object Talks {
     private fun line(k: KeptLine, dir: File): LinkLine {
         fun path(name: String) = if (name.isEmpty()) "" else File(dir, File(name).name).path
         return LinkLine(k.n, k.kind, k.mine, k.text, k.at, k.id, k.state, k.why, modem = k.modem, size = k.size, file = path(k.file),
-            source = path(k.source), box = k.box)
+            source = path(k.source), box = k.box, air = k.air, re = k.re, edited = k.edited, mark = k.mark)
     }
 
     fun same(a: String, b: String) = a.trim().lowercase() == b.trim().lowercase()
@@ -166,7 +175,8 @@ object Talks {
 
     /** What of a line is worth keeping: not how far it has got. */
     private fun kept(l: LinkLine) = KeptLine(l.n, l.kind, l.mine, l.text, l.at, if (l.mine) -1 else l.id,
-        when (l.state) { "preparing", "sending" -> "waiting"; "coming" -> "stopped"; else -> l.state }, l.why, l.modem, l.size, File(l.file).name, File(l.source).name, l.box)
+        when (l.state) { "preparing", "sending" -> "waiting"; "coming" -> "stopped"; else -> l.state }, l.why, l.modem, l.size, File(l.file).name, File(l.source).name, l.box,
+        air = l.air, re = l.re, edited = l.edited, mark = l.mark)
 
     internal fun add(t: Talk, l: LinkLine) {
         t.lines.add(l)

@@ -641,7 +641,9 @@ impl RxMemory {
         let st = &self.states.iter().find(|(id, _)| *id == image_id)?.1;
         let s = st.lock();
         let o = s.objects.get(&0)?;
-        Some(crate::link::Lack { missing: o.decoder.k() - o.decoder.rank(), symbol: o.symbol_size })
+        let got = o.decoder.symbols();
+        let map = crate::link::packet_map(o.decoder.k(), |i| got.contains_key(&(i as u16)));
+        Some(crate::link::Lack { missing: o.decoder.k() - o.decoder.rank(), symbol: o.symbol_size, map })
     }
 
     /// Packets missing of the content `image_id` (one object) and all of them. None: nothing of it is kept.

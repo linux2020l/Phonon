@@ -97,7 +97,7 @@ impl Ear {
                 }
                 StreamEvent::Rx(Event::Link { frame, way, snr_db, .. }) => {
                     let whole = &self.whole;
-                    let have = |id: u16| if whole.contains(&id) { Some(Lack { missing: 0, symbol: 0 }) } else { memory.lock().lack(id) };
+                    let have = |id: u16| if whole.contains(&id) { Some(Lack::of(0, 0)) } else { memory.lock().lack(id) };
                     out.extend(st.frame(now, frame, *way, snr_db.unwrap_or(SNR_UNKNOWN_DB), &have));
                 }
                 StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) => {
@@ -169,7 +169,7 @@ impl Ear {
             self.ended = false;
             return out;
         };
-        let lack = if self.whole.contains(&b.id) { Some(Lack { missing: 0, symbol: 0 }) } else {
+        let lack = if self.whole.contains(&b.id) { Some(Lack::of(0, 0)) } else {
             match memory.lock().lack(b.id) {
                 // all its packets are there and the object is not told yet: it comes with the end of the transmission; and
                 // if it does not come then, what was put together is not what was sent
@@ -203,6 +203,11 @@ impl Ear {
             }
         }
         st.text(now, t.session, id, missing, t.way, t.snr_db, again)
+    }
+
+    /// The partner sends no more of its object `id`.
+    pub fn forget(&mut self, id: u16) {
+        if self.hears() == Some(id) { (self.hearing, self.ended) = (None, false); }
     }
 
     /// The words of a short text received (link::Tell::Received).

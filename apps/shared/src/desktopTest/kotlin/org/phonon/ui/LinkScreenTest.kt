@@ -9,10 +9,14 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -121,6 +125,41 @@ class LinkScreenTest : RxRig() {
         LinkModel.open(Talks.with("Ivan"))
         waitForIdle()
         onNodeWithText("three").assertExists()
+    }
+
+    /** A message's menu: a tap on the phone, the right button on the PC; the bar over the field says what is typed. */
+    @Test
+    fun theMenu() {
+        SettingsStore.update { it.copy(updateAsked = true, updateCheck = false, betaNoticeSeen = "test", language = "uk", linkName = "Оля") }
+        talk()
+        LinkModel.view = linked(false).copy(incoming = null)
+        LinkModel.open(Talks.with("Ivan"))
+        lines[3] = lines[3].copy(cells = "1".repeat(80) + "0".repeat(24), missing = 30, of = 120, first = 95, packets = 25)
+        lines[1] = lines[1].copy(air = 5, edited = true)
+        lines += LinkLine(7, "text", false, "Добре чую", at(14, 5), 10, re = 2)
+        lines += LinkLine(8, "delete", true, "", at(14, 5), 11, "waiting", mark = 77)
+        shot("17_menu") {
+            onNodeWithText("Добре чую").performClick()
+            waitForIdle()
+            for (w in listOf("Reply", "Copy", "Delete here")) onNodeWithText(tr(w)).assertExists()
+            onNodeWithText(tr("Edit")).assertDoesNotExist()
+            onNodeWithText(tr("Reply")).performClick()
+            waitForIdle()
+            assertEquals(7L, LinkModel.open!!.answers?.n)
+            onNodeWithText(tr("Reply to")).assertExists()
+        }
+        LinkModel.justWrite()
+        lines.removeAt(3)                                  // (room for all of them on the screen)
+        shot("18_menu_pc", 1280, 800) {
+            onAllNodesWithText("Привіт! Чуєш мене?", useUnmergedTree = true).onFirst().performMouseInput { rightClick() }
+            waitForIdle()
+            onNodeWithText(tr("Delete for both")).assertExists()
+            onNodeWithText(tr("Edit")).performClick()
+            waitForIdle()
+            assertEquals("Привіт! Чуєш мене?", LinkModel.open!!.typed)
+            onNodeWithText(tr("Changing the message")).assertExists()
+        }
+        LinkModel.justWrite()
     }
 
     @Test
