@@ -345,8 +345,12 @@ KINDS = [(0, 1), (1, 1), (2, 1), (3, 2), (4, 3), (4, 4), (5, 3), (5, 4), (0, 2)]
 def test_header_from_spec():
     """EXPERIMENT (header.rs): the fields bit by bit, the polar code, the order on air."""
     rng = random.Random(4)
-    ids, fecs = TABLES["modem_ids"], TABLES["fec_ids"]
-    names = [n for n in ids if n]
+    ids = TABLES["modem_ids"]
+    number = {n: i for i, n in enumerate(ids) if n}         # below 64; narrow's other widths from 64 on
+    widths = ["@0.9", "@1.5", "@2.7", "@3.6", "@4.2", "@5.1", "@6.0"]
+    dense = ["bpsk", "qpsk", "16qam", "64qam", "256qam", "1024qam", "4096qam"]
+    number |= {f"narrow-{d}{w}": 64 + 7 * i + j for i, w in enumerate(widths) for j, d in enumerate(dense)}
+    names = list(number)
     order = air_order()
     assert sorted(order) == list(range(256))
     for _ in range(40):
@@ -358,15 +362,15 @@ def test_header_from_spec():
         cols, rows = rng.randrange(1, 16), rng.randrange(1, 16)
         if mode in (4, 5):                          # (objects | strips: these must fit the rows, 10.1)
             height, cols, rows = height + 480, 1, rng.randrange(1, 5)
-        fec, depth = rng.choice([f for f in fecs if f]), rng.randrange(16)
-        rv = 0 if fec.endswith("-reg") else rng.randrange(4)  # 5G NR codes only (7.2)
+        fec, depth = rng.choice(["ldpc", "ldpc23", "ldpc12"]), rng.randrange(16)
+        rv = rng.randrange(4)
         n_blocks, at, image_id = rng.randrange(256), rng.randrange(65280), rng.randrange(65536)
         total = rng.choice([0, rng.randrange(at + n_blocks, 65536)])
         post, rnd = rng.random() < 0.5, rng.randrange(8)
         first, rest = (rng.randrange(1 << 13), rng.randrange(1 << 23)) if mode in (2, 5) else (0, rng.randrange(1 << 28))
         coded = core.header_encode(modem, fec, DEPTHS[depth], n_blocks, at, image_id, (mode, width, height, cols, rows),
                                    total, post, rnd, rv, codec, first, rest)
-        fields = [(TABLES["header_version"], 3), (post, 1), (ids.index(modem), 6), (fecs.index(fec), 3), (rv, 2), (depth, 4),
+        fields = [(TABLES["header_version"], 3), (post, 1), (number[modem], 7), (["ldpc", "ldpc23", "ldpc12"].index(fec), 2), (rv, 2), (depth, 4),
                   (n_blocks, 8), (at, 16), (total, 16), (image_id, 16), (kind, 4), (max(width, 1) - 1, 13),
                   (max(height, 1) - 1, 13), (cols, 4), (rows, 4), (rnd, 3),
                   (first if mode in (2, 5) else rest >> 23, 13), (rest & 0x7FFFFF, 23)]

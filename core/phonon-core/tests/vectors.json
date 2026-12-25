@@ -204,34 +204,34 @@
   "sha256": "f6cc822bc54e0f7831c30955d919e5b0eb0f87be1a5f6c4ca93bca5473e7b583"
  },
  "header": {
-  "head": "9d8e5444fc057c93632643950afa625d",
+  "head": "3db09e9337e97e1a80563d30b608d0e5",
   "len": 32,
-  "sha256": "20f244337508ad57c48852b9b9fbc1e0c2413d74068d05851dc5fb613dc5d37b"
+  "sha256": "7a62add9beca01f09e1ca2bd063a24de80ebbd4226086dbddc53a6cdaf503551"
  },
  "header_air": {
   "head": [
-   -0.000080415,
-   -0.000464952,
-   0.000418371,
-   -0.006038792
+   0.000028719,
+   -0.00228569,
+   -0.001128137,
+   0.00210284
   ],
   "len": 38400,
-  "sha256": "77f76576606ff8a0fc65f9d0266a680f95ca5bc6488af5af39e74df5c5089531"
+  "sha256": "f4894cc4e7e549ccc45bf7091d4be89caf77bf778ae78b2cbd1f8998afd2d70c"
  },
  "header_air_block": {
-  "head": "9d8e5444fc057c93632643950afa625d",
+  "head": "3db09e9337e97e1a80563d30b608d0e5",
   "len": 1173,
-  "sha256": "4ebac3c25e833ae89d960bc5b7c495a15dc350d4cca486c1e0a9c0a6068ff756"
+  "sha256": "35b39c24c6bd2292e55c15634aa037103c707fb8b06cdb901e1d361c319e0730"
  },
  "header_fsk4": {
   "head": [
    0.0,
-   0.000473487,
-   0.002713661,
-   0.007622031
+   0.000277076,
+   0.001636955,
+   0.00480368
   ],
   "len": 98304,
-  "sha256": "246316d377a8a10e2a968f0863c0e0ba9b82696245d5933f577d5ffd088add9c"
+  "sha256": "d915bec0807d09b34d685fbf90b9ca3a3a3a5db86c584c9beaa6f41e3185cbeb"
  },
  "header_kind": {
   "air-1024qam": "air",
@@ -267,9 +267,9 @@
   "wide-room-qpsk": "air"
  },
  "header_stream_preview": {
-  "head": "cfff688539490b0a4dfa147ed0d647d3",
+  "head": "6fc1a252f2a50983ae8a6adb6c24f56b",
   "len": 32,
-  "sha256": "1a8a06ea62648898f6d546a9aa087cef70f4b0259b92a6a8dee3867556103142"
+  "sha256": "2fde1c29ffc84ea17f96abd9916781f0fd8435383be6964ba247aa699804e091"
  },
  "image_id": {
   "head": "d8c8",

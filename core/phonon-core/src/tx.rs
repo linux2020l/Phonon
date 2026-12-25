@@ -30,8 +30,14 @@ const LAYOUT_PREVIEW: u8 = 2;
 const LAYOUT_FILE: u8 = 3;
 
 /// The modem of a hybrid picture's preview part (PROTOCOL 3.3: the preview in its own,
-/// more robust part).
-pub fn more_robust(base: &str) -> &str {
+/// more robust part). A narrow modem keeps its width.
+pub fn more_robust(modem: &str) -> String {
+    let base = modem.split('@').next().unwrap_or(modem);
+    let next = more_robust_base(base);
+    if next.starts_with("narrow-") { format!("{next}{}", &modem[base.len()..]) } else { next.to_string() }
+}
+
+fn more_robust_base(base: &str) -> &str {
     match base {
         "narrow-4096qam" => "narrow-1024qam", "narrow-1024qam" => "narrow-256qam",
         "narrow-256qam" => "narrow-64qam", "narrow-64qam" => "narrow-16qam",
@@ -244,7 +250,12 @@ impl TxParams {
         }
         // (a one-segment transmission had its own header kind here until TX-18: the robust
         // one is 2.97 s, a quarter of a short message's airtime; DECISIONS C4)
-        Some(if self.header_kind() == Kind::Air { Kind::Air } else { Kind::Fast })
+        // (a channel narrower than the fast header takes the robust one here too)
+        Some(match self.header_kind() {
+            Kind::Air => Kind::Air,
+            Kind::Robust if crate::receiver::too_narrow_for_fast(&self.modem) => Kind::Robust,
+            _ => Kind::Fast,
+        })
     }
 
     /// ProtocolParams.airtime_for_blocks: seconds on air for a transmission (last = false:
@@ -518,7 +529,7 @@ pub fn sent_params(objects: &[&[u8]], l: &Layout, p: &TxParams) -> TxParams {
 pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
     let sizes: Vec<usize> = objects.iter().map(|o| o.len()).collect();
     let repairs = object_repairs(l, &sizes, p);
-    let robust = more_robust(&p.modem).to_string();
+    let robust = more_robust(&p.modem);
     if l.mode == LAYOUT_PREVIEW && p.robust_preview && robust != p.modem {
         let needs_long = match RxModem::by_name(&robust) {
             Some(RxModem::Ofdm(m)) => m.profile.min_block_symbols > 0,

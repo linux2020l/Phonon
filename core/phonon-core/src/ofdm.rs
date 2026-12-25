@@ -87,6 +87,22 @@ impl Profile {
 
 }
 
+/// The widths of a radio's audio channel a narrow modem can be sent in (EXPERIMENT, the author 2026-12-25): (the name's
+/// ending, first carrier, carriers, depth). "" is narrow as it was; the others are multiples of 12 carriers of 25 Hz,
+/// so that every symbol has the same number of pilots at 1 in 4 and at 1 in 6. The order is on air (header::modem_id).
+/// All hold 1025-1900 Hz: the preamble and the robust header are the same for every width. The depth grows with the
+/// width: a block lasts as long as narrow's, against the same fades (DECISIONS D3).
+pub const WIDTHS: [(&str, usize, usize, usize); 8] = [
+    ("", 16, 88, 8), ("@0.9", 41, 36, 3), ("@1.5", 29, 60, 6), ("@2.7", 13, 108, 10),
+    ("@3.6", 16, 144, 12), ("@4.2", 16, 168, 16), ("@5.1", 16, 204, 16), ("@6.0", 16, 240, 24)];
+
+/// "narrow-64qam@4.2" -> ("narrow-64qam", its place in WIDTHS); None: an ending no narrow modem has.
+pub fn split_width(modem: &str) -> Option<(&str, usize)> {
+    let Some(at) = modem.find('@') else { return Some((modem, 0)) };
+    let w = WIDTHS.iter().position(|w| w.0 == &modem[at..])?;
+    modem.starts_with("narrow-").then_some((&modem[..at], w))
+}
+
 /// The profile a DATA modem uses (EXPERIMENT, the next format): every 6th cell a pilot instead of every 4th, +11 %
 /// speed, where the channel estimate from the cells around (wiener.rs) loses less than that is worth: narrow from 64QAM
 /// on, the BPSK and QPSK of room, wide-room and air (notes 2026-12-24: 0-0.5 dB). 1/4 stays, codewords lost at 1/6
@@ -234,7 +250,8 @@ pub fn split_name(modem: &str) -> Option<(&str, &str)> {
             return Some((profile, m));
         }
     }
-    modem.split_once('-')
+    let (p, m) = modem.split_once('-')?;
+    Some((p, m.split('@').next().unwrap_or(m))) // (a width is no part of the modulation: split_width)
 }
 
 /// PAPR target by profile and modulation; None = not clipped (transmitter policy,
@@ -371,8 +388,15 @@ impl OfdmModem {
             return Some(OfdmModem::new(data_profile(p, m)?, modulation(m)?, default_papr_db(p, m),
                                        Some((modulation(low)?, low_hz))));
         }
+        let (_, width) = split_width(base)?;
         let (p, m) = split_name(base)?;
-        Some(OfdmModem::new(data_profile(p, m)?, modulation(m)?, default_papr_db(p, m), None))
+        let mut prof = data_profile(p, m)?;
+        if width > 0 {
+            let (_, first, n, depth) = WIDTHS[width];
+            prof.band_hz = (first as f64 * prof.spacing_hz(), (first + n - 1) as f64 * prof.spacing_hz());
+            prof.default_depth = depth;
+        }
+        Some(OfdmModem::new(prof, modulation(m)?, default_papr_db(p, m), None))
     }
 
     pub fn uniform(&self) -> bool {
@@ -598,6 +622,21 @@ impl OfdmModem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The widths of narrow: whole rows of pilots at both spacings, the preamble and the robust header (1000-1937.5 Hz) on
+    /// top of the carriers, and as long a block as narrow's within 20 %.
+    #[test]
+    fn widths_of_narrow() {
+        let block = |m: &OfdmModem| m.samples_for_bytes(m.profile.default_depth * 255) as f64;
+        for (w, first, n, _) in WIDTHS.iter().skip(1) {
+            for m in ["bpsk", "16qam", "64qam"] {
+                let (o, base) = (OfdmModem::by_name(&format!("narrow-{m}{w}")).unwrap(), OfdmModem::by_name(&format!("narrow-{m}")).unwrap());
+                assert_eq!((o.carriers[0], o.carriers.len(), n % 12), (*first, *n, 0), "{w}");
+                assert!(o.carriers[0] <= 41 && *o.carriers.last().unwrap() >= 76, "{w}");
+                assert!((block(&o) / block(&base) - 1.0).abs() < 0.2, "{m}{w}: {} / {}", block(&o), block(&base));
+            }
+        }
+    }
 
     #[test]
     fn carrier_counts() {

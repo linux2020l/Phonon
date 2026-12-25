@@ -73,11 +73,16 @@ pub fn header_kind(modem: &str) -> Kind {
     if ["air-", "room-", "wide-room-"].iter().any(|p| base.starts_with(p)) {
         return Kind::Air;
     }
-    if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") {
+    if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") && !too_narrow_for_fast(base) {
         Kind::Fast
     } else {
         Kind::Robust
     }
+}
+
+/// A width of narrow (ofdm::WIDTHS) that does not hold the fast header's 400-2600 Hz.
+pub fn too_narrow_for_fast(modem: &str) -> bool {
+    ofdm::split_width(modem).is_some_and(|(_, w)| ofdm::WIDTHS[w].2 < 88)
 }
 
 pub fn is_ultra(modem: &str) -> bool {

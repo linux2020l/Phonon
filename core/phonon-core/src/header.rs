@@ -3,7 +3,7 @@
 //! BPSK with 36 copies). This file: the fields, encode / decode with the receiver limits, the modem and FEC id tables,
 //! and the TRANSMITTER of the kinds.
 //!
-//! The fields, most significant bit first: version 3, postamble 1, modem 6, fec 3, rv 2, depth 4 (DEPTHS), n_blocks 8,
+//! The fields, most significant bit first: version 3, postamble 1, modem 7 (modem_id), fec 2 (FEC_SENT), rv 2, depth 4 (DEPTHS), n_blocks 8,
 //! first_block 16, total_blocks 16, image_id 16, kind 4 (KINDS: layout and codec), width - 1 13, height - 1 13, grid 8,
 //! round 3, first 13, rest 23: the objects' bytes (packet::Contents). A layout without a first object of its own has
 //! rest's upper bits in `first`.
@@ -60,6 +60,30 @@ pub const MODEM_IDS: [Option<&str>; 48] = [
 /// 4-6: the 5G NR codes (DECISIONS D1, DESIGN E39), what the transmitter sends.
 pub const FEC_IDS: [Option<&str>; 7] = [None, Some("ldpc-reg"), Some("ldpc23-reg"), Some("ldpc12-reg"),
                                         Some("ldpc"), Some("ldpc23"), Some("ldpc12")];
+
+/// The codes a header can say, by its 2 bits (EXPERIMENT; the regular codes were received until the format changes).
+pub const FEC_SENT: [&str; 3] = ["ldpc", "ldpc23", "ldpc12"];
+
+/// The densities of narrow, in the order of their ids at the other widths.
+const NARROW: [&str; 7] = ["narrow-bpsk", "narrow-qpsk", "narrow-16qam", "narrow-64qam", "narrow-256qam", "narrow-1024qam", "narrow-4096qam"];
+/// The first id of a narrow modem at another width: 64 + 7 (place in ofdm::WIDTHS - 1) + place in NARROW.
+const WIDE_IDS: usize = 64;
+
+/// The header's modem number (7 bits): MODEM_IDS below 64, narrow at another width from 64 on.
+pub fn modem_id(modem: &str) -> Option<usize> {
+    match crate::ofdm::split_width(modem)? {
+        (base, 0) => MODEM_IDS.iter().position(|m| *m == Some(base)),
+        (base, w) => Some(WIDE_IDS + (w - 1) * NARROW.len() + NARROW.iter().position(|m| *m == base)?),
+    }
+}
+
+pub fn modem_name(id: usize) -> Option<String> {
+    if id < WIDE_IDS {
+        return MODEM_IDS.get(id).copied().flatten().map(str::to_string);
+    }
+    let (w, m) = ((id - WIDE_IDS) / NARROW.len() + 1, (id - WIDE_IDS) % NARROW.len());
+    Some(format!("{}{}", NARROW[m], crate::ofdm::WIDTHS.get(w)?.0))
+}
 
 /// How the objects form the picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -225,8 +249,8 @@ fn to_bytes(bits: &[u8]) -> Vec<u8> {
 
 fn fields(h: &Header) -> Result<Vec<u8>, String> {
     let base = h.modem.as_str();
-    let modem_id = MODEM_IDS.iter().position(|m| *m == Some(base)).ok_or(format!("unknown modem {base:?}"))?;
-    let fec_id = FEC_IDS.iter().position(|f| *f == Some(h.fec.as_str())).ok_or(format!("unknown FEC {:?}", h.fec))?;
+    let modem_id = modem_id(base).ok_or(format!("unknown modem {base:?}"))?;
+    let fec_id = FEC_SENT.iter().position(|f| *f == h.fec).ok_or(format!("unknown FEC {:?}", h.fec))?;
     let depth = DEPTHS.iter().position(|&d| d == h.depth).ok_or(format!("depth {}: the header can say {DEPTHS:?}", h.depth))?;
     let (l, c) = (&h.layout, &h.carried);
     let kind = KINDS.iter().position(|&k| k == (l.mode, c.codec)).ok_or(format!("layout {} with codec {}", l.mode, c.codec))?;
@@ -251,8 +275,8 @@ fn fields(h: &Header) -> Result<Vec<u8>, String> {
     };
     put("version", VERSION as u32, 3)?;
     put("postamble", h.postamble as u32, 1)?;
-    put("modem", modem_id as u32, 6)?;
-    put("FEC", fec_id as u32, 3)?;
+    put("modem", modem_id as u32, 7)?;
+    put("FEC", fec_id as u32, 2)?;
     put("redundancy version", h.rv as u32, 2)?;
     put("depth", depth as u32, 4)?;
     put("blocks", h.n_blocks as u32, 8)?;
@@ -288,7 +312,7 @@ pub fn decode_soft(llr: &[f64], newer: &mut Vec<Newer>) -> Option<Header> {
     let bits = polar::decode(llr)?;
     let mut at = 0;
     let mut get = |n: usize| { at += n; bits[at - n..at].iter().fold(0u32, |a, &b| a << 1 | b as u32) };
-    let (version, postamble, modem_id, fec_id, rv, depth) = (get(3) as u8, get(1) == 1, get(6) as usize, get(3) as usize, get(2) as u8, get(4));
+    let (version, postamble, modem_id, fec_id, rv, depth) = (get(3) as u8, get(1) == 1, get(7) as usize, get(2) as usize, get(2) as u8, get(4));
     let (n_blocks, first_block, total, image_id) = (get(8) as u8, get(16) as u16, get(16) as u16, get(16) as u16);
     let (kind, w, h, grid, round) = (get(4) as usize, get(13) as u16 + 1, get(13) as u16 + 1, get(8) as u8, get(3) as u8);
     let (first, rest) = (get(13), get(23));
@@ -298,11 +322,13 @@ pub fn decode_soft(llr: &[f64], newer: &mut Vec<Newer>) -> Option<Header> {
     if version != VERSION {
         return None;
     }
-    let fec = FEC_IDS.get(fec_id).copied().flatten();
-    if modem_id >= MODEM_IDS.len() && fec.is_some() && kind < KINDS.len() {
+    let fec = FEC_SENT.get(fec_id).copied();
+    let modem = modem_name(modem_id);
+    let known = modem_id < MODEM_IDS.len() || modem.is_some(); // (a retired id is known: garbage, not "newer")
+    if !known && fec.is_some() && kind < KINDS.len() {
         newer.push(Newer::ModemId(modem_id as u8));
     }
-    if modem_id < MODEM_IDS.len() && fec.is_some() && kind >= KINDS.len() {
+    if known && fec.is_some() && kind >= KINDS.len() {
         newer.push(Newer::Layout(kind as u8));
     }
     // a retired FEC id (0, packet RS), or rv != 0 with a code that has no redundancy versions
@@ -314,7 +340,7 @@ pub fn decode_soft(llr: &[f64], newer: &mut Vec<Newer>) -> Option<Header> {
     if total != 0 && first_block as u32 + n_blocks as u32 > total as u32 {
         return None;
     }
-    let modem = MODEM_IDS.get(modem_id).copied().flatten()?.to_string();
+    let modem = modem?;
     let &(mode, codec) = KINDS.get(kind)?;
     let (width, height) = match mode { 0 => (0, 0), 3 => (w, 0), _ => (w, h) };
     let layout = check_layout(mode, width, height, grid).ok()?;
@@ -497,10 +523,10 @@ mod tests {
         to_bytes(&polar::encode(&f))
     }
 
-    /// fec_id 0 (packet RS) and retired modems: garbage, refused, and nothing newer.
+    /// The fourth FEC value (no code has it) and retired modems: garbage, refused, and nothing newer.
     #[test]
     fn retired_fields_refused() {
-        for (at, n, v) in [(10, 3, 0), (4, 6, 4)] {
+        for (at, n, v) in [(11, 2, 3), (4, 7, 4)] {
             let mut newer = vec![];
             assert_eq!(decode(&changed(&sample(), at, n, v), &mut newer), None, "bits {at}");
             assert!(newer.is_empty(), "{newer:?}");
@@ -512,7 +538,7 @@ mod tests {
     fn unknown_values_say_newer() {
         let modem = MODEM_IDS.len() as u32;
         let kind = KINDS.len() as u32;
-        for (at, n, v, want) in [(0, 3, 2, Newer::Version(2)), (4, 6, modem, Newer::ModemId(modem as u8)), (75, 4, kind, Newer::Layout(kind as u8)), (75, 4, 15, Newer::Layout(15))] {
+        for (at, n, v, want) in [(0, 3, 2, Newer::Version(2)), (4, 7, modem, Newer::ModemId(modem as u8)), (4, 7, 113, Newer::ModemId(113)), (75, 4, kind, Newer::Layout(kind as u8)), (75, 4, 15, Newer::Layout(15))] {
             let mut newer = vec![];
             assert_eq!(decode(&changed(&sample(), at, n, v), &mut newer), None);
             assert_eq!(newer, [want]);
@@ -521,8 +547,7 @@ mod tests {
         assert!(decode(&changed(&sample(), 0, 3, VERSION as u32), &mut newer).is_some() && newer.is_empty());
     }
 
-    /// rv 0..3 travels with the 5G NR codes; the regular codes have no redundancy
-    /// versions: rv != 0 with them is refused by the transmitter and by the receiver.
+    /// rv 0..3 travels with the 5G NR codes; the regular codes (no redundancy versions) have no number in this header.
     #[test]
     fn redundancy_version_field() {
         for rv in 0..4 {
@@ -530,9 +555,10 @@ mod tests {
             assert_eq!(decode(&encode(&h).unwrap(), &mut vec![]), Some(h), "rv {rv}");
         }
         assert!(encode(&with(&|h| h.rv = 4)).is_err());
-        let old = |rv| with(&|h| (h.fec, h.rv) = ("ldpc23-reg".into(), rv));
-        assert!(encode(&old(1)).is_err() && encode(&old(0)).is_ok());
-        assert_eq!(decode(&pack(&old(1)).unwrap(), &mut vec![]), None);
+        for rv in 0..2 {
+            let old = with(&|h| (h.fec, h.rv) = ("ldpc23-reg".into(), rv));
+            assert!(encode(&old).is_err() && pack(&old).is_err());
+        }
     }
 
     /// What the header says of the objects gives back their lengths; objects not cut evenly cannot be said.
@@ -555,6 +581,27 @@ mod tests {
         // 1564 carriers, 1173 data per symbol: 8 x 1173 / 8 = 1173 bytes, 36 copies of a header
         let (_, n) = air();
         assert_eq!((n, n / CODED_SIZE), (1173, 36));
+    }
+
+    /// Every modem name a transmitter knows has its own number of 7 bits, and the number gives the name back; the numbers
+    /// of narrow's widths are the ones written in modem_id's text.
+    #[test]
+    fn modem_numbers() {
+        let mut names: Vec<String> = MODEM_IDS.iter().flatten().map(|m| m.to_string()).collect();
+        for (w, _, _, _) in crate::ofdm::WIDTHS.iter().skip(1) {
+            names.extend(NARROW.iter().map(|m| format!("{m}{w}")));
+        }
+        let ids: Vec<usize> = names.iter().map(|m| modem_id(m).unwrap()).collect();
+        assert!(ids.iter().zip(&names).all(|(&i, m)| i < 128 && modem_name(i).as_deref() == Some(m)));
+        assert_eq!(ids.iter().collect::<std::collections::BTreeSet<_>>().len(), names.len());
+        assert_eq!([modem_id("narrow-bpsk@0.9"), modem_id("narrow-16qam@4.2"), modem_id("narrow-4096qam@6.0")], [Some(64), Some(94), Some(112)]);
+        for m in ["narrow-qpsk@2.2", "narrow-qpsk@", "room-qpsk@4.2", "fsk4@4.2", "narrow-qpsk@4.2@4.2"] {
+            assert_eq!((modem_id(m), OfdmModem::by_name(m).is_none()), (None, true), "{m}");
+        }
+        for m in &names[MODEM_IDS.iter().flatten().count()..] {
+            let h = with(&|h| h.modem = m.clone());
+            assert_eq!(decode(&encode(&h).unwrap(), &mut vec![]), Some(h));
+        }
     }
 
     #[test]

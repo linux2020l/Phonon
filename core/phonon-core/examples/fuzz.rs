@@ -117,7 +117,7 @@ const HL: &[&str] = &["tried", "decoded", "modem built", "analog", "raw layout",
 /// The header's fields (header.rs), whatever they say, with a right CRC.
 #[derive(Clone)]
 struct Fields { v: [u32; 18] }
-const BITS: [u32; 18] = [3, 1, 6, 3, 2, 4, 8, 16, 16, 16, 4, 13, 13, 4, 4, 3, 13, 23];
+const BITS: [u32; 18] = [3, 1, 7, 2, 2, 4, 8, 16, 16, 16, 4, 13, 13, 4, 4, 3, 13, 23];
 const MODEM_ID: usize = 2;
 const FEC: usize = 3;
 const DEPTH: usize = 5;
@@ -137,8 +137,8 @@ fn code_header(f: &Fields) -> Vec<u8> {
 fn random_fields(r: &mut Rng) -> Fields {
     let mut f = Fields { v: std::array::from_fn(|i| r.u64() as u32 & ((1 << BITS[i]) - 1)) };
     if r.chance(0.95) { f.v[0] = ic::header::VERSION as u32; }
-    if r.chance(0.95) { f.v[MODEM_ID] = loop { let i = r.below(45); if ic::header::MODEM_IDS[i].is_some() { break i as u32 } }; }
-    f.v[FEC] = 1 + r.below(6) as u32;
+    if r.chance(0.95) { f.v[MODEM_ID] = loop { let i = r.below(128); if ic::header::modem_name(i).is_some() { break i as u32 } }; }
+    f.v[FEC] = r.below(3) as u32;
     if r.chance(0.8) { f.v[4] = 0; }
     f.v[FIRST] = r.odd16() as u32;
     f.v[TOTAL] = if r.chance(0.7) { 0 } else { r.odd16() as u32 };
@@ -493,7 +493,7 @@ fn t_air(r: &mut Rng, c: &Ctx) {
         let kind = ic::receiver::header_kind(name);
         let coded = code_header(&f);
         sync(&mut x, &coded, kind);
-        let Some(fec) = ic::header::FEC_IDS.get(f.v[FEC] as usize).copied().flatten() else { continue };
+        let Some(fec) = ic::header::FEC_SENT.get(f.v[FEC] as usize).copied() else { continue };
         let Some(m) = ic::ofdm::OfdmModem::by_name(name) else { continue };
         let p = ic::rx::BlockParams { fec: ic::ldpc::name_of(fec).unwrap(), depth: ic::header::DEPTHS[f.v[DEPTH] as usize].min(4) as usize, rv: 0,
                                       contents: ic::header::decode(&coded, &mut vec![]).map_or(ic::packet::Contents::NONE, |h| h.carried.contents(&h.layout)) };
