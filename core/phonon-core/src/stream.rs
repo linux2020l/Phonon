@@ -649,7 +649,7 @@ impl BandReceiver {
                 }
                 // a picture we have: skipped, but said, or the app shows nothing at all
                 // (live 2026-12-05: the same test card again looked like a failed reception)
-                Self::emit(sh, Event::Repeat { image_id: h.image_id });
+                Self::emit(sh, Event::Repeat { image_id: h.image_id, until: 0 });
                 continue;
             }
             if h.postamble {

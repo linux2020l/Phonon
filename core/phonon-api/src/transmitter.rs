@@ -365,7 +365,7 @@ fn file_objects(bytes: &[u8], symbol_size: usize) -> Result<(Layout, Vec<Vec<u8>
 }
 
 /// The layout of a file of `n` objects (filedata::cut gives at most 255).
-fn file_layout(n: usize) -> Layout {
+pub(crate) fn file_layout(n: usize) -> Layout {
     Layout { mode: ic::picture::LAYOUT_FILE, width: n as u16, height: 0, cols: 1, rows: 1 }
 }
 
@@ -904,6 +904,23 @@ impl Transmitter {
             t.reader = None;
         }
         Ok(crate::pcm16_stereo(&x, &speaker))
+    }
+
+    /// The content as ONE object, for the two-way link (Receiver::link_content): its layout, bytes, codec.
+    pub(crate) fn one_object(&self) -> Result<(Layout, Arc<Vec<u8>>, u8)> {
+        let t = self.tx();
+        match (&t.strips, &t.file_plain) {
+            (Some((stream, l, None, codec)), _) => Ok((*l, stream.clone(), *codec)),
+            (None, Some(bytes)) => Ok((file_layout(1), bytes.clone(), ic::packet::CODEC_FILE)),
+            _ => Err(state("the link takes a picture in strips without a preview, or a file")),
+        }
+    }
+
+    /// `stream` instead of a built signal, to be read with [`Self::read_signal`].
+    pub(crate) fn play(&self, stream: ic::tx_stream::TxStream, speaker: &str, level: f64) -> SignalInfo {
+        let frames = stream.total_samples();
+        self.tx().reader = Some(Reader { source: Source::Stream(Box::new(stream)), speaker: speaker.to_string(), level });
+        SignalInfo { frames, seconds: frames as f64 / FS }
     }
 
     /// The whole signal as 16-bit stereo PCM. A long transmission is read with

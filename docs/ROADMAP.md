@@ -271,9 +271,24 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     narrow-16qam's threshold by 2.6 dB (8.0 -> 5.4, measured; for 64 and 256qam assumed).
   - A station must listen before it sends, not only decode: the model has no such thing, and one session of
     300,000 is lost on a good channel for it (two bursts at once, then the asks after them).
-  Needed from the core for a real one: a transmission of a chosen range of packet numbers (today "send more" gives repair
-  packets only), an image_id given from outside (the session and the object's number: how the receiver knows whose
-  packets these are), the decoder's rank in its events. Open for the author: addresses, own codes or one, fsk16 as a step.
+  **In the core and its API since 2026-12-25** (same branch; the author agreed: names of up to 9 letters in the call and
+  the answer only, ldpc12 for every step, fsk16 as the slowest step of data):
+  - The receiver itself hears the frames, measures their SNR (+-0.3 dB, -6 to 15 dB) and says what an object lacks; the
+    transmitter plays a frame or a chosen range of an object's packets (`tx_stream.rs`). `link_ear.rs` joins the
+    receiver's events to the station, `phonon-api link.rs` is one app's side: contents, texts, what is shown. An app's own
+    sound is silence for its receiver.
+  - Two ladders of modems: a radio (fsk16, narrow bpsk to 256qam) and the air (fsk16, room bpsk / qpsk, wide-room qpsk
+    to 64qam). All SNRs on one scale, a frame's: OFDM data go out 2.2-6.2 dB weaker at the same peak.
+  - An object is known by its content's id, so one broken off goes on in the next session **with the same partner** from
+    where it stopped; another partner never gets it. The pause before a reply is told in the call and the answer, the
+    longer one is the session's.
+  - 96 talks with sound and the real receiver, six channels: 96 of 96 delivered. Median / longest, s: radio 3000 bytes at
+    3 +- 3 dB 64 / 194, at 12 +- 4 dB 32 / 80; radio 300 bytes at -5 dB 26 / 40; air 3000 bytes at 5 +- 3 dB 20 / 148,
+    10 000 at 12 +- 4 dB 48 / 122, 20 000 at 20 +- 5 dB 22 / 108.
+  - 300,000 random sessions without sound: no hang, nothing told wrongly; 2 on a good channel ended as "lost" (a receipt
+    lost, then both asked at the same moment four times running) and would go on at the next call.
+  - Later: one packet size for the whole ladder (108 bytes; now fsk16's packets do not add to the OFDM ones'), a tenth of
+    the OFDM speed for the worst 10 % at 0-3 dB.
 
 ## 2. Release 1.0
 

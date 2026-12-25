@@ -101,11 +101,14 @@ struct RxApp {
     constellation: ConstellationView,
     /// the M-FSK block whose symbols fill the map as they arrive (its start), if any
     live_map: Option<i64>,
+    /// this receiver is a station of the two-way link (link.rs)
+    link: Option<crate::link::LinkApp>,
 }
 
 enum Pending {
     Phonon(StreamEvent),
     Sstv(ic::sstv::LiveEvent),
+    Link(RxEvent),
 }
 
 /// What the receiver tells, in order. JSON: the fields of each kind ([`RxEvent::kind`]).
@@ -133,6 +136,12 @@ pub enum RxEvent {
     /// Hz it occupies (the waterfall's zoom). A hint only: nothing decoded by `end` = it was
     /// nothing
     Hint { modem: String, t: f64, end: f64, df: f64, score: f64, band: Option<[f64; 2]> },
+    /// a frame of the two-way link heard (EXPERIMENT): a line for the log; what it means says link.rs
+    Link { text: String, snr_db: Option<f64> },
+    /// the link wants something sent: Receiver::link_take, play it, Receiver::link_sent
+    LinkSend { data: bool },
+    LinkState(crate::link::LinkView),
+    LinkNews(crate::link::LinkNews),
     /// a part received partly
     Partial { obj: u8 },
     /// a part complete
@@ -163,6 +172,10 @@ impl RxEvent {
             RxEvent::Memory { .. } => "memory",
             RxEvent::Repeat { .. } => "repeat",
             RxEvent::Hint { .. } => "hint",
+            RxEvent::Link { .. } => "link",
+            RxEvent::LinkSend { .. } => "link_send",
+            RxEvent::LinkState(_) => "link_state",
+            RxEvent::LinkNews(_) => "link_news",
             RxEvent::Partial { .. } => "partial",
             RxEvent::Object { .. } => "object",
             RxEvent::AnalogProgress { .. } => "analog_progress",
@@ -345,7 +358,7 @@ impl Receiver {
             rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), codec: 0, partial_known: BTreeMap::new(), strips: None, av1_preview: None, av1_front: None, file: None,
             saved: String::new(), save_error: None, saving: false, content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
-                                                     constellation: Default::default(), live_map: None }) }
+                                                     constellation: Default::default(), live_map: None, link: None }) }
     }
 
     /// `f` under this receiver's lock.
@@ -354,11 +367,22 @@ impl Receiver {
         f(&mut g)
     }
 
+    /// `f` on the two-way link: (it, the seconds of audio fed, the memory of unfinished contents).
+    pub(crate) fn with_link<T>(&self, f: impl FnOnce(&mut Option<crate::link::LinkApp>, f64, &Locked<ic::rx::RxMemory>) -> T) -> T {
+        self.with(|r| {
+            let (now, memory) = (r.now(), r.rx.memory.clone());
+            f(&mut r.link, now, &memory)
+        })
+    }
+
     /// Decode these samples (48 kHz); their events wait for [`Self::next_event`].
     pub fn feed(&self, x: &[f64]) {
         self.with(|r| {
+            // (our own transmission of the link: silence in its place, the time goes on)
+            let own = r.link.as_ref().is_some_and(|l| l.deaf(r.now())).then(|| vec![0.0; x.len()]);
+            let x = own.as_deref().unwrap_or(x);
             r.rx.feed(x);
-            r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+            r.gather();
             if r.sstv_on {
                 r.sstv.feed(x);
                 r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
@@ -381,13 +405,14 @@ impl Receiver {
         self.with(|r| r.pending.pop_front().map(|e| match e {
             Pending::Phonon(e) => r.apply(e),
             Pending::Sstv(e) => r.apply_sstv(e),
+            Pending::Link(e) => e,
         }))
     }
 
     /// File mode (P6): while the receiver's work waits for one of its threads, wait (the
     /// receiver's lock released, so other calls, the UI's too, go on) and go on with
     /// feed(&[]); `deliver` takes the events after each step.
-    fn catch_up(&self, deliver: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+    pub(crate) fn catch_up(&self, deliver: &mut dyn FnMut() -> Result<()>) -> Result<()> {
         loop {
             let (jobs, running) = self.with(|r| (r.rx.has_jobs(), r.rx.running()));
             if !jobs {
@@ -399,7 +424,7 @@ impl Receiver {
             }
             self.with(|r| {
                 r.rx.feed(&[]);
-                r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+                r.gather();
             });
             deliver()?;
         }
@@ -614,6 +639,15 @@ impl RxApp {
         self.rx.store().end() as f64 / FS
     }
 
+    /// The core's events go to the shell's queue, past the two-way link.
+    fn gather(&mut self) {
+        let events = self.rx.take_events();
+        let now = self.now();
+        let news = self.link.as_mut().map(|l| l.step(now, &events, &self.rx.memory)).unwrap_or_default();
+        self.pending.extend(events.into_iter().map(Pending::Phonon));
+        self.pending.extend(news.into_iter().map(Pending::Link));
+    }
+
     fn is_file(&self) -> bool {
         self.layout.is_some_and(|l| l.mode == ic::picture::LAYOUT_FILE)
     }
@@ -819,7 +853,8 @@ impl RxApp {
                         packets: note.packets,
                         cells: note.known.iter().map(|&(o, e)| [o as usize, e as usize]).collect(),
                         rows: note.k.iter().map(|&(o, k)| (o, self.label(o as usize), k)).collect() },
-                    Event::Repeat { image_id } => RxEvent::Repeat { image_id },
+                    Event::Repeat { image_id, .. } => RxEvent::Repeat { image_id },
+                    Event::Link { frame, snr_db, .. } => RxEvent::Link { text: format!("{frame:?}"), snr_db },
                     Event::Hint { modem, start, end, freq_offset_hz, score } => {
                         let band = ic::receiver::on_air_band_hz(&modem).map(|(lo, hi)| [lo, hi]);
                         RxEvent::Hint { modem, t: start as f64 / FS, end: end as f64 / FS, df: freq_offset_hz, score, band }

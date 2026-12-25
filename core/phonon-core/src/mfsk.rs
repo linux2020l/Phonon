@@ -1358,6 +1358,27 @@ pub struct Found {
     pub map: Option<SymbolMap>,
     /// the slow OFDM's points, its copies added up (ofdm_rx::Constellation's; empty: M-FSK)
     pub points: Vec<i16>,
+    /// a short block's and fsk16's SNR ([`frame_snr_db`]), for the two-way link; None: not measured
+    pub snr_db: Option<f64>,
+}
+
+/// The SNR (3 kHz, mean power) of a decoded block: the tones sent against the median of the others (at most a neighbour
+/// away from none of the symbols around: they leak). `frame`: its symbols' powers, `message` its bytes. In an echo or with
+/// a clock error the leaks count as noise, so it saturates at 15-20 dB. None: the message is not a block's.
+pub fn frame_snr_db(frame: &[Vec<f64>], message: &[u8], sf: u32, b: Block) -> Option<f64> {
+    let (m, n) = (tones(sf), n_symbols(sf, b));
+    if frame.len() < n || frame.iter().take(n).any(|r| r.len() != m) { return None; }
+    let sent = frame_symbols(&data_symbols(message, sf, b)?, sf, b);
+    let (mut signal, mut noise) = (0.0, vec![]);
+    for (i, row) in frame[..n].iter().enumerate() {
+        signal += row[sent[i] as usize] / n as f64;
+        let near = |t: usize| sent[i.saturating_sub(1)..(i + 2).min(n)].iter().any(|&s| t.abs_diff(s as usize) <= 1);
+        noise.extend((0..m).filter(|&t| !near(t)).map(|t| row[t]));
+    }
+    // (the median of noise powers is ln 2 of their mean)
+    let mean = median(&mut noise) / std::f64::consts::LN_2;
+    let cell_hz = SR / samples_per_symbol(sf) as f64;
+    Some(10.0 * (((signal - mean) / mean.max(1e-30)).max(1e-3) * cell_hz / 3000.0).log10())
 }
 
 /// The cells of a [`SymbolMap`] span this many dB above the noise floor (0 .. 255).
@@ -1966,7 +1987,7 @@ impl Detector {
                 return vec![f];
             }
         }
-        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0, map: None, points: vec![] }]
+        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0, map: None, points: vec![], snr_db: None }]
     }
 
     /// Candidate c decoded as block b: the block's own frames make no more candidates of
@@ -1998,8 +2019,9 @@ impl Detector {
         // block, ~1 ms; a tracked decode's map is the line's, close to what it used)
         let found = |message: Vec<u8>, iterations: u32, frame: &[Vec<f64>]| {
             let map = symbol_map(frame, &message, self.sf, b);
+            let snr_db = if b == Block::Short || self.sf == 4 && b == Block::Long { self.frame_snr(&message, ta + tb * p_mid(self.sf, b) - base, fa + fb * p_mid(self.sf, b), b) } else { None };
             Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64, offset_hz: fa, score, message,
-                    iterations, map, points: vec![] }
+                    iterations, map, points: vec![], snr_db }
         };
         if echo {
             if b == Block::Room || self.sf < 6 {
@@ -2023,6 +2045,34 @@ impl Detector {
             (msg, it) = decode_powers(&power, self.sf, b);
         }
         msg.map(|message| found(message, it, &frame()))
+    }
+
+    /// The SNR of a decoded block whose middle symbol starts near baseband sample t, offset f Hz. A strong block is
+    /// decoded from its first candidate, up to half a symbol early, and what a wrong start lets leak counts as noise: so
+    /// the best over the start and the offset, in turns, on a line of the nominal symbol length (a clock error of 100 ppm
+    /// shifts the ends of a short block by a quarter of a sample, of fsk16's long one by one). ~40 frames of FFTs, once a
+    /// decoded block.
+    fn frame_snr(&self, message: &[u8], t: f64, f: f64, b: Block) -> Option<f64> {
+        let (mid, l) = (p_mid(self.sf, b), self.l as f64);
+        let snr = |t: f64, f: f64| {
+            let frame = frame_powers(&self.z, self.sf, b, |p| t + l * (p - mid), |_| f);
+            frame_snr_db(&frame, message, self.sf, b).unwrap_or(f64::NEG_INFINITY)
+        };
+        let (mut t, mut f, mut best) = (t, f, f64::NEG_INFINITY);
+        // steps of 1/16 and 1/32 of a symbol and of a bin
+        for (steps, part) in [(9, 16.0), (2, 32.0)] {
+            let bin = BAND_HZ / self.m as f64;
+            let (t0, f0) = (t, f);
+            for i in -steps..=steps {
+                let v = snr(t0 + i as f64 * l / part, f0);
+                if v > best { (best, t) = (v, t0 + i as f64 * l / part); }
+            }
+            for i in -4..=4 {
+                let v = snr(t, f0 + i as f64 * bin / part);
+                if v > best { (best, f) = (v, f0 + i as f64 * bin / part); }
+            }
+        }
+        best.is_finite().then_some(best)
     }
 
     /// Best (start sample, offset Hz, energy) of one Costas array near (t0, f0): time in
@@ -2168,6 +2218,11 @@ impl Detector {
             self.z_base = keep;
         }
     }
+}
+
+/// The frame position of a block's middle symbol.
+fn p_mid(sf: u32, b: Block) -> f64 {
+    (n_symbols(sf, b) / 2) as f64
 }
 
 /// Time and offset of the frame as lines over the frame position p, from every array's

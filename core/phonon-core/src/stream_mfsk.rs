@@ -329,7 +329,12 @@ impl MfskListener {
             },
             Block::Short => match mfsk::parse_record(&f.message) {
                 None => return, // the CRC-16 failed (or a length over 21)
-                Some(Record::Newer(v)) => return newer(format!("M-FSK record format {v}"), out),
+                Some(Record::Newer(v)) => {
+                    if let Some(frame) = crate::link::Frame::parse(&f.message) {
+                        return out.emit(Event::Link { frame, start: f.start, snr_db: f.snr_db });
+                    }
+                    return newer(format!("M-FSK record format {v}"), out);
+                }
                 Some(Record::Text(text)) => {
                     // the record's own CRC-16 (bytes 22-23) as its id: the CRC of the whole
                     // record, its CRC included, would be the same constant for every text
@@ -360,7 +365,7 @@ impl MfskListener {
                 }
             }
             if known && self.done_image == Some((image_id, f.block)) {
-                out.emit(Event::Repeat { image_id });
+                out.emit(Event::Repeat { image_id, until: f.start + if h.last { len } else { 2 * len } });
                 return;
             }
             self.start(&sync, f.sf, f.block, h.round, image_id, out);
@@ -400,7 +405,7 @@ impl MfskListener {
                 s.add_mfsk_packet(pkt, f.iterations, h.block_no as i64);
             }
             // no points: the block's symbol map in their place (the apps' view of the last block)
-            s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: None, modem, fec: fec.into(),
+            s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: f.snr_db, modem, fec: fec.into(),
                                          view: crate::ofdm_rx::Constellation { symbols: f.map.clone(), points: f.points.clone(), bpc: if f.points.is_empty() { 0 } else { 2 } } });
             std::mem::take(&mut s.events)
         };

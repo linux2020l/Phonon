@@ -18,6 +18,7 @@ use ic::header::Layout;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::link::LinkSettings;
 use crate::transmitter::BuildOptions;
 use crate::{modems, pictures, probe, Receiver, Station, Transmitter};
 
@@ -129,9 +130,12 @@ impl Session {
 
     /// One call on transmitter `h` by name. blobs: the byte arguments.
     pub fn tx_call(&self, h: i64, name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
-        let t = self.transmitters.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned()
-            .ok_or_else(|| "this transmitter was closed".to_string())?;
-        self.transmit(&t, name, a, blobs)
+        self.transmit(&*self.transmitter(h)?, name, a, blobs)
+    }
+
+    fn transmitter(&self, h: i64) -> Result<Arc<Transmitter>, String> {
+        self.transmitters.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned()
+            .ok_or_else(|| "this transmitter was closed".to_string())
     }
 
     /// A new receiver of the station: its handle.
@@ -184,6 +188,26 @@ impl Session {
             "status_json" => Ok(js(&r.status(a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0)))),
             "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
             "parts" => Ok(js(&r.parts())),
+            // the two-way link (link.rs, EXPERIMENT); all but take answer the link's view
+            // link_open(name, pause_s, lead_in_s, hand, fm_comp)
+            "link_open" => Ok(js(&r.link_open(LinkSettings { name: a.str(0)?, pause_s: a.f64(1)?, lead_in_s: a.f64(2)?, hand: a.bool(3), fm_comp: a.bool(4) })?)),
+            "link_close" => {
+                r.link_close();
+                Ok("".into())
+            }
+            "link_view" => Ok(js(&r.link_view()?)),
+            // link_call(to, kind)
+            "link_call" => Ok(js(&r.link_call(&a.str(0)?, a.field(1)?)?)),
+            "link_answer" => Ok(js(&r.link_answer()?)),
+            "link_ignore" => Ok(js(&r.link_ignore()?)),
+            "link_end" => Ok(js(&r.link_end()?)),
+            "link_drop" => Ok(js(&r.link_drop(a.field(0)?)?)),
+            "link_text" => Ok(js(&r.link_text(&a.str(0)?)?)),
+            // link_content(transmitter, label); link_take(transmitter, speaker, level) -> the signal, to be read from it
+            "link_content" => Ok(js(&r.link_content(&*self.transmitter(a.i64(0)?)?, &a.str(1)?)?)),
+            "link_take" => Ok(js(&r.link_take(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, a.f64(2)?)?)),
+            // link_sent(seconds of sound recorded and not fed yet)
+            "link_sent" => Ok(js(&r.link_sent(a.f64(0)?)?)),
             "constellation" => Ok(js(&r.constellation())),
             _ => Err(format!("no such receiver call: {name}")),
         }

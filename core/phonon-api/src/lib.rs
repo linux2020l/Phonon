@@ -21,6 +21,7 @@
 //! networks loaded are the process's. They are data that does not change once loaded.
 
 pub mod json;
+pub mod link;
 pub mod modems;
 pub mod nets;
 pub mod pictures;

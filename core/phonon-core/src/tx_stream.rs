@@ -42,6 +42,8 @@ enum Piece {
     /// an M-FSK part's blocks [first, first + n), back to back, one at a time (no
     /// preamble or header: each block has its own sync and header C, mfsk.rs)
     Mfsk { part: usize, first: usize, n: usize },
+    /// one M-FSK short block with this record (a frame of the two-way link)
+    Record([u8; crate::mfsk::RECORD_BYTES], u32),
 }
 
 /// One part of the transmission: its modem, samples per block (OFDM), and plan.
@@ -95,21 +97,64 @@ impl TxStream {
     /// a 4 h narrow-bpsk signal: 16 s on a PC). None: computed when FM is on.
     pub fn new_with_fm_scale(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, more: usize, more_fraction: f64,
                              fm_scale: Option<f64>) -> Result<TxStream, TxError> {
-        let image_id = crate::packet::make_image_id(objects);
-        let gap = (GAP_S * SR) as usize;
-        let ultra = is_ultra(&p.modem);
+        let part_list = if more == 0 { tx::parts(objects, l, p) } else { tx::more_part(objects, l, p, more, more_fraction)? };
+        Self::of_parts(objects, l, codec, p, part_list, more, fm_scale)
+    }
+
+    /// A burst of the two-way link: packets first .. first + n of a content of one object (tx::burst_part); `round`: the
+    /// how-manieth burst (two one after another must differ in it: the receiver takes one round for one transmission).
+    pub fn burst(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, first: usize, n: usize, round: usize) -> Result<TxStream, TxError> {
+        Self::of_parts(objects, l, codec, p, tx::burst_part(objects, p, first, n)?, round, None)
+    }
+
+    /// A frame of the two-way link: `record` in one short block of the M-FSK modem of `sf` bits, with the lead-in tone and
+    /// the FM compensation of `p`.
+    pub fn frame(record: [u8; crate::mfsk::RECORD_BYTES], sf: u32, p: &TxParams) -> Result<TxStream, TxError> {
+        let mut pieces = Self::lead(p)?;
+        pieces.push(Piece::Record(record, sf));
+        pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));
+        let mut s = Self::empty();
+        s.lengths = pieces.iter().map(|q| match q {
+            Piece::Record(_, sf) => crate::mfsk::block_samples(*sf, crate::mfsk::Block::Short),
+            q => s.piece_len_simple(q, 0),
+        }).collect();
+        s.total = s.lengths.iter().sum();
+        s.pieces = pieces;
+        if p.fm_emphasis_comp { s.fm_scale = Some(s.fm_peak_scale()?); }
+        Ok(s)
+    }
+
+    fn empty() -> TxStream {
+        TxStream {
+            pieces: Vec::new(), parts: Vec::new(), codec: 0, image_id: 0, lengths: Vec::new(), total: 0, timeline: Vec::new(),
+            fm_scale: None, ultra: false, ultra_mix: ultra_mix(), pilot_hz: None, pilot_amplitude: signals::PILOT_AMPLITUDE,
+            mfsk_desc: [0; 8], round: 0, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
+            produced: 0, fm_state: (0.0, 0.0),
+        }
+    }
+
+    /// The silence and the tone (for a radio's VOX) before a transmission.
+    fn lead(p: &TxParams) -> Result<Vec<Piece>, TxError> {
         let mut pieces = vec![Piece::Zeros((LEAD_SILENCE_S * SR) as usize)];
         if p.lead_in_s != 0.0 {
-            if ultra {
+            if is_ultra(&p.modem) {
                 return Err(TxError::NotForUltra("a lead-in tone is for a radio's VOX, not for the ultra modems"));
             }
             pieces.push(Piece::LeadIn(p.lead_in_samples()));
-            pieces.push(Piece::Zeros(gap));
+            pieces.push(Piece::Zeros((GAP_S * SR) as usize));
         }
+        Ok(pieces)
+    }
+
+    fn of_parts(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, part_list: Vec<tx::TxPart>, more: usize,
+                fm_scale: Option<f64>) -> Result<TxStream, TxError> {
+        let image_id = crate::packet::make_image_id(objects);
+        let gap = (GAP_S * SR) as usize;
+        let ultra = is_ultra(&p.modem);
+        let mut pieces = Self::lead(p)?;
         if p.fm_emphasis_comp && ultra {
             return Err(TxError::NotForUltra("FM pre-emphasis compensation is for a radio, not for the ultra modems"));
         }
-        let part_list = if more == 0 { tx::parts(objects, l, p) } else { tx::more_part(objects, l, p, more, more_fraction)? };
         let seq = tx::send_order(l);
         let mut plans = Vec::new();
         for part in &part_list {
@@ -123,12 +168,7 @@ impl TxStream {
         let carried = if part_list.iter().all(|p| p.params.mfsk_sf().is_some()) { Default::default() } else {
             crate::header::Carried::of(l, codec, objects).map_err(TxError::Layout)?
         };
-        let mut s = TxStream {
-            pieces: Vec::new(), parts: Vec::new(), codec, image_id, lengths: Vec::new(), total: 0, timeline: Vec::new(),
-            fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None, pilot_amplitude: signals::PILOT_AMPLITUDE,
-            mfsk_desc: crate::mfsk::description(l, total_blocks as u16), round: more, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
-            produced: 0, fm_state: (0.0, 0.0),
-        };
+        let mut s = TxStream { codec, image_id, ultra, mfsk_desc: crate::mfsk::description(l, total_blocks as u16), round: more, ..Self::empty() };
         // sync lengths per kind (preamble + gaps + header; the header's length is fixed per kind)
         let mut sync_len = std::collections::HashMap::new();
         let mut at: usize = pieces.iter().map(|q| s.piece_len_simple(q, gap)).sum();
@@ -301,6 +341,9 @@ impl TxStream {
     /// coded here; every other piece whole. true: the piece is done.
     fn unit(&self, i: usize, j: usize) -> Result<(Vec<f64>, bool), TxError> {
         let gap = (GAP_S * SR) as usize;
+        if let Piece::Record(r, sf) = &self.pieces[i] {
+            return Ok((crate::mfsk::modulate_block(r, *sf, crate::mfsk::Block::Short).expect("a record's length"), true));
+        }
         if let Piece::Mfsk { part, first, n } = &self.pieces[i] {
             let q = &self.parts[*part];
             let sf = q.plan.params.mfsk_sf().expect("an M-FSK part");
@@ -336,7 +379,7 @@ impl TxStream {
                 v.extend(vec![0.0; gap]);
                 v
             }
-            Piece::Blocks { .. } | Piece::Mfsk { .. } => unreachable!("above"),
+            Piece::Blocks { .. } | Piece::Mfsk { .. } | Piece::Record(..) => unreachable!("above"),
         }, true))
     }
 

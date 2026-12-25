@@ -479,7 +479,7 @@ impl Detector {
         // the CRC-32 is part of the message (mfsk::parse_message)
         let message = message.filter(|v| crate::mfsk::parse_message(v).is_some())?;
         let start = ((first - cp4) * DECIM as f64).round() as i64;
-        Some(Found { sf: m.sf, block: Block::Slow, start, offset_hz: hz, score: c.score, message, iterations, map: None, points })
+        Some(Found { sf: m.sf, block: Block::Slow, start, offset_hz: hz, score: c.score, message, iterations, map: None, points, snr_db: None })
     }
 
     /// What no block needs any more: the longest one, and two symbols.

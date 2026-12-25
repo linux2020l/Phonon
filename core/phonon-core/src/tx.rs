@@ -215,6 +215,19 @@ impl TxParams {
         self.modem_obj().samples_for_bytes(self.block_bytes())
     }
 
+    fn long_enough(&self, depth: usize) -> bool {
+        match self.modem_obj() {
+            RxModem::Ofdm(m) => m.samples_for_bytes(depth * ldpc::CODEWORD_BYTES) >= MIN_FIT_SYMBOLS * m.profile.symbol(),
+            RxModem::Fsk(_) => true,
+        }
+    }
+
+    /// The depths under this one that a few packets may take ([`fit_depth`]): narrow only.
+    pub fn shallow_depths(&self) -> Vec<usize> {
+        if !self.modem.starts_with("narrow-") { return vec![]; }
+        header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
+    }
+
     pub fn blocks_per_segment(&self) -> usize {
         let b = self.block_samples() as i64;
         let interval = 30_000 * SR as i64 / 1000;
@@ -507,13 +520,9 @@ fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&
             k + (k as f64 * r).ceil() as usize
         }).sum(),
     };
-    let long_enough = |d: usize| match p.modem_obj() {
-        RxModem::Ofdm(m) => m.samples_for_bytes(d * ldpc::CODEWORD_BYTES) >= MIN_FIT_SYMBOLS * m.profile.symbol(),
-        RxModem::Fsk(_) => true,
-    };
     let least = if n_packets.is_none() && one_codeword(sizes, &p) { 1 } else { MIN_PACKETS };
     // (only the depths a header can say)
-    if let Some(d) = header::DEPTHS.iter().map(|&d| d as usize).find(|&d| d >= need.max(least) && d < p.depth && long_enough(d)) {
+    if let Some(d) = header::DEPTHS.iter().map(|&d| d as usize).find(|&d| d >= need.max(least) && d < p.depth && p.long_enough(d)) {
         p.depth = d;
     }
     p
@@ -565,6 +574,15 @@ pub fn more_part(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, fract
     let params = fit_depth(p, &[], &[], Some(&n));
     Ok(vec![TxPart { params, objs: (0..objects.len()).collect(), repairs: vec![fraction; objects.len()],
                      first_esi: Some(first), n_packets: Some(n) }])
+}
+
+/// A burst of the two-way link (EXPERIMENT, link.rs): packets first .. first + n of a content of ONE object. `n`: whole
+/// blocks of `p`, or fewer than a block, then in one block of that depth (link::Step::whole).
+pub fn burst_part(objects: &[&[u8]], p: &TxParams, first: usize, n: usize) -> Result<Vec<TxPart>, TxError> {
+    if objects.len() != 1 { return Err(TxError::Layout(format!("a burst carries one object, not {}", objects.len()))); }
+    let mut params = p.clone();
+    if n < p.depth { params.depth = n.max(1); }
+    Ok(vec![TxPart { params, objs: vec![0], repairs: vec![0.0], first_esi: Some(vec![first]), n_packets: Some(vec![n]) }])
 }
 
 /// Where one interleaved block sits in the signal.

@@ -347,12 +347,15 @@ pub enum Event {
     AnalogProgress { obj: u8, data: Vec<u8> },
     /// a picture this band received complete is heard again (a beacon, "send again", the
     /// same picture once more): skipped, nothing new in it; once per segment header heard
-    Repeat { image_id: u16 },
+    /// (`until`: where it ends, samples of the audio fed; 0: the Preamble before it says it)
+    Repeat { image_id: u16, until: i64 },
     /// an M-FSK block's start seen in its first two Costas arrays, before the block can
     /// decode (mfsk::Hint; no transmission open): its modem, where it starts and ends
     /// (samples of the audio fed), the tuning offset, the score. A hint, never data: if no
     /// block decodes by its end, it was nothing
     Hint { modem: String, start: i64, end: i64, freq_offset_hz: f64, score: f64 },
+    /// a frame of the two-way link (EXPERIMENT, link.rs), where its block starts, its SNR (mfsk::frame_snr_db)
+    Link { frame: crate::link::Frame, start: i64, snr_db: Option<f64> },
     /// an M-FSK block's symbols as they arrive (mfsk::LiveRows), for the apps' symbol map
     /// before the block decodes: the block (its modem, start in samples of the audio fed,
     /// symbols, tones, the first symbol of each Costas array), the first symbol here, each
@@ -632,6 +635,23 @@ pub struct RxMemory {
 }
 
 impl RxMemory {
+    /// What is still missing of the content `image_id`, of ONE object (the two-way link's; EXPERIMENT). None: nothing of it
+    /// is kept: never heard, or received whole.
+    pub fn lack(&self, image_id: u16) -> Option<crate::link::Lack> {
+        let st = &self.states.iter().find(|(id, _)| *id == image_id)?.1;
+        let s = st.lock();
+        let o = s.objects.get(&0)?;
+        Some(crate::link::Lack { missing: o.decoder.k() - o.decoder.rank(), symbol: o.symbol_size })
+    }
+
+    /// Packets missing of the content `image_id` (one object) and all of them. None: nothing of it is kept.
+    pub fn progress(&self, image_id: u16) -> Option<(usize, usize)> {
+        let st = &self.states.iter().find(|(id, _)| *id == image_id)?.1;
+        let s = st.lock();
+        let d = &s.objects.get(&0)?.decoder;
+        Some((d.k() - d.rank(), d.k()))
+    }
+
     /// The state to receive into (RxMemory.state): the remembered one with fresh
     /// counters (statistics are per transmission), or a new one; kept as the newest.
     /// Beyond MAX_IMAGES a picture with only a few packets goes first (FEW_PACKETS), else the
