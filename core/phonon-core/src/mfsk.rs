@@ -93,6 +93,14 @@ pub const COSTAS_ROOM: [[u8; 7]; N_ARRAYS] = [
     [6, 4, 1, 5, 0, 3, 2],
     [5, 3, 4, 0, 2, 1, 6],
 ];
+/// The short room block's 4 arrays (EXPERIMENT, the two-way link's frames; the same descent with the three sets above fixed,
+/// SF 6: at most 4 of 28 cells coincide with any of them or with itself shifted).
+pub const COSTAS_ROOM_SHORT: [[u8; 7]; N_ARRAYS] = [
+    [2, 1, 6, 4, 5, 0, 3],
+    [0, 1, 5, 3, 6, 2, 4],
+    [2, 3, 0, 6, 5, 1, 4],
+    [5, 0, 4, 2, 1, 3, 6],
+];
 pub const K: usize = 7;
 pub const N_ARRAYS: usize = 4;
 pub const SFS: [u32; 3] = [4, 6, 8];
@@ -112,25 +120,39 @@ pub enum Block {
     Long,
     Short,
     Room,
+    /// the short block's 24 bytes hopping as the room block does (EXPERIMENT: a frame of the two-way link that passes both
+    /// an echo and a walk; SF 6 alone, 5.5 s)
+    RoomShort,
     /// the slow OFDM's block (EXPERIMENT, slow.rs): the long block's message and code, no tones
     Slow,
 }
 
 /// Every block kind, in Block-as-usize order.
-pub const BLOCKS: [Block; 3] = [Block::Long, Block::Short, Block::Room];
+pub const BLOCKS: [Block; N_BLOCKS] = [Block::Long, Block::Short, Block::Room, Block::RoomShort];
+const N_BLOCKS: usize = 4;
 
 impl Block {
     /// The codeword's bits on air: 2040 (ldpc12) or 576 (short192).
     pub fn coded_bits(self) -> usize {
         match self {
             Block::Long | Block::Room | Block::Slow => ldpc::N,
-            Block::Short => crate::ldpc_nr::SHORT192.n_tx,
+            Block::Short | Block::RoomShort => crate::ldpc_nr::SHORT192.n_tx,
         }
     }
 
     /// Does this SF have this block (the room block: ROOM_SFS only)?
     pub fn exists(self, sf: u32) -> bool {
-        self != Block::Room || ROOM_SFS.contains(&sf)
+        match self { Block::Room => ROOM_SFS.contains(&sf), Block::RoomShort => sf == 6, _ => true }
+    }
+
+    /// Do its data symbols hop over the ROOM_GROUPS groups?
+    pub fn hops(self) -> bool {
+        matches!(self, Block::Room | Block::RoomShort)
+    }
+
+    /// A record of 24 bytes in the short code?
+    pub fn is_record(self) -> bool {
+        matches!(self, Block::Short | Block::RoomShort)
     }
 
     /// Message bytes in: 127 or 24.
@@ -143,6 +165,7 @@ impl Block {
             Block::Long => &COSTAS,
             Block::Short => &COSTAS_SHORT,
             Block::Room => &COSTAS_ROOM,
+            Block::RoomShort => &COSTAS_ROOM_SHORT,
             Block::Slow => unreachable!("no tones: slow.rs"),
         }
     }
@@ -150,13 +173,13 @@ impl Block {
     pub fn code(self) -> &'static ldpc::Code {
         match self {
             Block::Long | Block::Room | Block::Slow => ldpc::code_of(FEC).expect("ldpc12 exists"),
-            Block::Short => ldpc::short_code(),
+            Block::Short | Block::RoomShort => ldpc::short_code(),
         }
     }
 
     /// The bit interleaver of this block's length ([`permutation`]), built once.
     pub fn permutation(self) -> &'static [usize] {
-        static P: [std::sync::OnceLock<Vec<usize>>; 4] = [const { std::sync::OnceLock::new() }; 4];
+        static P: [std::sync::OnceLock<Vec<usize>>; N_BLOCKS + 1] = [const { std::sync::OnceLock::new() }; N_BLOCKS + 1];
         P[self as usize].get_or_init(|| permutation(self.coded_bits()))
     }
 }
@@ -174,7 +197,7 @@ pub fn samples_per_symbol(sf: u32) -> usize {
 /// Bits a data symbol carries: SF, the room block SF - 2 (a tone of its group's M / 4).
 pub fn bits_per_symbol(sf: u32, b: Block) -> usize {
     match b {
-        Block::Room => sf as usize - 2,
+        Block::Room | Block::RoomShort => sf as usize - 2,
         _ => sf as usize,
     }
 }
@@ -188,7 +211,7 @@ pub fn n_data(sf: u32, b: Block) -> usize {
 /// (p mod 4) M / 4 for the room block.
 pub fn group_base(sf: u32, b: Block, p: usize) -> usize {
     match b {
-        Block::Room => (p % ROOM_GROUPS) * (tones(sf) / ROOM_GROUPS),
+        Block::Room | Block::RoomShort => (p % ROOM_GROUPS) * (tones(sf) / ROOM_GROUPS),
         _ => 0,
     }
 }
@@ -344,7 +367,7 @@ pub fn name_of(sf: u32, ultra: bool) -> &'static str {
 /// The modem name of a block received: the room block's room-fsk*, the others' as name_of.
 pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
     match b {
-        Block::Room => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && m.0.starts_with("ultra-") == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
+        Block::Room | Block::RoomShort => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && m.0.starts_with("ultra-") == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
         _ => name_of(sf, ultra),
     }
 }
@@ -1128,8 +1151,7 @@ pub fn echo_profile(frame: &[Vec<f64>], sf: u32, b: Block) -> [f64; ROOM_GROUPS]
 /// p send in other groups, so these bins hold p's own echo (and noise), which the sum
 /// gathers: a noncoherent RAKE (DESIGN E74; on plain M-FSK it lost, E68, because the next
 /// symbols' own tones sat there).
-pub fn room_powers(frame: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
-    let b = Block::Room;
+pub fn room_powers(frame: &[Vec<f64>], sf: u32, b: Block) -> Vec<Vec<f64>> {
     let w = echo_profile(frame, sf, b);
     let q = tones(sf) / ROOM_GROUPS;
     let (_, pos) = layout(sf, b);
@@ -1429,7 +1451,7 @@ pub fn symbol_map(frame: &[Vec<f64>], message: &[u8], sf: u32, b: Block) -> Opti
     }
     let picked = (0..n).map(|p| {
         // a room block's data symbol: its group only (an array's tone may be any)
-        let (lo, w) = if b == Block::Room && data_at[p] { (group_base(sf, b, p), m / ROOM_GROUPS) } else { (0, m) };
+        let (lo, w) = if b.hops() && data_at[p] { (group_base(sf, b, p), m / ROOM_GROUPS) } else { (0, m) };
         let row = &frame[p][lo..lo + w];
         (lo + (0..w).max_by(|&x, &y| row[x].total_cmp(&row[y])).unwrap_or(0)) as u16
     }).collect();
@@ -1462,18 +1484,18 @@ struct HintTier {
     threshold: f64,
     /// per block (Block as usize): the next frame to score with the first `arrays` arrays
     /// alone (ahead of next_score: their cells end sooner)
-    next: [usize; 3],
+    next: [usize; N_BLOCKS],
     /// the best frame above the threshold of the run going on, not reported yet
-    best: [Option<(usize, f64, i64)>; 3],
+    best: [Option<(usize, f64, i64)>; N_BLOCKS],
     /// the last hint reported (frame, score): for an array's length after it, only a
     /// better frame makes a new one (a plateau of capped cells is one hint; a block's start
     /// right after a false hint in the data before it is not lost)
-    quiet: [(usize, f64); 3],
+    quiet: [(usize, f64); N_BLOCKS],
 }
 
 impl HintTier {
     fn new(arrays: usize, threshold: f64) -> HintTier {
-        HintTier { arrays: arrays.clamp(1, N_ARRAYS), threshold, next: [0; 3], best: [None; 3], quiet: [(0, 0.0); 3] }
+        HintTier { arrays: arrays.clamp(1, N_ARRAYS), threshold, next: [0; N_BLOCKS], best: [None; N_BLOCKS], quiet: [(0, 0.0); N_BLOCKS] }
     }
 }
 
@@ -1573,17 +1595,17 @@ pub struct Detector {
     pn_base: usize,
     /// the next frame to score, per template (Block as usize): the short one runs ahead,
     /// so a short block right after a long one may be reported first
-    next_score: [usize; 3],
+    next_score: [usize; N_BLOCKS],
     /// the cells of each block's template (Block as usize): (frame, half bin from FC)
-    cells: [Vec<(usize, i64)>; 3],
+    cells: [Vec<(usize, i64)>; N_BLOCKS],
     /// per block (Block as usize): candidates above the threshold, not tried yet
-    pending: [Vec<Candidate>; 3],
+    pending: [Vec<Candidate>; N_BLOCKS],
     /// no candidates before this frame (inside a decoded block)
     quiet_until: usize,
     /// per block (Block as usize): the candidates tried early that failed (frame, score,
     /// energy), each better than the one before, until their group is tried (try_ripe; at
     /// most N_CANDIDATES)
-    early: [Vec<(usize, f64, f64)>; 3],
+    early: [Vec<(usize, f64, f64)>; N_BLOCKS],
     /// the early hint's tiers (HINT_TIERS; a measurement sets its own; none: no hints)
     hint_tiers: Vec<HintTier>,
     hints: Vec<Hint>,
@@ -1629,7 +1651,7 @@ impl LiveRows {
             s.sort_by(f64::total_cmp);
             let floor = s[s.len() / 2];
             levels.extend(db.iter().map(|d| (((d - floor) / MAP_RANGE_DB).clamp(0.0, 1.0) * 255.0).round() as u8));
-            let (lo, w) = if self.block == Block::Room && pos.contains(&p) {
+            let (lo, w) = if self.block.hops() && pos.contains(&p) {
                 (group_base(self.sf, self.block, p), m / ROOM_GROUPS)
             } else {
                 (0, m)
@@ -1658,7 +1680,7 @@ impl Detector {
             work: vec![Complex64::new(0.0, 0.0); 2 * l],
             z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), before: Vec::new(), looked: 0, failed: None, ahead: Vec::new(), looks_ahead: true, track: None, rows: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
-            typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0; 3],
+            typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0; N_BLOCKS],
             pending: Default::default(), quiet_until: 0, early: Default::default(),
             hint_tiers: HINT_TIERS.iter().map(|&(a, t)| HintTier::new(a, t)).collect(), hints: Vec::new(), probes: Vec::new(), probed: Vec::new(),
         }
@@ -1674,7 +1696,7 @@ impl Detector {
     /// half its length after it).
     fn try_order(&self) -> impl Iterator<Item = Block> + use<> {
         let sf = self.sf;
-        [Block::Short, Block::Long, Block::Room].into_iter().filter(move |b| b.exists(sf))
+        [Block::Short, Block::RoomShort, Block::Long, Block::Room].into_iter().filter(move |b| b.exists(sf))
     }
 
     /// Frames from the first Costas cell to the last of block b. Each template scores a
@@ -2083,22 +2105,22 @@ impl Detector {
         // block, ~1 ms; a tracked decode's map is the line's, close to what it used)
         let found = |message: Vec<u8>, iterations: u32, frame: &[Vec<f64>]| {
             let map = symbol_map(frame, &message, self.sf, b);
-            let snr_db = if b == Block::Short || self.sf == 4 && b == Block::Long { self.frame_snr(&message, ta + tb * p_mid(self.sf, b) - base, fa + fb * p_mid(self.sf, b), b) } else { None };
+            let snr_db = if b.is_record() || self.sf == 4 && b == Block::Long || self.sf == 6 && b == Block::Room { self.frame_snr(&message, ta + tb * p_mid(self.sf, b) - base, fa + fb * p_mid(self.sf, b), b) } else { None };
             Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64, offset_hz: fa, score, message,
                     iterations, map, points: vec![], snr_db }
         };
         if echo {
-            if b == Block::Room || self.sf < 6 {
+            if b.hops() || self.sf < 6 {
                 return None;
             }
             let frame = frame();
             let (msg, it) = decode_echo(&frame, self.sf, b);
             return msg.map(|message| found(message, it, &frame));
         }
-        if b == Block::Room {
+        if b.hops() {
             // (no Doppler tracker: the room block is audible only, a still device's)
             let frame = frame();
-            let (msg, it) = decode_powers(&room_powers(&frame, self.sf), self.sf, b);
+            let (msg, it) = decode_powers(&room_powers(&frame, self.sf, b), self.sf, b);
             return msg.map(|message| found(message, it, &frame));
         }
         let power = block_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
@@ -3000,7 +3022,7 @@ mod tests {
             let frame = frame_powers(&z, sf, b, |p| p * l, |_| 0.0);
             let w = echo_profile(&frame, sf, b);
             assert!(w[1..].iter().all(|&v| v < 0.01), "SF{sf}: {w:?}");
-            let (got, _) = decode_powers(&room_powers(&frame, sf), sf, b);
+            let (got, _) = decode_powers(&room_powers(&frame, sf, b), sf, b);
             assert_eq!(got.as_deref(), Some(msg.as_slice()), "SF{sf}");
         }
     }

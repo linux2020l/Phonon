@@ -64,7 +64,7 @@ fn frame_sound(f: &Frame) -> Vec<f64> {
 }
 
 fn frame_in(f: &Frame, way: Way) -> Vec<f64> {
-    TxStream::frame(f.to_bytes(), way.sf(false), &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0
+    TxStream::frame(f.to_bytes(), way, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0
 }
 
 fn burst(bytes: &[u8], s: &Step, first: usize, packets: usize, round: usize) -> TxStream {
@@ -161,11 +161,11 @@ fn latency() {
 /// A frame on air: when the receiver says that something begins (Event::Hint: the partner must not start over it), and
 /// when it has told the frame.
 fn frames_told() {
-    for snr in [-6.0, -4.0, 0.0, 10.0] {
+    for (way, snr) in [(Way::Fsk, -6.0), (Way::Fsk, -4.0), (Way::Fsk, 0.0), (Way::Qpsk, -4.0), (Way::Qpsk, 0.0), (Way::Hop, -12.0), (Way::Hop, -10.0), (Way::Hop, -8.0), (Way::Hop, -5.0), (Way::Hop, 0.0)] {
         let v = on_all_cores(16, |i| {
             let mut x = vec![0.0; SR * 3 + i * 777];
             let start = x.len() as f64 / SR as f64;
-            x.extend(frame_sound(&Frame::Ask { session: 77, id: i as u16, silent: 9 }));
+            x.extend(frame_in(&Frame::Ask { session: 77, id: i as u16, silent: 9 }, way));
             let end = x.len() as f64 / SR as f64;
             x.resize(x.len() + 6 * SR, 0.0);
             let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: block_power(&ladders()[0][0]), clock_ppm: 30.0, seed: i as u64, ..Default::default() }, &x);
@@ -182,7 +182,7 @@ fn frames_told() {
         });
         let col = |f: &dyn Fn(&(f64, f64)) -> f64| { let mut c: Vec<f64> = v.iter().map(f).filter(|v| !v.is_nan()).collect(); c.sort_by(|a, b| a.total_cmp(b)); (c.len(), c.get(c.len() / 2).copied().unwrap_or(f64::NAN), c.last().copied().unwrap_or(f64::NAN)) };
         let (h, t) = (col(&|v| v.0), col(&|v| v.1));
-        println!("a frame at {snr} dB: seen to begin {} of 16, {:.2} s after its start (longest {:.2}); told {} of 16, {:.2} s after its end (longest {:.2})", h.0, h.1, h.2, t.0, t.1, t.2);
+        println!("{:13} at {snr} dB: seen to begin {} of 16, {:.2} s after its start (longest {:.2}); told {} of 16, {:.2} s after its end (longest {:.2})", way.modem(false), h.0, h.1, h.2, t.0, t.1, t.2);
     }
 }
 
@@ -249,7 +249,7 @@ struct Talk { seconds: Option<f64>, bursts: usize, frames: usize, wrong: bool }
 /// One object of `bytes` from A to B; seconds: from the link to "delivered".
 fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, rt60: f64, echo: &[f64]) -> Talk {
     let l = ladders()[kind as usize].clone();
-    let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![false; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+    let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![[Way::Fsk; 2]; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
     let side = |name: &str, s: u64| Side { st: Station::new(name, cfg.clone(), seed * 2 + s), rx: StreamReceiver::new(true, false, None), ear: Ear::default(), out: None,
                                            objects: BTreeMap::new(), next: BTreeMap::new(), bursts: 0, got: vec![], done: vec![] };
     let mut s = [side("A", 0), side("B", 1)];
@@ -286,12 +286,13 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
                         Do::Text { way, .. } => {
                             bursts += 1;
                             let f: Vec<_> = link::text_frames(side.st.session(), 7, TEXT, 2).unwrap().iter().map(|f| f.to_bytes()).collect();
-                            side.out = Some((TxStream::frames(&f, way.sf(false), &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
+                            side.out = Some((TxStream::frames(&f, way, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
                         }
-                        Do::Data { id, packets, step, .. } => {
+                        Do::Data { id, packets, step, fresh } => {
                             bursts += 1;
                             let st = &l[step as usize];
                             let next = side.next.entry((id, st.symbol)).or_insert(0);
+                            if fresh { *next = 0; }
                             let x = burst(&side.objects[&id], st, *next, packets, side.bursts).collect().unwrap().0;
                             *next += packets;
                             side.bursts += 1;

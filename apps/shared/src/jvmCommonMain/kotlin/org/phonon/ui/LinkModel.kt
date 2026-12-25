@@ -107,6 +107,8 @@ object LinkModel {
     const val NAME_MAX = 9
     /** Seconds of our sound that a goodbye waits for. */
     private const val CUT_S = 3.0
+    /** After our goodbye we listen so long yet: a partner that did not hear it asks, and is told again. */
+    private const val LAST_WORD_S = 12.0
     /** Pictures go as AV1 in strips with a preview: all of it shows blurred first, then sharp from the top. */
     private const val PICTURE_MODE = "av1-8p"
     /** About a burst at its longest, and the turn to a receipt and back: for [seconds]. */
@@ -353,6 +355,8 @@ object LinkModel {
     internal fun begun(r: CoreReceiver) {
         rx = r
         fed = 0.0
+        stopAt = Double.POSITIVE_INFINITY
+        ending = false
         LinkLog.next()
         tried { open(r) }
     }
@@ -360,6 +364,10 @@ object LinkModel {
     /** After each piece of sound given to [r], [seconds] in all. */
     internal fun turn(r: CoreReceiver, seconds: Double) {
         fed = seconds
+        if (seconds >= stopAt && !busy && !sending && asked.isEmpty()) {
+            stopAt = Double.POSITIVE_INFINITY
+            RxModel.post { if (!active && RxModel.listening) RxModel.stop() }
+        }
         while (true) { val f = asked.poll() ?: break; tried { f(r) } }
     }
 
@@ -401,6 +409,9 @@ object LinkModel {
             if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, s.linkRadio && s.linkHand, s.linkRadio && s.fmEmphasisComp))
     }
     @Volatile private var busy = false                   // the station is not idle
+    /** When the listening ends by itself, on [fed]'s clock: somebody has said goodbye (the author, 2026-12-25). */
+    @Volatile private var stopAt = Double.POSITIVE_INFINITY
+    @Volatile private var ending = false                 // our goodbye is not said yet
 
     /** The core's word about the link, from RxModel.event. */
     internal fun event(r: CoreReceiver, e: RxEvent.OfLink) {
@@ -415,6 +426,8 @@ object LinkModel {
 
     private fun show(v: LinkView) {
         busy = v.state != "idle"
+        if (busy) stopAt = Double.POSITIVE_INFINITY else if (ending) stopAt = fed + LAST_WORD_S
+        ending = v.state == "ending"
         up = v.state == "linked"
         folder = if (v.state == "linked" || v.state == "ending") folder ?: Talks.folder(v.partner) else null
         if (!busy && old) rx?.let { r -> old = false; ask { open(r) } }
@@ -462,6 +475,7 @@ object LinkModel {
     private fun news(r: CoreReceiver, e: RxEvent.LinkNews) {
         AppLog.event("link: ${e.what}")                  // (no name: it may be personal)
         if (e.what == "received") return received(r, e)
+        if (e.what == "goodbye") stopAt = fed
         RxModel.post {
             when (e.what) {
                 "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null))
@@ -491,7 +505,7 @@ object LinkModel {
                     if (spare.isNotEmpty()) File(spare).delete()
                 }
                 "lost" -> note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name))
-                "ended" -> note(tr("The link is over"))
+                "ended", "goodbye" -> note(tr("The link is over"))
             }
         }
     }

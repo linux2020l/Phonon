@@ -1882,6 +1882,37 @@ mod tests {
         dense_echo("air-64qam", 6000, 720, 960.0);
     }
 
+    /// The preamble is timed by its strongest arrival: here an echo 28 ms behind a first sound a little weaker (run 55, a
+    /// phone across a room: 26 and 32 ms). The pilots see such a window modulo 26.7 ms, as if it were exact, and every
+    /// block of the burst was lost; its cyclic prefixes say where its symbols begin (OfdmModem::cp_late).
+    #[test]
+    fn a_burst_timed_by_an_echo_past_what_the_pilots_see() {
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
+        for modem in ["room-bpsk", "room-qpsk", "wide-room-16qam"] {
+            let p = TxParams::new(modem, None, None, None).unwrap();
+            let (dry, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+            let late = 28 * SR as usize / 1000;
+            let sig: Vec<f64> = (0..dry.len() + SR as usize).map(|i| {
+                let at = |i: Option<usize>| i.and_then(|i| dry.get(i)).copied().unwrap_or(0.0);
+                0.6 * at(Some(i)) + 0.8 * at(i.checked_sub(late))
+            }).collect();
+            let sigma = crate::channel::noise_sigma(crate::channel::active_power(&sig), 30.0);
+            let mut rng = crate::channel::Rng::new(55);
+            let y: Vec<f64> = sig.iter().map(|v| v + sigma * rng.normal()).collect();
+            let mut rx = StreamReceiver::new(true, false, None);
+            feed_all(&mut rx, &y);
+            rx.flush();
+            let blocks: Vec<(usize, usize)> = rx.take_events().into_iter().filter_map(|e| match e {
+                StreamEvent::Rx(Event::Block { ok, n, .. }) => Some((ok, n)),
+                _ => None,
+            }).collect();
+            // (two equal arrivals leave notches: a few codewords may be lost, not the burst)
+            let (ok, n) = blocks.iter().fold((0, 0), |s, b| (s.0 + b.0, s.1 + b.1));
+            assert!(n > 0 && 10 * ok >= 9 * n, "{modem}: {ok} of {n} codewords, {blocks:?}");
+        }
+    }
+
     /// A segment's first block has no earlier block's channel to lean on: near the threshold
     /// narrow-1024qam lost it (live: 0-2 of 8 codewords, the later ones 7-8) when the channel was
     /// averaged over +-4 symbols only (DECISIONS B25, DESIGN E81; now crate::wiener, B29).

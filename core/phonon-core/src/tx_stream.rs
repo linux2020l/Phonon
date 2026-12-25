@@ -21,6 +21,7 @@ use std::collections::VecDeque;
 use std::f64::consts::PI;
 
 use crate::header::{self, Header, Kind, Layout};
+use crate::link::Way;
 use crate::receiver::is_ultra;
 use crate::segment::RxModem;
 use crate::signals;
@@ -43,7 +44,7 @@ enum Piece {
     /// preamble or header: each block has its own sync and header C, mfsk.rs)
     Mfsk { part: usize, first: usize, n: usize },
     /// one M-FSK short block with this record (a frame of the two-way link)
-    Record([u8; crate::mfsk::RECORD_BYTES], u32),
+    Record([u8; crate::mfsk::RECORD_BYTES], u32, crate::mfsk::Block),
 }
 
 /// One part of the transmission: its modem, samples per block (OFDM), and plan.
@@ -109,18 +110,19 @@ impl TxStream {
 
     /// A frame of the two-way link: `record` in one short block of the M-FSK modem of `sf` bits, with the lead-in tone and
     /// the FM compensation of `p`.
-    pub fn frame(record: [u8; crate::mfsk::RECORD_BYTES], sf: u32, p: &TxParams) -> Result<TxStream, TxError> {
-        Self::frames(&[record], sf, p)
+    pub fn frame(record: [u8; crate::mfsk::RECORD_BYTES], way: Way, p: &TxParams) -> Result<TxStream, TxError> {
+        Self::frames(&[record], way, p)
     }
 
     /// Several of them one after another (a short text).
-    pub fn frames(records: &[[u8; crate::mfsk::RECORD_BYTES]], sf: u32, p: &TxParams) -> Result<TxStream, TxError> {
+    pub fn frames(records: &[[u8; crate::mfsk::RECORD_BYTES]], way: Way, p: &TxParams) -> Result<TxStream, TxError> {
+        let (sf, block) = way.block(is_ultra(&p.modem));
         let mut pieces = Self::lead(p)?;
-        pieces.extend(records.iter().map(|r| Piece::Record(*r, sf)));
+        pieces.extend(records.iter().map(|r| Piece::Record(*r, sf, block)));
         pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));
         let mut s = Self::empty();
         s.lengths = pieces.iter().map(|q| match q {
-            Piece::Record(_, sf) => crate::mfsk::block_samples(*sf, crate::mfsk::Block::Short),
+            Piece::Record(_, sf, block) => crate::mfsk::block_samples(*sf, *block),
             q => s.piece_len_simple(q, 0),
         }).collect();
         s.total = s.lengths.iter().sum();
@@ -350,8 +352,8 @@ impl TxStream {
     /// coded here; every other piece whole. true: the piece is done.
     fn unit(&self, i: usize, j: usize) -> Result<(Vec<f64>, bool), TxError> {
         let gap = (GAP_S * SR) as usize;
-        if let Piece::Record(r, sf) = &self.pieces[i] {
-            return Ok((crate::mfsk::modulate_block(r, *sf, crate::mfsk::Block::Short).expect("a record's length"), true));
+        if let Piece::Record(r, sf, block) = &self.pieces[i] {
+            return Ok((crate::mfsk::modulate_block(r, *sf, *block).expect("a record's length"), true));
         }
         if let Piece::Mfsk { part, first, n } = &self.pieces[i] {
             let q = &self.parts[*part];

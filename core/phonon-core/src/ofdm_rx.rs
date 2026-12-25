@@ -393,6 +393,61 @@ impl OfdmModem {
         Some((offset, acc.norm() / (pa * pb).sqrt()))
     }
 
+    /// How many samples later than the symbols themselves this block is taken (negative: earlier), by its cyclic prefixes
+    /// alone: x(t) and x(t + N) are the same from where the echo of the symbol before has died to the prefix's end, and the
+    /// end is sharp. For a block whose preamble was timed by an echo stronger than the first sound (run 55: 26 and 32 ms late,
+    /// 0 of 144 codewords): the pilots, `pilot_spacing` carriers apart, see the timing only modulo N / pilot_spacing
+    /// (26.7 ms) and call such a window exact. None: not all of the audio is there, or no prefix stands out.
+    pub fn cp_late(&self, samples: &[f64], start: usize, n_bytes: usize) -> Option<i64> {
+        const RUN: usize = 240; // the match is summed over 5 ms
+        const LEAST_MATCH: f64 = 0.25;
+        const SAME: f64 = 0.8; // of the best match: still the prefix
+        let p = &self.profile;
+        let (n, sym) = (p.fft_size, p.symbol());
+        let n_sym = self.n_symbols(n_bytes);
+        let len = n_sym * sym;
+        if n_sym < 3 || p.cp < 2 * RUN || start + len > samples.len() { return None; }
+        let mut planner = FftPlanner::<f64>::new();
+        let mut a: Vec<Complex64> = samples[start..start + len].iter().map(|&v| Complex64::new(v, 0.0)).collect();
+        planner.plan_fft_forward(len).process(&mut a);
+        let bin = |k: usize| k * len / n;
+        let (lo, hi) = (bin(*self.carriers.first()?), bin(*self.carriers.last()?));
+        for (i, c) in a.iter_mut().enumerate() { if i < lo || i > hi { *c = Complex64::new(0.0, 0.0); } }
+        planner.plan_fft_inverse(len).process(&mut a);
+        // folded by the symbol: whole symbols only, or the seam would show
+        let (mut c, mut e) = (vec![Complex64::new(0.0, 0.0); sym], vec![0.0; sym]);
+        for i in 0..(n_sym - 1) * sym {
+            let (x, y) = (a[i], a[i + n]);
+            c[i % sym] += x.conj() * y;
+            e[i % sym] += (x.norm_sqr() + y.norm_sqr()) / 2.0;
+        }
+        let (mut sc, mut se) = ((0..RUN).map(|i| c[i]).sum::<Complex64>(), e[..RUN].iter().sum::<f64>());
+        let matched: Vec<f64> = (0..sym).map(|i| {
+            let v = sc.norm() / se.max(1e-30);
+            sc += c[(i + RUN) % sym] - c[i];
+            se += e[(i + RUN) % sym] - e[i];
+            v
+        }).collect();
+        let best = matched.iter().copied().fold(0.0, f64::max);
+        if best < LEAST_MATCH { return None; }
+        // the longest run of it round the circle; its last sample is the prefix's end
+        let from = matched.iter().position(|&v| v < SAME * best)?;
+        let (mut longest, mut end, mut run) = (0, 0, 0);
+        for i in 1..=sym {
+            if matched[(from + i) % sym] >= SAME * best { run += 1; } else {
+                if run > longest { (longest, end) = (run, from + i - 1 + RUN); }
+                run = 0;
+            }
+        }
+        let late = (p.cp as i64 - end as i64).rem_euclid(sym as i64);
+        Some(if late > sym as i64 / 2 { late - sym as i64 } else { late })
+    }
+
+    /// The least [`OfdmModem::cp_late`] worth a second try: what the pilots cannot see for themselves.
+    pub fn unseen_late(&self) -> i64 {
+        (self.profile.fft_size / self.profile.pilot_spacing / 3) as i64
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn demodulate_inner(&self, samples: &[f64], start: usize, n_bytes: usize,
                         freq_offset_hz: f64, clock_ratio: Option<f64>,

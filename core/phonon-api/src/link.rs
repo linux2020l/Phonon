@@ -95,7 +95,8 @@ pub struct LinkView {
 /// What a station's user is told once.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkNews {
-    /// "ringing", "linked", "no_answer", "other_version", "delivered", "received", "lost", "ended"
+    /// "ringing", "linked", "no_answer", "other_version", "delivered", "received", "lost", "ended" (nothing was said for long),
+    /// "goodbye" (the partner's user has ended it)
     pub what: &'static str,
     /// the partner
     pub name: String,
@@ -178,8 +179,8 @@ fn sound(o: &Order, s: &LinkSettings) -> Result<TxStream> {
     };
     let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, None, None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
     Ok(match o {
-        Order::Frame(f, way) => TxStream::frame(f.to_bytes(), way.sf(false), &modem("fsk16", None)?),
-        Order::Text(f, way) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), way.sf(false), &modem("fsk16", None)?),
+        Order::Frame(f, way) => TxStream::frame(f.to_bytes(), *way, &modem("fsk16", None)?),
+        Order::Text(f, way) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem("fsk16", None)?),
         Order::Burst { layout, codec, bytes, step, first, packets, round } =>
             TxStream::burst(&[bytes.as_slice()], layout, *codec, &modem(&step.modem, Some(&step.fec))?, *first, *packets, *round),
     }.map_err(|e| e.to_string())?)
@@ -249,13 +250,13 @@ impl LinkApp {
                     (self.order, self.sending) = (Some(Order::Text(f, way)), true);
                     out.push(RxEvent::LinkSend { data: true, id, modem: modem.into(), packets: 0, of: 0 });
                 }
-                Do::Data { id, packets, step } => {
+                Do::Data { id, packets, step, fresh } => {
                     let step = self.st.ladder()[step as usize].clone();
                     let (modem, symbol) = (step.modem.clone(), step.symbol);
                     let c = self.contents.get_mut(&id).expect("the station sends what it was given");
                     let next = c.next.entry(step.symbol).or_insert(0);
                     // (past the last number a packet can have: from the first again)
-                    if *next + packets > ic::packet::MAX_ESI as usize { *next = 0; }
+                    if fresh || *next + packets > ic::packet::MAX_ESI as usize { *next = 0; }
                     self.log.push((now, format!("send {id:04x}, {} B, {}: {packets} packets of {}", c.bytes.len(), step.modem, step.symbol)));
                     self.order = Some(Order::Burst { layout: c.layout, codec: c.codec, bytes: c.bytes.clone(), step, first: *next, packets, round: self.bursts % 256 });
                     *next += packets;
@@ -292,6 +293,7 @@ impl LinkApp {
             Tell::OtherVersion(n) => ("other_version", n, 0),
             Tell::Lost => ("lost", self.st.partner().to_string(), 0),
             Tell::Ended => ("ended", self.st.partner().to_string(), 0),
+            Tell::Goodbye => ("goodbye", self.st.partner().to_string(), 0),
             Tell::Delivered(id) => ("delivered", self.st.partner().to_string(), id),
             Tell::Received(id) => ("received", self.st.partner().to_string(), id),
             Tell::Lacks { id, missing, of } => {
@@ -599,7 +601,7 @@ mod tests {
         assert_eq!((two[0].texts.len(), two[0].texts[1].trim()), (2, long.trim()));
         let modems = |a: &App, what: &str| a.news.iter().filter(|n| n.what == what).map(|n| n.modem.clone()).collect::<Vec<_>>();
         assert_eq!((modems(&two[0], "received"), modems(&two[0], "delivered")), (modems(&two[1], "delivered"), modems(&two[1], "received")));
-        assert_eq!(modems(&two[0], "received")[0], "fsk16");
+        assert_eq!(modems(&two[0], "received")[0], "room-qpsk-x7");
         assert!(modems(&two[0], "received")[1].contains("room"));
         // (some noise: the bytes of several blocks)
         let rgb: Vec<u8> = (0..320 * 240 * 3).map(|i| ((i / 960 + i % 960 / 3) as f64 * 0.4 + 60.0 + 12.0 * r.normal()) as u8).collect();
@@ -623,7 +625,7 @@ mod tests {
         let s = talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
         assert!(s < 10.0, "{s} s");
         two[1].rx.link_end().unwrap();
-        talk(&mut two, &mut r, 20.0, |a| told(&a[0]).contains(&"ended"));
+        talk(&mut two, &mut r, 20.0, |a| told(&a[0]).contains(&"goodbye"));
         assert_eq!(two[0].rx.link_view().unwrap().state, "idle");
         assert!(two.iter().all(|a| a.ptt.contains(&true) && a.ptt.contains(&false)));
         assert!(!told(&two[0]).contains(&"received") || two[0].texts.len() == 2, "nobody hears itself: {:?}", two[0].texts);

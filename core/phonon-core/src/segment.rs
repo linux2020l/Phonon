@@ -442,6 +442,9 @@ impl SegmentDecoder {
                     }
                 }
             }
+            if n_ok(&results) < results.len() && has_channel(&d) {
+                (d, results) = self.fix_start(samples, ratio, d, results);
+            }
             if !self.df_checked && has_channel(&d) {
                 (d, results) = self.fix_offset(samples, ratio, d, results);
             }
@@ -519,6 +522,27 @@ impl SegmentDecoder {
             self.start += bs + step;
             self.blk += 1;
         }
+    }
+
+    /// A block that lost codewords is tried where its cyclic prefixes say its symbols begin, when that is far from where it
+    /// was taken ([`crate::ofdm::OfdmModem::cp_late`]); more codewords there: the rest of the segment moves too.
+    fn fix_start(&mut self, samples: &[f64], ratio: Option<f64>, d: DemodResult,
+                 results: Vec<(Option<Vec<u8>>, i64)>) -> (DemodResult, Vec<(Option<Vec<u8>>, i64)>) {
+        let (RxModem::Ofdm(m), Ok(start)) = (self.modem.as_ref(), usize::try_from(self.start)) else { return (d, results) };
+        let Some(late) = m.cp_late(samples, start, self.p.block_bytes()).filter(|l| l.abs() >= m.unseen_late()) else { return (d, results) };
+        let (was, to) = (self.start, self.start - late);
+        if to < 0 || to + self.block_samples as i64 > samples.len() as i64 { return (d, results); }
+        self.start = to;
+        if let Ok(d2) = self.demod(samples, self.df, ratio, None) {
+            let results2 = self.decode(&d2);
+            if n_ok(&results2) > n_ok(&results) {
+                // (the blocks timed before say nothing about the clock from here on)
+                self.seen.clear();
+                return (d2, results2);
+            }
+        }
+        self.start = was;
+        (d, results)
     }
 
     /// The first OFDM block: the preamble's offset, corrected by the pilots' residual

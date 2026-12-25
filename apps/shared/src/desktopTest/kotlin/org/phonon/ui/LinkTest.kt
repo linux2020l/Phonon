@@ -179,7 +179,7 @@ class LinkTest : RxRig() {
         p.rx.linkText("Здоров, Олю")
         talk(p, "their message") { theirs().isNotEmpty() }
         assertEquals(listOf("text" to "Здоров, Олю"), theirs().map { it.kind to it.text })
-        assertEquals(listOf("fsk16", "fsk16"), lines().filter { it.kind == "text" }.map { it.modem })
+        assertEquals(listOf("room-qpsk-x7", "room-qpsk-x7"), lines().filter { it.kind == "text" }.map { it.modem })
         // (too long for frames: a file of its own)
         val long = "Довге повідомлення. ".repeat(12).trim()
         user { LinkModel.sendText(long) }
@@ -236,7 +236,11 @@ class LinkTest : RxRig() {
 
         // (ended at once: the receipt they wait for goes with the goodbye)
         user { LinkModel.end() }
-        talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("ended") == 1 && !LinkModel.sending }
+        talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("goodbye") == 1 && !LinkModel.sending }
+        // (we listen a little longer: a partner that did not hear it asks)
+        assertTrue(RxModel.listening)
+        val more = talk(p, "the listening over") { !RxModel.listening }
+        assertTrue(more in 8.0..16.0, "$more s after the goodbye")
         assertEquals(3 to 3, p.count("received") to p.count("delivered"))
         val log = log()
         for (w in listOf("heard call ", "our user answers", "say answer ", "send ", "the speaker is quiet at ", "heard receipt ", "delivered ", "heard a burst of ", "received ", "our user ends it"))
@@ -265,8 +269,28 @@ class LinkTest : RxRig() {
         val t = talk(p, "goodbye", 90.0) { LinkModel.view.state == "idle" && !LinkModel.sending }
         assertTrue(t < 8.0, "$t s to say goodbye")
         talk(p, "the partner knows", 90.0) { p.view.state == "idle" }
-        assertEquals(1 to 0, p.count("ended") to p.count("lost"))
+        assertEquals(1 to 0, p.count("goodbye") to p.count("lost"))
         p.rx.close()
+    }
+
+    /** The partner says goodbye: our listening ends at once, and the next call begins it again. */
+    @Test
+    fun theirGoodbyeEndsTheListening() {
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
+        p.rx.linkEnd()
+        val t = talk(p, "goodbye") { LinkModel.view.state == "idle" && !RxModel.listening }
+        assertTrue(t < 8.0, "$t s")
+        p.rx.close()
+        val q = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening again") { RxModel.listening }
+        talk(q, "the call again") { q.view.state == "ringing" }
+        q.rx.close()
     }
 
     /** Listening stopped in the middle of a link: the next one is a station again (it stayed "in a link" and could not call). */

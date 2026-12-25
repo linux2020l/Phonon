@@ -394,6 +394,21 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - Proposed: (1) a block that loses codewords is tried where the prefix says the symbols begin; (2) by air frames go in room-qpsk-x7,
     fsk16 only every third try (it alone passes at 1 m/s), and a reply always in the kind just heard; (3) a failed step
     is forgotten when the SNR has risen; (4) after a goodbye both programs stop listening (the author).
+  - **Done the same evening** (the author's yes; LINK_VERSION 2, both sides need the new build):
+    - The receiver tries a block that lost codewords where its prefixes say it begins (`OfdmModem::cp_late`, `SegmentDecoder::fix_start`).
+      The two bursts lost live: 176 of 176 and 120 of 144. The author's one-way comparison of the same day (run 54): two
+      of wide-room-16qam that gave 0 of 240 come whole, so in that place it passes 2 of 2 and air-16qam 0 of 2, told 4-5 dB more. `margin quick`: no modem lost sensitivity. Main has the same fault: to carry over.
+    - Through the air a frame goes in room-qpsk-x7 (1.4 s), and one not answered in a new short block of room-fsk64 (5.5 s; mfsk
+      `Block::RoomShort`, 24 bytes hopping over the 4 groups, Costas arrays of its own). On the bench, 4 tries each: heard at -12 dB
+      (fsk16 -7, room-qpsk-x7 -7 at the same peak), in echoes of 0.4 and 0.8 s, at 0.3-2 m/s, and at 1 m/s in an echo of 0.8 s, where
+      neither of the others was. Radio keeps fsk16. Where the partner is heard only in the long kind, two of three exchanges begin in it.
+    - link_sim kinds: an echo all the time 62 s for 20 kB (128 with fsk16 first), nothing lost in any of the mixes; motion all the time 77 s.
+      The first rule (every exchange begins in the short kind) lost half of the links at -2 dB: both sides said the long frames at once.
+    - The slowest step through the air is room-fsk64 too: it passes a walk and an echo together, at a quarter of fsk16's speed. Its threshold in
+      `link::ladders` (-11 dB) is an estimate: to measure (`margin -- db room-fsk64`, over 7 min).
+    - A failed step is forgotten when the SNR is 4 dB better; an object the partner has nothing of begins from its first packet, not with
+      repair packets (the author: "0 % arrived"); after a goodbye both stop listening, who said it 12 s later.
+  - To do next: a short text goes with the receipt while the partner's picture is still coming (the author; now it waits for all of it).
   - Later (the author): why a text of 70 letters goes by a fast modem. It is over two frames, so it goes as an object, in the step of the
     link, a whole block of wide-room-16qam at least (5.3 s; four frames would take about as long). A surer modem of the same duration.
 

@@ -57,8 +57,13 @@ fn frame_s() -> f64 {
     mfsk::block_samples(4, Block::Short) as f64 / 48000.0
 }
 
+/// A frame of this kind.
+fn way_s(way: Way) -> f64 {
+    way.block_s(false)
+}
+
 fn config(ladder: Vec<Step>, turn_s: f64, burst_s: f64) -> Config {
-    Config { ladders: vec![ladder], ways: vec![false], turn_s, lead_s: 0.0, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, margin_db: 2.0 }
+    Config { ladders: vec![ladder], ways: vec![[Way::Fsk; 2]], turn_s, lead_s: 0.0, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, margin_db: 2.0 }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -80,6 +85,10 @@ struct Path {
 const STILL: Path = Path { snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, spell_s: 30.0, alike: 1.0 };
 /// What the robust QPSK's frame needs more than M-FSK's of the same transmitter (3 dB of it the lower mean).
 const QPSK_NEED_DB: f64 = 3.5;
+/// ... and the hopping one (its bench, 2026-12-25: 4 of 4 at -12 dB, 2 of 4 at -14), seen to begin so long after its start.
+const HOP_NEED_DB: f64 = -5.5;
+const HOP_HINT_S: f64 = 3.0;
+const HOP_HINT_NEED_DB: f64 = -8.0;
 
 /// The wandering SNR: eight turning vectors of random speed around 1 / fade_s, the same for both directions.
 struct Fade(Vec<(f64, f64)>, f64);
@@ -164,7 +173,7 @@ impl World {
             let u = if both.uniform() < p.alike { both.uniform() } else { own.uniform() };
             if u < p.echo && way == Way::Fsk || u >= p.echo && u < p.echo + p.motion && way == Way::Qpsk { return false; }
         }
-        self.passes(snr, FRAME_NEED_DB + if way == Way::Qpsk { QPSK_NEED_DB } else { 0.0 })
+        self.passes(snr, FRAME_NEED_DB + match way { Way::Qpsk => QPSK_NEED_DB, Way::Hop => HOP_NEED_DB, Way::Fsk => 0.0 })
     }
     /// 10 % lost at `need`, a steep curve around it
     fn passes(&mut self, snr: f64, need: f64) -> bool {
@@ -186,12 +195,13 @@ impl World {
                 }
                 Do::Send(f, way) => {
                     self.session = f.session();
-                    (What::Frame(f, way), self.cfg.frame_s)
+                    (What::Frame(f, way), way_s(way))
                 }
-                Do::Text { id, way } => (What::Text { id, way }, 2.0 * self.cfg.frame_s),
-                Do::Data { id, packets, step } => {
+                Do::Text { id, way } => (What::Text { id, way }, 2.0 * way_s(way)),
+                Do::Data { id, packets, step, fresh } => {
                     let s = &self.cfg.ladders[0][step as usize];
                     let next = self.next.entry((id, s.symbol)).or_insert(0);
+                    if fresh { *next = 0; }
                     let first = *next;
                     *next += packets;
                     if packets != s.whole(packets) { self.out.fault = Some(format!("{packets} packets do not fill blocks")); }
@@ -313,19 +323,19 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                 3 => {
                     let a = &w.air[i];
                     let to = 1 - a.from;
+                    let way = if let What::Frame(_, w) | What::Text { way: w, .. } = a.what { w } else { Way::Fsk };
                     let until = match a.what {
                         What::Data { .. } => a.end + DATA_TOLD_S,
                         // (seen to begin, then its first frame told: it says that another one follows)
-                        What::Text { .. } if now > a.start + 1.2 => a.end + FRAME_TOLD_S,
-                        _ => a.start + self::frame_s() + FRAME_TOLD_S,
+                        What::Text { .. } if now > a.start + way_s(way) => a.end + FRAME_TOLD_S,
+                        _ => a.start + way_s(way) + FRAME_TOLD_S,
                     };
                     let snr = w.snr(to, now);
-                    let way = if let What::Frame(_, w) | What::Text { way: w, .. } = a.what { w } else { Way::Fsk };
                     // (the robust QPSK's frames are not seen to begin)
-                    let (start, first) = (a.start, now <= a.start + 1.2);
-                    let passes = matches!(w.air[i].what, What::Data { .. }) || (way == Way::Fsk || !first) && w.frame_passes(to, start, 99.0, way);
+                    let (start, first) = (a.start, now <= a.start + way_s(way));
+                    let passes = matches!(w.air[i].what, What::Data { .. }) || (way != Way::Qpsk || !first) && w.frame_passes(to, start, 99.0, way);
                     let a = &w.air[i];
-                    let seen = matches!(a.what, What::Data { .. }) || passes && snr > if now > a.start + 1.2 { FRAME_NEED_DB } else { HINT_NEED_DB };
+                    let seen = matches!(a.what, What::Data { .. }) || passes && snr > if now > a.start + way_s(way) { FRAME_NEED_DB } else if way == Way::Hop { HOP_HINT_NEED_DB } else { HINT_NEED_DB };
                     if seen && !w.air.iter().any(|b| b.from == to && b.end > a.start && b.start < now) { w.st[to].busy(until); }
                 }
                 _ => w.st[i].answer(now),
@@ -335,8 +345,12 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
             let (start, end, data) = (w.air[a].start, w.air[a].end, matches!(w.air[a].what, What::Data { .. }));
             events.push((end, 1, a));
             events.push((end + if data { DATA_TOLD_S } else { FRAME_TOLD_S } - 0.01, 2, a));
-            if data { events.push((start + 1.5, 3, a)); } else { events.push((start + HINT_S, 3, a)); }
-            if matches!(w.air[a].what, What::Text { .. }) { events.push((start + frame_s() + FRAME_TOLD_S, 3, a)); }
+            if data { events.push((start + 1.5, 3, a)); } else {
+                // (a hopping frame's first array is as long as 7 of its symbols: seen later)
+                let hop = matches!(w.air[a].what, What::Frame(_, Way::Hop) | What::Text { way: Way::Hop, .. });
+                events.push((start + if hop { HOP_HINT_S } else { HINT_S }, 3, a));
+            }
+            if let What::Text { way, .. } = w.air[a].what { events.push((start + way_s(way) + FRAME_TOLD_S, 3, a)); }
         }
         for (who, t) in tells {
             match &t {
@@ -354,7 +368,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     received.push((who, w.session, *n));
                 }
                 Tell::Lacks { missing, of, .. } => if missing > of { w.out.fault = Some(format!("{missing} of {of} missing")); },
-                Tell::Ended | Tell::OtherVersion(_) => {}
+                Tell::Ended | Tell::Goodbye | Tell::OtherVersion(_) => {}
             }
         }
     }
@@ -406,7 +420,7 @@ fn random_session(seed: u64, trace: bool) -> Outcome {
     // (half of them with frames of two kinds, and spells of echo and motion)
     let (cfg, path) = if seed % 2 == 0 { (cfg, path) } else {
         let echo = u(0.0, 0.5);
-        (Config { ways: vec![true], ..cfg }, Path { echo, motion: u(0.0, 1.0 - echo).max(0.0) * 0.5, spell_s: u(5.0, 120.0), alike: u(0.0, 1.0), ..path })
+        (Config { ways: vec![link::ways()[1]], ladders: vec![link::ladders()[1].clone()], ..cfg }, Path { echo, motion: u(0.0, 1.0 - echo).max(0.0) * 0.5, spell_s: u(5.0, 120.0), alike: u(0.0, 1.0), ..path })
     };
     let mut taps = vec![(0.0, 0, Tap::Call)];
     if u(0.0, 1.0) < 0.2 { taps.push((u(0.0, 3.0), 1, Tap::Call)); }
@@ -466,7 +480,7 @@ fn texts(n: usize, one: Option<usize>) {
 fn kinds(n: usize) {
     println!("20 kB from A to B, then a text back: delivered, seconds from the link (median / 90 %), from the call to the link (median / 90 %), transmissions");
     for (name, echo, motion, alike) in [("neither", 0.0, 0.0, 1.0), ("an echo all the time", 1.0, 0.0, 1.0), ("motion all the time", 0.0, 1.0, 1.0), ("half the time echo", 0.5, 0.0, 1.0), ("a third each", 0.33, 0.33, 1.0), ("a third each, every direction its own", 0.33, 0.33, 0.0), ("one echo, the other motion", 0.5, 0.5, 0.0)] {
-        for (label, ways) in [("fsk16", false), ("both", true)] {
+        for (label, ways) in [("fsk16", [Way::Fsk; 2]), ("fsk+qpsk", [Way::Fsk, Way::Qpsk]), ("qpsk+hop", [Way::Qpsk, Way::Hop])] {
             for snr in [20.0, -2.0] {
                 let cfg = Config { ways: vec![ways], ..config(with_fsk16(radio(5, Some("ldpc12"))), 1.0, 45.0) };
                 let path = Path { snr: [snr; 2], echo, motion, alike, spell_s: 30.0, ..STILL };
@@ -477,7 +491,7 @@ fn kinds(n: usize) {
                 });
                 let ok: Vec<f64> = v.iter().filter(|v| v.0).map(|v| v.2).collect();
                 let link: Vec<f64> = v.iter().filter(|v| v.1 > 0.0).map(|v| v.1).collect();
-                println!("  {name:38} {snr:4.0} dB {label:6} {:5.1} %  {:4.0} / {:4.0} s   link {:4.0} / {:4.0} s   {:4.1}", 100.0 * ok.len() as f64 / n as f64, part(&ok, 0.5), part(&ok, 0.9), part(&link, 0.5), part(&link, 0.9),
+                println!("  {name:38} {snr:4.0} dB {label:8} {:5.1} %  {:4.0} / {:4.0} s   link {:4.0} / {:4.0} s   {:4.1}", 100.0 * ok.len() as f64 / n as f64, part(&ok, 0.5), part(&ok, 0.9), part(&link, 0.5), part(&link, 0.9),
                          v.iter().map(|v| v.3).sum::<usize>() as f64 / n as f64);
             }
         }
@@ -576,6 +590,12 @@ fn main() {
         Some("burst") => burst(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
         Some("kinds") => kinds(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000)),
         Some("oneway") => oneway(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
+        // (one session of `kinds` where somebody walks all the time)
+        Some("walk") => {
+            let snr = a[1].parse().expect("dB");
+            let cfg = Config { ways: vec![link::ways()[1]], ..config(with_fsk16(radio(5, Some("ldpc12"))), 1.0, 45.0) };
+            session(&cfg, Path { snr: [snr; 2], motion: 1.0, ..STILL }, &[(0.0, 0, Tap::Send(300)), (0.1, 1, Tap::Send(20)), (0.2, 0, Tap::Call)], Some(2.5), 5_000 + a[2].parse::<u64>().expect("a seed"), true);
+        }
         Some("one") => { println!("{:?}", random_session(a[1].parse().expect("a seed"), true)); }
         Some("talk") => {
             let (snr, fade_db, bytes): (f64, f64, usize) = (a[1].parse().expect("dB"), a[2].parse().expect("dB"), a[3].parse().expect("bytes"));

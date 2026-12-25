@@ -171,7 +171,7 @@ impl Default for MfskListener {
 fn fec_of(b: Block) -> &'static str {
     match b {
         Block::Long | Block::Room | Block::Slow => mfsk::FEC,
-        Block::Short => SHORT_FEC,
+        Block::Short | Block::RoomShort => SHORT_FEC,
     }
 }
 
@@ -327,16 +327,16 @@ impl MfskListener {
                 Some(Message::Newer(v)) => return newer(format!("M-FSK header format {v}"), out),
                 Some(Message::Block(h, pkt)) => (h, vec![pkt]),
             },
-            Block::Short => match mfsk::parse_record(&f.message) {
+            Block::Short | Block::RoomShort => match mfsk::parse_record(&f.message) {
                 None => return, // the CRC-16 failed (or a length over 21)
                 Some(Record::Newer(v)) => {
-                    if let (Some(frame), Some(way)) = (crate::link::Frame::parse(&f.message), crate::link::Way::of(f.sf)) {
+                    if let (Some(frame), Some(way)) = (crate::link::Frame::parse(&f.message), crate::link::Way::of(f.sf, f.block)) {
                         return out.emit(Event::Link { frame, way, start: f.start, snr_db: f.snr_db.map(|v| way.on_frames_scale(v, self.ultra)) });
                     }
                     return newer(format!("M-FSK record format {v}"), out);
                 }
-                // (no modem sends a text in the robust QPSK's record)
-                Some(Record::Text(_)) if crate::slow::mode(f.sf).is_some() => return,
+                // (no modem sends a text in the records of the link's own frames)
+                Some(Record::Text(_)) if crate::slow::mode(f.sf).is_some() || f.block == Block::RoomShort => return,
                 Some(Record::Text(text)) => {
                     // the record's own CRC-16 (bytes 22-23) as its id: the CRC of the whole
                     // record, its CRC included, would be the same constant for every text
@@ -488,7 +488,7 @@ impl MfskListener {
                 out.memory.lock().state(image_id, None, out.listening).0
             }
             // a short text is whole in its block: nothing to keep or pick up
-            Block::Short => {
+            Block::Short | Block::RoomShort => {
                 let st = crate::rx::RxState { listening: out.listening, unchecked: true, ..Default::default() };
                 crate::rx::Locked::new(st)
             }
