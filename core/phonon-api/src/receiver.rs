@@ -139,7 +139,8 @@ pub enum RxEvent {
     /// a frame of the two-way link heard (EXPERIMENT): a line for the log; what it means says link.rs
     Link { text: String, snr_db: Option<f64> },
     /// the link wants something sent: Receiver::link_take, play it, Receiver::link_sent
-    LinkSend { data: bool },
+    /// `data`: a content of ours (`id`: LinkItem), not a frame: `packets` of its `of` with `modem` (0: a short text)
+    LinkSend { data: bool, id: u16, modem: String, packets: usize, of: usize },
     LinkState(crate::link::LinkView),
     LinkNews(crate::link::LinkNews),
     /// a line of the link's own log, `t`: seconds of audio (no names and no contents in it)
@@ -531,8 +532,7 @@ impl Receiver {
             // (a second look while one runs makes its own: correct, only slower)
             let asm = r.strips.take().or_else(|| Strips::new(r.codec, &l))?;
             // the preview's bytes only while it is not decoded yet (decoded below, once)
-            let preview_bytes = (l.mode == ic::picture::LAYOUT_STREAM_PREVIEW && r.av1_preview.is_none())
-                .then(|| r.objects.get(&0).cloned()).flatten().map(|b| (b, l));
+            let preview_bytes = r.av1_preview.is_none().then(|| r.preview_bytes(&l)).flatten().map(|b| (b, l));
             Some((asm, stream, known, r.content, r.av1_preview.clone(), preview_bytes))
         })?;
         let mut pic = asm.update(&stream, &known);
@@ -739,6 +739,12 @@ impl RxApp {
     /// marks find their places again: av1_picture). Layout 5: the stream is objects 1..
     /// (object 0 is the preview). None: nothing of the stream heard.
     fn av1_stream(&self, l: &Layout) -> Option<(Vec<u8>, Vec<bool>)> {
+        if ic::picture::is_joined(l) {
+            // (one object: the stream comes after the preview; before the first packet nothing says where)
+            let (d, k) = self.joined()?;
+            let at = ic::picture::joined_at(&d, &k)?.min(d.len());
+            return Some((d[at..].to_vec(), k[at..].to_vec()));
+        }
         let n = ic::receiver::n_objects(l);
         let first = u8::from(l.mode == ic::picture::LAYOUT_STREAM_PREVIEW);
         let gap = self.objects.iter().filter(|(&o, _)| o >= first).map(|(_, d)| d.len())
@@ -761,6 +767,21 @@ impl RxApp {
             }
         }
         Some((stream, known))
+    }
+
+    /// The two-way link's one object of a picture and its preview, as far as known.
+    fn joined(&self) -> Option<(Vec<u8>, Vec<bool>)> {
+        if let Some(d) = self.objects.get(&0) { return Some((d.clone(), vec![true; d.len()])); }
+        Some((self.partial.get(&0)?.0.clone(), self.partial_known.get(&0)?.clone()))
+    }
+
+    /// The preview's bytes, once they are all here.
+    fn preview_bytes(&self, l: &Layout) -> Option<Vec<u8>> {
+        if l.mode != ic::picture::LAYOUT_STREAM_PREVIEW { return None; }
+        if !ic::picture::is_joined(l) { return self.objects.get(&0).cloned(); }
+        let (d, k) = self.joined()?;
+        let at = ic::picture::joined_at(&d, &k)?;
+        (at > 2 && at <= d.len() && k[..at].iter().all(|k| *k)).then(|| d[2..at].to_vec())
     }
 
     fn apply(&mut self, e: StreamEvent) -> RxEvent {

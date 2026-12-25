@@ -2,6 +2,7 @@
 //!
 //!   cargo run --release -p phonon-core --example link_audio -- levels              each step's power against a frame's, and what SNR the receiver says
 //!   cargo run --release -p phonon-core --example link_audio -- latency             how long after the end the receiver has told
+//!   cargo run --release -p phonon-core --example link_audio -- frame               a frame alone: when it is seen to begin, when told
 //!   cargo run --release -p phonon-core --example link_audio -- session KIND SNR FADE_DB BYTES SEEDS [trace]
 //!
 //! Two stations on one time line, in steps of 0.1 s of sound; each hears the other (white noise, an SNR that wanders,
@@ -15,7 +16,7 @@ use std::sync::Mutex;
 
 use phonon_core::channel::{noise_sigma, Channel, ChannelParams, Rng};
 use phonon_core::header::Layout;
-use phonon_core::link::{ladders, Config, Do, Frame, Station, Step, Tell};
+use phonon_core::link::{self, ladders, Config, Do, Frame, Station, Step, Tell};
 use phonon_core::link_ear::Ear;
 use phonon_core::packet::{make_image_id, CODEC_FILE};
 use phonon_core::picture::LAYOUT_FILE;
@@ -26,6 +27,10 @@ use phonon_core::tx_stream::TxStream;
 
 const SR: usize = 48000;
 const STEP: usize = SR / 10;
+/// The pause before a reply, as the app has it by air.
+const PAUSE_S: f64 = 0.5;
+/// A "text" of the sessions: objects of 0 bytes.
+const TEXT: &str = "Привіт, як чути мене?";
 const FILE: Layout = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
 
 fn random_bytes(n: usize, seed: u64) -> Vec<u8> {
@@ -127,19 +132,35 @@ fn latency() {
                      col(0).0, col(0).1, col(1).0, col(1).1, col(2).0, col(2).1, col(3).0, s.per_block * if s.least > 1 { 3 } else { 2 });
         }
     }
-    let v = on_all_cores(8, |i| {
-        let mut x = vec![0.0; SR * 3 + i * 777];
-        x.extend(frame_sound(&Frame::Ask { session: 77, id: i as u16 }));
-        let end = x.len();
-        x.resize(end + 8 * SR, 0.0);
-        let y = Channel::run(ChannelParams { snr_db: Some(-4.0), signal_power: block_power(&ladders()[0][0]), clock_ppm: 30.0, seed: i as u64, ..Default::default() }, &x);
-        let mut rx = StreamReceiver::new(true, false, None);
-        for (j, piece) in y.chunks(STEP / 2).enumerate() {
-            if hear(&mut rx, piece).iter().any(|e| matches!(e, StreamEvent::Rx(Event::Link { .. }))) { return ((j + 1) * STEP / 2) as f64 / SR as f64 - end as f64 / SR as f64; }
-        }
-        f64::NAN
-    });
-    println!("a frame: heard {:?} s after its end", v.iter().map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>());
+    frames_told();
+}
+
+/// A frame on air: when the receiver says that something begins (Event::Hint: the partner must not start over it), and
+/// when it has told the frame.
+fn frames_told() {
+    for snr in [-6.0, -4.0, 0.0, 10.0] {
+        let v = on_all_cores(16, |i| {
+            let mut x = vec![0.0; SR * 3 + i * 777];
+            let start = x.len() as f64 / SR as f64;
+            x.extend(frame_sound(&Frame::Ask { session: 77, id: i as u16 }));
+            let end = x.len() as f64 / SR as f64;
+            x.resize(x.len() + 6 * SR, 0.0);
+            let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: block_power(&ladders()[0][0]), clock_ppm: 30.0, seed: i as u64, ..Default::default() }, &x);
+            let mut rx = StreamReceiver::new(true, false, None);
+            let (mut hint, mut told) = (f64::NAN, f64::NAN);
+            for (j, piece) in y.chunks(STEP / 2).enumerate() {
+                let t = ((j + 1) * STEP / 2) as f64 / SR as f64;
+                for e in hear(&mut rx, piece) {
+                    if hint.is_nan() && matches!(e, StreamEvent::Rx(Event::Hint { .. })) { hint = t - start; }
+                    if told.is_nan() && matches!(e, StreamEvent::Rx(Event::Link { .. })) { told = t - end; }
+                }
+            }
+            (hint, told)
+        });
+        let col = |f: &dyn Fn(&(f64, f64)) -> f64| { let mut c: Vec<f64> = v.iter().map(f).filter(|v| !v.is_nan()).collect(); c.sort_by(|a, b| a.total_cmp(b)); (c.len(), c.get(c.len() / 2).copied().unwrap_or(f64::NAN), c.last().copied().unwrap_or(f64::NAN)) };
+        let (h, t) = (col(&|v| v.0), col(&|v| v.1));
+        println!("a frame at {snr} dB: seen to begin {} of 16, {:.2} s after its start (longest {:.2}); told {} of 16, {:.2} s after its end (longest {:.2})", h.0, h.1, h.2, t.0, t.1, t.2);
+    }
 }
 
 fn on_all_cores<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -178,7 +199,7 @@ struct Talk { seconds: Option<f64>, bursts: usize, frames: usize, wrong: bool }
 /// One object of `bytes` from A to B; seconds: from the link to "delivered".
 fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool) -> Talk {
     let l = ladders()[kind as usize].clone();
-    let cfg = Config { ladders: ladders(), turn_s: 1.0, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 1.3, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+    let cfg = Config { ladders: ladders(), turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
     let side = |name: &str, s: u64| Side { st: Station::new(name, cfg.clone(), seed * 2 + s), rx: StreamReceiver::new(true, false, None), ear: Ear::default(), out: None,
                                            objects: BTreeMap::new(), next: BTreeMap::new(), bursts: 0, got: vec![], done: vec![] };
     let mut s = [side("A", 0), side("B", 1)];
@@ -188,9 +209,9 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool) 
     // the noise is fixed (for the ladder's third step), the signal's level makes the SNR
     let sigma = noise_sigma(block_power(&l[2]), 0.0);
     let content = file(bytes, seed);
-    let id = make_image_id(&[&content[..]]);
+    let id = if bytes == 0 { link::text_id(7) } else { make_image_id(&[&content[..]]) };
     s[0].objects.insert(id, content.clone());
-    s[0].st.send(0.0, id, content.len(), false);
+    if bytes == 0 { s[0].st.send_text(0.0, id); } else { s[0].st.send(0.0, id, content.len(), false); }
     s[0].st.call(0.0, "B", kind);
     let (mut linked, mut frames, mut bursts, mut card) = (None, 0, 0, f64::INFINITY);
     for step in 0..(1800 * 10) {
@@ -211,6 +232,11 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool) 
                         Do::Send(f) => {
                             frames += 1;
                             side.out = Some((frame_sound(&f), 0));
+                        }
+                        Do::Text { .. } => {
+                            bursts += 1;
+                            let f: Vec<_> = link::text_frames(side.st.session(), 7, TEXT, 2).unwrap().iter().map(|f| f.to_bytes()).collect();
+                            side.out = Some((TxStream::frames(&f, 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
                         }
                         Do::Data { id, packets, step, .. } => {
                             bursts += 1;
@@ -261,7 +287,7 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool) 
         if now >= card { s[1].st.answer(now); card = f64::INFINITY; }
         if let Some((t, tell)) = s[0].done.iter().find(|d| matches!(d.1, Tell::Delivered(_) | Tell::Lost | Tell::NoAnswer)) {
             let ok = matches!(tell, Tell::Delivered(_));
-            return Talk { seconds: ok.then(|| t - linked.unwrap_or(0.0)), bursts, frames, wrong: ok && !s[1].got.contains(&content) };
+            return Talk { seconds: ok.then(|| t - linked.unwrap_or(0.0)), bursts, frames, wrong: ok && if bytes == 0 { s[1].ear.text(id) != Some(TEXT) } else { !s[1].got.contains(&content) } };
         }
     }
     Talk { seconds: None, bursts, frames, wrong: false }
@@ -272,6 +298,7 @@ fn main() {
     match a.first().map(|s| s.as_str()) {
         Some("levels") => levels(),
         Some("latency") => latency(),
+        Some("frame") => frames_told(),
         Some("session") => {
             let (kind, snr, fade, bytes, seeds): (u8, f64, f64, usize, usize) = (a[1].parse().unwrap(), a[2].parse().unwrap(), a[3].parse().unwrap(), a[4].parse().unwrap(), a[5].parse().unwrap());
             if a.get(6).is_some() { println!("{:?} s", talk(kind, snr, fade, bytes, seeds as u64, true).seconds); return; }
@@ -283,6 +310,6 @@ fn main() {
                      t.len(), t.get(t.len() / 2).unwrap_or(&f64::NAN), t.last().unwrap_or(&f64::NAN), v.iter().map(|v| v.bursts).sum::<usize>() as f64 / seeds as f64,
                      v.iter().map(|v| v.frames).sum::<usize>() as f64 / seeds as f64, v.iter().filter(|v| v.wrong).count());
         }
-        _ => println!("levels | latency | session KIND SNR FADE_DB BYTES SEEDS [trace]"),
+        _ => println!("levels | latency | frame | session KIND SNR FADE_DB BYTES SEEDS [trace]"),
     }
 }

@@ -228,6 +228,12 @@ impl TxParams {
         header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
     }
 
+    /// ... and in a burst of the two-way link: room and wide-room too (a lost block costs its own time only).
+    pub fn link_depths(&self) -> Vec<usize> {
+        if !["narrow-", "room-", "wide-room-"].iter().any(|f| self.modem.starts_with(f)) || mfsk::is_mfsk(&self.modem) { return vec![]; }
+        header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
+    }
+
     pub fn blocks_per_segment(&self) -> usize {
         let b = self.block_samples() as i64;
         let interval = 30_000 * SR as i64 / 1000;

@@ -51,8 +51,8 @@ pub fn n_objects(l: &Layout) -> usize {
         LAYOUT_FILE => (l.width as usize).max(1),
         // codec 3's stream of strips: the grid's high half counts the objects
         crate::picture::LAYOUT_STREAM => l.cols as usize,
-        // the same after its preview (object 0)
-        crate::picture::LAYOUT_STREAM_PREVIEW => l.cols as usize + 1,
+        // the same after its preview (object 0); the link's: both in one
+        crate::picture::LAYOUT_STREAM_PREVIEW => l.cols as usize + 1, // (picture::is_joined: 0 + 1)
         m => l.cols as usize * l.rows as usize + usize::from(m == LAYOUT_PREVIEW),
     }
 }

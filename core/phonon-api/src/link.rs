@@ -28,8 +28,13 @@ use crate::{invalid, state, Receiver, Result, Transmitter, FS};
 const DEAF_S: f64 = 0.4;
 /// The longest burst before a receipt.
 const BURST_S: f64 = 45.0;
-/// How late a reply can be told: the receiver's own ~1.1 s for a frame, and the sound cards' buffers on both sides.
-const DECODE_S: f64 = 1.7;
+/// How late a reply can be told: the receiver's own 0.1 s for a frame, and the sound cards' buffers on both sides. (Near the
+/// threshold it takes up to 2 s: then an ask may meet the late reply, and it is asked again.)
+const DECODE_S: f64 = 0.7;
+/// The longest text that goes in fsk16's frames: by air OFDM is faster over two of them (a one-block burst 4.1-4.9 s), by
+/// radio over three (narrow 5.2-8.2 s).
+const TEXT_FRAMES_AIR: usize = 2;
+const TEXT_FRAMES_RADIO: usize = 3;
 /// Contents sent before that are remembered: the partner is asked what it has of one before it is sent again.
 const SENT_MAX: usize = 64;
 
@@ -57,6 +62,11 @@ pub struct LinkItem {
     pub of: usize,
     /// ours: the partner it is for (it waits for a link with them)
     pub to: String,
+    /// it goes, or comes, with that
+    pub modem: String,
+    /// the partner's: "picture" with its size, "file" (a longer text too), "" (its header is not known yet)
+    pub kind: &'static str,
+    pub size: [u16; 2],
 }
 
 /// The link as the app shows it.
@@ -81,7 +91,7 @@ pub struct LinkView {
 }
 
 /// What a station's user is told once.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkNews {
     /// "ringing", "linked", "no_answer", "delivered", "received", "lost", "ended"
     pub what: &'static str,
@@ -90,10 +100,16 @@ pub struct LinkNews {
     /// delivered, received: the object
     pub id: u16,
     pub label: String,
+    /// received: a short text's words
+    pub text: String,
+    /// received, delivered: the modem it came or went with last
+    pub modem: String,
 }
 
 /// One object to send.
 struct Content {
+    /// a short text: its number; it goes in frames (link::text_frames)
+    text: Option<(u8, String)>,
     layout: Layout,
     codec: u8,
     bytes: Arc<Vec<u8>>,
@@ -103,13 +119,24 @@ struct Content {
     /// the last receipt's
     missing: usize,
     of: usize,
+    /// it went out with that last
+    modem: String,
 }
 
 /// What waits to be played.
 #[derive(Clone)]
 enum Order {
     Frame(Frame),
+    Text(Vec<Frame>),
     Burst { layout: Layout, codec: u8, bytes: Arc<Vec<u8>>, step: Step, first: usize, packets: usize, round: usize },
+}
+
+/// What the headers said of the partner's object heard last.
+#[derive(Default)]
+struct Coming {
+    modem: String,
+    kind: &'static str,
+    size: [u16; 2],
 }
 
 pub(crate) struct LinkApp {
@@ -117,6 +144,8 @@ pub(crate) struct LinkApp {
     ear: Ear,
     settings: LinkSettings,
     contents: BTreeMap<u16, Content>,
+    /// the next short text's number (a random start: a partner remembers those of an earlier run of the app)
+    next_text: u8,
     sent_ids: VecDeque<u16>,
     bursts: usize,
     order: Option<Order>,
@@ -124,6 +153,7 @@ pub(crate) struct LinkApp {
     sending: bool,
     deaf_until: f64,
     incoming: Option<u16>,
+    coming: Coming,
     shown: LinkView,
     /// lines for the link's log ([`RxEvent::LinkLog`]) since the last step
     log: Vec<(f64, String)>,
@@ -145,6 +175,7 @@ fn sound(o: &Order, s: &LinkSettings) -> Result<TxStream> {
     let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, None, None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
     Ok(match o {
         Order::Frame(f) => TxStream::frame(f.to_bytes(), 4, &modem("fsk16", None)?),
+        Order::Text(f) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), 4, &modem("fsk16", None)?),
         Order::Burst { layout, codec, bytes, step, first, packets, round } =>
             TxStream::burst(&[bytes.as_slice()], layout, *codec, &modem(&step.modem, Some(&step.fec))?, *first, *packets, *round),
     }.map_err(|e| e.to_string())?)
@@ -159,8 +190,8 @@ impl LinkApp {
     }
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
-        Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), sent_ids: VecDeque::new(),
-                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, shown: LinkView::default(), log: vec![] })
+        Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
+                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, coming: Coming::default(), shown: LinkView::default(), log: vec![] })
     }
 
     /// The receiver must not hear now: it is our own sound.
@@ -174,13 +205,20 @@ impl LinkApp {
             match e {
                 StreamEvent::Rx(Event::Link { frame, snr_db, start, .. }) =>
                     self.log.push((now, format!("heard {}, SNR {:.1}, begun at {:.2}", frame.words(), snr_db.unwrap_or(f64::NAN), *start as f64 / FS))),
-                StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) =>
-                    self.log.push((now, format!("heard a header {:04x} {} block {} of {}{}", h.image_id, h.modem, h.first_block, h.total_blocks, if h.postamble { ", the last" } else { "" }))),
+                StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
+                    let picture = h.layout.mode != ic::picture::LAYOUT_FILE;
+                    // (an M-FSK block's header says the content only after a few of them: its size is 0 until then)
+                    if ic::mfsk::is_mfsk(&h.modem) && h.total_blocks == 0 { self.coming = Coming { modem: h.modem.clone(), ..Default::default() } }
+                    else { self.coming = Coming { modem: h.modem.clone(), kind: if picture { "picture" } else { "file" }, size: if picture { [h.layout.width, h.layout.height] } else { [0; 2] } } }
+                    self.log.push((now, format!("heard a header {:04x} {} block {} of {}{}", h.image_id, h.modem, h.first_block, h.total_blocks, if h.postamble { ", the last" } else { "" })));
+                }
                 _ => {}
             }
         }
         let mut todo = self.ear.hear(now, events, memory, &mut self.st);
         if let Some(h) = self.ear.heard.take() {
+            // (one that was here already is told of no more)
+            if h.lack.is_some_and(|l| l.missing == 0) && self.incoming == Some(h.id) { self.incoming = None; }
             let left = h.lack.map_or("nothing of it".to_string(), |l| if l.missing == 0 { "whole".into() } else { format!("missing {} of {} B", l.missing, l.symbol) });
             self.log.push((now, format!("heard a burst of {:04x}: {left}; on a frame's scale {}", h.id, snr_words(&h.snrs))));
         }
@@ -192,10 +230,20 @@ impl LinkApp {
                 Do::Send(f) => {
                     self.log.push((now, format!("say {}", f.words())));
                     (self.order, self.sending) = (Some(Order::Frame(f)), true);
-                    out.push(RxEvent::LinkSend { data: false });
+                    out.push(RxEvent::LinkSend { data: false, id: 0, modem: "fsk16".into(), packets: 0, of: 0 });
+                }
+                Do::Text { id } => {
+                    let c = self.contents.get_mut(&id).expect("the station sends what it was given");
+                    let (n, text) = c.text.as_ref().expect("a short text");
+                    let f = link::text_frames(self.st.session(), *n, text, link::TEXT_PARTS).expect("checked when it was given");
+                    self.log.push((now, format!("send {id:04x}, a text in {} frames of fsk16", f.len())));
+                    c.modem = "fsk16".into();
+                    (self.order, self.sending) = (Some(Order::Text(f)), true);
+                    out.push(RxEvent::LinkSend { data: true, id, modem: "fsk16".into(), packets: 0, of: 0 });
                 }
                 Do::Data { id, packets, step } => {
                     let step = self.st.ladder()[step as usize].clone();
+                    let (modem, symbol) = (step.modem.clone(), step.symbol);
                     let c = self.contents.get_mut(&id).expect("the station sends what it was given");
                     let next = c.next.entry(step.symbol).or_insert(0);
                     // (past the last number a packet can have: from the first again)
@@ -207,7 +255,12 @@ impl LinkApp {
                     self.sending = true;
                     if !self.sent_ids.contains(&id) { self.sent_ids.push_back(id); }
                     if self.sent_ids.len() > SENT_MAX { self.sent_ids.pop_front(); }
-                    out.push(RxEvent::LinkSend { data: true });
+                    let c = self.contents.get_mut(&id).expect("above");
+                    let of = c.bytes.len().div_ceil(symbol);
+                    c.modem.clone_from(&modem);
+                    // (the partner said how many it lacks of them; nothing yet: all)
+                    if c.of != of { (c.missing, c.of) = (of, of); }
+                    out.push(RxEvent::LinkSend { data: true, id, modem, packets, of });
                 }
             }
         }
@@ -238,13 +291,15 @@ impl LinkApp {
             }
         };
         self.log.push((now, if id == 0 { what.to_string() } else { format!("{what} {id:04x}") }));
-        let label = if what == "delivered" { self.contents.remove(&id).map(|c| c.label) } else { None }.unwrap_or_default();
+        let (label, modem) = if what == "delivered" { self.contents.remove(&id).map(|c| (c.label, c.modem)) } else { None }.unwrap_or_default();
+        let text = if what == "received" { self.ear.text(id).unwrap_or_default().to_string() } else { String::new() };
+        let modem = if what != "received" { modem } else if text.is_empty() { self.coming.modem.clone() } else { "fsk16".into() };
         if what == "received" && self.incoming == Some(id) { self.incoming = None; }
-        Some(RxEvent::LinkNews(LinkNews { what, name, id, label }))
+        Some(RxEvent::LinkNews(LinkNews { what, name, id, label, text, modem }))
     }
 
     fn view(&self, now: f64, memory: &Locked<RxMemory>) -> LinkView {
-        let item = |id: u16| self.contents.get(&id).map(|c| LinkItem { id, label: c.label.clone(), missing: c.missing, of: c.of, to: self.st.waits_for(id).into() });
+        let item = |id: u16| self.contents.get(&id).map(|c| LinkItem { id, label: c.label.clone(), missing: c.missing, of: c.of, to: self.st.waits_for(id).into(), modem: c.modem.clone(), kind: "", size: [0; 2] });
         let state = match self.st.state {
             State::Idle if self.st.ending() => "ending",
             State::Idle => "idle",
@@ -257,7 +312,7 @@ impl LinkApp {
                    ptt: self.sending || soon, items: self.st.waiting().filter_map(item).collect(),
                    incoming: self.incoming.map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
-                       LinkItem { id, label: String::new(), missing, of, to: String::new() }
+                       LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size }
                    }) }
     }
 
@@ -270,10 +325,29 @@ impl LinkApp {
         let id = ic::packet::make_image_id(&[bytes.as_slice()]);
         if self.contents.contains_key(&id) { return Err(state("this is waiting to be sent already")); }
         let len = bytes.len();
-        self.contents.insert(id, Content { layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0 });
+        self.contents.insert(id, Content { text: None, layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0, modem: String::new() });
         self.log.push((now, format!("to send: {id:04x}, {len} B")));
         self.st.send(now, id, len, self.sent_ids.contains(&id));
         Ok(id)
+    }
+
+    /// A text of a few words goes in frames, any other as an object.
+    fn send_text(&mut self, now: f64, text: &str) -> Result<()> {
+        let radio = if self.st.state == State::Idle { self.settings.hand || self.settings.lead_in_s > 0.0 } else { self.st.kind() == link::KIND_RADIO };
+        let most = if radio { TEXT_FRAMES_RADIO } else { TEXT_FRAMES_AIR };
+        let l = crate::transmitter::file_layout(1);
+        // (every number is in use: 256 short texts waiting)
+        let free = (0..=255u8).map(|i| self.next_text.wrapping_add(i)).find(|&n| !self.contents.contains_key(&link::text_id(n)));
+        let (Some(_), Some(n)) = (link::text_frames(0, 0, text, most), free) else {
+            let bytes = Arc::new(ic::filedata::wrap(text.as_bytes(), &text_name(clock_ms() / 100), true, false, false));
+            return self.send(now, l, ic::packet::CODEC_FILE, bytes, text).map(|_| ());
+        };
+        self.next_text = n.wrapping_add(1);
+        let id = link::text_id(n);
+        self.contents.insert(id, Content { text: Some((n, text.into())), layout: l, codec: ic::packet::CODEC_FILE, bytes: Arc::new(vec![]), label: text.into(), next: BTreeMap::new(), missing: 0, of: 0, modem: String::new() });
+        self.log.push((now, format!("to send: {id:04x}, a short text")));
+        self.st.send_text(now, id);
+        Ok(())
     }
 
     /// Our own first word waits for a hand on the PTT.
@@ -379,13 +453,11 @@ impl Receiver {
 
     pub fn link_text(&self, text: &str) -> Result<LinkView> {
         if text.trim().is_empty() { return Err(invalid("an empty message")); }
-        let bytes = Arc::new(ic::filedata::wrap(text.as_bytes(), &text_name(clock_ms() / 100), true, false, false));
-        let l = crate::transmitter::file_layout(1);
-        self.link(|a, now| a.send(now, l, ic::packet::CODEC_FILE, bytes, text)).map(|v| v.1)
+        self.link(|a, now| a.send_text(now, text)).map(|v| v.1)
     }
 
-    /// The picture or file `tx` holds (Transmitter::set_picture_av1 without a preview, set_picture_bilevel, encode_file), as
-    /// one object whatever its strips.
+    /// The picture or file `tx` holds (Transmitter::set_picture_av1, set_picture_bilevel, encode_file), as one object whatever
+    /// its strips; a preview goes in front of its picture (picture::is_joined).
     pub fn link_content(&self, tx: &Transmitter, label: &str) -> Result<LinkView> {
         let (layout, bytes, codec) = tx.one_object()?;
         self.link(|a, now| a.send(now, layout, codec, bytes, label)).map(|v| v.1)
@@ -428,13 +500,16 @@ mod tests {
         news: Vec<LinkNews>,
         texts: Vec<String>,
         ptt: Vec<bool>,
+        seen: Vec<LinkItem>,
+        /// a coming picture each time a part of it came: does it show at all, and its first row not exact yet
+        drawn: Vec<(bool, Option<usize>)>,
     }
 
     /// `hand`: the PTT by hand; else a VOX with its tone.
     fn app(name: &str, hand: bool) -> App {
         let rx = Home::new().receiver();
         rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false }).unwrap();
-        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![] }
+        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![] }
     }
 
     /// What the two hear of each other, 0.1 s at a time, until `done` or `most` seconds.
@@ -469,8 +544,12 @@ mod tests {
                             a.rx.link_take(&a.tx, "both", 0.8).unwrap();
                             a.playing = true;
                         }
-                        RxEvent::LinkNews(n) => a.news.push(n),
-                        RxEvent::LinkState(v) => a.ptt.push(v.ptt),
+                        RxEvent::LinkNews(n) => {
+                            if !n.text.is_empty() { a.texts.push(n.text.clone()); }
+                            a.news.push(n);
+                        }
+                        RxEvent::LinkState(v) => { a.ptt.push(v.ptt); a.seen.extend(v.incoming); }
+                        RxEvent::Partial { .. } => { let some = a.rx.av1_picture().is_some(); a.drawn.push((some, a.rx.av1_front())); }
                         RxEvent::Done { ok: true, .. } => a.texts.extend(a.rx.file_info(&dir, "").message),
                         _ => {}
                     }
@@ -494,7 +573,7 @@ mod tests {
         two[0].rx.link_call("ivan", link::KIND_AIR).unwrap();
         two[0].rx.link_text("Привіт!").unwrap();
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
-        assert_eq!(two[1].news[0], LinkNews { what: "ringing", name: "Оля".into(), id: 0, label: "".into() });
+        assert_eq!(two[1].news[0], LinkNews { what: "ringing", name: "Оля".into(), ..Default::default() });
         two[1].rx.link_answer().unwrap();
         talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"delivered"));
         assert_eq!((told(&two[0]), told(&two[1])), (vec!["linked", "delivered"], vec!["ringing", "linked", "received"]));
@@ -503,14 +582,31 @@ mod tests {
         two[1].rx.link_text("Привіт!").unwrap();
         talk(&mut two, &mut r, 60.0, |a| told(&a[1]).contains(&"delivered"));
         assert_eq!(two[0].texts, ["Привіт!"]);
-        let rgb: Vec<u8> = (0..160 * 120 * 3).map(|i| (i / 480 + i % 480 / 3) as u8).collect();
-        two[0].tx.set_picture_av1(&rgb, 160, 120, 60.0, 2, false).unwrap();
+        // more than the frames take: an object
+        let long = "Привіт! ".repeat(20);
+        two[1].rx.link_text(&long).unwrap();
+        talk(&mut two, &mut r, 60.0, |a| told(&a[1]).iter().filter(|w| **w == "delivered").count() == 2);
+        assert_eq!((two[0].texts.len(), two[0].texts[1].trim()), (2, long.trim()));
+        let modems = |a: &App, what: &str| a.news.iter().filter(|n| n.what == what).map(|n| n.modem.clone()).collect::<Vec<_>>();
+        assert_eq!((modems(&two[0], "received"), modems(&two[0], "delivered")), (modems(&two[1], "delivered"), modems(&two[1], "received")));
+        assert_eq!(modems(&two[0], "received")[0], "fsk16");
+        assert!(modems(&two[0], "received")[1].contains("room"));
+        // (some noise: the bytes of several blocks)
+        let rgb: Vec<u8> = (0..320 * 240 * 3).map(|i| ((i / 960 + i % 960 / 3) as f64 * 0.4 + 60.0 + 12.0 * r.normal()) as u8).collect();
+        two[0].tx.set_picture_av1(&rgb, 320, 240, 40.0, 4, true).unwrap();
         let v = two[0].rx.link_content(&two[0].tx, "photo").unwrap();
         assert_eq!((v.items.len(), v.items[0].label.as_str()), (1, "photo"));
         assert!(two[0].rx.link_content(&two[0].tx, "photo").is_err(), "waiting already");
         talk(&mut two, &mut r, 90.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 2);
         assert_eq!((told(&two[0]).last(), told(&two[1]).last()), (Some(&"delivered"), Some(&"received")));
-        assert!(two[1].rx.av1_picture().is_some());
+        let p = two[1].rx.av1_picture().unwrap();
+        assert!(p.complete() && (p.width, p.height) == (320, 240));
+        let parts = two[1].rx.parts();
+        assert_eq!(parts.layout.as_ref().map(|l| (l.labels.clone(), l.n_objects)), Some((vec!["picture".to_string()], 1)));
+        // from the first block on all of it shows: the exact rows and under them the preview (front: Some)
+        let d = &two[1].drawn;
+        assert!(d.iter().all(|d| d.0) && matches!(d[0].1, Some(1..240)) && d.last().unwrap().1.is_none(), "{d:?}");
+        assert!(two[1].seen.iter().any(|i| i.kind == "picture" && i.size == [320, 240] && i.modem.contains("room")), "{:?}", two[1].seen);
         // sent once more: asked for first, and it is there: no data
         two[0].rx.link_content(&two[0].tx, "again").unwrap();
         let s = talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
@@ -519,7 +615,7 @@ mod tests {
         talk(&mut two, &mut r, 20.0, |a| told(&a[0]).contains(&"ended"));
         assert_eq!(two[0].rx.link_view().unwrap().state, "idle");
         assert!(two.iter().all(|a| a.ptt.contains(&true) && a.ptt.contains(&false)));
-        assert!(!told(&two[0]).contains(&"received") || two[0].texts.len() == 1, "nobody hears itself: {:?}", two[0].texts);
+        assert!(!told(&two[0]).contains(&"received") || two[0].texts.len() == 2, "nobody hears itself: {:?}", two[0].texts);
     }
 
     #[test]

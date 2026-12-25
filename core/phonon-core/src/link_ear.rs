@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use crate::link::{Do, Lack, Station};
+use crate::link::{text_id, Do, Frame, Lack, Station, TEXT_PARTS};
 use crate::rx::{Event, Locked, RxMemory};
 use crate::stream::StreamEvent;
 use crate::tx::TxParams;
@@ -29,6 +29,18 @@ struct Hearing {
     /// the level of its modem's data against a frame's (link::Step::level_db)
     level_db: f64,
     snrs: Vec<f64>,
+}
+
+/// A short text being heard, frame by frame.
+struct Texting {
+    session: u16,
+    n: u8,
+    parts: [Option<Vec<u8>>; TEXT_PARTS],
+    /// how many there are, by the last one
+    of: Option<usize>,
+    snr_db: f64,
+    /// no next frame by then: it was lost
+    until: f64,
 }
 
 /// A burst the station was told of, for a log.
@@ -56,6 +68,9 @@ pub struct Ear {
     end: f64,
     told: Option<u16>,
     whole: VecDeque<u16>,
+    texting: Option<Texting>,
+    /// the last short texts, by their objects
+    texts: VecDeque<(u16, String)>,
 }
 
 impl Ear {
@@ -65,6 +80,22 @@ impl Ear {
         let mut out = vec![];
         for e in events {
             match e {
+                StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, more, letters }, snr_db, .. }) => {
+                    // (a text whose last frame was lost, and the next one here already)
+                    if self.texting.as_ref().is_some_and(|t| (t.session, t.n) != (*session, *n)) { out.extend(self.text_over(now, st)); }
+                    let t = self.texting.get_or_insert_with(|| Texting { session: *session, n: *n, parts: Default::default(), of: None, snr_db: f64::INFINITY, until: 0.0 });
+                    t.parts[*part as usize] = Some(letters.clone());
+                    t.snr_db = t.snr_db.min(snr_db.unwrap_or(SNR_UNKNOWN_DB));
+                    let block_s = crate::mfsk::block_samples(4, crate::mfsk::Block::Short) as f64 / SR;
+                    if *more {
+                        // (near the threshold a frame is told up to 2 s late)
+                        t.until = now + block_s + 2.0;
+                        st.busy(now + block_s);
+                    } else {
+                        t.of = Some(*part as usize + 1);
+                        out.extend(self.text_over(now, st));
+                    }
+                }
                 StreamEvent::Rx(Event::Link { frame, snr_db, .. }) => {
                     let whole = &self.whole;
                     let have = |id: u16| if whole.contains(&id) { Some(Lack { missing: 0, symbol: 0 }) } else { memory.lock().lack(id) };
@@ -124,6 +155,7 @@ impl Ear {
                 _ => {}
             }
         }
+        if self.texting.as_ref().is_some_and(|t| now > t.until) { out.extend(self.text_over(now, st)); }
         if !self.ended { return out; }
         let Some(b) = &self.hearing else {
             self.ended = false;
@@ -144,6 +176,30 @@ impl Ear {
         self.heard = Some(Heard { id: b.id, lack, snrs: b.snrs.clone() });
         out.extend(st.data(now, b.id, lack, &b.snrs));
         out
+    }
+
+    /// The text being heard has ended: whole or not, its sender gets a receipt.
+    fn text_over(&mut self, now: f64, st: &mut Station) -> Vec<Do> {
+        let Some(t) = self.texting.take() else { return vec![] };
+        let heard = t.parts.iter().flatten().count();
+        // (its last frame not heard: at least that one is missing)
+        let missing = t.of.map_or(1, |of| of - t.parts[..of].iter().flatten().count());
+        let (id, mut again) = (text_id(t.n), false);
+        if missing == 0 {
+            let text = crate::mfsk::koi8u_decode(&t.parts[..heard].iter().flatten().flatten().copied().collect::<Vec<u8>>());
+            again = self.texts.iter().any(|(i, s)| (*i, s) == (id, &text));
+            if !again {
+                self.texts.retain(|(i, _)| *i != id);
+                self.texts.push_back((id, text));
+                if self.texts.len() > WHOLE_MAX { self.texts.pop_front(); }
+            }
+        }
+        st.text(now, t.session, id, missing, t.snr_db, again)
+    }
+
+    /// The words of a short text received (link::Tell::Received).
+    pub fn text(&self, id: u16) -> Option<&str> {
+        self.texts.iter().find(|t| t.0 == id).map(|t| t.1.as_str())
     }
 
     /// The object being heard.

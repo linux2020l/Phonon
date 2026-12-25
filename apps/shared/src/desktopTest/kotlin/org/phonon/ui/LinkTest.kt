@@ -4,6 +4,7 @@ import org.phonon.app.AudioDevice
 import org.phonon.app.CoreReceiver
 import org.phonon.app.CoreTransmitter
 import org.phonon.app.LinkView
+import org.phonon.app.Pictures
 import org.phonon.app.PcmFeed
 import org.phonon.app.PcmSink
 import org.phonon.app.PcmSource
@@ -65,6 +66,7 @@ class LinkTest : RxRig() {
     /** The other station. */
     private inner class Partner(name: String) {
         val news = mutableListOf<String>()
+        val texts = mutableListOf<String>()
         var view = LinkView()
         private var asks = false
         private var playing = false
@@ -74,7 +76,7 @@ class LinkTest : RxRig() {
                 when (val e = RxEvent.parse(kind, json)) {
                     is RxEvent.LinkSend -> asks = true
                     is RxEvent.LinkState -> view = e.view
-                    is RxEvent.LinkNews -> news += e.what
+                    is RxEvent.LinkNews -> { news += e.what; if (e.text.isNotEmpty()) texts += e.text }
                     else -> {}
                 }
             }
@@ -164,10 +166,17 @@ class LinkTest : RxRig() {
 
         LinkModel.sendText(" Привіт! ")
         talk(p, "our message") { mine().lastOrNull()?.state == "delivered" }
-        assertEquals("Привіт!", p.message())
+        assertEquals(listOf("Привіт!"), p.texts)
         p.rx.linkText("Здоров, Олю")
         talk(p, "their message") { theirs().isNotEmpty() }
         assertEquals(listOf("text" to "Здоров, Олю"), theirs().map { it.kind to it.text })
+        assertEquals(listOf("fsk16", "fsk16"), LinkModel.lines.filter { it.kind == "text" }.map { it.modem })
+        // (too long for frames: a file of its own)
+        val long = "Довге повідомлення. ".repeat(12).trim()
+        LinkModel.sendText(long)
+        talk(p, "our long message") { mine().lastOrNull()?.state == "delivered" }
+        assertEquals(long, p.message())
+        assertTrue("room" in mine().last().modem, mine().last().modem)
 
         LinkModel.sendPicture(File("../../samples/test_card.png").readBytes(), "card.png")
         talk(p, "our picture", 120.0) { mine().last().let { it.kind == "picture" && it.state == "delivered" } }
@@ -175,14 +184,30 @@ class LinkTest : RxRig() {
         assertTrue(p.rx.av1Png().isNotEmpty())
         p.tx.encodeFile(ByteArray(700) { (it * 31 % 251).toByte() }, "a.bin", false, "room-qpsk")
         p.rx.linkContent(p.tx, "a.bin")
-        talk(p, "their file") { theirs().size == 2 }
+        talk(p, "their file") { theirs().size == 2 && theirs().last().state == "" }
         assertEquals("file", theirs().last().kind)
         assertTrue(theirs().last().text.endsWith("a.bin") && File(received, theirs().last().text).isFile, theirs().last().text)
+
+        // their picture: its place first, then the rows that are here over the preview; one line all the time
+        Pictures.encodePicture(p.tx, File("../../samples/test_card.png").readBytes(), "av1-8p", 0, 0, 640, 480, 90, false, "")
+        p.rx.linkContent(p.tx, "card")
+        val seen = mutableListOf<String>()
+        talk(p, "their picture", 120.0) {
+            val l = theirs().last()
+            if (l.kind == "picture") {
+                val s = if (l.state == "") "here" else if (l.picture == null) "place" else "rows"
+                if (seen.lastOrNull() != s) seen += s
+            }
+            l.kind == "picture" && l.state == ""
+        }
+        assertEquals(listOf("place", "rows", "here"), seen)
+        assertEquals(3, theirs().size)
+        assertTrue(theirs().last().let { it.size == listOf(640, 480) && "room" in it.modem && it.missing == 0 }, "${theirs().last().copy(picture = null)}")
 
         // (ended at once: the receipt they wait for goes with the goodbye)
         LinkModel.end()
         talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("ended") == 1 && !LinkModel.sending }
-        assertEquals(2 to 2, p.count("received") to p.count("delivered"))
+        assertEquals(3 to 3, p.count("received") to p.count("delivered"))
         val log = log()
         for (w in listOf("heard call ", "our user answers", "say answer ", "send ", "the speaker is quiet at ", "heard receipt ", "delivered ", "heard a burst of ", "received ", "our user ends it"))
             assertTrue(log.any { it.startsWith(w) }, "\"$w\" is not in the log: $log")
@@ -211,6 +236,24 @@ class LinkTest : RxRig() {
         assertTrue(t < 8.0, "$t s to say goodbye")
         talk(p, "the partner knows", 90.0) { p.view.state == "idle" }
         assertEquals(1 to 0, p.count("ended") to p.count("lost"))
+        p.rx.close()
+    }
+
+    /** Listening stopped in the middle of a link: the next one is a station again (it stayed "in a link" and could not call). */
+    @Test
+    fun stoppedInALink() {
+        val p = Partner("Ivan")
+        LinkModel.call("Ivan")
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked }
+        stopListening()
+        until("over") { LinkModel.view.state == "idle" && !LinkModel.sending }
+        LinkModel.call("Ivan")
+        until("listening again") { RxModel.listening }
+        talk(p, "the next call") { LinkModel.view.state == "calling" }
+        assertEquals("", LinkModel.error)
         p.rx.close()
     }
 

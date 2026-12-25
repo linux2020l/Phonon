@@ -110,8 +110,13 @@ impl TxStream {
     /// A frame of the two-way link: `record` in one short block of the M-FSK modem of `sf` bits, with the lead-in tone and
     /// the FM compensation of `p`.
     pub fn frame(record: [u8; crate::mfsk::RECORD_BYTES], sf: u32, p: &TxParams) -> Result<TxStream, TxError> {
+        Self::frames(&[record], sf, p)
+    }
+
+    /// Several of them one after another (a short text).
+    pub fn frames(records: &[[u8; crate::mfsk::RECORD_BYTES]], sf: u32, p: &TxParams) -> Result<TxStream, TxError> {
         let mut pieces = Self::lead(p)?;
-        pieces.push(Piece::Record(record, sf));
+        pieces.extend(records.iter().map(|r| Piece::Record(*r, sf)));
         pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));
         let mut s = Self::empty();
         s.lengths = pieces.iter().map(|q| match q {

@@ -22,12 +22,28 @@ pub const LAYOUT_STREAM_PREVIEW: u8 = 5;
 pub fn is_stream(mode: u8) -> bool {
     mode == LAYOUT_STREAM || mode == LAYOUT_STREAM_PREVIEW
 }
+/// Layout 5 with 0 objects of stream (EXPERIMENT, the two-way link): ONE object, the preview's length (2 bytes, big
+/// endian), the preview, the stream. A burst of the link carries one object, and its packets go in order: the
+/// preview comes first by itself.
+pub fn is_joined(l: &Layout) -> bool {
+    l.mode == LAYOUT_STREAM_PREVIEW && l.cols == 0
+}
+
+pub fn join_preview(preview: &[u8], stream: &[u8]) -> Vec<u8> {
+    [&(preview.len() as u16).to_be_bytes()[..], preview, stream].concat()
+}
+
+/// Where the stream begins in such an object; None: its first bytes are not known yet.
+pub fn joined_at(d: &[u8], known: &[bool]) -> Option<usize> {
+    (d.len() >= 2 && known.len() >= 2 && known[0] && known[1]).then(|| 2 + u16::from_be_bytes([d[0], d[1]]) as usize)
+}
+
 pub const PREVIEW_SCALE: u32 = 4;
 pub const PREVIEW_QUALITY: u32 = 20;
 pub const STRIP_HEIGHT: u32 = 64;
 
 pub fn n_tiles(l: &Layout) -> usize {
-    l.cols as usize * l.rows as usize
+    l.cols.max(1) as usize * l.rows as usize
 }
 
 pub fn first_tile_obj(l: &Layout) -> usize {
@@ -36,7 +52,8 @@ pub fn first_tile_obj(l: &Layout) -> usize {
 
 /// (left, top, right, bottom) of every tile, row-major.
 pub fn tile_boxes(l: &Layout) -> Vec<(u32, u32, u32, u32)> {
-    let (w, h, c, r) = (l.width as u32, l.height as u32, l.cols as u32, l.rows as u32);
+    // (is_joined: no column of its own, the picture is one)
+    let (w, h, c, r) = (l.width as u32, l.height as u32, l.cols.max(1) as u32, l.rows as u32);
     let xs: Vec<u32> = (0..=c).map(|i| (2 * i * w + c) / (2 * c)).collect();
     let ys: Vec<u32> = (0..=r).map(|j| (2 * j * h + r) / (2 * r)).collect();
     let mut out = Vec::with_capacity((c * r) as usize);
@@ -143,11 +160,11 @@ pub fn object_label(l: Option<&Layout>, obj: usize) -> String {
         return if crate::receiver::n_objects(l) == 1 { "file".into() } else { format!("part {}", obj + 1) };
     }
     if is_stream(l.mode) {
-        let first = usize::from(l.mode == LAYOUT_STREAM_PREVIEW);
+        let first = usize::from(l.mode == LAYOUT_STREAM_PREVIEW && !is_joined(l));
         if obj < first {
             return "preview".into();
         }
-        return if l.cols == 1 { "picture".into() } else { format!("part {}", obj - first + 1) };
+        return if l.cols <= 1 { "picture".into() } else { format!("part {}", obj - first + 1) };
     }
     let mut obj = obj;
     if l.mode == LAYOUT_PREVIEW {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,9 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.phonon.ui.FrontLine
 import org.phonon.ui.LinkLine
 import org.phonon.ui.LinkModel
 import org.phonon.ui.RxModel
+import org.phonon.ui.RxPacketStrip
 import org.phonon.ui.Settings
 import org.phonon.ui.SettingsStore
 import org.phonon.ui.fieldHeight
@@ -134,8 +137,9 @@ private fun NowCard() {
                     Text(v.partner.ifEmpty { "?" }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     val i = v.incoming
                     Text(when {
-                        v.sending -> tr("Sending") + " · " + v.modem
-                        i != null && i.of > 0 && i.missing > 0 -> trf("Receiving: %d %%", 100 * (i.of - i.missing) / i.of)
+                        v.sending -> tr("Sending") + " · " + LinkModel.onAir
+                        i != null && i.of > 0 && i.missing > 0 -> trf("Receiving: %d %%", 100 * (i.of - i.missing) / i.of) + " · " + i.modem + snr()
+                        i != null -> tr("Receiving") + " · " + i.modem + snr()
                         else -> tr("Listening")
                     }, style = monoStyle(12, color = if (v.sending) t.air else t.ok), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -229,13 +233,13 @@ private fun Line(l: LinkLine) {
             .border(1.dp, t.line, shape).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (l.kind) {
                 "text" -> SelectionContainer { Text(l.text, fontSize = 16.sp) }
-                "picture" -> l.picture?.let {
-                    Image(it, l.text.ifEmpty { tr("Picture") }, Modifier.widthIn(max = 296.dp).heightIn(max = 296.dp).clip(RoundedCornerShape(8.dp)))
-                } ?: Head(Ico.Img, l.text.ifEmpty { tr("Picture") })
-                else -> Head(Ico.File, l.text)
+                "picture" -> Picture(l)
+                else -> Head(Ico.File, l.text.ifEmpty { tr("A message or a file is coming") })
             }
+            // (the packets of what comes now; the map is the receiver's, there is one)
+            if (l.state == "coming") { if (l.of > 0) RxPacketStrip() else Spacer(Modifier.height(24.dp)) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(listOf(l.time, stateWords(l)).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.weight(1f, fill = false),
+                Text(listOf(l.time, l.modem, stateWords(l)).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.weight(1f, fill = false),
                     style = monoStyle(11, color = when (l.state) { "failed" -> t.bad; "delivered" -> t.ok; else -> t.muted }))
                 if (l.state == "waiting" && l.id >= 0) Icon2(Ico.Close, Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
                     .semantics { contentDescription = tr("Do not send") }.clickable { LinkModel.drop(l) }.padding(8.dp), t.muted)
@@ -243,6 +247,29 @@ private fun Line(l: LinkLine) {
         }
     }
 }
+
+/** A picture; one that comes: its place in its own shape, then the preview, then its exact rows down to the line. */
+@Composable
+private fun Picture(l: LinkLine) {
+    val name = l.text.ifEmpty { tr("Picture") }
+    val (w, h) = l.size
+    val shape = RoundedCornerShape(8.dp)
+    val p = l.picture
+    if (w <= 0 || h <= 0) {
+        if (p != null) Image(p, name, Modifier.widthIn(max = PICTURE_MAX).heightIn(max = PICTURE_MAX).clip(shape)) else Head(Ico.Img, name)
+        return
+    }
+    val fit = PICTURE_MAX / maxOf(w, h)
+    Box(Modifier.size(fit * w, fit * h).clip(shape).background(tok().raised), contentAlignment = Alignment.Center) {
+        if (p != null) Image(p, name, Modifier.matchParentSize()) else Head(Ico.Img, tr("A picture is coming"))
+        if (l.state == "coming" && p != null) FrontLine(Modifier.matchParentSize())
+    }
+}
+
+private val PICTURE_MAX = 296.dp
+
+/** How well the last reception was heard. */
+private fun snr() = RxModel.status?.snrDb?.let { String.format(java.util.Locale.US, " · %.1f dB", it) } ?: ""
 
 @Composable
 private fun Head(ico: Ico, text: String) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -255,6 +282,8 @@ private fun stateWords(l: LinkLine): String = when (l.state) {
     "waiting" -> if (LinkModel.linked && l.to.equals(LinkModel.view.partner, ignoreCase = true)) tr("next") else if (l.to.isEmpty()) tr("waiting") else trf("waits for a link with %s", l.to)
     "sending" -> if (l.of > 0) trf("arrived %d %%", 100 * (l.of - l.missing) / l.of) else tr("sending")
     "delivered" -> tr("delivered")
+    "coming" -> if (l.of > 0) "${100 * (l.of - l.missing) / l.of} %" else tr("coming")
+    "stopped" -> tr("not whole: goes on at the next link")
     "failed" -> tr("not sent") + if (l.why.isNotEmpty() && l.why != tr("not sent")) ": ${l.why}" else ""
     else -> ""
 }

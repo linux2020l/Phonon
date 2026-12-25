@@ -127,14 +127,14 @@ impl Default for Carried {
 }
 
 /// Does the layout have a first object of its own length?
-fn has_first(mode: u8) -> bool {
-    mode == crate::picture::LAYOUT_PREVIEW || mode == crate::picture::LAYOUT_STREAM_PREVIEW
+fn has_first(l: &Layout) -> bool {
+    l.mode == crate::picture::LAYOUT_PREVIEW || l.mode == crate::picture::LAYOUT_STREAM_PREVIEW && !crate::picture::is_joined(l)
 }
 
 impl Carried {
     /// What a header says of these objects; Err when it could not (they must be one string cut evenly).
     pub fn of(l: &Layout, codec: u8, objects: &[&[u8]]) -> Result<Carried, String> {
-        let own = usize::from(has_first(l.mode)).min(objects.len());
+        let own = usize::from(has_first(l)).min(objects.len());
         let bytes = |o: &[&[u8]]| u32::try_from(o.iter().map(|v| v.len()).sum::<usize>()).map_err(|_| "over 4 GB".to_string());
         let c = Carried { codec, first: bytes(&objects[..own])?, rest: bytes(&objects[own..])? };
         let says = c.contents(l);
@@ -145,7 +145,7 @@ impl Carried {
     }
 
     pub fn contents(&self, l: &Layout) -> Contents {
-        let own = has_first(l.mode);
+        let own = has_first(l);
         let n = crate::receiver::n_objects(l) - usize::from(own);
         Contents { codec: self.codec, first: own.then_some(self.first), n: n.max(1) as u16, rest: self.rest }
     }
@@ -200,8 +200,8 @@ pub enum LayoutError {
 
 /// The layout fields as they came -> the layout: the one check for a header (PROTOCOL 5.1) and
 /// for an M-FSK description (19.3), so that nothing after it has to doubt a size, a number of
-/// objects or strips. A grid half of 0 reads as 1 (layouts 0-3); a stream's halves are 1..15,
-/// with strips that fit the height (10.1).
+/// objects or strips. A grid half of 0 reads as 1 (layouts 0-3); a stream's halves are 1..15
+/// (EXPERIMENT: 0 objects in layout 5, picture::is_joined), with strips that fit the height (10.1).
 pub fn check_layout(mode: u8, width: u16, height: u16, grid: u8) -> Result<Layout, LayoutError> {
     if mode > MAX_LAYOUT {
         return Err(LayoutError::Newer(mode));
@@ -211,10 +211,12 @@ pub fn check_layout(mode: u8, width: u16, height: u16, grid: u8) -> Result<Layou
         return Err(LayoutError::Bad(problem));
     }
     let (cols, rows) = (grid >> 4, grid & 15);
-    if crate::picture::is_stream(mode) && (cols == 0 || !crate::av1_picture::strips_valid(height as usize, rows as usize)) {
+    if crate::picture::is_stream(mode) && (cols == 0 && mode != crate::picture::LAYOUT_STREAM_PREVIEW || !crate::av1_picture::strips_valid(height as usize, rows as usize)) {
         return Err(LayoutError::Bad(format!("{rows} strips in {cols} objects do not fit {height} rows")));
     }
-    Ok(Layout { mode, width, height, cols: cols.max(1), rows: rows.max(1) })
+    // (a stream's columns stand as they came: 0 in layout 5 is the link's one object, picture::is_joined)
+    let cols = if crate::picture::is_stream(mode) { cols } else { cols.max(1) };
+    Ok(Layout { mode, width, height, cols, rows: rows.max(1) })
 }
 
 /// The coded bytes. Err: a modem or FEC name not in the tables, or fields every receiver refuses
@@ -263,8 +265,8 @@ fn fields(h: &Header) -> Result<Vec<u8>, String> {
     if w == 0 || h_ == 0 || (l.mode == 0 && (l.width, l.height) != (0, 0)) || (l.mode == 3 && l.height != 0) {
         return Err(format!("layout {} of {} x {}", l.mode, l.width, l.height));
     }
-    let (first, rest) = if has_first(l.mode) { (c.first, c.rest) } else { (c.rest >> 23, c.rest & MAX_PICTURE) };
-    if !has_first(l.mode) && c.first != 0 {
+    let (first, rest) = if has_first(l) { (c.first, c.rest) } else { (c.rest >> 23, c.rest & MAX_PICTURE) };
+    if !has_first(l) && c.first != 0 {
         return Err(format!("layout {} has no preview", l.mode));
     }
     let mut f = Vec::with_capacity(polar::FIELD_BITS);
@@ -349,7 +351,7 @@ pub fn decode_soft(llr: &[f64], newer: &mut Vec<Newer>) -> Option<Header> {
     if crate::analog::is_analog(&modem) && mode != crate::picture::LAYOUT_IMAGE {
         return None;
     }
-    let carried = if has_first(mode) { Carried { codec, first, rest } } else { Carried { codec, first: 0, rest: rest | first.checked_mul(1 << 23)? } };
+    let carried = if has_first(&layout) { Carried { codec, first, rest } } else { Carried { codec, first: 0, rest: rest | first.checked_mul(1 << 23)? } };
     Some(Header { modem, fec: fec.to_string(), depth: DEPTHS[depth as usize], n_blocks,
                   first_block, image_id, layout, total_blocks: total, postamble, round, rv, carried })
 }
@@ -562,6 +564,21 @@ mod tests {
     }
 
     /// What the header says of the objects gives back their lengths; objects not cut evenly cannot be said.
+    /// The link's picture with its preview in one object: the zero of its columns comes back, and one length says it all.
+    #[test]
+    fn joined_preview() {
+        let l = Layout { mode: 5, width: 160, height: 120, cols: 0, rows: 2 };
+        assert!(crate::picture::is_joined(&l) && l.problem().is_none());
+        let object = crate::picture::join_preview(&[1; 40], &[2; 300]);
+        let carried = Carried::of(&l, CODEC_AV1, &[&object]).unwrap();
+        assert_eq!((carried.first, carried.rest), (0, 342));
+        let h = Header { modem: "room-qpsk".into(), fec: "ldpc12".into(), depth: 8, n_blocks: 1, first_block: 0, image_id: 7, layout: l, total_blocks: 1, postamble: false, round: 0, rv: 0, carried };
+        let back = decode(&encode(&h).unwrap(), &mut vec![]).unwrap();
+        assert_eq!((&back, crate::receiver::n_objects(&back.layout)), (&h, 1));
+        assert_eq!(crate::picture::joined_at(&object, &vec![true; object.len()]), Some(42));
+        assert_eq!(crate::picture::joined_at(&object, &[true, false, true]), None);
+    }
+
     #[test]
     fn carried_objects() {
         let o = |n: usize| vec![7u8; n];

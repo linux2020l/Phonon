@@ -35,15 +35,20 @@ data class LinkLine(
     val time: String,
     /** the core's number of ours; -1: not handed to it yet */
     val id: Int = -1,
-    /** ours: "preparing", "waiting", "sending", "delivered", "failed" (then [why]) */
+    /** ours: "preparing", "waiting", "sending", "delivered", "failed" (then [why]); the partner's: "coming", "stopped" (the
+     *  link ended before it was whole), "" (here) */
     val state: String = "",
     val why: String = "",
-    /** ours: the packets the partner still lacks, of all; 0 of 0: it has not said */
+    /** the packets still lacking, of all (ours: at the partner's); 0 of 0: not known */
     val missing: Int = 0,
     val of: Int = 0,
     /** ours, waiting: the partner it is for */
     val to: String = "",
     val picture: ImageBitmap? = null,
+    /** it goes, or came, with that ("": not begun) */
+    val modem: String = "",
+    /** a coming picture's size: its place is there before it is */
+    val size: List<Int> = listOf(0, 0),
 )
 
 /**
@@ -63,8 +68,10 @@ object LinkModel {
     private const val LINES_MAX = 200
     /** Seconds of our sound that a goodbye waits for. */
     private const val CUT_S = 3.0
-    /** Pictures go as AV1 in strips: what has come of them shows from the top. */
-    private const val PICTURE_MODE = "av1-8"
+    /** Pictures go as AV1 in strips with a preview: all of it shows blurred first, then sharp from the top. */
+    private const val PICTURE_MODE = "av1-8p"
+    /** The pause before a reply without a radio: nothing has to be switched. */
+    private const val PAUSE_AIR_S = 0.5
     private const val PICTURE_QUALITY = 50
 
     var view by mutableStateOf(LinkView())
@@ -79,6 +86,9 @@ object LinkModel {
     /** From the call or the answer until goodbye is said: the speaker is the link's. */
     val active: Boolean get() = view.state == "calling" || view.state == "linked" || view.state == "ending"
     val linked: Boolean get() = view.state == "linked"
+    /** What our sound now on air goes with. */
+    var onAir by mutableStateOf("")
+        private set
 
     internal var sink: () -> PcmSink = { Player() }
 
@@ -175,11 +185,15 @@ object LinkModel {
     internal fun over() {
         rx = null
         asked.clear()
+        // (the next listening's station is a new one: not in that link, nothing put off for it)
+        busy = false
+        old = false
         player?.stop()
         RxModel.post {
             if (view.state != "idle") note(tr("Listening stopped: the link is over"))
             view = LinkView()
             preparing = false
+            coming(view)
             for (i in lines.indices) if (lines[i].state in OPEN) lines[i] = lines[i].copy(state = "failed", why = tr("not sent"))
             Notices.changed()
         }
@@ -198,7 +212,7 @@ object LinkModel {
         old = busy
         if (old) return
         val vox = s.linkRadio && !s.linkHand
-        show(r.linkOpen(s.linkName, if (s.linkRadio) s.linkPauseS.toDouble() else 1.0,
+        show(r.linkOpen(s.linkName, if (s.linkRadio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
             if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, s.linkRadio && s.linkHand, s.linkRadio && s.fmEmphasisComp))
     }
     @Volatile private var busy = false                   // the station is not idle
@@ -206,7 +220,7 @@ object LinkModel {
     /** The core's word about the link, from RxModel.event. */
     internal fun event(r: CoreReceiver, e: RxEvent.OfLink) {
         when (e) {
-            is RxEvent.LinkSend -> play(r, e.data)
+            is RxEvent.LinkSend -> { RxModel.post { onAir = e.modem }; play(r, e.data) }
             is RxEvent.LinkState -> show(e.view)
             is RxEvent.LinkNews -> news(r, e)
             is RxEvent.LinkLog -> LinkLog.line(e.t, e.line)
@@ -221,21 +235,47 @@ object LinkModel {
             view = v
             v.items.forEachIndexed { i, item ->
                 val sends = i == 0 && v.state == "linked" && item.to.equals(v.partner, ignoreCase = true)
-                changeOurs(item.id) { it.copy(state = if (sends) "sending" else "waiting", missing = item.missing, of = item.of, to = item.to) }
+                changeOurs(item.id) { it.copy(state = if (sends) "sending" else "waiting", missing = item.missing, of = item.of, to = item.to, modem = item.modem) }
             }
+            coming(v)
             Notices.changed()
         }
     }
 
+    /** The partner's object on its way: its line stands from its header on, before any of it is here. One that an
+     *  ended link broke off goes on in the same line. */
+    private fun coming(v: LinkView) {
+        val now = v.incoming
+        for (i in lines.indices) if (lines[i].state == "coming" && lines[i].id != now?.id) lines[i] = lines[i].copy(state = "stopped")
+        if (now == null) return
+        var i = theirs(now.id)
+        if (i < 0) {
+            add("file", "", mine = false, state = "coming")
+            i = lines.size - 1
+        }
+        // (an M-FSK block does not say what it is a part of until the fourth: what was known stays)
+        lines[i] = lines[i].let { it.copy(id = now.id, state = "coming", missing = now.missing, of = now.of, modem = now.modem,
+            kind = now.kind.ifEmpty { it.kind }, size = if (now.kind.isEmpty()) it.size else now.size) }
+    }
+
+    /** Where the line of the partner's object [id] is that is not here whole; -1: none. */
+    private fun theirs(id: Int) = lines.indexOfLast { !it.mine && it.id == id && (it.state == "coming" || it.state == "stopped") }
+
+    /** RxModel has drawn what there is of a picture (UI thread). */
+    internal fun drawn(p: ImageBitmap) {
+        val i = lines.indexOfLast { it.state == "coming" && it.kind == "picture" }
+        if (i >= 0) lines[i] = lines[i].copy(picture = p)
+    }
+
     private fun news(r: CoreReceiver, e: RxEvent.LinkNews) {
         AppLog.event("link: ${e.what}")                  // (no name: it may be personal)
-        if (e.what == "received") return received(r)
+        if (e.what == "received") return received(r, e)
         RxModel.post {
             when (e.what) {
                 "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null))
                 "linked" -> note(trf("Linked with %s", e.name.ifEmpty { "?" }))
                 "no_answer" -> note(if (e.name.isEmpty()) tr("Nobody answered") else trf("%s does not answer", e.name))
-                "delivered" -> changeOurs(e.id) { it.copy(state = "delivered", missing = 0) }
+                "delivered" -> changeOurs(e.id) { it.copy(state = "delivered", missing = 0, modem = e.modem) }
                 "lost" -> note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name))
                 "ended" -> note(tr("The link is over"))
             }
@@ -244,14 +284,19 @@ object LinkModel {
 
     /** The partner's object is whole: RxModel has opened and saved it as any reception, its changes are in the queue
      *  before ours. */
-    private fun received(r: CoreReceiver) {
+    private fun received(r: CoreReceiver, e: RxEvent.LinkNews) {
+        // (a short text came in frames: RxModel knows nothing of it)
+        if (e.text.isNotEmpty()) return RxModel.post {
+            here(e, "text", e.text)
+            Notices.received(Notices.Got("Message", e.name, true, null))
+        }
         val info = runCatching { r.fileInfo(RxModel.receivedDir.path, "") }.getOrNull()?.takeIf { !it.isEmpty() }
         RxModel.post {
             when {
-                info?.text == true -> add("text", info.message ?: "", mine = false)
-                info != null -> add("file", RxModel.savedFile?.let { File(it).name } ?: info.name ?: tr("File"), mine = false)
+                info?.text == true -> here(e, "text", info.message ?: "")
+                info != null -> here(e, "file", RxModel.savedFile?.let { File(it).name } ?: info.name ?: tr("File"))
                 else -> {
-                    val n = add("picture", "", mine = false)
+                    val n = here(e, "picture", "")
                     Jobs.submit("link-picture") {
                         val p = runCatching { r.picturePixels()?.let(::thumbnail) }.getOrNull()
                         RxModel.post { change(n) { it.copy(picture = p) } }
@@ -259,6 +304,13 @@ object LinkModel {
                 }
             }
         }
+    }
+
+    /** The partner's object is whole: in the line it came in, or in a new one. */
+    private fun here(e: RxEvent.LinkNews, kind: String, text: String): Long {
+        val n = theirs(e.id).let { if (it >= 0) lines[it].n else add(kind, text, mine = false) }
+        change(n) { it.copy(kind = kind, text = text, state = "", missing = 0, modem = e.modem) }
+        return n
     }
 
     // ---- what is sent

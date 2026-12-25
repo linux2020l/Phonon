@@ -911,8 +911,9 @@ impl Transmitter {
         let t = self.tx();
         match (&t.strips, &t.file_plain) {
             (Some((stream, l, None, codec)), _) => Ok((*l, stream.clone(), *codec)),
+            (Some((stream, l, Some(preview), codec)), _) => Ok((Layout { cols: 0, ..*l }, Arc::new(ic::picture::join_preview(preview, stream)), *codec)),
             (None, Some(bytes)) => Ok((file_layout(1), bytes.clone(), ic::packet::CODEC_FILE)),
-            _ => Err(state("the link takes a picture in strips without a preview, or a file")),
+            _ => Err(state("the link takes a picture in strips, or a file")),
         }
     }
 

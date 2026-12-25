@@ -1045,7 +1045,7 @@ object RxModel {
             null
         }
         // the fronts also without a picture yet (the parts are known before any is drawn)
-        post { if (receiver === r) { if (pic != null) picture = pic; fronts = f } }
+        post { if (receiver === r) { if (pic != null) { picture = pic; LinkModel.drawn(pic) }; fronts = f } }
     }
 
     private val painter = org.phonon.app.LatestWorker("picture")

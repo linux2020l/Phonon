@@ -457,13 +457,15 @@ sealed interface RxEvent {
     sealed interface OfLink : RxEvent
     /** a frame of a link heard, ours or not */
     @Serializable data class Link(val text: String = "", @SerialName("snr_db") val snrDb: Double? = null) : OfLink
-    /** the station has something to send: take it (CoreReceiver.linkTake), play it, then linkSent */
-    @Serializable data class LinkSend(val data: Boolean = false) : OfLink
+    /** the station has something to send: take it (CoreReceiver.linkTake), play it, then linkSent. [data]: a content of
+     *  ours ([id]: LinkItem), not a frame: [packets] of its [of] (0: a short text) */
+    @Serializable data class LinkSend(val data: Boolean = false, val id: Int = 0, val modem: String = "", val packets: Int = 0, val of: Int = 0) : OfLink
     data class LinkState(val view: LinkView) : OfLink
     /** a line for the link's log; [t]: seconds of sound */
     @Serializable data class LinkLog(val t: Double = 0.0, val line: String = "") : OfLink
-    /** told once: "ringing", "linked", "no_answer", "delivered", "received", "lost", "ended"; [name]: the partner */
-    @Serializable data class LinkNews(val what: String = "", val name: String = "", val id: Int = 0, val label: String = "") : OfLink
+    /** told once: "ringing", "linked", "no_answer", "delivered", "received", "lost", "ended"; [name]: the partner;
+     *  [text]: received, a short text's words; [modem]: delivered or received with it */
+    @Serializable data class LinkNews(val what: String = "", val name: String = "", val id: Int = 0, val label: String = "", val text: String = "", val modem: String = "") : OfLink
 
     companion object {
         /** The event the core sent as [kind] + [json]. */
@@ -504,6 +506,11 @@ data class LinkItem(
     val of: Int = 0,
     /** ours: the partner it is for */
     val to: String = "",
+    /** it goes, or comes, with that ("": not begun) */
+    val modem: String = "",
+    /** the partner's: "picture" with its size, "file" (a longer text too), "" (not known yet) */
+    val kind: String = "",
+    val size: List<Int> = listOf(0, 0),
 )
 
 /** The two-way link as it is now (phonon-api link.rs LinkView). */

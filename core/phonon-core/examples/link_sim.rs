@@ -25,8 +25,14 @@ use phonon_core::mfsk::{self, Block};
 use phonon_core::tx::TxParams;
 
 const FRAME_NEED_DB: f64 = -7.0;
-/// From the end until the receiver has told (link_audio latency; the data 0.8 s before their end, less some CPU time).
-const FRAME_TOLD_S: f64 = 1.7;
+/// A frame is seen to begin so long after its start, over so many dB (link_audio frame).
+const HINT_S: f64 = 1.0;
+const HINT_NEED_DB: f64 = -2.0;
+/// Objects under this size go as short texts.
+const TEXT_BYTES: usize = 40;
+/// From the end until the receiver has told (link_audio latency: 0.1 s and the sound cards' buffers; the data 0.8 s before
+/// their end, less some CPU time).
+const FRAME_TOLD_S: f64 = 0.4;
 const DATA_TOLD_S: f64 = 0.2;
 
 /// margin_cal.json "db ... still".
@@ -79,6 +85,8 @@ impl Fade {
 #[derive(Clone, Debug)]
 enum What {
     Frame(Frame),
+    /// a short text of two frames
+    Text { id: u16 },
     /// `first`: the first packet's number
     Data { id: u16, first: usize, packets: usize, step: usize },
 }
@@ -156,6 +164,7 @@ impl World {
                     self.session = f.session();
                     (What::Frame(f), self.cfg.frame_s)
                 }
+                Do::Text { id } => (What::Text { id }, 2.0 * self.cfg.frame_s),
                 Do::Data { id, packets, step } => {
                     let s = &self.cfg.ladders[0][step as usize];
                     let next = self.next.entry((id, s.symbol)).or_insert(0);
@@ -217,7 +226,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             w.out.after_end |= w.out.linked_at > 0.0 && w.st[who].state == State::Idle;
                             let id = (1 + who as u16) << 8 | i as u16;
                             w.bytes.insert(id, b);
-                            w.st[who].send(now, id, b, false)
+                            if b < TEXT_BYTES { w.st[who].send_text(now, id) } else { w.st[who].send(now, id, b, false) }
                         }
                         Tap::End => w.st[who].end(now),
                         Tap::Off => w.off[who] = now,
@@ -242,6 +251,15 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                                 front.get(&id).map(|&symbol| { let d = &have[&(id, symbol)]; Lack { missing: d.k() - d.rank(), symbol } })
                             };
                             w.st[to].frame(now, &f, guess, &of)
+                        }
+                        What::Text { id } => {
+                            let snr = w.snr(to, (a.start + a.end) / 2.0);
+                            let heard = (0..2).filter(|_| w.passes(snr, FRAME_NEED_DB)).count();
+                            if heard == 0 { continue; }
+                            let again = w.whole.contains(&id);
+                            if heard == 2 { w.whole.insert(id); }
+                            let (session, guess) = (w.st[a.from].session(), snr + 1.5 * w.r.normal());
+                            w.st[to].text(now, session, id, 2 - heard, guess, again)
                         }
                         What::Data { id, first, packets, step } => {
                             let s = cfg.ladders[0][step].clone();
@@ -270,7 +288,15 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                 3 => {
                     let a = &w.air[i];
                     let to = 1 - a.from;
-                    if !w.air.iter().any(|b| b.from == to && b.end > a.start && b.start < a.end) { let end = a.end + DATA_TOLD_S; w.st[to].busy(end); }
+                    let until = match a.what {
+                        What::Data { .. } => a.end + DATA_TOLD_S,
+                        // (seen to begin, then its first frame told: it says that another one follows)
+                        What::Text { .. } if now > a.start + 1.2 => a.end + FRAME_TOLD_S,
+                        _ => a.start + self::frame_s() + FRAME_TOLD_S,
+                    };
+                    let snr = w.snr(to, now);
+                    let seen = matches!(a.what, What::Data { .. }) || snr > if now > a.start + 1.2 { FRAME_NEED_DB } else { HINT_NEED_DB };
+                    if seen && !w.air.iter().any(|b| b.from == to && b.end > a.start && b.start < now) { w.st[to].busy(until); }
                 }
                 _ => w.st[i].answer(now),
             }
@@ -279,7 +305,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
             let (start, end, data) = (w.air[a].start, w.air[a].end, matches!(w.air[a].what, What::Data { .. }));
             events.push((end, 1, a));
             events.push((end + if data { DATA_TOLD_S } else { FRAME_TOLD_S } - 0.01, 2, a));
-            if data { events.push((start + 1.5, 3, a)); }
+            if data { events.push((start + 1.5, 3, a)); } else { events.push((start + HINT_S, 3, a)); }
+            if matches!(w.air[a].what, What::Text { .. }) { events.push((start + frame_s() + FRAME_TOLD_S, 3, a)); }
         }
         for (who, t) in tells {
             match &t {
@@ -348,7 +375,7 @@ fn random_session(seed: u64, trace: bool) -> Outcome {
     let cfg = Config { margin_db: u(0.0, 4.0), extra: u(0.0, 0.3), ..config(ladder, u(0.1, 6.0), u(5.0, 60.0)) };
     let mut taps = vec![(0.0, 0, Tap::Call)];
     if u(0.0, 1.0) < 0.2 { taps.push((u(0.0, 3.0), 1, Tap::Call)); }
-    for who in 0..2 { for _ in 0..u(0.0, 4.0) as usize { taps.push((u(0.0, 200.0), who, Tap::Send(u(10.0, 8000.0) as usize))); } }
+    for who in 0..2 { for _ in 0..u(0.0, 4.0) as usize { let text = u(0.0, 1.0) < 0.4; taps.push((u(0.0, 200.0), who, Tap::Send(if text { 20 } else { u(TEXT_BYTES as f64, 8000.0) as usize }))); } }
     if u(0.0, 1.0) < 0.3 { taps.push((u(5.0, 300.0), u(0.0, 2.0) as usize, Tap::End)); }
     if u(0.0, 1.0) < 0.3 { taps.push((u(5.0, 300.0), u(0.0, 2.0) as usize, Tap::Off)); }
     if u(0.0, 1.0) < 0.3 { taps.push((u(100.0, 600.0), 0, Tap::Call)); }
@@ -378,6 +405,26 @@ fn stress(n: usize, first: usize) {
     let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for (i, f) in &faults { let e = kinds.entry(f.chars().filter(|c| !c.is_ascii_digit() && *c != '.').collect()).or_insert((0, *i)); e.0 += 1; }
     for (k, (c, i)) in kinds { println!("  {c} x {k} (first: seed {})", first + i); }
+}
+
+/// Both users send a short text at the same moment, on a good channel: does either never arrive, how long do both take.
+/// `one`: that session alone, line by line.
+fn texts(n: usize, one: Option<usize>) {
+    for turn_s in [0.5, 1.0, 3.0, 7.0] {
+        let cfg = config(radio(5, None), turn_s, 45.0);
+        let path = Path { snr: [15.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.02, turn_b: turn_s };
+        let v = on_all_cores(one.map_or(n, |_| 1), |i| {
+            let i = one.unwrap_or(i);
+            let near = Rng::new(i as u64).uniform();
+            let taps = [(0.0, 0, Tap::Call), (60.0, 0, Tap::Send(20)), (60.0 + near, 1, Tap::Send(20)), (60.5, 0, Tap::Send(20)), (61.0, 1, Tap::Send(20))];
+            let o = session(&cfg, path, &taps, Some(2.5), 9_000 + i as u64, one.is_some());
+            (o.linked_at > 0.0).then(|| (o.delivered == [2, 2]).then(|| o.delivered_at[0].max(o.delivered_at[1]) - 60.0))
+        });
+        let v: Vec<Option<f64>> = v.into_iter().flatten().collect();
+        let ok: Vec<f64> = v.iter().flatten().copied().collect();
+        if let Some(i) = v.iter().position(|v| v.is_none()) { print!("(the first: {i}) "); }
+        println!("two texts each at once, pause {turn_s} s: {} of {} sessions not whole; the last after {:.0} s, 99 % {:.0} s, longest {:.0} s", v.len() - ok.len(), v.len(), part(&ok, 0.5), part(&ok, 0.99), part(&ok, 1.0));
+    }
 }
 
 const CHANNELS: [(&str, Path); 5] = [
@@ -468,6 +515,7 @@ fn main() {
     match a.first().map(|s| s.as_str()) {
         Some("facts") => facts(),
         Some("stress") => stress(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(100_000), a.get(2).and_then(|n| n.parse().ok()).unwrap_or(0)),
+        Some("texts") => texts(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(20_000), a.get(2).and_then(|n| n.parse().ok())),
         Some("burst") => burst(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
         Some("oneway") => oneway(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
         Some("one") => { println!("{:?}", random_session(a[1].parse().expect("a seed"), true)); }
@@ -480,6 +528,6 @@ fn main() {
                 println!("   {name:36} {:5.1} % {m:4.0} / {p:4.0} s", ok * 100.0);
             }
         }
-        _ => println!("facts | stress [N [FIRST]] | one SEED | burst [BYTES] | oneway [BYTES] | talk SNR FADE_DB BYTES"),
+        _ => println!("facts | stress [N [FIRST]] | one SEED | texts [N [SEED]] | burst [BYTES] | oneway [BYTES] | talk SNR FADE_DB BYTES"),
     }
 }

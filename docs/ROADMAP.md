@@ -302,6 +302,25 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   (4 sessions each): frames a session 12 -> 7.8 by air, 8 -> 5.8 by radio, 12 000 bytes by radio 118 -> 78 s. Each listening with a link now
   leaves its log in `links/` of the app's folder (LinkLog.kt; no names, no contents). Not tried live since, nor the radios.
   Contents waiting to be sent are lost when listening is stopped (shown as "not sent").
+  **Faster exchange and a live chat, 2026-12-25** (same branch, from run 50's lessons):
+  - A text of up to 36 letters by air (54 by radio) goes in fsk16's frames themselves, 18 letters each, not in a file object:
+    one sentence, call and answer included, 10 -> 6 s (sound simulator). Letters outside KOI8-U or a longer text: an
+    object as before, in an OFDM block no deeper than it needs.
+  - A frame is told 0.1 s after its block instead of 1.1-2.0 s: the receiver tries a loud start at once and its ordinary
+    way goes on beside it (24 seeds each from -7.5 to +10 dB, nothing lost; sensitivity of all modems the same).
+  - The pause before a reply by air 1 -> 0.5 s. A bolder choice of the step was measured and dropped: slack 1, 0.5 or 0 dB,
+    the same times.
+  - Files gain little (28 sessions each, median / longest, s): 20 kB at 11 +- 3 dB 50 / 122 -> 48 / 116, at 17 +- 3 dB
+    24 / 90 -> 22 / 22, 5 kB at 7 +- 3 dB 30 / 126 -> 28 / 92.
+  - **Both writing at the same moment** was the weak place: two texts each way took 39 s, and with a radio's
+    pause of 7 s 1 % of the sessions lost one. Now 30 s and 0 of 80,000 (link_sim texts): a station whose own text is unanswered says it again right after its receipt for the
+    partner's, and the wait before a repeat no longer grows (grown, it cancelled the difference between caller and called).
+  - A picture goes with its preview in the link's one object (layout 5 with 0 objects of stream: the preview's length, the
+    preview, the stream). The chat shows its place from the header on, then the preview with the exact rows over it, the
+    packet map under it, and the modem of every line.
+  - **Echo is not solved** (simulated rooms, 15 dB, share heard): fsk16's frames 0 % at 3 m in a room of RT 0.4 s and 0 %
+    from another room, while fsk64's short block (4 s) passes 100 / 80 %, room-bpsk 100 / 100 %, room-qpsk-x3 and -x6
+    100 / 100 %, wide-room-qpsk 23 / 13 %. The link dies of its frames where its data would still pass.
 
 ## 2. Release 1.0
 

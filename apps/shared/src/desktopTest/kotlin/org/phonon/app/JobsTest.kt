@@ -17,7 +17,9 @@ class JobsTest {
         val running = AtomicInteger()
         val most = AtomicInteger()
         val done = CountDownLatch(2 + Jobs.QUEUE)
+        val two = CountDownLatch(2)
         val job = {
+            two.countDown()
             most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
             gate.await(10, TimeUnit.SECONDS)
             running.decrementAndGet()
@@ -28,7 +30,11 @@ class JobsTest {
         val until = System.currentTimeMillis() + 60_000
         while (Jobs.busy() > 0 && System.currentTimeMillis() < until) Thread.sleep(20)
         // 2 run (blocked on the gate), 16 wait: all accepted; the next one is refused
-        repeat(2 + Jobs.QUEUE) { assertTrue(Jobs.submit("fill-$it", job), "job $it refused") }
+        // (the first two must RUN before the queue is filled: threads still alive from an earlier test take even
+        // them from the queue, and 18 jobs came faster than the threads woke; 2026-12-25)
+        repeat(2) { assertTrue(Jobs.submit("fill-$it", job), "job $it refused") }
+        assertTrue(two.await(10, TimeUnit.SECONDS), "two run")
+        repeat(Jobs.QUEUE) { assertTrue(Jobs.submit("fill-${it + 2}", job), "job ${it + 2} refused") }
         assertFalse(Jobs.submit("one-too-many") {}, "the queue must stay bounded")
         gate.countDown()
         assertTrue(done.await(10, TimeUnit.SECONDS), "every accepted job runs")

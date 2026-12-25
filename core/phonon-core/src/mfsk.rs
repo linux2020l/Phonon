@@ -1332,6 +1332,9 @@ pub const N_CANDIDATES: usize = 8;
 /// Frames scored after the best candidate before it is tried alone (try_ripe): 2 symbols,
 /// past its peak (a block's score is high over +-1 symbol around its start).
 const EARLY_FRAMES: usize = 8;
+/// [`Detector::look_ahead`]: whose short block, and every how many new frames (0.1 s).
+const AHEAD_SF: u32 = 4;
+const AHEAD_FRAMES: usize = 50;
 /// The offsets searched, Hz (as today's preamble).
 pub const SEARCH_HZ: f64 = 300.0;
 /// A cell counts at most this many times the noise (13 dB): a few very strong cells (speech
@@ -1553,6 +1556,14 @@ pub struct Detector {
     next_frame: usize,
     /// frames waiting for their ~2 s block's bin medians: power per kept bin
     raw: Vec<Vec<f32>>,
+    /// the look ahead of that block ([`Detector::look_ahead`]): the block before it, how many frames were here at the last
+    /// look, its best candidate that failed, and the frames of the blocks it decoded
+    before: Vec<Vec<f32>>,
+    looked: usize,
+    failed: Option<Candidate>,
+    ahead: Vec<(usize, usize)>,
+    /// (a test compares with and without)
+    looks_ahead: bool,
     /// frames per normalisation block (~2 s, at least 16)
     blk: usize,
     /// the recent blocks' median frame level (the floor's reference)
@@ -1645,7 +1656,7 @@ impl Detector {
             sf, m, l, hop: l / 4, nu, span: 2 * (m + nu) + 1, cells,
             fft: FftPlanner::new().plan_fft_forward(2 * l),
             work: vec![Complex64::new(0.0, 0.0); 2 * l],
-            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), track: None, rows: Vec::new(),
+            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), before: Vec::new(), looked: 0, failed: None, ahead: Vec::new(), looks_ahead: true, track: None, rows: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0; 3],
             pending: Default::default(), quiet_until: 0, early: Default::default(),
@@ -1732,6 +1743,11 @@ impl Detector {
 
     /// As score_cells, the offsets lo..=hi half bins only.
     fn score_range(&self, t: usize, cells: &[(usize, i64)], lo: i64, hi: i64) -> (f64, f64, i64) {
+        self.score_in(|f| &self.pn[f - self.pn_base], t, cells, lo, hi)
+    }
+
+    /// `row`: a normalised frame by its number.
+    fn score_in<'a>(&self, row: impl Fn(usize) -> &'a Vec<f32>, t: usize, cells: &[(usize, i64)], lo: i64, hi: i64) -> (f64, f64, i64) {
         let m = self.m as i64;
         let nu = self.nu as i64;
         let norm = std::f64::consts::LN_2 / cells.len() as f64;
@@ -1742,7 +1758,7 @@ impl Detector {
         for o in lo..=hi {
             let (mut s, mut u) = (0.0f64, 0.0f64);
             for &(df, d) in cells {
-                let v = self.pn[t + df - self.pn_base][(d + o + m + nu) as usize];
+                let v = row(t + df)[(d + o + m + nu) as usize];
                 s += v.min(CELL_CAP) as f64;
                 u += v as f64;
             }
@@ -1806,6 +1822,7 @@ impl Detector {
         self.hint_frames(false);
         self.probe_frames(false);
         let mut out = self.score_and_try(false);
+        out.extend(self.look_ahead());
         self.trim();
         out.retain(|f| !f.message.is_empty());
         out
@@ -1870,7 +1887,54 @@ impl Detector {
                     .map(|(&p, &cb)| (p as f64 / f.max(cb).max(floor)) as f32).collect();
                 self.pn.push_back(row);
             }
+            if self.sf == AHEAD_SF { self.before = block; }
         }
+    }
+
+    /// fsk16's short block told at once, not up to ~2 s later when its normalising block is full: the two-way link's
+    /// frames, where every turn waits for one (run 50: 0.3-1.8 s each). The newest frames get the same references from the
+    /// last ~2 s as they stand and are scored for that block alone. It only adds: what is not decoded here comes through
+    /// the ordinary way as before, so no sensitivity is lost.
+    fn look_ahead(&mut self) -> Option<Found> {
+        let b = Block::Short;
+        let avail = self.next_frame;
+        if self.sf != AHEAD_SF || !self.looks_ahead || self.before.is_empty() || self.raw.is_empty() || avail < self.looked + AHEAD_FRAMES { return None; }
+        // starts whose block has come since the last look (EARLY_FRAMES of scores after them, as in try_ripe)
+        let whole = 4 * n_symbols(self.sf, b) + 8;
+        let (from, to) = ((self.looked.max(whole) - whole).max(self.quiet_until), avail.saturating_sub(whole));
+        self.looked = avail;
+        let window: Vec<&Vec<f32>> = self.before.iter().chain(&self.raw).collect();
+        let base = avail - window.len();
+        let window = &window[window.len().saturating_sub(self.blk.max(whole + 2 * AHEAD_FRAMES))..];
+        let base = base + (self.before.len() + self.raw.len() - window.len());
+        let from = from.saturating_sub(EARLY_FRAMES).max(base);
+        if from >= to { return None; }
+        let c = (self.m + self.nu) as i64;
+        let w = (1.1 * self.m as f64) as i64;
+        let col: Vec<f64> = (0..self.span).map(|i| median(&mut window.iter().map(|r| r[i] as f64).collect::<Vec<f64>>())).collect();
+        let mut t: Vec<f64> = self.typical.iter().copied().collect();
+        let floor = 1e-3 * median(&mut t).max(1e-30);
+        let pn: Vec<Vec<f32>> = window.iter().map(|r| {
+            let f = median(&mut r[(c - w) as usize..(c + w) as usize].iter().map(|&x| x as f64).collect::<Vec<f64>>());
+            r.iter().zip(&col).map(|(&p, &cb)| (p as f64 / f.max(cb).max(floor)) as f32).collect()
+        }).collect();
+        let best = (from..to).filter(|&t| !self.told_ahead(t)).filter_map(|t| {
+            let (score, energy, o) = self.score_in(|f| &pn[f - base], t, &self.cells[b as usize], -(self.nu as i64), self.nu as i64);
+            (score >= THRESHOLD).then_some(Candidate { t, score, energy, o })
+        }).max_by(|x, y| x.rank(y))?;
+        // (the same start again, a little better or worse with other references: one try is enough, the ordinary way goes on)
+        if self.failed.as_ref().is_some_and(|f| f.t.abs_diff(best.t) < 4 && best.rank(f) != std::cmp::Ordering::Greater) { return None; }
+        let found = self.try_frame(best.t, best.score, best.o, b, false);
+        if found.is_none() { self.failed = Some(best); return None; }
+        let (first, end) = (best.t.saturating_sub(4), best.t + 4 * n_symbols(self.sf, b) - 4);
+        for p in &mut self.pending { p.retain(|c| !(first..end).contains(&c.t)); }
+        self.ahead.push((first, end));
+        found
+    }
+
+    /// Inside a block told by [`Self::look_ahead`]: no candidate starts there.
+    fn told_ahead(&self, t: usize) -> bool {
+        self.ahead.iter().any(|&(a, b)| (a..b).contains(&t))
     }
 
     /// Score every frame whose block is normalised; try the candidates that are ripe.
@@ -1886,7 +1950,7 @@ impl Detector {
                 }
                 scored = true;
                 self.next_score[b as usize] += 1;
-                if t >= self.quiet_until {
+                if t >= self.quiet_until && !self.told_ahead(t) {
                     let (score, energy, o) = self.score_cells(t, &self.cells[b as usize]);
                     if score >= THRESHOLD {
                         self.pending[b as usize].push(Candidate { t, score, energy, o });
@@ -2204,6 +2268,7 @@ impl Detector {
             self.pn.pop_front();
             self.pn_base += 1;
         }
+        self.ahead.retain(|a| a.1 > scored);
         let first = self.pending.iter().flatten().map(|c| c.t).min().unwrap_or(scored).min(scored);
         let keep = (first * self.hop).saturating_sub(self.l).max(self.z_base);
         // (the frames not computed yet need their audio too)
@@ -2456,6 +2521,45 @@ mod tests {
         }
         out.extend(live.flush());
         out
+    }
+
+    /// The two-way link's frames (fsk16's short block) are told right after their end, and looking ahead loses none that
+    /// was found without it, near the threshold and with two back to back; nothing is told twice.
+    #[test]
+    fn a_frame_is_told_at_once() {
+        let (n, per) = (8, block_samples(4, Block::Short) as f64);
+        for (snr, blocks) in [(-7.0, 1), (-5.0, 2)] {
+            // (found, the seconds from a block's end until it was told)
+            let run = |seed: u64, on: bool| {
+                let msgs: Vec<Vec<u8>> = (0..blocks).map(|i| message(900 + 10 * seed + i)[..RECORD_BYTES].to_vec()).collect();
+                let x = heard(&msgs, 4, 60.0, 2.6 + 0.13 * seed as f64, snr, seed);
+                let mut live = Live::new();
+                for d in &mut live.detectors { d.looks_ahead = on; }
+                let mut out: Vec<(Vec<u8>, f64)> = vec![];
+                for (i, piece) in x.chunks(4800).enumerate() {
+                    for f in live.feed(piece) { out.push((f.message, ((i + 1) as f64 * 4800.0 - f.start as f64 - per) / SR)); }
+                }
+                out.extend(live.flush().into_iter().map(|f| (f.message, 9.0)));
+                assert!(out.iter().all(|f| msgs.contains(&f.0)) && out.len() <= msgs.len(), "seed {seed}: {} told of {}", out.len(), msgs.len());
+                out
+            };
+            let (mut with, mut without, mut late_with, mut late_without) = (0, 0, vec![], vec![]);
+            let both: Vec<_> = std::thread::scope(|s| {
+                let run = &run;
+                let h: Vec<_> = (0..n).map(|seed| s.spawn(move || (run(seed, true), run(seed, false)))).collect();
+                h.into_iter().map(|h| h.join().expect("no panic")).collect()
+            });
+            for (seed, (a, b)) in both.into_iter().enumerate() {
+                assert!(b.iter().all(|f| a.iter().any(|g| g.0 == f.0)), "SNR {snr}, seed {seed}: lost by looking ahead");
+                (with, without) = (with + a.len(), without + b.len());
+                late_with.extend(a.iter().map(|f| f.1));
+                late_without.extend(b.iter().map(|f| f.1));
+            }
+            for l in [&mut late_with, &mut late_without] { l.sort_by(f64::total_cmp); }
+            let mid = |l: &[f64]| (l[l.len() / 2], l[l.len() - 1]);
+            println!("SNR {snr}, {blocks} blocks: {with} of {} ahead (told after {:.2?} s), {without} without ({:.2?} s)", n * blocks, mid(&late_with), mid(&late_without));
+            assert!(mid(&late_with).0 < 0.25, "{:?}", mid(&late_with));
+        }
     }
 
     /// The real sync (E60): a block at an unknown time, offset +137 Hz, clock 30 ppm, 1 dB

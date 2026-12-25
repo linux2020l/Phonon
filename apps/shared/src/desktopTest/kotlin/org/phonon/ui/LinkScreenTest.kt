@@ -20,8 +20,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import org.phonon.app.LinkItem
 import org.phonon.app.LinkView
+import org.phonon.app.PictureFront
 import org.phonon.app.Pixels
 import org.phonon.app.PlatformImages
+import org.phonon.app.RxEvent
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -110,6 +112,18 @@ class LinkScreenTest : RxRig() {
         shot("5_linked_ptt") { onNodeWithText(tr("PRESS THE PTT")).assertExists() }
         LinkModel.view = linked(false)
         shot("6_linked_listens") { onNodeWithText(tr("Release the PTT: listening")).assertExists() }
+        // a picture comes: its place, then the preview with the rows that are here, the packets under it
+        val l = LinkLine(7, "picture", false, "", "14:05", 9, "coming", modem = "wide-room-qpsk", size = listOf(640, 480))
+        LinkModel.view = linked(false).copy(incoming = LinkItem(9, "", 0, 0, "", "wide-room-qpsk", "picture", listOf(640, 480)))
+        LinkModel.lines.add(l)
+        shot("9_coming_place") { onNodeWithText(tr("A picture is coming")).assertExists() }
+        RxModel.showKept(RxEvent.parse("memory", """{"packets":70,"cells":[${(0 until 70).joinToString(",") { "[0,$it]" }}],"rows":[[0,"picture",120]]}""") as RxEvent.Memory)
+        RxModel.fronts = mapOf(-1 to PictureFront(-1, listOf(0, 0, 640, 480), 210, 640, 480, fixed = true))
+        LinkModel.lines[LinkModel.lines.size - 1] = l.copy(missing = 50, of = 120, picture = LinkModel.lines.first { it.picture != null }.picture)
+        LinkModel.view = LinkModel.view.copy(incoming = LinkItem(9, "", 50, 120, "", "wide-room-qpsk", "picture", listOf(640, 480)))
+        shot("10_coming_rows") { onNodeWithText("14:05 · wide-room-qpsk · 58 %").assertExists() }
+        LinkModel.lines.removeAt(LinkModel.lines.size - 1)
+        RxModel.mapRows.clear(); RxModel.mapCells.clear(); RxModel.fronts = emptyMap()
         shot("7_pc", 1280, 800) { onNodeWithText(tr("End the link")).assertIsEnabled() }
         SettingsStore.update { it.copy(theme = "Light") }
         shot("8_pc_light", 1280, 800)

@@ -51,9 +51,11 @@ const CALL_LONGER_S: f64 = 1.5;
 const CALL_TURN_S: f64 = 6.0;
 /// Unanswered asks before the link is lost, at the least: it also takes longer than the partner's longest burst (two
 /// bursts at once: the shorter one's sender asks a partner that is still sending and deaf).
-pub const TRIES: u32 = 6;
+pub const TRIES: u32 = 8;
 /// Receipts one after another that bring nothing new, before the link is lost (frames pass, data do not).
 pub const STALLS: u32 = 6;
+/// Between our receipt and our own unanswered object right after it.
+const AGAIN_S: f64 = 0.3;
 /// A partner that goes on after our user's goodbye is told again so many times.
 pub const GOODBYES: u32 = 3;
 /// Answers nobody confirmed before the one who was called gives up.
@@ -92,6 +94,27 @@ pub enum Frame {
     /// this one; `want`: the replier has something to send itself; `last`: and goodbye, as [`Frame::Bye`]
     Receipt { session: u16, id: u16, missing: u16, symbol: u8, step: u8, want: bool, last: bool },
     Bye { session: u16 },
+    /// One piece of a short text (run 50: a text of a few words took 4.9 s of OFDM, 1.8 s of it data): TEXT_LETTERS
+    /// letters of KOI8-U; `n`: the text's number, its object is [`text_id`]; `part` 0..TEXT_PARTS, `more`: not the last
+    Text { session: u16, n: u8, part: u8, more: bool, letters: Vec<u8> },
+}
+
+/// Letters of a text in one frame, and the most frames of a text (2 bits on air).
+pub const TEXT_LETTERS: usize = 18;
+pub const TEXT_PARTS: usize = 4;
+
+/// A short text's object in receipts: its number under a byte of its own.
+pub fn text_id(n: u8) -> u16 {
+    0xFE00 | n as u16
+}
+
+/// The frames of a text, in at most `most` of them. None: longer, or with a letter KOI8-U has not.
+pub fn text_frames(session: u16, n: u8, text: &str, most: usize) -> Option<Vec<Frame>> {
+    let b = crate::mfsk::koi8u_encode(text)?;
+    if b.is_empty() || b.contains(&0) || b.len() > TEXT_LETTERS * most.min(TEXT_PARTS) { return None; }
+    let parts = b.chunks(TEXT_LETTERS);
+    let last = parts.len() - 1;
+    Some(parts.enumerate().map(|(i, c)| Frame::Text { session, n, part: i as u8, more: i < last, letters: c.to_vec() }).collect())
 }
 
 /// What a receiver lacks of an object: packets of `symbol` bytes. missing 0: it is whole.
@@ -129,7 +152,7 @@ impl Frame {
     pub fn session(&self) -> u16 {
         match *self {
             Frame::Call { session, .. } | Frame::Answer { session, .. } | Frame::Ask { session, .. }
-            | Frame::Receipt { session, .. } | Frame::Bye { session } => session,
+            | Frame::Receipt { session, .. } | Frame::Bye { session } | Frame::Text { session, .. } => session,
         }
     }
 
@@ -142,10 +165,11 @@ impl Frame {
             Frame::Receipt { id, missing, symbol, step, want, last, .. } => format!("receipt {id:04x} missing {} of {symbol} B step {step}{}{}",
                 if *missing == NOTHING { "all".into() } else { missing.to_string() }, if *want { " want" } else { "" }, if *last { " goodbye" } else { "" }),
             Frame::Bye { .. } => "goodbye".into(),
+            Frame::Text { n, part, more, letters, .. } => format!("text {:04x} part {}{}, {} letters", text_id(*n), part + 1, if *more { ", not the last" } else { "" }, letters.len()),
         }
     }
 
-    /// Byte 0: format (2 bits), type (3), want (1), last (1), 0 (1); the session; the rest by the type; CRC-16 as a text
+    /// Byte 0: format (2 bits), type (3), want (1), last (1), 0 (1) (a text: more (1), part (2)); the session; the rest by the type; CRC-16 as a text
     /// record's.
     pub fn to_bytes(&self) -> [u8; FRAME_BYTES] {
         let (kind, want, rest) = match self {
@@ -162,10 +186,12 @@ impl Frame {
                 (3, *want, [&id.to_be_bytes()[..], &missing.to_be_bytes()[..], &[*symbol, *step]].concat())
             }
             Frame::Bye { .. } => (4, false, vec![]),
+            Frame::Text { n, more, letters, .. } => (5, *more, [&[*n], &letters[..letters.len().min(TEXT_LETTERS)]].concat()),
         };
         let last = matches!(self, Frame::Receipt { last: true, .. });
+        let part = if let Frame::Text { part, .. } = self { part & 3 } else { 0 };
         let mut r = [0u8; FRAME_BYTES];
-        r[0] = FRAME_FORMAT << 6 | kind << 3 | (want as u8) << 2 | (last as u8) << 1;
+        r[0] = FRAME_FORMAT << 6 | kind << 3 | (want as u8) << 2 | (last as u8) << 1 | part;
         r[1..3].copy_from_slice(&self.session().to_be_bytes());
         r[3..3 + rest.len()].copy_from_slice(&rest);
         let crc = crate::crc::crc16_ccitt(&r[..FRAME_BYTES - 2], 0xFFFF);
@@ -190,6 +216,7 @@ impl Frame {
             2 => Frame::Ask { session, id: two(3) },
             3 => Frame::Receipt { session, id: two(3), missing: two(5), symbol: r[7], step: r[8], want, last: r[0] >> 1 & 1 == 1 },
             4 => Frame::Bye { session },
+            5 => Frame::Text { session, n: r[3], part: r[0] & 3, more: want, letters: r[4..4 + TEXT_LETTERS].split(|&c| c == 0).next().unwrap_or_default().to_vec() },
             _ => return None,
         })
     }
@@ -225,7 +252,7 @@ impl Step {
         let p = crate::tx::TxParams::new(modem, Some(fec), None, None).expect("a modem and its code");
         let block_s = p.block_samples() as f64 / 48000.0;
         Step { modem: modem.into(), fec: fec.into(), need_db: threshold_db - level_db, level_db, symbol: p.symbol_size(), head_s: p.airtime_for_blocks(1, true) - block_s,
-               block_s, per_block: p.depth, shallow: p.shallow_depths(), least: if crate::mfsk::is_mfsk(modem) { 3 } else { 1 } }
+               block_s, per_block: p.depth, shallow: p.link_depths(), least: if crate::mfsk::is_mfsk(modem) { 3 } else { 1 } }
     }
 
     /// Of `packets` ([`Step::whole`]).
@@ -292,8 +319,8 @@ pub struct Config {
     pub lead_s: f64,
     /// a frame on air
     pub frame_s: f64,
-    /// from a frame's end until the receiver has told it (measured, link_audio latency: 1.6 s for fsk16's short block,
-    /// for its detector compares with ~2 s of sound; data are told before their postamble ends)
+    /// from a frame's end until the receiver has told it (measured, link_audio latency: 0.1 s and the sound cards' buffers;
+    /// near the threshold up to 2 s: mfsk look_ahead; data are told before their postamble ends)
     pub decode_s: f64,
     /// the longest burst of data before a receipt
     pub burst_s: f64,
@@ -319,6 +346,8 @@ pub enum Do {
     /// `packets` new packets of our object `id` at the ladder's step: whole blocks, or one shallower block
     /// ([`Step::whole`])
     Data { id: u16, packets: usize, step: u8 },
+    /// our short text `id`, all its frames one after another ([`text_frames`])
+    Text { id: u16 },
     Tell(Tell),
 }
 
@@ -358,6 +387,8 @@ struct Wait {
     bytes: usize,
     /// some of it went out in an earlier session: ask what is there before sending
     begun: bool,
+    /// a short text in frames: as short as an ask, so it is said again instead
+    text: bool,
     /// whom it is for; "": the first partner linked
     to: String,
 }
@@ -365,6 +396,7 @@ struct Wait {
 struct Out {
     id: u16,
     bytes: usize,
+    text: bool,
     /// packets still wanted by the last receipt; None: nothing sent yet, or nothing heard
     missing: Option<usize>,
     /// of what size; fixed by the first burst: packets of one size only
@@ -400,6 +432,8 @@ pub struct Station {
     /// when the state's own act is due; infinite: none
     timer: f64,
     on_air: bool,
+    /// what is (or was last) on air is a receipt for the partner's whole object
+    said_whole: bool,
     /// the partner is being heard: nothing is sent before this
     busy: f64,
     reply: Option<(f64, Frame)>,
@@ -422,7 +456,7 @@ pub struct Station {
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
         Station { name: name.into(), state: State::Idle, cfg, kind: 0, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
-                  timer: f64::INFINITY, on_air: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, queue: VecDeque::new(), out: None,
+                  timer: f64::INFINITY, on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0 }
     }
 
@@ -444,6 +478,11 @@ impl Station {
     /// This session's ladder of modems.
     pub fn ladder(&self) -> &[Step] {
         &self.cfg.ladders[self.kind as usize]
+    }
+
+    /// This session's number, on air.
+    pub fn session(&self) -> u16 {
+        self.session
     }
 
     /// This session's ladder: its number.
@@ -525,8 +564,17 @@ impl Station {
     /// An object to send when its turn comes; before a link it waits for one.
     /// `begun`: some of it may be at the partner's already (sent before, whole or not): it is asked first.
     pub fn send(&mut self, now: f64, id: u16, bytes: usize, begun: bool) {
+        self.enqueue(now, id, bytes, begun, false);
+    }
+
+    /// A short text (`id`: [`text_id`]), sent as [`Do::Text`].
+    pub fn send_text(&mut self, now: f64, id: u16) {
+        self.enqueue(now, id, 0, false, true);
+    }
+
+    fn enqueue(&mut self, now: f64, id: u16, bytes: usize, begun: bool, text: bool) {
         let to = if matches!(self.state, State::Idle | State::Ringing) { String::new() } else { self.to.clone() };
-        self.queue.push_back(Wait { id, bytes, begun, to });
+        self.queue.push_back(Wait { id, bytes, begun, text, to });
         if self.state == State::Linked && self.sure && self.reply.is_none() && !self.on_air {
             if now > self.used + IDLE_S {
                 let (to, kind) = (self.to.clone(), self.kind);
@@ -573,6 +621,8 @@ impl Station {
         if let Frame::Call { session, kind, pause, from, to } = f {
             return self.called(now, *session, *kind, pause_s(*pause), from, to, snr_db);
         }
+        // (its pieces are put together by the ear: Station::text)
+        if matches!(f, Frame::Text { .. }) { return vec![]; }
         if self.state == State::Idle { return self.late(now, f, have); }
         if self.state == State::Ringing || f.session() != self.session { return vec![]; }
         // (its data say more than a frame of 1.4 s)
@@ -614,7 +664,7 @@ impl Station {
                 self.close();
                 out.push(Do::Tell(Tell::Ended));
             }
-            Frame::Call { .. } => unreachable!("above"),
+            Frame::Call { .. } | Frame::Text { .. } => unreachable!("above"),
         }
         out
     }
@@ -665,6 +715,23 @@ impl Station {
         LISTEN_S + self.call_turn
     }
 
+    /// The end of the partner's short text: `missing` of its frames were not heard; `again`: the same text was whole here
+    /// before (its receipt was lost), it is not told twice.
+    pub fn text(&mut self, now: f64, session: u16, id: u16, missing: usize, snr_db: f64, again: bool) -> Vec<Do> {
+        if session != self.session { return vec![]; }
+        // (the numbers of texts come round again: another text is not the one that was here)
+        if again { self.heard.insert(id, 0); } else { self.heard.remove(&id); }
+        let lack = Some(Lack { missing, symbol: TEXT_LETTERS });
+        if self.state == State::Idle && self.goodbyes > 0 && self.reply.is_none() && !self.on_air {
+            // (our goodbye was not heard: the receipt says it again)
+            self.goodbyes -= 1;
+            self.owe(now, id, lack);
+            return if missing == 0 && self.heard.insert(id, 0) != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
+        }
+        if self.snrs.is_empty() && matches!(self.state, State::Linked | State::Sending) { self.tell_step = step_for(self.ladder(), snr_db, self.cfg.margin_db); }
+        self.data(now, id, lack, &[])
+    }
+
     /// The end of a burst of the partner's object: what is still missing (None: nothing came of it), the SNR of every
     /// block of it, on the frames' scale ([`Step::level_db`]).
     pub fn data(&mut self, now: f64, id: u16, lack: Option<Lack>, snrs_db: &[f64]) -> Vec<Do> {
@@ -691,11 +758,15 @@ impl Station {
     /// Our transmission has ended.
     pub fn sent(&mut self, now: f64) {
         (self.on_air, self.used) = (false, now);
+        let said_whole = std::mem::take(&mut self.said_whole);
         self.timer = match self.state {
             // (random by 3 calls' length: two callers at once must not meet again every time)
             State::Calling => now + LISTEN_S + self.call_turn.max((CALL_LONGER_S * self.tries as f64).min(CALL_TURN_S)) + 3.0 * self.rng.uniform() * self.cfg.frame_s,
             // (longer than the caller's pause: it calls again if it did not hear us)
             State::Linked if !self.sure => now + self.pause() + self.cfg.frame_s + self.wait(),
+            // ours is unanswered and the partner has just sent its own: they met, it did not hear ours. It listens now and
+            // lets us go first (`want`): ours once more at once
+            State::Sending if said_whole && self.out.as_ref().is_some_and(|o| !o.burst) => now + AGAIN_S,
             State::Sending if self.out.as_ref().is_some_and(|o| !o.burst) => now + self.wait(),
             // both have an object open: we have just told the partner what it lacks, so it goes on now, we after it
             State::Sending if self.partner_open() => now + 2.0 * self.cfg.reply_s(self.turn),
@@ -730,16 +801,19 @@ impl Station {
             State::Linked if !self.sure => self.give_up(Tell::Lost),
             State::Linked => match self.next().and_then(|i| self.queue.remove(i)) {
                 Some(w) => {
-                    self.out = Some(Out { id: w.id, bytes: w.bytes, missing: None, symbol: None, burst: !w.begun });
+                    let ask = w.begun && !w.text;
+                    self.out = Some(Out { id: w.id, bytes: w.bytes, text: w.text, missing: None, symbol: None, burst: !ask });
                     (self.state, self.tries, self.stalls, self.heard_at) = (State::Sending, 0, 0, now);
-                    if w.begun { self.put(Frame::Ask { session: self.session, id: w.id }) } else { self.burst() }
+                    if ask { self.put(Frame::Ask { session: self.session, id: w.id }) } else { self.burst() }
                 }
                 None => self.give_up(Tell::Ended),
             },
             State::Sending if self.out.as_ref().is_some_and(|o| o.burst) => self.burst(),
             State::Sending if self.tries < TRIES || now < self.heard_at + self.cfg.burst_s + self.cfg.reply_s(self.turn) => {
                 self.tries += 1;
-                let id = self.out.as_ref().expect("Sending has an object").id;
+                let o = self.out.as_ref().expect("Sending has an object");
+                if o.text { return self.burst(); }
+                let id = o.id;
                 self.put(Frame::Ask { session: self.session, id })
             }
             State::Sending => self.give_up(Tell::Lost),
@@ -765,7 +839,7 @@ impl Station {
 
     /// Objects waiting are kept for the next link with the same partner; the one on its way goes back to the front.
     fn close(&mut self) {
-        if let Some(o) = self.out.take() { self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, to: self.to.clone() }); }
+        if let Some(o) = self.out.take() { self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, text: o.text, to: self.to.clone() }); }
         (self.state, self.timer, self.reply, self.goodbyes) = (State::Idle, f64::INFINITY, None, 0);
     }
 
@@ -776,14 +850,16 @@ impl Station {
 
     fn put(&mut self, f: Frame) -> Vec<Do> {
         self.on_air = true;
+        self.said_whole = matches!(f, Frame::Receipt { missing: 0, .. });
         vec![Do::Send(f)]
     }
 
-    /// Until we ask again: longer with every try, and a frame longer for the one who was called: when both ask at
-    /// once, the caller's next ask is heard (chance alone let two stations miss each other ten times running).
+    /// Until we ask again: a frame longer for the one who was called: when both ask at once, the caller's next ask is
+    /// heard (chance alone let two stations miss each other ten times running). The same for every try: longer with each,
+    /// a caller one try ahead waited just as long as the called, and their short texts met six times (link_sim texts).
     fn wait(&mut self) -> f64 {
         let second = if self.caller { 0.0 } else { self.cfg.frame_s + 2.0 * self.cfg.decode_s };
-        self.cfg.reply_s(self.turn) * (1.0 + 0.2 * self.tries as f64) + second + self.rng.uniform() * self.cfg.frame_s
+        self.cfg.reply_s(self.turn) + second + self.rng.uniform() * self.cfg.frame_s
     }
 
     /// When our next object may start: at once, or after the partner had time to begin.
@@ -799,7 +875,7 @@ impl Station {
     fn owe(&mut self, now: f64, id: u16, lack: Option<Lack>) {
         let missing = lack.map_or(NOTHING, |l| l.missing.min(NOTHING as usize - 1) as u16);
         let f = Frame::Receipt { session: self.session, id, missing, symbol: lack.map_or(0, |l| l.symbol.min(255) as u8), step: self.tell_step,
-                                 want: self.next().is_some() && self.state != State::Idle, last: self.state == State::Idle };
+                                 want: (self.next().is_some() || self.out.is_some()) && self.state != State::Idle, last: self.state == State::Idle };
         self.reply = Some((self.after(now), f));
     }
 
@@ -876,6 +952,10 @@ impl Station {
     fn burst(&mut self) -> Vec<Do> {
         let ladder = &self.cfg.ladders[self.kind as usize];
         let o = self.out.as_mut().expect("Sending has an object");
+        if o.text {
+            (o.burst, self.on_air) = (false, true);
+            return vec![Do::Text { id: o.id }];
+        }
         // (a burst that brought nothing was perhaps not heard at all, and then the partner's advice is an old one: a step
         // slower for every such burst)
         let top = (self.send_step as usize).min(ladder.len() - 1).saturating_sub(self.stalls as usize);
@@ -950,7 +1030,8 @@ mod tests {
     fn frames_go_there_and_back() {
         for f in [Frame::Call { session: 0xBEEF, kind: 1, pause: 8, from: "Оля".into(), to: "Ivan-1234".into() }, Frame::Call { session: 1, kind: 0, pause: 0, from: "a".into(), to: String::new() },
                   Frame::Answer { session: 7, step: 3, pause: 2, want: true, from: "Їжак".into() }, Frame::Ask { session: 7, id: 0xF00D },
-                  Frame::Receipt { session: 7, id: 0xF00D, missing: 513, symbol: 163, step: 1, want: false, last: true }, Frame::Bye { session: 65535 }] {
+                  Frame::Receipt { session: 7, id: 0xF00D, missing: 513, symbol: 163, step: 1, want: false, last: true }, Frame::Bye { session: 65535 },
+                  Frame::Text { session: 7, n: 200, part: 3, more: false, letters: vec![0xC1; TEXT_LETTERS] }, Frame::Text { session: 7, n: 0, part: 0, more: true, letters: b"a".to_vec() }] {
             let b = f.to_bytes();
             assert_eq!(Frame::parse(&b), Some(f));
             // today's receivers: "a newer format", not a text
@@ -993,6 +1074,68 @@ mod tests {
         assert_eq!(b.data(t + 40.0, 7, lack(0), &[12.0]), [], "told once");
         assert_eq!(a.frame(t + 42.0, &Frame::Receipt { session: a.session, id: 7, missing: 0, symbol: 0, step: 2, want: false, last: false }, 12.0, &nothing), [Do::Tell(Tell::Delivered(7))]);
         assert_eq!(a.state, State::Linked);
+    }
+
+    /// A short text: frames, a receipt; lost, it is said again, told once; two in turn; the goodbye.
+    #[test]
+    fn a_short_text_goes_in_frames() {
+        assert_eq!(text_frames(1, 2, "日本", 3), None);
+        assert_eq!(text_frames(1, 2, &"я".repeat(37), 2), None);
+        let f = text_frames(1, 2, &"я".repeat(37), 3).unwrap();
+        assert_eq!(f.iter().map(|f| match f { Frame::Text { part, more, letters, .. } => (*part, *more, letters.len()), _ => panic!() }).collect::<Vec<_>>(), [(0, true, 18), (1, true, 18), (2, false, 1)]);
+        let (mut a, mut b, t) = linked();
+        let (id, s) = (text_id(9), a.session);
+        a.send_text(t, id);
+        assert_eq!(a.tick(a.due()), [Do::Text { id }]);
+        a.sent(t + 3.0);
+        assert_eq!(b.text(t + 3.0, s ^ 1, id, 0, 5.0, false), [], "another session's");
+        assert_eq!(b.text(t + 3.0, s, id, 1, 5.0, false), []);
+        assert!(matches!(b.tick(b.due())[..], [Do::Send(Frame::Receipt { missing: 1, .. })]));
+        b.sent(t + 5.0);
+        // that receipt was lost: the text again, not a question
+        assert_eq!(a.tick(a.due()), [Do::Text { id }]);
+        a.sent(t + 12.0);
+        assert_eq!(b.text(t + 12.0, s, id, 0, 5.0, false), [Do::Tell(Tell::Received(id))]);
+        let Do::Send(r) = b.tick(b.due()).remove(0) else { panic!() };
+        b.sent(t + 14.0);
+        assert_eq!(b.text(t + 15.0, s, id, 0, 5.0, true), [], "told once");
+        assert_eq!(a.frame(t + 14.0, &r, 5.0, &nothing), [Do::Tell(Tell::Delivered(id))]);
+        // our user ends the link, the goodbye is lost, another text comes: received, and the goodbye said again
+        b.reply = None;
+        b.end(t + 20.0);
+        b.tick(b.due());
+        b.sent(t + 22.0);
+        let next = text_id(10);
+        assert_eq!(b.text(t + 25.0, s, next, 0, 5.0, false), [Do::Tell(Tell::Received(next))]);
+        assert!(matches!(b.tick(b.due())[..], [Do::Send(Frame::Receipt { missing: 0, last: true, .. })]));
+    }
+
+    /// Both write at once: the texts met, nobody heard one. Whoever hears the other's second try says its own again right
+    /// after the receipt, and the receipt asks for that turn.
+    #[test]
+    fn two_texts_that_met() {
+        let (mut a, mut b, t) = linked();
+        let (s, of_a, of_b) = (a.session, text_id(1), text_id(2));
+        a.send_text(t, of_a);
+        b.send_text(t, of_b);
+        assert_eq!((a.tick(a.due()), b.tick(b.due())), (vec![Do::Text { id: of_a }], vec![Do::Text { id: of_b }]));
+        a.sent(t + 3.0);
+        b.sent(t + 3.0);
+        // (the called one waits a frame longer, whatever chance adds)
+        assert!(a.due() < b.due(), "{} {}", a.due(), b.due());
+        assert_eq!(a.tick(a.due()), [Do::Text { id: of_a }]);
+        let t = t + 12.0;
+        a.sent(t);
+        assert_eq!(b.text(t, s, of_a, 0, 5.0, false), [Do::Tell(Tell::Received(of_a))]);
+        let Do::Send(r) = b.tick(b.due()).remove(0) else { panic!() };
+        assert!(matches!(r, Frame::Receipt { missing: 0, want: true, .. }), "{r:?}");
+        b.sent(t + 2.0);
+        assert_eq!(b.due(), t + 2.0 + AGAIN_S);
+        assert_eq!(b.tick(b.due()), [Do::Text { id: of_b }]);
+        // (nothing said just before: the ordinary wait)
+        b.sent(t + 5.0);
+        assert!(b.due() > t + 5.0 + b.cfg.reply_s(b.turn));
+        assert_eq!(a.frame(t + 2.0, &r, 5.0, &nothing), [Do::Tell(Tell::Delivered(of_a))]);
     }
 
     /// A short text goes in one packet, not in a whole block of the same packet eight times.
