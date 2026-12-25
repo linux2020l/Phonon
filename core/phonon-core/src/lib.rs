@@ -35,6 +35,7 @@ pub mod jbig2;
 pub mod jscc;
 pub mod ldpc;
 pub mod ldpc_nr;
+pub mod link;
 pub mod mfsk;
 pub mod ogg;
 pub mod ofdm;

@@ -1,0 +1,473 @@
+//! Two stations of the two-way link (link.rs, EXPERIMENT exp/two-way) against each other, without sound.
+//!
+//!   cargo run --release -p phonon-core --example link_sim -- facts            the ladders: seconds, bytes, thresholds
+//!   cargo run --release -p phonon-core --example link_sim -- stress [N [FIRST]]  N random sessions (100000) from this seed: what must never happen
+//!   cargo run --release -p phonon-core --example link_sim -- one SEED         one of them, line by line
+//!   cargo run --release -p phonon-core --example link_sim -- burst            seconds of data before a receipt, by channel
+//!   cargo run --release -p phonon-core --example link_sim -- oneway           against one-way transmissions
+//!   cargo run --release -p phonon-core --example link_sim -- talk SNR FADE_DB BYTES   the channel and settings of `link_audio session`
+//!
+//! The channel: an SNR for each direction that wanders (fade_db, over fade_s seconds), and a share `drop` of
+//! transmissions lost whole. A packet is lost by its block's SNR against the modem's measured threshold
+//! (margin_cal.json: 10 % of the codewords lost there), a frame by fsk16's short block's (DESIGN E63: 7 of 10 at -7.5 dB).
+//! Who transmits hears nothing; two at once destroy each other. A frame is noticed only when it has been decoded: a real
+//! station also hears that somebody is sending, and must wait then. Without that one session of 300,000 on a good
+//! channel is lost (stress 1 40056568: two bursts at once, then two asks at once, then one gives up while the other asks).
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use phonon_core::channel::Rng;
+use phonon_core::fountain::Decoder;
+use phonon_core::link::{Config, Do, Frame, State, Station, Step, Tell, CALL_TRIES, TRIES};
+use phonon_core::mfsk::{self, Block};
+use phonon_core::tx::TxParams;
+
+const FRAME_NEED_DB: f64 = -7.0;
+/// From the end until the receiver has told (link_audio latency; the data 0.8 s before their end, less some CPU time).
+const FRAME_TOLD_S: f64 = 1.7;
+const DATA_TOLD_S: f64 = 0.2;
+
+/// margin_cal.json "db ... still".
+const RADIO: [(&str, f64); 7] = [("narrow-bpsk", -2.4), ("narrow-qpsk", 0.6), ("narrow-16qam", 8.1), ("narrow-64qam", 13.8),
+                                 ("narrow-256qam", 18.6), ("narrow-1024qam", 22.5), ("narrow-4096qam", 27.0)];
+
+fn step(modem: &str, need_db: f64, fec: Option<&str>) -> Step {
+    let p = TxParams::new(modem, fec, None, None).expect("a modem");
+    let block_s = p.block_samples() as f64 / 48000.0;
+    Step { modem: modem.into(), fec: p.fec.clone(), need_db, symbol: p.symbol_size(), head_s: p.airtime_for_blocks(1, true) - block_s, block_s, per_block: p.depth }
+}
+
+fn radio(top: usize, fec: Option<&str>) -> Vec<Step> {
+    // a stronger code than the modem's own: ~2.5 dB lower (ldpc12 against ldpc23, theory of rate at equal Es: PROTOCOL 7)
+    RADIO[..top].iter().map(|&(m, db)| {
+        let own = TxParams::new(m, None, None, None).expect("a modem").fec;
+        step(m, if fec == Some("ldpc12") && own == "ldpc23" { db - 2.5 } else { db }, fec)
+    }).collect()
+}
+
+/// ... with fsk16's long blocks under them (one packet a block, no pause between blocks): the frames pass 4 dB deeper than
+/// narrow-bpsk's data, and there the link would hold and carry nothing.
+fn with_fsk16(l: Vec<Step>) -> Vec<Step> {
+    [vec![step("fsk16", -6.6, None)], l].concat()
+}
+
+fn frame_s() -> f64 {
+    mfsk::block_samples(4, Block::Short) as f64 / 48000.0
+}
+
+fn config(ladder: Vec<Step>, turn_s: f64, burst_s: f64) -> Config {
+    Config { ladder, turn_s, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, margin_db: 2.0 }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Path {
+    snr: [f64; 2],
+    fade_db: f64,
+    fade_s: f64,
+    drop: f64,
+    /// no source packets, as `link_audio` sends (the core's transmitter takes no range of packet numbers yet)
+    repair_only: bool,
+}
+
+/// The wandering SNR: eight turning vectors of random speed around 1 / fade_s, the same for both directions.
+struct Fade(Vec<(f64, f64)>, f64);
+
+impl Fade {
+    fn new(p: &Path, r: &mut Rng) -> Fade {
+        Fade((0..8).map(|_| ((0.3 + 1.4 * r.uniform()) / p.fade_s, r.uniform() * 6.283)).collect(), p.fade_db)
+    }
+    fn at(&self, t: f64) -> f64 {
+        self.1 * self.0.iter().map(|(w, a)| (w * t + a).sin()).sum::<f64>() / 2.0
+    }
+}
+
+#[derive(Clone, Debug)]
+enum What {
+    Frame(Frame),
+    /// `first`: the first packet's number
+    Data { session: u16, n: u8, bytes: usize, first: usize, packets: usize, step: usize },
+}
+
+#[derive(Clone, Debug)]
+struct OnAir { from: usize, start: f64, end: f64, what: What }
+
+/// What a user does and when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tap { Call, Send(usize), End, Off }
+
+#[derive(Default, Clone, Debug)]
+struct Outcome {
+    delivered: [usize; 2],
+    delivered_at: [f64; 2],
+    linked_at: f64,
+    lost: usize,
+    no_answer: bool,
+    collisions: usize,
+    transmissions: usize,
+    air_s: f64,
+    end: f64,
+    good: bool,
+    after_end: bool,
+    missed: bool,
+    fault: Option<String>,
+}
+
+struct World {
+    st: [Station; 2],
+    cfg: Config,
+    path: Path,
+    fade: Fade,
+    r: Rng,
+    air: Vec<OnAir>,
+    off: [f64; 2],
+    /// (receiver, session, n, packet size) -> the fountain decoder (the numbers alone, a byte for each packet)
+    have: BTreeMap<(usize, u16, u8, usize), Decoder>,
+    /// (sender, session, n, packet size) -> its next packet's number
+    next: BTreeMap<(usize, u16, u8, usize), usize>,
+    whole: BTreeMap<(usize, u16, u8), usize>,
+    session: u16,
+    out: Outcome,
+    trace: bool,
+}
+
+impl World {
+    fn snr(&self, to: usize, t: f64) -> f64 {
+        self.path.snr[to] + self.fade.at(t)
+    }
+    /// 10 % lost at `need`, a steep curve around it
+    fn passes(&mut self, snr: f64, need: f64) -> bool {
+        self.r.uniform() > 1.0 / (1.0 + 9.0 * ((snr - need) / 0.35).exp())
+    }
+    /// The codewords of a block, which share its noise (they are interleaved): mostly all of them or none. 10 % lost at `need`.
+    fn block(&mut self, snr: f64, need: f64, n: usize) -> Vec<bool> {
+        let at = snr + 0.45 + 0.35 * self.r.normal();
+        (0..n).map(|_| at + 0.1 * self.r.normal() > need).collect()
+    }
+
+    fn doing(&mut self, who: usize, now: f64, dos: Vec<Do>, heard: &mut Vec<(usize, Tell)>) {
+        for d in dos {
+            let (what, secs) = match d {
+                Do::Tell(t) => {
+                    if self.trace { println!("{now:8.1} {}    {t:?}", self.st[who].name); }
+                    heard.push((who, t));
+                    continue;
+                }
+                Do::Send(f) => {
+                    self.session = f.session();
+                    (What::Frame(f), self.cfg.frame_s)
+                }
+                Do::Data { n, bytes, packets, step } => {
+                    let symbol = self.cfg.ladder[step as usize].symbol;
+                    let next = self.next.entry((who, self.session, n, symbol)).or_insert(if self.path.repair_only { bytes.div_ceil(symbol) } else { 0 });
+                    let first = *next;
+                    *next += packets;
+                    (What::Data { session: self.session, n, bytes, first, packets, step: step as usize }, self.cfg.ladder[step as usize].seconds(packets))
+                }
+            };
+            if self.trace { println!("{now:8.1} {} -> {what:?}, {secs:.1} s", self.st[who].name); }
+            if self.air.iter().any(|a| a.from == who && a.end > now) { self.out.fault = Some(format!("{who} starts at {now:.1} while it transmits")); }
+            self.out.transmissions += 1;
+            self.out.air_s += secs;
+            self.air.push(OnAir { from: who, start: now, end: now + secs, what });
+        }
+    }
+}
+
+/// One session. `taps`: (when, who, what); a card is answered after `answer_s` (None: never).
+fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Option<f64>, seed: u64, trace: bool) -> Outcome {
+    let mut r = Rng::new(seed);
+    let fade = Fade::new(&path, &mut r);
+    let mut w = World { st: [Station::new("A", cfg.clone(), seed * 2 + 1), Station::new("B", cfg.clone(), seed * 2 + 2)], cfg: cfg.clone(), path, fade, r,
+                        air: vec![], off: [f64::INFINITY; 2], have: BTreeMap::new(), next: BTreeMap::new(), whole: BTreeMap::new(), session: 0, out: Outcome::default(), trace };
+    // events that are not a station's own: 0 tap, 1 transmission ends, 2 its receiver has told, 3 its header is heard, 4 the card's answer
+    let mut events: Vec<(f64, u8, usize)> = taps.iter().enumerate().map(|(i, t)| (t.0, 0, i)).collect();
+    let mut received: Vec<(usize, u16, u8)> = vec![]; // (object numbers begin anew in every session)
+    let mut now = 0.0;
+    for _ in 0..200_000 {
+        let next = events.iter().enumerate().min_by(|a, b| a.1 .0.total_cmp(&b.1 .0)).map(|(i, e)| (e.0, i));
+        let own = (0..2).filter(|&i| now < w.off[i]).map(|i| (w.st[i].due(), i)).min_by(|a, b| a.0.total_cmp(&b.0));
+        let (t_event, t_own) = (next.map_or(f64::INFINITY, |e| e.0), own.map_or(f64::INFINITY, |o| o.0));
+        if t_event.is_infinite() && t_own.is_infinite() {
+            w.out.end = now;
+            break;
+        }
+        let n_air = w.air.len();
+        let mut tells = vec![];
+        if t_own < t_event {
+            now = now.max(t_own);
+            let i = own.expect("finite").1;
+            if now < w.off[i] {
+                let d = w.st[i].tick(now);
+                w.doing(i, now, d, &mut tells);
+            }
+        } else {
+            let (t, kind, i) = events.remove(next.expect("finite").1);
+            now = now.max(t);
+            match kind {
+                0 => {
+                    let (_, who, tap) = taps[i];
+                    if now >= w.off[who] { continue; }
+                    let partner = w.st[1 - who].name.clone();
+                    if trace { println!("{now:8.1} {} user: {tap:?}", w.st[who].name); }
+                    match tap {
+                        Tap::Call => w.st[who].call(now, &partner),
+                        Tap::Send(b) => {
+                            // (the link has closed by itself: the object waits for the next call, no fault)
+                            w.out.after_end |= w.out.linked_at > 0.0 && w.st[who].state == State::Idle;
+                            w.st[who].send(now, b)
+                        }
+                        Tap::End => w.st[who].end(now),
+                        Tap::Off => w.off[who] = now,
+                    }
+                }
+                1 => { let a = w.air[i].from; if now < w.off[a] { w.st[a].sent(now); } }
+                2 => {
+                    let a = w.air[i].clone();
+                    let to = 1 - a.from;
+                    let over = w.air.iter().any(|b| b.from == to && b.start < a.end && b.end > a.start);
+                    if over { w.out.collisions += 1; }
+                    if now >= w.off[to] || a.end > w.off[a.from] || over || w.r.uniform() < w.path.drop { continue; }
+                    let d = match a.what {
+                        What::Frame(f) => {
+                            let snr = w.snr(to, (a.start + a.end) / 2.0);
+                            if !w.passes(snr, FRAME_NEED_DB) { continue; }
+                            // (as bytes: what does not come back is a fault of the format)
+                            let f = Frame::parse(&f.to_bytes()).expect("a frame");
+                            let guess = snr + 1.5 * w.r.normal();
+                            w.st[to].frame(now, &f, guess)
+                        }
+                        What::Data { session, n, bytes, first, packets, step } => {
+                            let s = cfg.ladder[step].clone();
+                            let (mut good, mut snrs) = (vec![], vec![]);
+                            if !w.passes(w.snr(to, a.start + 1.0), (s.need_db - 3.0).max(-6.0)) { continue; }
+                            for b in 0..packets.div_ceil(s.per_block) {
+                                let mid = a.start + s.head_s * 0.7 + (b as f64 + 0.5) * s.block_s;
+                                let snr = (0..5).map(|q| w.snr(to, mid + (q as f64 - 2.0) / 5.0 * s.block_s)).sum::<f64>() / 5.0;
+                                snrs.push(snr + 0.7 * w.r.normal());
+                                good.extend(w.block(snr, s.need_db, s.per_block));
+                            }
+                            let k = bytes.div_ceil(s.symbol);
+                            let d = w.have.entry((to, session, n, s.symbol)).or_insert_with(|| Decoder::new(k, 1, session ^ (n as u16) << 8).expect("k"));
+                            for (i, _) in good.iter().enumerate().filter(|g| *g.1) { d.add((first + i) as u16, &[0]); }
+                            let left = d.k() - d.rank();
+                            if left == 0 { w.whole.insert((to, session, n), bytes); }
+                            w.st[to].data(now, n, left, &snrs)
+                        }
+                    };
+                    w.doing(to, now, d, &mut tells);
+                }
+                3 => {
+                    let a = &w.air[i];
+                    let to = 1 - a.from;
+                    if !w.air.iter().any(|b| b.from == to && b.end > a.start && b.start < a.end) { let end = a.end + DATA_TOLD_S; w.st[to].busy(end); }
+                }
+                _ => w.st[i].answer(now),
+            }
+        }
+        for a in n_air..w.air.len() {
+            let (start, end, data) = (w.air[a].start, w.air[a].end, matches!(w.air[a].what, What::Data { .. }));
+            events.push((end, 1, a));
+            events.push((end + if data { DATA_TOLD_S } else { FRAME_TOLD_S } - 0.01, 2, a));
+            if data { events.push((start + 1.5, 3, a)); }
+        }
+        for (who, t) in tells {
+            match &t {
+                Tell::Ringing(_) => if let Some(s) = answer_s { events.push((now + s, 4, who)); },
+                Tell::Linked => if w.out.linked_at == 0.0 { w.out.linked_at = now; },
+                Tell::NoAnswer => w.out.no_answer = true,
+                Tell::Lost => w.out.lost += 1,
+                Tell::Delivered(n) => {
+                    if !w.whole.contains_key(&(1 - who, w.session, *n)) { w.out.fault = Some(format!("{who} was told object {n} arrived, it did not")); }
+                    w.out.delivered[who] += 1;
+                    w.out.delivered_at[who] = now;
+                }
+                Tell::Received(n) => {
+                    if received.contains(&(who, w.session, *n)) { w.out.fault = Some(format!("object {n} reported twice")); }
+                    received.push((who, w.session, *n));
+                }
+                Tell::Ended => {}
+            }
+        }
+    }
+    if w.out.end == 0.0 { w.out.fault = Some("it never ends".into()); }
+    for i in 0..2 {
+        if w.st[i].state != State::Idle && w.off[i].is_infinite() { w.out.fault = Some(format!("{i} is left in {:?}", w.st[i].state)); }
+        let after = w.air.iter().filter(|a| a.from == i && a.start > w.off[1 - i]).count();
+        // (a data burst, its asks, an answer; and what its user asks for after that: every call has its tries)
+        let calls = taps.iter().filter(|t| t.1 == i && t.0 > w.off[1 - i] && t.2 != Tap::End).count();
+        let asks = TRIES as usize + (cfg.burst_s / cfg.reply_s()) as usize;
+        if after > asks + 3 + calls * CALL_TRIES as usize { w.out.fault = Some(format!("{i} sent {after} times to a partner that is off")); }
+    }
+    w.out
+}
+
+fn on_all_cores<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let (next, out) = (AtomicUsize::new(0), Mutex::new((0..n).map(|_| None).collect::<Vec<Option<T>>>()));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n { return; }
+                let v = f(i);
+                out.lock().unwrap()[i] = Some(v);
+            });
+        }
+    });
+    out.into_inner().unwrap().into_iter().map(|v| v.expect("every piece done")).collect()
+}
+
+fn facts() {
+    println!("a frame (fsk16 short block): {:.2} s; fsk64 {:.2}, fsk256 {:.2}", frame_s(), mfsk::block_samples(6, Block::Short) as f64 / 48000.0, mfsk::block_samples(8, Block::Short) as f64 / 48000.0);
+    for fec in [None, Some("ldpc12")] {
+        for s in radio(7, fec) {
+            println!("{:15} {:7} need {:5.1} dB  packet {:3} B  head {:.2} s  block {:5.2} s of {:2}  net {:6.0} bit/s in the blocks", s.modem, s.fec, s.need_db, s.symbol,
+                     s.head_s, s.block_s, s.per_block, (s.per_block * s.symbol * 8) as f64 / s.block_s);
+        }
+    }
+}
+
+/// A random session: both users tap at random, the channel is anything.
+fn random_session(seed: u64, trace: bool) -> Outcome {
+    let mut r = Rng::new(seed ^ 0x5EED);
+    let mut u = |a: f64, b: f64| a + (b - a) * r.uniform();
+    let path = Path { snr: { let m = u(-9.0, 30.0); [m, m + u(-4.0, 4.0)] }, fade_db: u(0.0, 6.0), fade_s: u(0.5, 30.0), drop: u(0.0, 0.5), repair_only: false };
+    let cfg = Config { margin_db: u(0.0, 4.0), extra: u(0.0, 0.3), ..config(radio(5, (u(0.0, 1.0) < 0.5).then_some("ldpc12")), u(0.1, 2.0), u(5.0, 60.0)) };
+    let mut taps = vec![(0.0, 0, Tap::Call)];
+    if u(0.0, 1.0) < 0.2 { taps.push((u(0.0, 3.0), 1, Tap::Call)); }
+    for who in 0..2 { for _ in 0..u(0.0, 4.0) as usize { taps.push((u(0.0, 200.0), who, Tap::Send(u(10.0, 8000.0) as usize))); } }
+    if u(0.0, 1.0) < 0.3 { taps.push((u(5.0, 300.0), u(0.0, 2.0) as usize, Tap::End)); }
+    if u(0.0, 1.0) < 0.3 { taps.push((u(5.0, 300.0), u(0.0, 2.0) as usize, Tap::Off)); }
+    if u(0.0, 1.0) < 0.3 { taps.push((u(100.0, 600.0), 0, Tap::Call)); }
+    let answer = (u(0.0, 1.0) < 0.9).then(|| u(1.0, 25.0));
+    let mut o = session(&cfg, path, &taps, answer, seed, trace);
+    // a good channel, nobody switched off, an answer: everything asked for must arrive
+    let sends = taps.iter().filter(|t| matches!(t.2, Tap::Send(_))).count();
+    let good = path.snr[0].min(path.snr[1]) - 2.0 * path.fade_db > 3.0 && path.drop < 0.05 && answer.is_some();
+    if good && !o.after_end && !taps.iter().any(|t| matches!(t.2, Tap::End | Tap::Off)) {
+        o.good = true;
+        // (two users who call each other within a second or two may miss each other all eight times: counted, no fault)
+        if o.no_answer && o.linked_at == 0.0 && taps.iter().filter(|t| t.2 == Tap::Call && t.0 < 5.0).count() == 2 { o.missed = true; }
+        else if o.delivered[0] + o.delivered[1] < sends { o.fault = Some("a good channel, not everything arrived".into()); }
+    }
+    o
+}
+
+fn stress(n: usize, first: usize) {
+    let out = on_all_cores(n, |i| random_session((first + i) as u64, false));
+    let faults: Vec<(usize, &String)> = out.iter().enumerate().filter_map(|(i, o)| o.fault.as_ref().map(|f| (i, f))).collect();
+    let sum = |f: &dyn Fn(&Outcome) -> usize| out.iter().map(f).sum::<usize>();
+    println!("{n} sessions: {} linked, {} objects delivered, {} links lost, {} collisions in {} transmissions, longest {:.0} s",
+             out.iter().filter(|o| o.linked_at > 0.0).count(), sum(&|o| o.delivered[0] + o.delivered[1]), sum(&|o| o.lost), sum(&|o| o.collisions),
+             sum(&|o| o.transmissions), out.iter().map(|o| o.end).fold(0.0, f64::max));
+    println!("on a good channel with nobody leaving: {}; two callers at once that never met: {}", sum(&|o| o.good as usize), sum(&|o| o.missed as usize));
+    println!("FAULTS: {}", faults.len());
+    let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for (i, f) in &faults { let e = kinds.entry(f.chars().filter(|c| !c.is_ascii_digit() && *c != '.').collect()).or_insert((0, *i)); e.0 += 1; }
+    for (k, (c, i)) in kinds { println!("  {c} x {k} (first: seed {})", first + i); }
+}
+
+const CHANNELS: [(&str, Path); 5] = [
+    ("steady, 12 dB", Path { snr: [12.0, 12.0], fade_db: 0.0, fade_s: 10.0, drop: 0.0, repair_only: false }),
+    ("steady, 22 dB", Path { snr: [22.0, 22.0], fade_db: 0.0, fade_s: 10.0, drop: 0.0, repair_only: false }),
+    ("walking, 12 +- 4 dB / 8 s", Path { snr: [12.0, 12.0], fade_db: 4.0, fade_s: 8.0, drop: 0.02, repair_only: false }),
+    ("slow, 12 +- 5 dB / 60 s", Path { snr: [12.0, 12.0], fade_db: 5.0, fade_s: 60.0, drop: 0.02, repair_only: false }),
+    ("weak, 3 +- 3 dB / 20 s", Path { snr: [3.0, 3.0], fade_db: 3.0, fade_s: 20.0, drop: 0.05, repair_only: false }),
+];
+
+fn part(v: &[f64], q: f64) -> f64 {
+    let mut v = v.to_vec();
+    v.sort_by(|a, b| a.total_cmp(b));
+    v.get(((v.len() as f64 - 1.0) * q).round() as usize).copied().unwrap_or(f64::NAN)
+}
+
+/// An object of `bytes` from A to B over a link just made: (share delivered, seconds from the link to the last receipt: median, 90 %).
+fn timed(cfg: &Config, path: Path, bytes: usize, n: usize) -> (f64, f64, f64) {
+    let t = on_all_cores(n, |i| {
+        let o = session(cfg, path, &[(0.0, 0, Tap::Send(bytes)), (0.1, 0, Tap::Call)], Some(2.5), 7_000 + i as u64, false);
+        (o.delivered[0] == 1).then(|| o.delivered_at[0] - o.linked_at)
+    });
+    let ok: Vec<f64> = t.iter().flatten().copied().collect();
+    (ok.len() as f64 / n as f64, part(&ok, 0.5), part(&ok, 0.9))
+}
+
+/// The same object as one transmission with `repair`: (seconds, share received whole). A lost segment header loses its segment.
+fn one_way(s: &Step, path: Path, bytes: usize, repair: f64, n: usize) -> (f64, f64) {
+    let k = bytes.div_ceil(s.symbol);
+    let blocks = (k as f64 * (1.0 + repair)).ceil().max(k as f64 + 1.0) as usize;
+    let blocks = blocks.div_ceil(s.per_block);
+    let a_segment = ((30.0 / s.block_s).round() as usize).max(1);
+    let segments = blocks.div_ceil(a_segment);
+    let ok = on_all_cores(n, |i| {
+        let mut r = Rng::new(90_000 + i as u64);
+        let mut w = World { st: [Station::new("A", config(vec![s.clone()], 1.0, 30.0), 1), Station::new("B", config(vec![s.clone()], 1.0, 30.0), 2)],
+                            cfg: config(vec![s.clone()], 1.0, 30.0), path, fade: Fade::new(&path, &mut r), r, air: vec![], off: [f64::INFINITY; 2],
+                            have: BTreeMap::new(), next: BTreeMap::new(), whole: BTreeMap::new(), session: 0, out: Outcome::default(), trace: false };
+        let (mut head, mut d) = (false, Decoder::new(k, 1, i as u16).expect("k"));
+        for b in 0..blocks {
+            let t = s.head_s * 0.7 * (1 + b / a_segment) as f64 + b as f64 * s.block_s;
+            if b % a_segment == 0 { head = w.passes(w.snr(1, t), (s.need_db - 3.0).max(-6.0)); }
+            let snr = (0..5).map(|q| w.snr(1, t + (q as f64 + 0.5) / 5.0 * s.block_s)).sum::<f64>() / 5.0;
+            for (q, ok) in w.block(snr, s.need_db, s.per_block).into_iter().enumerate() { if ok && head { d.add((b * s.per_block + q) as u16, &[0]); } }
+        }
+        d.rank() == k
+    });
+    (blocks as f64 * s.block_s + segments as f64 * s.head_s, ok.iter().filter(|&&o| o).count() as f64 / n as f64)
+}
+
+/// How long to send before a receipt, and what the turn costs.
+fn burst(bytes: usize) {
+    println!("{bytes} bytes, seconds from the link to the last receipt: median / 90 % (share delivered if not all); codes: own = ldpc12 up to QPSK, ldpc23 above; one = ldpc12 everywhere");
+    for (name, path) in CHANNELS {
+        println!("{name}");
+        for turn in [0.3, 1.0, 2.0] {
+            for (code, fec) in [("own", None), ("one", Some("ldpc12"))] {
+                print!("  turn {turn} s, {code}: ");
+                for b in [8.0, 15.0, 30.0, 60.0, 120.0] {
+                    let (ok, m, p) = timed(&config(radio(5, fec), turn, b), path, bytes, 400);
+                    print!(" {b:3.0} s: {m:4.0} /{p:4.0}{}", if ok < 0.995 { format!(" ({:.0} %)", ok * 100.0) } else { String::new() });
+                }
+                println!();
+            }
+        }
+    }
+}
+
+fn oneway(bytes: usize) {
+    println!("{bytes} bytes: one transmission (the fastest modem and repair that arrive in 95 % and more: known only afterwards) against the link (turn 1 s, 30 s bursts, one code)");
+    for (name, path) in CHANNELS {
+        let mut best: Option<(f64, String)> = None;
+        for s in radio(5, None) {
+            for rep in [0.1, 0.2, 0.5, 1.0, 2.0] {
+                let (secs, ok) = one_way(&s, path, bytes, rep, 400);
+                if ok >= 0.95 && best.as_ref().is_none_or(|b| secs < b.0) { best = Some((secs, format!("{} +{:.0} %", s.modem, rep * 100.0))); }
+            }
+        }
+        let usual: Vec<String> = radio(5, None).iter().map(|s| { let (secs, ok) = one_way(s, path, bytes, 0.1, 400); format!("{} {secs:.0} s {:.0} %", &s.modem[7..], ok * 100.0) }).collect();
+        let (ok, m, p) = timed(&config(radio(5, Some("ldpc12")), 1.0, 30.0), path, bytes, 800);
+        println!("{name}\n   best one-way: {}\n   with the default 10 %: {}\n   link: {m:.0} s, 90 % within {p:.0} s, delivered {:.1} % (+ ~{:.0} s to make the link)",
+                 best.map_or("none".into(), |b| format!("{:.0} s, {}", b.0, b.1)), usual.join(", "), ok * 100.0, 2.0 * (frame_s() + FRAME_TOLD_S + 1.0));
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    match a.first().map(|s| s.as_str()) {
+        Some("facts") => facts(),
+        Some("stress") => stress(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(100_000), a.get(2).and_then(|n| n.parse().ok()).unwrap_or(0)),
+        Some("burst") => burst(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
+        Some("oneway") => oneway(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
+        Some("one") => { println!("{:?}", random_session(a[1].parse().expect("a seed"), true)); }
+        Some("talk") => {
+            let (snr, fade_db, bytes): (f64, f64, usize) = (a[1].parse().expect("dB"), a[2].parse().expect("dB"), a[3].parse().expect("bytes"));
+            println!("without sound: SNR {snr}, fade {fade_db} dB, {bytes} bytes: delivered, median / 90 %");
+            for (name, ladder, repair_only) in [("repair packets only (as link_audio)", radio(5, None), true), ("source packets first", radio(5, None), false),
+                                                ("one code (ldpc12)", radio(5, Some("ldpc12")), false), ("one code and fsk16 under it", with_fsk16(radio(5, Some("ldpc12"))), false)] {
+                let (ok, m, p) = timed(&config(ladder, 1.0, 45.0), Path { snr: [snr; 2], fade_db, fade_s: 12.0, drop: 0.0, repair_only }, bytes, 1000);
+                println!("   {name:36} {:5.1} % {m:4.0} / {p:4.0} s", ok * 100.0);
+            }
+        }
+        _ => println!("facts | stress [N [FIRST]] | one SEED | burst [BYTES] | oneway [BYTES] | talk SNR FADE_DB BYTES"),
+    }
+}

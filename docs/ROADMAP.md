@@ -207,6 +207,20 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   (TX-27 / RX-50, DECISIONS B24, DESIGN E80; left: live); (3) first step done,
   receiver only (RX-48, DECISIONS B22: a timing fault); left: Doppler compensation (nothing
   of room's OFDM survives a moving phone), 16qam's 5-10 dB of late echo.
+- **Blocks of 16 codewords by themselves for a big content on narrow and room** (measured 2026-12-25; proposed, not
+  decided; the depth is in the header, no format change). Whole transmissions of 96 packets with 10 % repair at the same
+  airtime (room-qpsk 9 % shorter), received of 12, the sum over 5 levels from 3 to 16 dB above the threshold
+  (of 60), today's depth -> 16:
+
+  | channel | narrow-qpsk (8) | narrow-16qam (8) | room-qpsk (4) |
+  |---|---|---|---|
+  | gaps of 0.4 s, 0.3 a second | 50 -> 55 | 12 -> 29 (24: 45) | 4 -> 30 |
+  | fading 0.5 Hz (hf_moderate) | 44 -> 47 | 32 -> 40 (24: 40) | 31 -> 35 |
+  | slow fading 0.1 Hz | 40 -> 41 | 32 -> 33 (24: 41) | 29 -> 36 |
+
+  Not worse in plain noise (narrow, steps of 0.5 dB) nor in a moving hand (room-qpsk). Price: the first part of a picture
+  later (narrow-qpsk 6 -> 12 s, narrow-16qam 3 -> 6 s, room-qpsk 1 -> 4 s); a small content would only be padded, so it
+  keeps today's depth (D3). 12 trials a point, simulated: a live check first.
 - **Half-duplex link with two-way contact, at the very end** (the author 2026-12-21: its own
   tab on the main screen): the two sides take turns (call -> answer -> data in blocks ->
   a receipt "N packets missing" -> only those again: the fountain code makes the receipt a
@@ -227,6 +241,39 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   that two pairs on one frequency do not take each other's receipts; one-way transmissions keep
   no address. An address hides nothing and can be forged: a signature (DECISIONS E4) proves it.
   To study beside it: VARA (closed; its paper and numbers in `notes/related-projects.md` 8).
+  **Sketched 2026-12-25, branch `exp/two-way`** (no app, no receiver, no format changed): the session's logic without
+  sound or clock (`link.rs`), two stations without sound (`examples/link_sim.rs`: thousands of sessions in seconds), two
+  stations with our real transmitter and receivers (`examples/link_audio.rs`). Found:
+  - More than 300,000 random sessions without sound (losses up to half, both talking, one switched off, users tapping at
+    any moment): no hang, no endless sending, no false "delivered". A dozen faults of the first version were found this
+    way; the rules that came of them are at the head of `link.rs`.
+  - With real sound (white noise, the SNR wandering, 30 ppm; 24 sessions a channel): 96 of 96 objects arrived, and the
+    model without sound says the same times, median with / without: 3 dB +- 3, 3000 bytes 56 / 60 s; 12 dB +- 4, 3000
+    bytes 28 / 29, 10 000 bytes 56 / 57; -3 dB, 500 bytes (under narrow-bpsk's threshold) 60 / 42.
+  - **A frame** (call, answer, receipt, question, goodbye): fsk16's short block, 24 bytes, 1.38 s, down to -7 dB. The
+    receiver tells it 1.6 s after its end (its detector compares with ~2 s of sound; fsk64: 1.0 s after a frame of 4 s),
+    data are told 0.8 s before their end. So a receipt costs ~5 s with a turn of 1 s; the late frame is 1/3 of it.
+  - **A burst before a receipt: 30-60 s** (our segment heads are 1.8-3.7 s: bursts of 8 s take 1.5-1.7 times as long in all). A turn of
+    0.3 or 2 s instead of 1 s: a few seconds in 10 kB.
+  - **Against one transmission**, 10 kB, seconds (the best modem and repair for that channel, known only afterwards /
+    the link's median / within which 90 % are done; ldpc12 everywhere), + ~8 s to make the link: steady 12 dB 29 / 47 / 47, steady 22 dB
+    14 / 23 / 23, walking 51 / 58 / 102, slow fading 83 / 47 / 92, weak 143 / 155 / 226. The link is not faster than a lucky
+    choice; it always arrives and nobody has to choose. One way with 10 % repair and a modem one step too fast: 0-76 %.
+  - **The receipt counts what the fountain decoder lacks (K less its rank), not packets received**: its repair packets are
+    random sums over GF(2), and 8 of them for 5 leave an object open in 9 % of the cases (computed by the code itself;
+    sums over GF(256) would leave practically none: a format change, only an idea so far). And whether an object is
+    whole the receiver says (its Object and Repeat events, which can come a second after the last block), not a count
+    beside it.
+  - **Below -2 dB the frames pass and narrow-bpsk's data do not**: at -5 dB 500 bytes arrive in 10 % of the
+    sessions, with fsk16's long blocks as the slowest step in 100 %, 32 s (without sound only).
+  - The packets of ldpc12 (120 bytes) and ldpc23 (163) do not add up. Each modem's own code is a quarter faster on a
+    steady channel; ldpc12 everywhere is simpler and better in the worst 10 % of slow fading. ldpc12 lowers
+    narrow-16qam's threshold by 2.6 dB (8.0 -> 5.4, measured; for 64 and 256qam assumed).
+  - A station must listen before it sends, not only decode: the model has no such thing, and one session of
+    300,000 is lost on a good channel for it (two bursts at once, then the asks after them).
+  Needed from the core for a real one: a transmission of a chosen range of packet numbers (today "send more" gives repair
+  packets only), an image_id given from outside (the session and the object's number: how the receiver knows whose
+  packets these are), the decoder's rank in its events. Open for the author: addresses, own codes or one, fsk16 as a step.
 
 ## 2. Release 1.0
 
