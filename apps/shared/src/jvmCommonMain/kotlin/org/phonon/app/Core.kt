@@ -351,6 +351,8 @@ class CoreReceiver(private val listener: RxListener) {
     /** The picture or file [tx] holds, as one object; [caption]: words that come with a picture. */
     fun linkContent(tx: CoreTransmitter, label: String, caption: String = ""): LinkView = link("link_content", tx.handle, label, caption)
 
+    fun linkView(): LinkView = link("link_view")
+
     /** The words that came with the link's picture; "": none, or not here yet. */
     fun pictureCaption(): String = CoreJson.decodeFromString<String>(Core.rxCallStr(handle, "picture_caption", "[]"))
 

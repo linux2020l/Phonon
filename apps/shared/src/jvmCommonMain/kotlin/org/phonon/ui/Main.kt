@@ -66,7 +66,7 @@ private fun KeepListeningWhenOpened() {
 private fun Screens(about: String) {
     // the core's key folder, before any screen asks for the key (signing, Keys)
     remember { runCatching { org.phonon.app.CoreStation.setHome(org.phonon.app.keysDir().path) } }
-    LaunchedEffect(Unit) { SettingsStore.load(); TxModel.restoreModem(); TxModel.restorePicture(); RxModel.loadSaved()
+    LaunchedEffect(Unit) { SettingsStore.load(); TxModel.restoreModem(); TxModel.restorePicture(); RxModel.loadSaved(); Talks.load()
         org.phonon.app.SignalPlayback.sweepOnce(TxModel.signalDir()) }
     val s = SettingsStore.current
     Lang.code = s.language                     // every tr() follows (Compose state)
@@ -81,7 +81,6 @@ private fun Screens(about: String) {
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Transmit -> TransmitScreen(wide)
             Screen.Storage -> StorageScreen(wide)
-            Screen.Channel -> ChannelScreen(wide)
             Screen.Link -> org.phonon.ui2.LinkScreen(wide)
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { org.phonon.ui2.RingingCard() }

@@ -344,6 +344,14 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - What comes in a link is kept in a folder for each partner (`talks/`), not among the one-way receptions, and no partial
     picture is saved after every burst any more.
 
+  **Talks, 2026-12-25** (the author: "sessions saved in the same tab, an old one goes on without typing anything"):
+  - One talk for each partner, in `talks/<name>/`: `talk.jsonl` (one JSON a line; it only grows, a changed line is written
+    again under its number) and the pictures and files. The Link tab is a list of them; a tap opens one, and its call goes
+    to that partner the way of the last link (radio or air).
+  - What is written without a link waits as a line of the talk and goes in its order when that partner is linked. An
+    object that a broken link left unfinished goes on in the same line.
+  - Storage shows a talk as one entry that opens it, not a file for each picture. The Channel tab is a page inside Link.
+
 ## 2. Release 1.0
 
 **Beta first** (the author 2026-12-05): v0.3.0-beta as a GitHub pre-release with the MSI and

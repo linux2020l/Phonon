@@ -111,7 +111,8 @@ class LinkTest : RxRig() {
         LinkModel.sink = { Speaker().also { speaker = it } }         // (a new one for each sound, as the app has)
         LinkLog.dir = { File(home, "links") }
         Talks.root = { File(home, "talks") }
-        LinkModel.lines.clear()
+        Talks.reset()
+        LinkModel.open(null)
     }
 
     @AfterTest
@@ -132,7 +133,7 @@ class LinkTest : RxRig() {
     private fun talk(p: Partner, what: String, most: Double = 60.0, done: () -> Boolean): Double {
         var t = 0.0
         while (!done()) {
-            assertTrue(t < most, "$what: not in $most s; app ${LinkModel.view}, ${LinkModel.lines.map { it.copy(picture = null) }}, \"${LinkModel.error}\"; partner ${p.view} ${p.news}")
+            assertTrue(t < most, "$what: not in $most s; app ${LinkModel.view}, ${lines().map { it.copy(picture = null) }}, \"${LinkModel.error}\"; partner ${p.view} ${p.news}")
             val a = speaker.take()
             val b = p.plays()
             fun mix(own: ShortArray, other: ShortArray) = ByteArray(2 * TICK).also { out ->
@@ -150,8 +151,13 @@ class LinkTest : RxRig() {
         return t
     }
 
-    private fun mine() = LinkModel.lines.filter { it.mine }
-    private fun theirs() = LinkModel.lines.filter { !it.mine && it.kind != "note" }
+    /** A tap: on the UI thread, as in the app (LinkModel's lists belong to it; from the test's own thread one text was
+     *  handed to the station twice). */
+    private fun user(tap: () -> Unit) = javax.swing.SwingUtilities.invokeAndWait(tap)
+
+    private fun lines() = LinkModel.talk?.lines.orEmpty()
+    private fun mine() = lines().filter { it.mine }
+    private fun theirs() = lines().filter { !it.mine && it.kind != "note" }
 
     @Test
     fun aTalkBothWays() {
@@ -162,34 +168,35 @@ class LinkTest : RxRig() {
         p.rx.linkCall("оля", LinkModel.AIR)
         talk(p, "the call") { LinkModel.view.state == "ringing" }
         assertEquals("Ivan" to false, LinkModel.view.partner to LinkModel.active)
-        LinkModel.answer()
-        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
-        assertEquals(Screen.Link, AppNav.screen)
+        user { LinkModel.answer() }
+        // (the talk opens by itself a moment after the state: only then is there a field to type in)
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        assertEquals(Screen.Link to "Ivan", AppNav.screen to LinkModel.open?.name)
 
-        LinkModel.sendText(" Привіт! ")
+        user { LinkModel.sendText(" Привіт! ") }
         talk(p, "our message") { mine().lastOrNull()?.state == "delivered" }
         assertEquals(listOf("Привіт!"), p.texts)
         p.rx.linkText("Здоров, Олю")
         talk(p, "their message") { theirs().isNotEmpty() }
         assertEquals(listOf("text" to "Здоров, Олю"), theirs().map { it.kind to it.text })
-        assertEquals(listOf("fsk16", "fsk16"), LinkModel.lines.filter { it.kind == "text" }.map { it.modem })
+        assertEquals(listOf("fsk16", "fsk16"), lines().filter { it.kind == "text" }.map { it.modem })
         // (too long for frames: a file of its own)
         val long = "Довге повідомлення. ".repeat(12).trim()
-        LinkModel.sendText(long)
+        user { LinkModel.sendText(long) }
         talk(p, "our long message") { mine().lastOrNull()?.state == "delivered" }
         assertEquals(long, p.message())
         assertTrue("room" in mine().last().modem, mine().last().modem)
 
         // our picture: its sheet says what it costs, another size costs less, then it goes with its caption
-        LinkModel.draftSize("480p")
-        LinkModel.attach(File("../../samples/test_card.png").readBytes(), "card.png")
+        user { LinkModel.draftSize("480p") }
+        user { LinkModel.attach(File("../../samples/test_card.png").readBytes(), "card.png") }
         val d = LinkModel.draft!!
         until("encoded") { d.length > 0 }
         val (large, seconds) = d.length to LinkModel.seconds(d.length)!!
-        LinkModel.draftSize("240p")
+        user { LinkModel.draftSize("240p") }
         until("encoded again") { d.length > 0 }
         assertTrue(d.length < large && LinkModel.seconds(d.length)!! < seconds && d.size[1] <= 240, "${d.size} ${d.length} of $large")
-        LinkModel.sendDraft(" Тестова картка ")
+        user { LinkModel.sendDraft(" Тестова картка ") }
         assertEquals(null, LinkModel.draft)
         assertEquals("Тестова картка" to d.size, mine().last().let { it.text to it.size })
         assertNotNull(mine().last().picture)
@@ -228,7 +235,7 @@ class LinkTest : RxRig() {
         assertEquals("", LinkModel.captionOf("a".repeat(255)).drop(255) + LinkModel.captionOf("ї".repeat(200)).drop(127))
 
         // (ended at once: the receipt they wait for goes with the goodbye)
-        LinkModel.end()
+        user { LinkModel.end() }
         talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("ended") == 1 && !LinkModel.sending }
         assertEquals(3 to 3, p.count("received") to p.count("delivered"))
         val log = log()
@@ -243,18 +250,18 @@ class LinkTest : RxRig() {
     @Test
     fun anEndInTheMiddle() {
         val p = Partner("Ivan")
-        LinkModel.call("Ivan")
+        user { LinkModel.call("Ivan") }
         until("listening") { RxModel.listening }
         talk(p, "the call") { p.view.state == "ringing" }
         p.rx.linkAnswer()
-        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
-        LinkModel.sendFile(ByteArray(160_000).also { rnd.nextBytes(it) }, "big.bin")      // (random: a pattern packs to nothing)
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        user { LinkModel.sendFile(ByteArray(160_000).also { rnd.nextBytes(it) }, "big.bin") }      // (random: a pattern packs to nothing)
         talk(p, "a part of the file") { (p.view.incoming?.of ?: 0) > 0 && LinkModel.sending }
         // (a burst of many blocks and its receipt; then the next one, not over it: run 50)
         talk(p, "the second burst", 90.0) { log().count { it.startsWith("send ") } == 2 && LinkModel.sending }
         assertEquals(1, log().count { it.startsWith("heard receipt ") }, "one receipt for one burst: ${log()}")
         // (ended the moment it begins: its sound is not even open yet)
-        LinkModel.end()
+        user { LinkModel.end() }
         val t = talk(p, "goodbye", 90.0) { LinkModel.view.state == "idle" && !LinkModel.sending }
         assertTrue(t < 8.0, "$t s to say goodbye")
         talk(p, "the partner knows", 90.0) { p.view.state == "idle" }
@@ -266,17 +273,62 @@ class LinkTest : RxRig() {
     @Test
     fun stoppedInALink() {
         val p = Partner("Ivan")
-        LinkModel.call("Ivan")
+        user { LinkModel.call("Ivan") }
         until("listening") { RxModel.listening }
         talk(p, "the call") { p.view.state == "ringing" }
         p.rx.linkAnswer()
         talk(p, "the link") { LinkModel.linked }
         stopListening()
         until("over") { LinkModel.view.state == "idle" && !LinkModel.sending }
-        LinkModel.call("Ivan")
+        user { LinkModel.call("Ivan") }
         until("listening again") { RxModel.listening }
         talk(p, "the next call") { LinkModel.view.state == "calling" }
         assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** Written without a link, kept over the app's end, sent at the next link in its order; then the talk is deleted. */
+    @Test
+    fun aTalkGoesOn() {
+        val t = Talks.with("Ivan")
+        user { LinkModel.open(t) }
+        user { LinkModel.sendText("Заздалегідь") }
+        user { LinkModel.attach(File("../../samples/test_card.png").readBytes(), "card.png") }
+        until("encoded") { LinkModel.draft!!.length > 0 }
+        user { LinkModel.sendDraft("Підпис") }
+        user { LinkModel.sendFile(ByteArray(500) { (it * 7).toByte() }, "a.bin") }
+        until("on the disk") { t.lines.drop(1).all { it.file.isNotEmpty() && it.source.isNotEmpty() } }
+        Talks.written()
+        fun again() { Talks.reset(); LinkModel.open(null); Talks.load(); until("read") { Talks.loaded } }
+        again()
+        val u = Talks.find("ivan")!!
+        assertEquals(listOf("text Заздалегідь", "picture Підпис", "file a.bin"), u.lines.map { "${it.kind} ${it.text}" })
+        assertTrue(u !== t && u.lines.all { it.mine && it.state == "waiting" && it.id < 0 && it.picture == null }, "${u.lines.toList()}")
+        val source = File(u.lines[1].source)
+        assertTrue(source.isFile)
+
+        val p = Partner("Ivan")
+        user { LinkModel.open(u) }
+        user { LinkModel.call(u.name) }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "all of it", 150.0) { mine().size == 3 && mine().all { it.state == "delivered" } }
+        assertTrue(LinkModel.talk === u && u.way == LinkModel.AIR)
+        assertEquals("Заздалегідь", p.texts.first())
+        assertEquals("Підпис", p.rx.pictureCaption().ifEmpty { "Підпис" })          // (the file came after it)
+        until("spare gone") { !source.exists() }
+        user { LinkModel.end() }
+        talk(p, "goodbye") { LinkModel.view.state == "idle" && !LinkModel.sending }
+        Talks.written()
+        again()
+        val v = Talks.find("Ivan")!!
+        assertEquals(LinkModel.AIR, v.way)
+        assertEquals(listOf("delivered", "delivered", "delivered"), v.lines.filter { it.mine }.map { it.state })
+        assertTrue(v.lines.filter { it.kind == "picture" }.all { File(it.file).isFile })
+        user { LinkModel.remove(v) }
+        Talks.written()
+        assertTrue(Talks.all.isEmpty() && !v.dir.exists())
         p.rx.close()
     }
 
@@ -285,20 +337,22 @@ class LinkTest : RxRig() {
     fun aPartnerGone() {
         SettingsStore.update { it.copy(linkRadio = true, linkHand = true, linkPauseS = 2) }
         val p = Partner("Ivan")
-        LinkModel.call("ivan")
+        user { LinkModel.call("ivan") }
         until("listening") { RxModel.listening }
         until("calling") { mic.give(ByteArray(2 * TICK)); LinkModel.view.state == "calling" }
         assertTrue(LinkModel.view.ptt && !LinkModel.sending, "first the hand, then the sound: ${LinkModel.view}")
         talk(p, "the call") { p.view.state == "ringing" }
         p.rx.linkAnswer()
-        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
         val away = Partner("nobody")                       // (Ivan's radio is off)
-        LinkModel.sendText("Агов")
+        user { LinkModel.sendText("Агов") }
         talk(away, "lost", 240.0) { LinkModel.view.state == "idle" }
-        until("said") { LinkModel.lines.last().kind == "note" }
-        assertEquals("waiting" to "Ivan", mine().single().let { it.state to it.to })
+        until("said") { lines().last().kind == "note" }
+        assertEquals("waiting" to "Ivan", mine().single().state to LinkModel.talk!!.name)
+        assertTrue(mine().single().id >= 0)
+        // (the listening's station is gone with what it kept: it goes from its line at the next link)
         stopListening()
-        until("said") { mine().single().state == "failed" }
+        until("taken back") { mine().single().let { it.state == "waiting" && it.id < 0 } }
         assertTrue(!LinkModel.active && !LinkModel.sending)
         p.rx.close()
         away.rx.close()

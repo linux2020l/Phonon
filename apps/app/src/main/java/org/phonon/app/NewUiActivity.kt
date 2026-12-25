@@ -267,6 +267,10 @@ class NewUiActivity : ComponentActivity() {
         enableEdgeToEdge()
         val about = runCatching { CoreModems.about() }.getOrElse { "Phonon (core not loaded: ${it.message})" }
         setContent {
+            // in an open talk (or the channel's page) "back" goes to the list of talks, not out of the app
+            androidx.activity.compose.BackHandler(AppNav.screen == Screen.Link && (org.phonon.ui2.LinkNav.channel || org.phonon.ui.LinkModel.open != null)) {
+                if (org.phonon.ui2.LinkNav.channel) org.phonon.ui2.LinkNav.channel = false else org.phonon.ui.LinkModel.open(null)
+            }
             Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { PhononMain(about) }
         }
         // opened by a share (not when the system recreates the Activity: the content is in already)

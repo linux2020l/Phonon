@@ -1,7 +1,6 @@
 package org.phonon.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -35,18 +34,17 @@ data class LinkLine(
     val kind: String,
     val mine: Boolean,
     val text: String,
-    val time: String,
-    /** the core's number of ours; -1: not handed to it yet */
+    /** when, ms */
+    val at: Long,
+    /** the core's number of ours; -1: not handed to it (yet, or its station is gone) */
     val id: Int = -1,
-    /** ours: "preparing", "waiting", "sending", "delivered", "failed" (then [why]); the partner's: "coming", "stopped" (the
+    /** ours: "waiting", "sending", "delivered", "failed" (then [why]); the partner's: "coming", "stopped" (the
      *  link ended before it was whole), "" (here) */
     val state: String = "",
     val why: String = "",
     /** the packets still lacking, of all (ours: at the partner's); 0 of 0: not known */
     val missing: Int = 0,
     val of: Int = 0,
-    /** ours, waiting: the partner it is for */
-    val to: String = "",
     val picture: ImageBitmap? = null,
     /** a picture, a file: where it is; "": nowhere */
     val file: String = "",
@@ -54,7 +52,17 @@ data class LinkLine(
     val modem: String = "",
     /** a coming picture's size: its place is there before it is */
     val size: List<Int> = listOf(0, 0),
-)
+    /** ours, not delivered yet: the file it is made from, and a picture's largest size */
+    val source: String = "",
+    val box: String = "",
+) {
+    val time: String get() = clock(at)
+
+    companion object {
+        private val hm = SimpleDateFormat("HH:mm", Locale.US)
+        fun clock(at: Long): String = synchronized(hm) { hm.format(Date(at)) }
+    }
+}
 
 /** A picture about to be sent, on its sheet: it is encoded as it will go while the caption is typed, so the sheet can
  *  say how long it takes. */
@@ -70,12 +78,23 @@ class LinkDraft internal constructor(internal val bytes: ByteArray, internal val
     var error by mutableStateOf("")
         internal set
     internal var png = ByteArray(0)
+    /** the size it was asked in */
+    internal var box = ""
+
+    private var tx: CoreTransmitter? = CoreTransmitter()
+    /** [f] with what holds the encoded picture; null: it is gone. One at a time. */
+    internal fun <T> use(f: (CoreTransmitter) -> T): T? = synchronized(this) { tx?.let(f) }
+    /** Its memory in the core is let go (it waits for an encoding: not on the UI thread). */
+    internal fun close() = synchronized(this) { tx?.close(); tx = null }
 }
 
 /**
  * The two-way link (EXPERIMENT exp/two-way): a call, an answer, messages, files and pictures both ways. The
  * rules are the core's (phonon-core link.rs): what to say, when, how fast. Here: the listening receiver is its
  * station ([RxModel]'s, one microphone), what it wants sent is played, and what it tells is shown.
+ *
+ * What is said is kept in a talk for each partner ([Talks]). What our user sends is a line of it first, linked or not;
+ * linked with that partner, the lines that wait go to the station in their order, one by one ([next]).
  *
  * Threads: every core call runs on RxModel's decoder thread, between two pieces of sound ([ask], [turn]): the
  * station's clock is the sound fed, and the UI never waits for the core. State for the screen changes on the UI
@@ -86,7 +105,6 @@ object LinkModel {
     const val RADIO = 0
     const val AIR = 1
     const val NAME_MAX = 9
-    private const val LINES_MAX = 200
     /** Seconds of our sound that a goodbye waits for. */
     private const val CUT_S = 3.0
     /** Pictures go as AV1 in strips with a preview: all of it shows blurred first, then sharp from the top. */
@@ -104,12 +122,17 @@ object LinkModel {
 
     var view by mutableStateOf(LinkView())
         internal set                                     // (a test shows a state of its own)
-    val lines = mutableStateListOf<LinkLine>()
+    /** The talk on the screen; null: the list of them. */
+    var open by mutableStateOf<Talk?>(null)
+        private set
+    /** The talk with the partner of the link that is on, or was the last. */
+    @Volatile internal var talk: Talk? = null
+        private set
     /** What went wrong last ("": nothing); the next call or message clears it. */
     var error by mutableStateOf("")
         private set
-    /** A picture or a file is being encoded: the next one waits. */
-    var preparing by mutableStateOf(false)
+    /** What became of a call to somebody without a talk ("": nothing). */
+    var said by mutableStateOf("")
         private set
     /** From the call or the answer until goodbye is said: the speaker is the link's. */
     val active: Boolean get() = view.state == "calling" || view.state == "linked" || view.state == "ending"
@@ -122,10 +145,14 @@ object LinkModel {
 
     // ---- the user's taps (UI thread)
 
-    /** Call [to] ("": anybody); starts listening first if it is off. */
-    fun call(to: String) {
+    fun open(t: Talk?) { open = t }
+
+    /** Call [to] ("": anybody), by radio or through the air; starts listening first if it is off. */
+    fun call(to: String, radio: Boolean = SettingsStore.current.linkRadio) {
         error = TxModel.soundWarning() ?: ""
-        val kind = if (SettingsStore.current.linkRadio) RADIO else AIR
+        said = ""
+        if (radio != SettingsStore.current.linkRadio) { SettingsStore.update { it.copy(linkRadio = radio) }; settingsChanged() }
+        val kind = if (radio) RADIO else AIR
         val f = { r: CoreReceiver -> show(r.linkCall(to.trim(), kind)) }
         if (!RxModel.listening) asked.clear()
         ask(f)
@@ -134,6 +161,7 @@ object LinkModel {
 
     fun answer() {
         error = TxModel.soundWarning() ?: ""
+        said = ""
         AppNav.screen = Screen.Link
         ask { show(it.linkAnswer()) }
     }
@@ -150,11 +178,13 @@ object LinkModel {
         }
     }
 
+    /** Ours to the open talk: at once if it is linked, else when it will be. */
     fun sendText(text: String) {
-        val t = text.trim()
-        if (t.isEmpty()) return
+        val t = open ?: return
+        if (text.isBlank()) return
         error = ""
-        hand(add("text", t)) { it.linkText(t) }
+        add(t, "text", text.trim())
+        next()
     }
 
     fun pickPicture() = UiHooks.openFile("image/*") { b, name -> if (b != null) RxModel.post { attach(b, name ?: "") } }
@@ -167,7 +197,7 @@ object LinkModel {
 
     /** A picture was chosen: its sheet (the caption, the size, how long it goes). */
     fun attach(bytes: ByteArray, name: String) {
-        if (preparing) return
+        draftAway()
         draft = LinkDraft(bytes, name).also(::encode)
     }
 
@@ -176,9 +206,14 @@ object LinkModel {
         draft?.let(::encode)
     }
 
-    fun draftAway() { draft = null }
+    fun draftAway() {
+        draft?.let(::letGo)
+        draft = null
+    }
 
-    /** One at a time, the last asked for; [draftTx] holds what the sheet shows, until the station has taken it. */
+    private fun letGo(d: LinkDraft) { kotlin.concurrent.thread(name = "link-draft-end", isDaemon = true) { d.close() } }
+
+    /** One at a time, the last asked for. */
     private fun encode(d: LinkDraft) {
         d.length = 0
         d.error = ""
@@ -186,13 +221,12 @@ object LinkModel {
         drafts.submit {
             var why = ""
             try {
-                val box = CorePictures.sizePresets().sizes.firstOrNull { it.name == size }?.limit ?: listOf(854, 480)
-                val c = Pictures.encodePicture(draftTx, d.bytes, PICTURE_MODE, 0, 0, box[0], box[1], PICTURE_QUALITY, false, "")
+                val c = d.use { picture(it, d.bytes, size) } ?: return@submit
                 val png = c.previewPng()
                 val small = png.takeIf { it.isNotEmpty() }?.let { PlatformImages.decode(it) }?.let(::thumbnail)
                 RxModel.post {
                     if (draft === d && size == SettingsStore.current.linkPicture) {
-                        d.picture = small; d.png = png; d.size = c.sent ?: listOf(0, 0); d.length = c.bytes
+                        d.picture = small; d.png = png; d.box = size; d.size = c.sent ?: listOf(0, 0); d.length = c.bytes
                     }
                 }
             } catch (e: OutOfMemoryError) {
@@ -205,19 +239,24 @@ object LinkModel {
         }
     }
 
+    private fun picture(tx: CoreTransmitter, bytes: ByteArray, size: String): org.phonon.app.ContentSet {
+        val box = CorePictures.sizePresets().sizes.firstOrNull { it.name == size }?.limit ?: listOf(854, 480)
+        return Pictures.encodePicture(tx, bytes, PICTURE_MODE, 0, 0, box[0], box[1], PICTURE_QUALITY, false, "")
+    }
+
     /** The sheet's Send. */
     fun sendDraft(caption: String) {
-        val d = draft?.takeIf { it.length > 0 && !preparing } ?: return
+        val t = open ?: return
+        val d = draft?.takeIf { it.length > 0 } ?: return
         draft = null
         error = ""
-        preparing = true
-        val words = caption.trim()
-        val n = add("picture", words)
-        change(n) { it.copy(picture = d.picture, size = d.size) }
+        val n = add(t, "picture", caption.trim(), LinkLine(0, "", true, "", 0, picture = d.picture, size = d.size, box = d.box))
+        ready?.let { letGo(it.second) }                  // (an earlier one goes from its file)
+        ready = n to d
         val name = d.name.substringBeforeLast('.').ifEmpty { "picture" }
-        val dir = Talks.folder(view.partner)
-        ask { r -> try { take(r, n) { it.linkContent(draftTx, name, words) } } finally { RxModel.post { preparing = false } } }
-        keep(n) { Talks.save(dir, "$name.png", d.png) }
+        val ext = d.name.substringAfterLast('.', "").ifEmpty { "img" }
+        keep(t, n) { Talks.save(t.dir, "$name.png", d.png) to Talks.save(t.dir, "$name.source.$ext", d.bytes) }
+        next()
     }
 
     /** A caption's end is cut where the core would refuse it. */
@@ -230,25 +269,63 @@ object LinkModel {
     /** Seconds [bytes] take with the modem our data go with now, about: the receipts too. */
     fun seconds(bytes: Long): Double? = view.speed.takeIf { it > 0 }?.let { v -> (bytes / v).let { it + REPLY_S * ceil(it / BURST_S) } }
 
-    /** Line [n]'s picture or file on the disk; what fails there is told, the line stays. */
-    private fun keep(n: Long, save: () -> File) {
+    /** Line [n]'s files on the disk: what a tap opens, and what it is made from again ([LinkLine.source]; null: nothing). */
+    private fun keep(t: Talk, n: Long, save: () -> Pair<File, File?>) {
         val job = {
-            runCatching { save() }.onSuccess { f -> RxModel.post { change(n) { it.copy(file = f.path) } } }
-                .onFailure { AppLog.error("link: save", it); RxModel.post { error = trf("Not saved: %s", it.message ?: "$it") } }
+            runCatching(save).onSuccess { (f, source) ->
+                RxModel.post {
+                    // (delivered before it was written: the source is needed no more)
+                    var spare = source?.path?.takeIf { it != f.path }
+                    change(t, n) { if (it.mine && it.state != "delivered") { spare = null; it.copy(file = f.path, source = source?.path ?: "") } else it.copy(file = f.path) }
+                    spare?.let { File(it).delete() }
+                    next()
+                }
+            }.onFailure { e ->
+                AppLog.error("link: save", e)
+                RxModel.post { notSaved(t, n, e.message ?: "$e") }
+            }
             Unit
         }
-        if (!Jobs.submit("link-save", job)) error = trf("Not saved: %s", tr("Busy, try again"))
+        if (!Jobs.submit("link-save", job)) notSaved(t, n, tr("Busy, try again"))
     }
 
-    fun sendFile(bytes: ByteArray, name: String) = prepare("file", name) { tx, _ ->
-        tx.encodeFile(bytes, TxModel.airName(name, SettingsStore.current.sendFileNames), false, "room-qpsk")
+    /** (a picture still encoded can go without its file; anything else of ours has nothing to go from) */
+    private fun notSaved(t: Talk, n: Long, why: String) {
+        error = trf("Not saved: %s", why)
+        if (ready?.first != n) change(t, n) { if (it.mine && it.id < 0) it.copy(state = "failed", why = error) else it }
+    }
+
+    fun sendFile(bytes: ByteArray, name: String) {
+        val t = open ?: return
+        error = ""
+        val n = add(t, "file", name)
+        keep(t, n) { Talks.save(t.dir, name, bytes).let { it to it } }
     }
 
     /** Not wanted any more: one that has not begun is taken back. */
-    fun drop(line: LinkLine) = ask { r ->
-        val v = r.linkDrop(line.id)
-        show(v)
-        if (v.items.none { it.id == line.id }) RxModel.post { lines.removeAll { it.n == line.n && it.state != "delivered" } }
+    fun drop(line: LinkLine) {
+        val t = open ?: return
+        if (line.id < 0) {
+            if (handing == line.n) return
+            ready?.takeIf { it.first == line.n }?.let { letGo(it.second); ready = null }
+            Talks.remove(t, line)
+            return
+        }
+        ask { r ->
+            val v = r.linkDrop(line.id)
+            show(v)
+            if (v.items.none { it.id == line.id }) RxModel.post { t.lines.firstOrNull { it.n == line.n && it.state != "delivered" }?.let { Talks.remove(t, it) } }
+        }
+    }
+
+    /** The whole talk, with its pictures and files; not the one that is linked. */
+    fun remove(t: Talk) {
+        if (active && t === talk) return
+        val ids = t.lines.filter { it.mine && it.id >= 0 && it.state in OPEN }.map { it.id }
+        if (ids.isNotEmpty() && rx != null) ask { r -> ids.forEach { r.linkDrop(it) }; show(r.linkView()) }
+        if (open === t) open = null
+        if (talk === t) talk = null
+        Talks.remove(t)
     }
 
     /** The name or the pause was changed: from now on, or when this link is over. */
@@ -260,6 +337,8 @@ object LinkModel {
     @Volatile private var rx: CoreReceiver? = null
     /** Seconds of sound [rx] was given: its clock. */
     @Volatile private var fed = 0.0
+    /** "linked", as the core said last. */
+    @Volatile private var up = false
     /** In a link: the folder for what comes from the partner; null: receptions are not the link's. */
     @Volatile internal var folder: File? = null
         private set
@@ -291,14 +370,16 @@ object LinkModel {
         // (the next listening's station is a new one: not in that link, nothing put off for it)
         busy = false
         folder = null
+        up = false
         old = false
         player?.stop()
         RxModel.post {
-            if (view.state != "idle") note(tr("Listening stopped: the link is over"))
+            if (view.state == "linked" || view.state == "ending") note(tr("Listening stopped: the link is over"))
             view = LinkView()
-            preparing = false
+            handing = 0
             coming(view)
-            for (i in lines.indices) if (lines[i].state in OPEN) lines[i] = lines[i].copy(state = "failed", why = tr("not sent"))
+            // (the next station does not know them: they go to it from the start; the partner keeps what it has of them)
+            for (t in Talks.all) for (i in t.lines.indices) t.lines[i].let { if (it.mine && it.state in OPEN) Talks.set(t, i, it.copy(id = -1, state = "waiting", missing = 0, of = 0)) }
             Notices.changed()
         }
     }
@@ -334,42 +415,48 @@ object LinkModel {
 
     private fun show(v: LinkView) {
         busy = v.state != "idle"
+        up = v.state == "linked"
         folder = if (v.state == "linked" || v.state == "ending") folder ?: Talks.folder(v.partner) else null
         if (!busy && old) rx?.let { r -> old = false; ask { open(r) } }
         RxModel.post {
             view = v
+            if (v.state == "linked" && v.partner.isNotBlank() && talk?.let { Talks.same(it.name, v.partner) } != true) talk = Talks.with(v.partner)
             v.items.forEachIndexed { i, item ->
-                val sends = i == 0 && v.state == "linked" && item.to.equals(v.partner, ignoreCase = true)
-                changeOurs(item.id) { it.copy(state = if (sends) "sending" else "waiting", missing = item.missing, of = item.of, to = item.to, modem = item.modem) }
+                val t = Talks.find(item.to) ?: return@forEachIndexed
+                val sends = i == 0 && v.state == "linked" && t === talk
+                changeOurs(t, item.id) { it.copy(state = if (sends) "sending" else "waiting", missing = item.missing, of = item.of, modem = item.modem) }
             }
             coming(v)
             Notices.changed()
+            next()
         }
     }
 
     /** The partner's object on its way: its line stands from its header on, before any of it is here. One that an
      *  ended link broke off goes on in the same line. */
     private fun coming(v: LinkView) {
+        val t = talk ?: return
         val now = v.incoming
-        for (i in lines.indices) if (lines[i].state == "coming" && lines[i].id != now?.id) lines[i] = lines[i].copy(state = "stopped")
+        for (i in t.lines.indices) if (t.lines[i].state == "coming" && t.lines[i].id != now?.id) Talks.set(t, i, t.lines[i].copy(state = "stopped"))
         if (now == null) return
-        var i = theirs(now.id)
+        var i = theirs(t, now.id)
         if (i < 0) {
-            add("file", "", mine = false, state = "coming")
-            i = lines.size - 1
+            add(t, "file", "", LinkLine(0, "", false, "", 0, now.id, "coming"))
+            i = t.lines.size - 1
         }
         // (an M-FSK block does not say what it is a part of until the fourth: what was known stays)
-        lines[i] = lines[i].let { it.copy(id = now.id, state = "coming", missing = now.missing, of = now.of, modem = now.modem,
-            kind = now.kind.ifEmpty { it.kind }, size = if (now.kind.isEmpty()) it.size else now.size) }
+        Talks.set(t, i, t.lines[i].let { it.copy(id = now.id, state = "coming", missing = now.missing, of = now.of, modem = now.modem,
+            kind = now.kind.ifEmpty { it.kind }, size = if (now.kind.isEmpty()) it.size else now.size) })
     }
 
     /** Where the line of the partner's object [id] is that is not here whole; -1: none. */
-    private fun theirs(id: Int) = lines.indexOfLast { !it.mine && it.id == id && (it.state == "coming" || it.state == "stopped") }
+    private fun theirs(t: Talk, id: Int) = t.lines.indexOfLast { !it.mine && it.id == id && (it.state == "coming" || it.state == "stopped") }
 
     /** RxModel has drawn what there is of a picture (UI thread). */
     internal fun drawn(p: ImageBitmap, caption: String) {
-        val i = lines.indexOfLast { it.state == "coming" && it.kind == "picture" }
-        if (i >= 0) lines[i] = lines[i].copy(picture = p, text = caption.ifEmpty { lines[i].text })
+        val t = talk ?: return
+        val i = t.lines.indexOfLast { it.state == "coming" && it.kind == "picture" }
+        if (i >= 0) Talks.set(t, i, t.lines[i].copy(picture = p, text = caption.ifEmpty { t.lines[i].text }))
     }
 
     private fun news(r: CoreReceiver, e: RxEvent.LinkNews) {
@@ -378,9 +465,27 @@ object LinkModel {
         RxModel.post {
             when (e.what) {
                 "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null))
-                "linked" -> note(trf("Linked with %s", e.name.ifEmpty { "?" }))
-                "no_answer" -> note(if (e.name.isEmpty()) tr("Nobody answered") else trf("%s does not answer", e.name))
-                "delivered" -> changeOurs(e.id) { it.copy(state = "delivered", missing = 0, modem = e.modem) }
+                "linked" -> {
+                    val t = Talks.with(e.name.ifEmpty { "?" })
+                    talk = t
+                    open = t
+                    Talks.way(t, view.kind)
+                    note(trf("Linked with %s", t.name))
+                    next()
+                }
+                "no_answer" -> {
+                    val words = if (e.name.isEmpty()) tr("Nobody answered") else trf("%s does not answer", e.name)
+                    val t = Talks.find(e.name)
+                    if (t == null) said = words else add(t, "note", words, LinkLine(0, "", false, "", 0))
+                }
+                "delivered" -> talk?.let { t ->
+                    var spare = ""
+                    changeOurs(t, e.id) {
+                        if (it.source != it.file) spare = it.source
+                        it.copy(state = "delivered", missing = 0, modem = e.modem, source = "", box = "")
+                    }
+                    if (spare.isNotEmpty()) File(spare).delete()
+                }
                 "lost" -> note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name))
                 "ended" -> note(tr("The link is over"))
             }
@@ -405,15 +510,16 @@ object LinkModel {
                 info != null -> {
                     val f = info.saved?.takeIf { it.isNotEmpty() }?.let(::File)
                     val n = here(e, "file", f?.name ?: info.name ?: tr("File"))
-                    change(n) { it.copy(file = f?.path ?: "") }
+                    talk?.let { t -> change(t, n) { it.copy(file = f?.path ?: "") } }
                     info.saveError?.let { error = trf("Not saved: %s", it) }
                 }
                 else -> {
                     val n = here(e, "picture", words)
-                    if (picture != null) keep(n) { Talks.save(dir, stamp() + "." + picture.second, picture.first) }
+                    val t = talk
+                    if (picture != null && t != null) keep(t, n) { Talks.save(dir, stamp() + "." + picture.second, picture.first) to null }
                     Jobs.submit("link-picture") {
                         val p = runCatching { r.picturePixels()?.let(::thumbnail) }.getOrNull()
-                        RxModel.post { change(n) { it.copy(picture = p) } }
+                        RxModel.post { if (t != null) change(t, n) { it.copy(picture = p) } }
                     }
                 }
             }
@@ -422,8 +528,9 @@ object LinkModel {
 
     /** The partner's object is whole: in the line it came in, or in a new one. */
     private fun here(e: RxEvent.LinkNews, kind: String, text: String): Long {
-        val n = theirs(e.id).let { if (it >= 0) lines[it].n else add(kind, text, mine = false) }
-        change(n) { it.copy(kind = kind, text = text, state = "", missing = 0, modem = e.modem) }
+        val t = talk ?: Talks.with(e.name.ifEmpty { "?" }).also { talk = it }
+        val n = theirs(t, e.id).let { if (it >= 0) t.lines[it].n else add(t, kind, text, LinkLine(0, "", false, "", 0, e.id)) }
+        change(t, n) { it.copy(kind = kind, text = text, state = "", missing = 0, modem = e.modem) }
         return n
     }
 
@@ -431,7 +538,6 @@ object LinkModel {
 
     private val soundTx by lazy { CoreTransmitter() }
     private val contentTx by lazy { CoreTransmitter() }
-    private val draftTx by lazy { CoreTransmitter() }
     private val drafts = LatestWorker("link-draft")
     @Volatile private var player: SignalPlayback? = null
     /** How long it is; infinite until it is open: an end asked for in that moment must cut it too. */
@@ -463,70 +569,98 @@ object LinkModel {
             onError = { why -> AppLog.error("link: sound", why); LinkLog.line(fed, "ERROR sound: $why"); RxModel.post { error = trf("Error: %s", why) } })
     }
 
-    private fun prepare(kind: String, name: String, encode: (CoreTransmitter, Long) -> Unit) {
-        if (preparing) return
-        preparing = true
-        error = ""
-        val n = add(kind, name, state = "preparing")
-        val job = {
-            try {
-                encode(contentTx, n)
-                // (contentTx keeps the content until the station has taken it: the next one waits for that)
-                ask { r -> try { take(r, n) { it.linkContent(contentTx, name) } } finally { RxModel.post { preparing = false } } }
-            } catch (e: OutOfMemoryError) {
-                failed(n, tr("not enough memory"))
-            } catch (e: Exception) {
-                AppLog.error("link: prepare", e)
-                failed(n, e.message ?: "$e")
+    /** The line being handed to the station now; 0: none. */
+    @Volatile private var handing = 0L
+    /** The last picture sent and not handed yet, still encoded: it needs not be made from its file. */
+    private var ready: Pair<Long, LinkDraft>? = null
+
+    /** Linked: the first line that waits goes to the station, then the next one. (UI thread) */
+    private fun next() {
+        val t = talk ?: return
+        if (!linked || handing != 0L) return
+        // (a picture or a file is being written to the disk yet: it comes here again)
+        val l = t.lines.firstOrNull { it.mine && it.state == "waiting" && it.id < 0 } ?: return
+        val made = ready?.takeIf { it.first == l.n }?.second
+        if (l.kind != "text" && made == null && l.source.isEmpty()) return
+        handing = l.n
+        when {
+            l.kind == "text" -> ask { r -> take(r, t, l.n) { it.linkText(l.text) } }
+            made != null -> {
+                ready = null
+                ask { r -> take(r, t, l.n) { made.use { tx -> it.linkContent(tx, "picture", l.text) } ?: it.linkView() }; letGo(made) }
             }
+            else -> if (!Jobs.submit("link-prepare") { fromFile(t, l) }) failed(t, l.n, tr("Busy, try again"))
         }
-        if (!Jobs.submit("link-prepare", job)) failed(n, tr("Busy, try again"))
     }
 
-    private fun failed(n: Long, why: String) = RxModel.post {
-        change(n) { it.copy(state = "failed", why = why) }
-        preparing = false
+    /** A picture or a file that waited, from its file on the disk. */
+    private fun fromFile(t: Talk, l: LinkLine) {
+        try {
+            val bytes = File(l.source).readBytes()
+            if (l.kind == "picture") picture(contentTx, bytes, l.box)
+            else contentTx.encodeFile(bytes, TxModel.airName(l.text, SettingsStore.current.sendFileNames), false, "room-qpsk")
+            // (contentTx keeps it until the station has taken it: the next line waits for that)
+            ask { r -> take(r, t, l.n) { it.linkContent(contentTx, l.kind, if (l.kind == "picture") l.text else "") } }
+        } catch (e: OutOfMemoryError) {
+            failed(t, l.n, tr("not enough memory"))
+        } catch (e: Exception) {
+            AppLog.error("link: prepare", e)
+            failed(t, l.n, e.message ?: "$e")
+        }
     }
 
-    /** Line [n] to the station, on the decoder thread. */
-    private fun hand(n: Long, f: (CoreReceiver) -> LinkView) = ask { take(it, n, f) }
+    private fun failed(t: Talk, n: Long, why: String) = RxModel.post {
+        change(t, n) { it.copy(state = "failed", why = why) }
+        handing = 0
+        next()
+    }
 
-    private fun take(r: CoreReceiver, n: Long, f: (CoreReceiver) -> LinkView) {
+    /** Line [n] to the station, on the decoder thread; the link can be over by now, or be another one: then it waits on. */
+    private fun take(r: CoreReceiver, t: Talk, n: Long, f: (CoreReceiver) -> LinkView) {
+        if (handing != n) return
+        if (!up || talk !== t) return RxModel.post { handing = 0; next() }
         try {
             val v = f(r)
             val id = v.items.last().id                   // (the newest is the last)
-            RxModel.post { change(n) { it.copy(id = id, state = "waiting") } }
+            RxModel.post { change(t, n) { it.copy(id = id) }; handing = 0 }
             show(v)
         } catch (e: Exception) {
-            RxModel.post { change(n) { it.copy(state = "failed", why = e.message ?: "$e") } }
+            failed(t, n, e.message ?: "$e")
         }
     }
 
     // ---- the lines (UI thread)
 
-    private val OPEN = setOf("preparing", "waiting", "sending")
-    private var count = 0L
+    private val OPEN = setOf("waiting", "sending")
+    private val last = java.util.concurrent.atomic.AtomicLong()
 
-    private fun add(kind: String, text: String, mine: Boolean = true, state: String = if (mine) "waiting" else ""): Long {
-        lines.add(LinkLine(++count, kind, mine, text, SimpleDateFormat("HH:mm", Locale.US).format(Date()), state = state))
-        if (lines.size > LINES_MAX) lines.removeAt(0)
-        return count
+    /** A new line, numbered by the time; [like] says the rest of it. Never twice the same number, whatever thread asks: of
+     *  two lines with one number the wrong one was marked as handed over, and the same text went to the station for ever. */
+    private fun add(t: Talk, kind: String, text: String, like: LinkLine = LinkLine(0, "", true, "", 0)): Long {
+        val now = System.currentTimeMillis()
+        val n = last.updateAndGet { maxOf(it + 1, now) }
+        Talks.add(t, like.copy(n = n, kind = kind, text = text, at = now, state = if (like.mine) "waiting" else like.state))
+        return n
     }
+
+    /** What happened, in the talk of the link. */
+    private fun note(text: String) { talk?.let { add(it, "note", text, LinkLine(0, "", false, "", 0)) } }
+
+    /** (Talks: the disk did not take a line) */
+    internal fun notKept(why: String) { error = trf("Not saved: %s", why) }
 
     /** A received picture has no name of its own. */
     private fun stamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
-    private fun note(text: String) { add("note", text, mine = false) }
-
-    private fun change(n: Long, f: (LinkLine) -> LinkLine) {
-        val i = lines.indexOfFirst { it.n == n }
-        if (i >= 0) lines[i] = f(lines[i])
+    private fun change(t: Talk, n: Long, f: (LinkLine) -> LinkLine) {
+        val i = t.lines.indexOfLast { it.n == n }
+        if (i >= 0) Talks.set(t, i, f(t.lines[i]))
     }
 
     /** Ours by the core's number, not delivered yet. */
-    private fun changeOurs(id: Int, f: (LinkLine) -> LinkLine) {
-        val i = lines.indexOfFirst { it.id == id && it.mine && it.state in OPEN }
-        if (i >= 0) lines[i] = f(lines[i])
+    private fun changeOurs(t: Talk, id: Int, f: (LinkLine) -> LinkLine) {
+        val i = t.lines.indexOfFirst { it.id == id && it.mine && it.state in OPEN }
+        if (i >= 0) Talks.set(t, i, f(t.lines[i]))
     }
 
     /** At most 480 px: a line's picture. */

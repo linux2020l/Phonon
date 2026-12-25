@@ -148,6 +148,9 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
     val pick = shown.firstOrNull { it.file.path == chosen }
     // (a file that left the folder drops out of the selection)
     val picked = all.filter { it.file.path in sel }
+    // the talks of the two-way link, each as one entry: its pictures and files are in their context there
+    // (the author, 2026-12-25)
+    val talks = if (outbox || kind != null || partial) emptyList() else Talks.all
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     // a new order, filter or view starts at the top: the old position showed the middle of a
@@ -180,7 +183,7 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
             Sub(tr("your own files from the gallery or a folder"), Modifier.weight(1f))
         }
         NoteLine()
-        if (all.isEmpty()) {
+        if (all.isEmpty() && talks.isEmpty()) {
             Sub(if (outbox) trf("Nothing waiting to be sent. Use Keep for later on the Transmit screen, or To send on a received item. Kept in %s", dir.path)
                 else trf("Nothing received yet. Pictures, messages, files and voice messages are saved in %s", dir.path))
             return@Column
@@ -188,6 +191,7 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (grid) LazyVerticalGrid(GridCells.Adaptive(if (wide) 120.dp else 100.dp), Modifier.weight(1f).fillMaxSize(), gridState,
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                gridItems(talks, key = { "talk " + it.dir.path }, span = { GridItemSpan(maxLineSpan) }) { TalkEntry(it) }
                 gridItems(shown, key = { it.file.path }) { it ->
                     GridCell(it, it.file.path == chosen && sel.isEmpty(), it.file.path in sel,
                         onLong = { toggle(it.file.path) }) { tap(it) }
@@ -195,6 +199,7 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
                 item(span = { GridItemSpan(maxLineSpan) }) { Sub(trf("In %s", dir.path), Modifier.padding(vertical = 6.dp), mono = true) }
             }
             else LazyColumn(Modifier.weight(1f).fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(talks, key = { "talk " + it.dir.path }) { TalkEntry(it) }
                 items(shown, key = { it.file.path }) { it ->
                     val open = it.file.path == chosen
                     val on = it.file.path in sel
@@ -223,6 +228,19 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
     }
     all.firstOrNull { it.file.path == viewing && it.kind == StorageModel.Kind.Picture }?.let {
         PictureViewer(it, outbox) { viewing = null }
+    }
+}
+
+/** A talk in the list: what it holds; a tap opens it on the Link screen. */
+@Composable
+private fun TalkEntry(t: Talk) {
+    val bytes by produceState(-1L, t.dir, t.lines.size) { value = withContext(Dispatchers.IO) { Talks.bytes(t) } }
+    val words = listOf(trf("messages: %d", t.lines.count { it.kind != "note" }), trf("pictures: %d", t.lines.count { it.kind == "picture" }),
+        if (bytes >= 0) StorageModel.size(bytes) else "").filter { it.isNotEmpty() }.joinToString(" · ")
+    org.phonon.ui2.TalkRow(t, false, words) {
+        org.phonon.ui2.LinkNav.channel = false
+        LinkModel.open(t)
+        AppNav.screen = Screen.Link
     }
 }
 
