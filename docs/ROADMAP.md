@@ -381,6 +381,22 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - **A version in the call and the answer** (link::LINK_VERSION): two builds that differ say so at once (run 52 was an old build on
     one side: a broken picture and no reason told).
 
+  **Run 55, 2026-12-25: frames of two kinds live** (phone and laptop by air, the phone carried about a room; 4aba331):
+  - Everything was delivered, up to wide-room-64qam. Frames heard: room-qpsk-x7 22 of 22, fsk16 8 of 11 (further away 0 of 3, 30 dB
+    over the quiet). The author: fsk16 is not fit for a room at all. A text of 14 letters took four tries, 38 s: two of them in
+    fsk16, and one receipt in fsk16 to a text heard in room-qpsk-x7.
+  - **A fault of the receiver found** (the preamble search is the same in main): two bursts were lost, 0 of 144 and 110 of 176
+    codewords, 25-40 dB over the quiet. The start is taken from the preamble's strongest arrival (`sync::refine`, `blip_timing`), and
+    that was an echo 26-32 ms after the first sound, so every symbol's window took a part of the next symbol. The pilots cannot tell: 6
+    carriers apart, their slope repeats every 7680 / 6 samples = 26.7 ms. With the window moved back the same recordings give 120 of
+    144 and 176 of 176. The cyclic prefix shows the place without the pilots. The bans of a step after it made the next 32 kB
+    go at 1/3 of the speed.
+  - Proposed: (1) a block that loses codewords is tried where the prefix says the symbols begin; (2) by air frames go in room-qpsk-x7,
+    fsk16 only every third try (it alone passes at 1 m/s), and a reply always in the kind just heard; (3) a failed step
+    is forgotten when the SNR has risen; (4) after a goodbye both programs stop listening (the author).
+  - Later (the author): why a text of 70 letters goes by a fast modem. It is over two frames, so it goes as an object, in the step of the
+    link, a whole block of wide-room-16qam at least (5.3 s; four frames would take about as long). A surer modem of the same duration.
+
   **To add to the link** (the author, 2026-12-25; each: a design first):
   - **Each other's location**: send where I am to the partner, on a tap. Two coordinates to about a metre are 7 bytes, so it could go
     in one service frame, like a short text. To decide: once or repeated while walking; what the screen shows without internet
