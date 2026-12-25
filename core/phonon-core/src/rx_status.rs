@@ -807,7 +807,7 @@ mod tests {
             }
         }
         for (name, _, _) in crate::mfsk::MODEMS {
-            assert_eq!(has_pilot(name), name.starts_with("ultra-slow"), "{name}: M-FSK sends no pilot");
+            assert_eq!(has_pilot(name), name.starts_with("ultra-qpsk-x"), "{name}: M-FSK sends no pilot");
         }
     }
 

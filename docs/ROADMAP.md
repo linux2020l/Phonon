@@ -212,6 +212,21 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   a receipt "N packets missing" -> only those again: the fountain code makes the receipt a
   count). To design: TX -> RX turnaround for radios (PTT / VOX tails), who speaks first,
   collisions and time-outs; the receipt's format (on air: PROTOCOL.md + vector + DECISIONS).
+  How it stands to the one-way mode (agreed 2026-12-25):
+  - ONE receiver and one format; the two-way part is a layer above. Its data are ordinary
+    transmissions, so a third listener receives them too. The tab only steers a session (whom
+    to call, the channel's quality, the end), the calls are heard on any screen.
+  - A call heard shows a card "NAME is calling: Answer / Ignore". The device never sends by
+    itself: an answer needs a tap; "answer automatically" is a setting, off by default.
+  - The call and the receipt can be new kinds of content: the header's kind has 4 bits, 9 values
+    used. The receipt says how many packets are missing and "faster / slower / the same".
+  - Few states (calling, sending, waiting for the receipt) and two simulated stations that lose
+    blocks and receipts at random, thousands of sessions, before any radio.
+  Addresses (proposed 2026-12-25, not agreed yet): from / to (a callsign or a name, or "to
+  all") only in the call and its answer; a short session number in the blocks and receipts, so
+  that two pairs on one frequency do not take each other's receipts; one-way transmissions keep
+  no address. An address hides nothing and can be forged: a signature (DECISIONS E4) proves it.
+  To study beside it: VARA (closed; its paper and numbers in `notes/related-projects.md` 8).
 
 ## 2. Release 1.0
 
@@ -1167,7 +1182,7 @@ robust per bit).
   2026-12-10, carries the redundancy version `rv` since 2026-12-12, DECISIONS D5).
 - **Drop the modems nobody needs** (the author 2026-12-24: "all the spare ones, which ones we will work out"; not now): before the
   freeze and before the ids are renumbered. First candidates: ultra-qpsk and ultra-bpsk, ultra-room-\* being never worse at the same speed
-  (run 47: qpsk 9 against 7 of 11, bpsk 11 against 9); wide-room against air, and the slow OFDM against the M-FSK, once compared live.
+  (run 47: qpsk 9 against 7 of 11, bpsk 11 against 9); wide-room against air, and the slow OFDM (room-qpsk-x*, ultra-qpsk-x*) against the M-FSK, once compared live.
   Kept in mind: walking, only fsk64 / room-fsk64 pass in ultra. Decide from the table of all live runs (section 3).
 - Modem ids (DECISIONS C6): remove the retired ids, renumber in a fixed order, experimental
   modems to 200-254.

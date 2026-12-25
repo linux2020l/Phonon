@@ -328,8 +328,8 @@ pub const MODEMS: [(&str, u32, u8); 17] = [("fsk16", 4, 200), ("fsk64", 6, 201),
                                           ("room-fsk64", 6, 206), ("room-fsk256", 8, 207),
                                           ("ultra-room-fsk64", 6, 208),
                                           // (EXPERIMENT: the slow OFDM, slow.rs; its own codes for the SF)
-                                          ("slow50", 101, 209), ("slow100", 102, 210), ("slow200", 103, 211), ("slow400", 104, 212),
-                                          ("ultra-slow50", 111, 213), ("ultra-slow100", 112, 214), ("ultra-slow200", 113, 215), ("ultra-slow400", 114, 216)];
+                                          ("room-qpsk-x23", 101, 209), ("room-qpsk-x11", 102, 210), ("room-qpsk-x6", 103, 211), ("room-qpsk-x3", 104, 212),
+                                          ("ultra-qpsk-x21", 111, 213), ("ultra-qpsk-x11", 112, 214), ("ultra-qpsk-x5", 113, 215), ("ultra-qpsk-x3", 114, 216)];
 
 /// The SF of an M-FSK modem name; None for every other modem.
 pub fn sf_of(modem: &str) -> Option<u32> {
@@ -349,9 +349,9 @@ pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
     }
 }
 
-/// A room-* or ultra-room-* modem (PROTOCOL 19.7): its transmitter sends room blocks only.
+/// A room-fsk* or ultra-room-fsk* modem (PROTOCOL 19.7; the slow OFDM's room-qpsk-x* is none): its transmitter sends room blocks only.
 pub fn is_room(modem: &str) -> bool {
-    modem.strip_prefix("ultra-").unwrap_or(modem).starts_with("room-")
+    modem.strip_prefix("ultra-").unwrap_or(modem).starts_with("room-") && !crate::slow::is_slow(modem)
 }
 
 /// The block a modem sends its content in (a text that fits a record: the short block, if this is Long).

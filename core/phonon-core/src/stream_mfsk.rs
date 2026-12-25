@@ -53,7 +53,7 @@ use crate::stream::{Done, PostStats, StreamEvent};
 pub const END_BLOCKS: i64 = 2;
 
 /// The slow OFDM waits longer (EXPERIMENT). Its blocks are reported 1.1-1.8 s after their end, so 2 lengths
-/// alone ended a transmission after ONE lost block, and ultra-slow400's 4 s after a few steps with the phone (live
+/// alone ended a transmission after ONE lost block, and ultra-qpsk-x3's 4 s after a few steps with the phone (live
 /// 2026-12-24). The price: the "done" comes that much later when the last block (it says it is the last) is lost.
 const SLOW_LATE: i64 = 3 * 48_000;
 const SLOW_WAIT_MIN: i64 = 12 * 48_000;
@@ -618,7 +618,7 @@ mod tests {
         let (a, b) = (part(0), part(1));
         let l = Layout { mode: crate::picture::LAYOUT_IMAGE, width: 240, height: 240, cols: 1, rows: 2 };
         let mut x = vec![0.0; 48000];
-        x.extend(signal(&[&a, &b], &l, CODEC_WEBP, "slow400"));
+        x.extend(signal(&[&a, &b], &l, CODEC_WEBP, "room-qpsk-x3"));
         x.extend(vec![0.0; 2 * 48000]);
         x[20 * 48000..(20 + gap_s) * 48000].fill(0.0);
         let (ev, _) = receive(&x);
@@ -1241,9 +1241,9 @@ mod tests {
     fn the_slow_ofdm() {
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let long: String = "The quick brown fox 0123456789. ".repeat(12);
-        for (modem, t, cm) in [("slow400", long.as_str(), 0.0), ("slow200", long.as_str(), 0.0), ("slow100", "CQ de Phonon", 0.0), ("slow50", "73!", 0.0),
-                               ("ultra-slow400", long.as_str(), 0.0), ("ultra-slow400", long.as_str(), 0.05), ("ultra-slow200", long.as_str(), 0.05),
-                               ("ultra-slow100", "CQ de Phonon", 0.05), ("ultra-slow50", "73!", 0.05)] {
+        for (modem, t, cm) in [("room-qpsk-x3", long.as_str(), 0.0), ("room-qpsk-x6", long.as_str(), 0.0), ("room-qpsk-x11", "CQ de Phonon", 0.0), ("room-qpsk-x23", "73!", 0.0),
+                               ("ultra-qpsk-x3", long.as_str(), 0.0), ("ultra-qpsk-x3", long.as_str(), 0.05), ("ultra-qpsk-x5", long.as_str(), 0.05),
+                               ("ultra-qpsk-x11", "CQ de Phonon", 0.05), ("ultra-qpsk-x21", "73!", 0.05)] {
             let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
             let x = signal(&[&text], &l, CODEC_FILE, modem);
             let x = if cm > 0.0 { moving(&x, cm, 1.0) } else { x };

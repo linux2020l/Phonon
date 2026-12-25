@@ -1,5 +1,5 @@
-//! The slow OFDM (EXPERIMENT exp/slow-ofdm, not in PROTOCOL): slow50 .. slow400 (500-2500 Hz, for rooms) and
-//! ultra-slow50 .. -400 (17.5-19.5 kHz). Between the M-FSK modems and the OFDM ones: every bit of a codeword goes
+//! The slow OFDM (EXPERIMENT exp/slow-ofdm, not in PROTOCOL): room-qpsk-x3 .. -x23 (500-2500 Hz, for rooms) and
+//! ultra-qpsk-x3 .. -x21 (17.5-19.5 kHz). Between the M-FSK modems and the OFDM ones: every bit of a codeword goes
 //! out several times on other carriers and at other times, and the receiver, which knows the channel from
 //! pilots, adds the copies up in phase. M-FSK cannot: an echo's notches cost it 5-7 dB (notes, 2026-12-24).
 //!
@@ -41,16 +41,17 @@ pub struct Mode {
     pub n_sym: usize,
 }
 
-/// Net bits a second in the names: 108 bytes of a file a block.
+/// The names (the author, 2026-12-25): x and how many times every bit goes out, rounded; x3 is ~400 bit/s net (108 bytes of
+/// a file a block), x23 / x21 ~50.
 pub const MODES: [Mode; 8] = [
-    Mode { name: "slow50", sf: 101, ultra: false, n_sym: 48 },
-    Mode { name: "slow100", sf: 102, ultra: false, n_sym: 24 },
-    Mode { name: "slow200", sf: 103, ultra: false, n_sym: 12 },
-    Mode { name: "slow400", sf: 104, ultra: false, n_sym: 6 },
-    Mode { name: "ultra-slow50", sf: 111, ultra: true, n_sym: 90 },
-    Mode { name: "ultra-slow100", sf: 112, ultra: true, n_sym: 45 },
-    Mode { name: "ultra-slow200", sf: 113, ultra: true, n_sym: 22 },
-    Mode { name: "ultra-slow400", sf: 114, ultra: true, n_sym: 11 },
+    Mode { name: "room-qpsk-x23", sf: 101, ultra: false, n_sym: 48 },
+    Mode { name: "room-qpsk-x11", sf: 102, ultra: false, n_sym: 24 },
+    Mode { name: "room-qpsk-x6", sf: 103, ultra: false, n_sym: 12 },
+    Mode { name: "room-qpsk-x3", sf: 104, ultra: false, n_sym: 6 },
+    Mode { name: "ultra-qpsk-x21", sf: 111, ultra: true, n_sym: 90 },
+    Mode { name: "ultra-qpsk-x11", sf: 112, ultra: true, n_sym: 45 },
+    Mode { name: "ultra-qpsk-x5", sf: 113, ultra: true, n_sym: 22 },
+    Mode { name: "ultra-qpsk-x3", sf: 114, ultra: true, n_sym: 11 },
 ];
 
 pub fn mode(sf: u32) -> Option<&'static Mode> {
@@ -62,7 +63,7 @@ pub fn is_slow(modem: &str) -> bool {
 }
 
 /// The Doppler tone of the ultrasonic ones (signals::PILOT_AMPLITUDE is 0.12): in a walking hand it is what fails
-/// first; 0.19 gave 1 dB there, 0.29 half of that, 0.42 lost it again (ultra-slow200, a room of 2-3 m).
+/// first; 0.19 gave 1 dB there, 0.29 half of that, 0.42 lost it again (ultra-qpsk-x5, a room of 2-3 m).
 pub const TONE: f64 = 0.19;
 
 /// FFT and prefix at 48 kHz.
@@ -527,8 +528,12 @@ mod tests {
             assert_eq!(o.carriers[o.carriers.len() / 2] as f64 * 48000.0 / shape(m.ultra).0 as f64, FC, "{}", m.name);
             assert_eq!(m.symbol() / DECIM % STEP, 0);
             let copies = (m.n_sym * o.carriers.len() * 3 / 4 * 2) as f64 / N_BITS as f64;
+            assert!(m.name.ends_with(&format!("-qpsk-x{}", copies.round())), "{}: {copies}", m.name);
             println!("{}: {:.2} s, {:.1} copies, {:.0} bit/s", m.name, m.block_samples() as f64 / 48000.0, copies, 864.0 * 48000.0 / m.block_samples() as f64);
             assert!(copies > 2.0);
+            // (the names begin as the room FSK's and the air header's modems do: they are neither)
+            assert_eq!((crate::mfsk::block_of(m.name), crate::mfsk::name_of(m.sf, m.ultra)), (Block::Slow, m.name));
+            assert!(crate::receiver::header_kind(m.name) == crate::receiver::header_kind("fsk64") && crate::ofdm::OfdmModem::by_name(m.name).is_none());
         }
     }
 

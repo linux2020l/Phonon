@@ -38,7 +38,7 @@ class ModemFoldersTest {
         val fsk = listOf("fsk4", "fsk16", "fsk64", "fsk256")
         assertEquals(fsk.sorted(), radio.takeLast(4).sorted())
         assertEquals("fsk256", radio.last())
-        assertEquals(radio[radio.size - 4], t.fskLineBefore(fs[0]))
+        assertEquals(mapOf(radio[radio.size - 4] to "FSK"), t.blockTitles(fs[0]))
         // the room FSK (PROTOCOL 19.7) in Room, after its OFDM, the line above them
         val room = fs[1].modems.map { it.id }
         val rfsk = listOf("room-fsk64", "room-fsk256")
@@ -46,23 +46,25 @@ class ModemFoldersTest {
         assertEquals(listOf("wide-room-64qam" to "64QAM wide", "wide-room-16qam" to "16QAM wide", "wide-room-qpsk" to "QPSK wide",
             "room-qpsk" to "QPSK", "room-bpsk" to "BPSK"), fs[1].modems.take(5).map { it.id to t.nameInFolder(fs[1], it) })
         assertEquals(rfsk, room.takeLast(2))
-        assertEquals("room-fsk64", t.fskLineBefore(fs[1]))
-        // the slow OFDM (EXPERIMENT) before them, though as slow
-        val slow = listOf("slow400", "slow200", "slow100", "slow50")
-        assertEquals(slow, room.dropLast(2).takeLast(4))
+        // QPSK with every bit repeated (EXPERIMENT; the author, 2026-12-25: set apart as FSK is) before them
+        assertEquals(listOf("room-qpsk-x3", "room-qpsk-x6", "room-qpsk-x11", "room-qpsk-x23"), room.dropLast(2).takeLast(4))
+        assertEquals(mapOf("room-qpsk-x3" to "QPSK ×N", "room-fsk64" to "FSK"), t.blockTitles(fs[1]))
         // the ultrasonic FSK in Ultrasound, after its OFDM, the line above them too
         val ultra = fs[3].modems.map { it.id }
         val ufsk = listOf("ultra-fsk16", "ultra-fsk64", "ultra-room-fsk64", "ultra-fsk256")
         assertEquals(ufsk, ultra.takeLast(4))
-        assertEquals("ultra-fsk16", t.fskLineBefore(fs[3]))
-        assertEquals(slow.map { "ultra-$it" }, ultra.dropLast(4).takeLast(4))
+        assertEquals(listOf("ultra-qpsk-x3", "ultra-qpsk-x5", "ultra-qpsk-x11", "ultra-qpsk-x21"), ultra.dropLast(4).takeLast(4))
+        assertEquals(mapOf("ultra-qpsk-x3" to "QPSK ×N", "ultra-fsk16" to "FSK"), t.blockTitles(fs[3]))
         assertTrue("air-analog" in fs[2].modems.map { it.id } && "air-1024qam-lo64" in fs[2].modems.map { it.id })
         val byMod = t.folders("digital", Settings(groupByModulation = true))!!
         assertEquals("mod:4096QAM", byMod.first().key)      // densest first, as the modes inside
         assertEquals("mod:Analog", byMod.last().key)
         val fskFolder = byMod.first { it.key == "mod:FSK" }
         assertEquals((fsk + ufsk + rfsk).sorted(), fskFolder.modems.map { it.id }.sorted())
-        assertNull(t.fskLineBefore(fskFolder))              // all FSK: no line
+        assertTrue(t.blockTitles(fskFolder).isEmpty())      // all FSK: no line
+        val repeated = byMod.first { it.key == "mod:QPSK ×N" }
+        assertEquals(8, repeated.modems.size)
+        assertTrue(t.blockTitles(repeated).isEmpty())
         assertTrue("air-1024qam-lo64" in byMod.first { it.key == "mod:1024QAM" }.modems.map { it.id })
         assertTrue(t.folders("sstv", Settings())!!.size >= 8)  // Martin, Scottie, PD, ...
     }
@@ -123,9 +125,9 @@ class ModemFoldersTest {
         assertEquals("16QAM", name(ch, "ch:radio", "narrow-16qam"))
         assertEquals("FSK4", name(ch, "ch:radio", "fsk4"))
         assertEquals("FSK16", name(ch, "ch:radio", "fsk16"))
-        assertEquals("Slow 400", name(ch, "ch:ultra", "ultra-slow400"))
-        assertEquals("Slow 50", name(ch, "ch:room", "slow50"))
-        assertEquals("Ultra 100", name(mod, "mod:Slow OFDM", "ultra-slow100"))
+        assertEquals("QPSK ×3", name(ch, "ch:ultra", "ultra-qpsk-x3"))
+        assertEquals("QPSK ×23", name(ch, "ch:room", "room-qpsk-x23"))
+        assertEquals("Ultra ×11", name(mod, "mod:QPSK ×N", "ultra-qpsk-x11"))
         assertEquals("FSK256", name(mod, "mod:FSK", "fsk256"))
         assertEquals("FSK64", name(ch, "ch:ultra", "ultra-fsk64"))
         assertEquals("Ultra FSK64", name(mod, "mod:FSK", "ultra-fsk64"))

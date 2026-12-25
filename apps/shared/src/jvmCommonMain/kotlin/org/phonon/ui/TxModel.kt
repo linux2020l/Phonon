@@ -311,8 +311,8 @@ object TxModel {
         // small file, which put 4096QAM third)
         // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = "-ml"
         org.phonon.app.CoreModems.choices().map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
-            // (the slow OFDM is as slow as FSK: the FSK lines stay one block after it)
-            .sortedWith(compareBy<ModemChoice> { if (it.rawKbps == null) 2 else if (isFsk(it.id)) 1 else 0 }.thenByDescending { it.rawKbps ?: -1.0 }) +
+            // (QPSK ×N and FSK: each a block of its own after the other modems, see blockTitles)
+            .sortedWith(compareBy<ModemChoice> { if (it.rawKbps == null) 3 else if (isFsk(it.id)) 2 else if (isRepeated(it.id)) 1 else 0 }.thenByDescending { it.rawKbps ?: -1.0 }) +
             org.phonon.app.CoreModems.sstvChoices().map { (id, l, fam) -> ModemChoice(id, l, "sstv", fam) }
     }
 
@@ -328,7 +328,7 @@ object TxModel {
         "ch:close" to "air-16qam", "ch:ultra" to "ultra-bpsk")
     // by modulation: the densest (fastest) first, as the modes inside (the author,
     // 2026-12-10), the analog line scan last
-    private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", "Slow OFDM", "FSK", "Analog")
+    private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", REPEATED, "FSK", "Analog")
 
     /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs), its
      *  ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 and its room variant room-fsk64 /
@@ -336,9 +336,12 @@ object TxModel {
     internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
     private val FSK_ID = Regex("(ultra-)?(room-)?fsk\\d+")
 
-    /** The slow OFDM (EXPERIMENT, slow.rs): slow50 .. slow400 for rooms, ultra-slow50 .. -400. */
-    internal fun isSlow(id: String): Boolean = SLOW_ID.matches(id)
-    private val SLOW_ID = Regex("(ultra-)?slow\\d+")
+    /** QPSK with every bit sent N times (EXPERIMENT: the slow OFDM, slow.rs): room-qpsk-x3 .. -x23,
+     *  ultra-qpsk-x3 .. -x21. Between QPSK and FSK: slower, heard at a weaker signal. */
+    internal fun isRepeated(id: String): Boolean = REPEATED_ID.matches(id)
+    private val REPEATED_ID = Regex("(room|ultra)-qpsk-x\\d+")
+    /** Their block's title and their folder by modulation. */
+    private const val REPEATED = "QPSK ×N"
 
     /** An FSK modem's name in capitals: "fsk16" -> "FSK16"; an ultrasonic one with [prefix]
      *  before it ("ultra-FSK16" in the lists, "Ultra FSK16" in the FSK folder, nothing in the
@@ -360,7 +363,7 @@ object TxModel {
      *  lo64 and the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
-        id.startsWith("room-") || id.startsWith("wide-room-") || isSlow(id) -> "room"
+        id.startsWith("room-") || id.startsWith("wide-room-") -> "room"
         isFsk(id) || id.startsWith("narrow-") -> "radio"
         else -> "close"
     }
@@ -368,7 +371,7 @@ object TxModel {
     /** The modulation folder of a Phonon modem ("air-1024qam-lo64" -> 1024QAM, by its main one). */
     private fun modulationFolderOf(id: String): String = when {
         isFsk(id) -> "FSK"
-        isSlow(id) -> "Slow OFDM"
+        isRepeated(id) -> REPEATED
         id.endsWith("-analog") -> "Analog"
         else -> modulationOf(id)
     }
@@ -399,14 +402,15 @@ object TxModel {
         }
     }
 
-    /** In an open folder, the modem the line "FSK" goes above (the author, 2026-12-17: the
-     *  FSK modes set apart in Radio): the first FSK one after another kind; null when the
-     *  folder holds one kind only (by modulation, all FSK are in "FSK" anyway). The list is
-     *  fastest first and every FSK is slower than the OFDM in it, so they come as one block. */
-    fun fskLineBefore(f: ModemFolder): String? {
-        val i = f.modems.indexOfFirst { isFsk(it.id) }
-        return if (i > 0) f.modems[i].id else null
-    }
+    /** In an open folder, the lines that set a block of modes apart: the modem a line goes above
+     *  -> its title. "FSK" (the author, 2026-12-17) and "QPSK ×N" (the author, 2026-12-25): the
+     *  first of its kind after another kind; none when the folder holds one kind only (by
+     *  modulation each kind has its own folder). [modems] keeps each kind together. */
+    fun blockTitles(f: ModemFolder): Map<String, String> =
+        listOf<Pair<String, (String) -> Boolean>>(REPEATED to ::isRepeated, "FSK" to ::isFsk).mapNotNull { (title, of) ->
+            val i = f.modems.indexOfFirst { of(it.id) }
+            if (i > 0) f.modems[i].id to title else null
+        }.toMap()
 
     /** The folder the user opened (its modes listed to choose from); null = all closed, as
      *  after a start. */
@@ -436,12 +440,12 @@ object TxModel {
                 isFsk(id) -> fskName(id, prefix = "")
                 id.endsWith("-analog") -> tr("Analog")
                 // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room"; "wide-room-qpsk" in Room: "QPSK wide")
-                isSlow(id) -> "Slow " + id.substringAfter("slow")
+                isRepeated(id) -> "QPSK ×" + id.substringAfter("-x")
                 else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + p.drop(2) +
                     (when (p[0]) { "ultra room" -> listOf("room"); "wide room" -> listOf("wide"); else -> emptyList() })).joinToString(" ") }
             }
             f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ")
-                else if (isSlow(id)) (if (id.startsWith("ultra-")) "Ultra " else "Room ") + id.substringAfter("slow") else modemParts(id).let { p ->
+                else if (isRepeated(id)) (if (id.startsWith("ultra-")) "Ultra ×" else "Room ×") + id.substringAfter("-x") else modemParts(id).let { p ->
                 (listOf(p[0].replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
             }
             else -> m.listName.removePrefix(m.group).trim().trimStart('-').ifEmpty { m.listName }

@@ -70,7 +70,7 @@ pub fn header_kind(modem: &str) -> Kind {
     let base = modem;
     // the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
     // header in 73 of 100 rooms and the robust one in 24, the air header in none)
-    if ["air-", "room-", "wide-room-"].iter().any(|p| base.starts_with(p)) {
+    if ["air-", "room-", "wide-room-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
         return Kind::Air;
     }
     if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") && !too_narrow_for_fast(base) {

@@ -122,20 +122,20 @@
    "narrow-bpsk  (1.4 kbit/s, ~66 s/4 kB)"
   ],
   [
-   "ultra-slow400",
-   "ultra-slow400  (1.0 kbit/s, ~84 s/4 kB)"
+   "ultra-qpsk-x3",
+   "ultra-qpsk-x3  (1.0 kbit/s, ~84 s/4 kB)"
   ],
   [
-   "slow400",
-   "slow400  (1.0 kbit/s, ~87 s/4 kB)"
+   "room-qpsk-x3",
+   "room-qpsk-x3  (1.0 kbit/s, ~87 s/4 kB)"
   ],
   [
-   "ultra-slow200",
-   "ultra-slow200  (0.515 kbit/s, ~167 s/4 kB)"
+   "ultra-qpsk-x5",
+   "ultra-qpsk-x5  (0.515 kbit/s, ~167 s/4 kB)"
   ],
   [
-   "slow200",
-   "slow200  (0.500 kbit/s, ~172 s/4 kB)"
+   "room-qpsk-x6",
+   "room-qpsk-x6  (0.500 kbit/s, ~172 s/4 kB)"
   ],
   [
    "fsk4",
@@ -150,12 +150,12 @@
    "fsk16  (0.500 kbit/s, ~182 s/4 kB)"
   ],
   [
-   "ultra-slow100",
-   "ultra-slow100  (0.252 kbit/s, ~341 s/4 kB)"
+   "ultra-qpsk-x11",
+   "ultra-qpsk-x11  (0.252 kbit/s, ~341 s/4 kB)"
   ],
   [
-   "slow100",
-   "slow100  (0.250 kbit/s, ~344 s/4 kB)"
+   "room-qpsk-x11",
+   "room-qpsk-x11  (0.250 kbit/s, ~344 s/4 kB)"
   ],
   [
    "ultra-fsk64",
@@ -166,12 +166,12 @@
    "fsk64  (0.188 kbit/s, ~496 s/4 kB)"
   ],
   [
-   "ultra-slow50",
-   "ultra-slow50  (0.126 kbit/s, ~681 s/4 kB)"
+   "ultra-qpsk-x21",
+   "ultra-qpsk-x21  (0.126 kbit/s, ~681 s/4 kB)"
   ],
   [
-   "slow50",
-   "slow50  (0.125 kbit/s, ~686 s/4 kB)"
+   "room-qpsk-x23",
+   "room-qpsk-x23  (0.125 kbit/s, ~686 s/4 kB)"
   ],
   [
    "ultra-room-fsk64",
@@ -337,25 +337,25 @@
    "description": "OFDM QPSK (room), 1128 carriers x 6.25 Hz, 800-8000 Hz, prefix 45 ms",
    "info": "OFDM QPSK (room), 1128 carriers x 6.25 Hz, 800-8000 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 8, repair 10%\nacross a room (1-3 m), robust"
   },
-  "slow100": {
+  "room-qpsk-x11": {
    "analog": false,
-   "description": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 11 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 11 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~100 bit/s of a file; a block lasts 8 s; measured in simulation only"
+   "description": "QPSK with every bit sent 11 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 11 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~100 bit/s of a file; a block lasts 8 s; the devices must not move (walking: FSK); measured in simulation only"
   },
-  "slow200": {
+  "room-qpsk-x23": {
    "analog": false,
-   "description": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 6 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 6 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~200 bit/s of a file; a block lasts 4 s; measured in simulation only"
+   "description": "QPSK with every bit sent 23 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 23 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~50 bit/s of a file; a block lasts 16 s; the devices must not move (walking: FSK); measured in simulation only"
   },
-  "slow400": {
+  "room-qpsk-x3": {
    "analog": false,
-   "description": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 3 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 3 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~400 bit/s of a file; a block lasts 2 s; measured in simulation only"
+   "description": "QPSK with every bit sent 3 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 3 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~400 bit/s of a file; a block lasts 2 s; the devices must not move (walking: FSK); measured in simulation only"
   },
-  "slow50": {
+  "room-qpsk-x6": {
    "analog": false,
-   "description": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 23 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (room), 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; every bit sent 23 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): speaker -> mic across an echoing room, ~50 bit/s of a file; a block lasts 16 s; measured in simulation only"
+   "description": "QPSK with every bit sent 6 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 6 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~200 bit/s of a file; a block lasts 4 s; the devices must not move (walking: FSK); measured in simulation only"
   },
   "ultra-1024qam": {
    "analog": false,
@@ -407,6 +407,26 @@
    "description": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
   },
+  "ultra-qpsk-x11": {
+   "analog": false,
+   "description": "QPSK with every bit sent 11 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 11 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~100 bit/s of a file; a block lasts 8 s; the devices must not move (walking: FSK)"
+  },
+  "ultra-qpsk-x21": {
+   "analog": false,
+   "description": "QPSK with every bit sent 21 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 21 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~50 bit/s of a file; a block lasts 16 s; the devices must not move (walking: FSK)"
+  },
+  "ultra-qpsk-x3": {
+   "analog": false,
+   "description": "QPSK with every bit sent 3 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 3 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~400 bit/s of a file; a block lasts 2 s; the devices must not move (walking: FSK)"
+  },
+  "ultra-qpsk-x5": {
+   "analog": false,
+   "description": "QPSK with every bit sent 5 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
+   "info": "QPSK with every bit sent 5 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~200 bit/s of a file; a block lasts 4 s; the devices must not move (walking: FSK)"
+  },
   "ultra-room-16qam": {
    "analog": false,
    "description": "OFDM 16QAM (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
@@ -426,26 +446,6 @@
    "analog": false,
    "description": "OFDM QPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
    "info": "OFDM QPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
-  },
-  "ultra-slow100": {
-   "analog": false,
-   "description": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 11 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 11 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~100 bit/s of a file; a block lasts 8 s; measured in simulation only"
-  },
-  "ultra-slow200": {
-   "analog": false,
-   "description": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 5 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 5 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~200 bit/s of a file; a block lasts 4 s; measured in simulation only"
-  },
-  "ultra-slow400": {
-   "analog": false,
-   "description": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 3 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 3 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~400 bit/s of a file; a block lasts 2 s; measured in simulation only"
-  },
-  "ultra-slow50": {
-   "analog": false,
-   "description": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 21 times over the band, one LDPC codeword a block, no header",
-   "info": "Slow OFDM QPSK (ultra), 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; every bit sent 21 times over the band, one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): near ultrasound through walls and with a moving phone, ~50 bit/s of a file; a block lasts 16 s; measured in simulation only"
   },
   "wide-room-16qam": {
    "analog": false,

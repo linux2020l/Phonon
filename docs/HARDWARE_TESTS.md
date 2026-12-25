@@ -68,7 +68,7 @@ PC ("Open recording" or `decode.py`) before anything is changed.
 | A phone being charged picks up its charger: a comb of lines ~527 Hz apart up to 23 kHz, the strongest at 18.98 kHz (-88 dBFS, +39 dB over the noise), gone on battery. Ultra tests: on battery. | 44 |
 | A phone moving in a hand (30-50 cm, ~0.06 m/s) costs air ~10-20 dB of SNR: the echo's notches above ~12 kHz move within 0.1-0.2 s, each path by its own amount, which the Doppler pilot cannot undo. 16QAM is the densest that passed. | 44 |
 | Closed doors stop the ultra band (at least ~17 dB, nothing noticed); the audible room-fsk64 passes them, three rooms away. | 44 |
-| Ultra reaches, laptop at 70 %, open air: qpsk 10 m, bpsk 16 m, slow200 / slow100 (experimental) 35-39 m, fsk64 42 m and more. The air takes 0.5 dB/m. | 47 |
+| Ultra reaches, laptop at 70 %, open air: qpsk 10 m, bpsk 16 m, qpsk-x5 / -x11 (experimental) 35-39 m, fsk64 42 m and more. The air takes 0.5 dB/m. | 47 |
 | Walking, only the M-FSK pass in ultra (fsk64, room-fsk64): many paths, each with its own Doppler. Standing with the phone in the hand is no problem. | 47 |
 
 ## 3. What works live today
@@ -322,7 +322,8 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
 
 ### Run 47 (2026-12-24 21:12-22:27): ultra in a house, in a yard up to 42 m, and walking (the experimental build eee8be0)
 
-"Phonon exp" (branch exp/slow-ofdm: the next format, the slow OFDM) on the S23+ with Save audio on; files played through the
+"Phonon exp" (branch exp/slow-ofdm: the next format, the slow OFDM; its modems ultra-slow400 / 200 / 100 / 50 are
+called ultra-qpsk-x3 / x5 / x11 / x21 since 2026-12-25, the number = how many times every bit is sent) on the S23+ with Save audio on; files played through the
 laptop's left speaker, volume 70 %; texts of 60 characters, each with its own letters. Files, recordings, scripts and every table:
 `out/hwtest/run47/` (not in git).
 

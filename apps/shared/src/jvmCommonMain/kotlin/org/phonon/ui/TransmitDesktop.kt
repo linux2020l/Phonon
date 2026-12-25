@@ -230,8 +230,8 @@ private fun TxModemTable(modifier: Modifier) {
             else folders.forEach { f ->
                 androidx.compose.runtime.key(f.key) { DeskFolderRow(f, f.key == open, pulse) }
                 if (f.key == open) {
-                    val line = t.fskLineBefore(f)
-                    f.modems.forEach { m -> androidx.compose.runtime.key(m.id) { if (m.id == line) FskLine(24.dp); DeskModemRow(m, pulse, 16.dp) } }
+                    val titles = t.blockTitles(f)
+                    f.modems.forEach { m -> androidx.compose.runtime.key(m.id) { titles[m.id]?.let { BlockLine(it, 24.dp) }; DeskModemRow(m, pulse, 16.dp) } }
                 }
             }
         }
