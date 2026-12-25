@@ -381,6 +381,16 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - **A version in the call and the answer** (link::LINK_VERSION): two builds that differ say so at once (run 52 was an old build on
     one side: a broken picture and no reason told).
 
+  **To add to the link** (the author, 2026-12-25; each: a design first):
+  - **Each other's location**: send where I am to the partner, on a tap. Two coordinates to about a metre are 7 bytes, so it could go
+    in one service frame, like a short text. To decide: once or repeated while walking; what the screen shows without internet
+    (distance and bearing, a pin on an offline map later); the PC has no GPS (typed in, or only receives). It goes in the clear,
+    everybody in range hears it: never without a tap, and the app says so. A new kind of frame: LINK_VERSION + 1.
+  - **How strongly a picture is compressed**: the sheet before sending has only the size (240p / 480p / 720p), the AV1 quality is
+    fixed at 50 (`LinkModel.PICTURE_QUALITY`). A choice beside it, with the bytes and the seconds it gives.
+  - **The 1-bit codec for a picture** (codec 4, PROTOCOL 10.3, "bw-N"): Transmit has it, with its hint "looks like a document"; the
+    link always sends AV1 (`LinkModel.PICTURE_MODE`). The same choice in the sheet, for documents, schematics and screenshots.
+
 ## 2. Release 1.0
 
 **Beta first** (the author 2026-12-05): v0.3.0-beta as a GitHub pre-release with the MSI and
