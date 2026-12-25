@@ -536,7 +536,7 @@ data class LinkView(
     val state: String = "idle",
     /** the partner's name, or whom we call ("": anybody) */
     val partner: String = "",
-    /** the ladder of modems: LinkModel.RADIO, AIR */
+    /** the ladder of modems: LinkModel.RADIO, AIR, ULTRA */
     val kind: Int = 0,
     /** the modem our data go with now */
     val modem: String = "",

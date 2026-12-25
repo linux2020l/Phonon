@@ -46,7 +46,7 @@ class Talk internal constructor(name: String, val dir: File) {
         internal set
     /** the newest [Talks.SHOWN_MAX] of them */
     val lines = mutableStateListOf<LinkLine>()
-    /** the last link's ladder (LinkModel.RADIO, AIR): the next call goes the same way */
+    /** the last link's ladder (LinkModel.RADIO, AIR, ULTRA): the next call goes the same way */
     var way by mutableStateOf<Int?>(null)
         internal set
     /** typed and not sent yet: it stays when the user looks at another talk */

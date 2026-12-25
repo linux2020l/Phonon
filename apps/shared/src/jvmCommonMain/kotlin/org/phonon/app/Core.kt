@@ -345,7 +345,7 @@ class CoreReceiver(private val listener: RxListener) {
 
     fun linkClose() { Core.rxCallStr(handle, "link_close", "[]") }
 
-    /** Call [to] ("": anybody) with the ladder [kind] (LinkModel.RADIO, AIR). */
+    /** Call [to] ("": anybody) with the ladder [kind] (LinkModel.RADIO, AIR, ULTRA). */
     fun linkCall(to: String, kind: Int): LinkView = link("link_call", to, kind)
     fun linkAnswer(): LinkView = link("link_answer")
     fun linkIgnore(): LinkView = link("link_ignore")

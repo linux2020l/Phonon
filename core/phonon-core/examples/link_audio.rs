@@ -8,7 +8,7 @@
 //! Two stations on one time line, in steps of 0.1 s of sound; each hears the other (white noise, an SNR that wanders,
 //! 30 ppm of clock error) or, while it sends, silence, as the app gives it. A station knows only what the receiver's events
 //! say (link_ear.rs). `room`: every sound comes with the echo of a room of that RT60, 1.5-3 m away (another one for every
-//! seed). KIND: 0 radio (narrow), 1 air (room). CPU time does not count: the receiver finishes its work in every
+//! seed). KIND: 0 radio (narrow), 1 air (room), 2 ultrasonic. CPU time does not count: the receiver finishes its work in every
 //! step. The SNR is that of the ladder's data blocks (margin -- db has the thresholds so).
 
 use std::collections::BTreeMap;
@@ -60,11 +60,11 @@ fn params(s: &Step) -> TxParams {
 }
 
 fn frame_sound(f: &Frame) -> Vec<f64> {
-    frame_in(f, Way::Fsk)
+    frame_in(f, Way::Fsk, false)
 }
 
-fn frame_in(f: &Frame, way: Way) -> Vec<f64> {
-    TxStream::frame(f.to_bytes(), way, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0
+fn frame_in(f: &Frame, way: Way, ultra: bool) -> Vec<f64> {
+    TxStream::frame(f.to_bytes(), way, &TxParams::new(if ultra { "ultra-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0
 }
 
 fn burst(bytes: &[u8], s: &Step, first: usize, packets: usize, round: usize) -> TxStream {
@@ -98,7 +98,7 @@ fn levels() {
         x.extend(burst(&file(30000, 1), s, 0, s.per_block * ((6.0 / s.block_s) as usize).max(3), 0).collect().unwrap().0);
         x.resize(x.len() + 4 * SR, 0.0);
         let y = Channel::run(ChannelParams { snr_db: snr.is_finite().then_some(snr), signal_power: block_power(s), clock_ppm: 30.0, seed: 1, ..Default::default() }, &x);
-        let mut rx = StreamReceiver::new(true, false, None);
+        let mut rx = StreamReceiver::new(true, s.modem.starts_with("ultra"), None);
         let mut v: Vec<f64> = y.chunks(STEP).flat_map(|c| hear(&mut rx, c)).filter_map(|e| match e { StreamEvent::Rx(Event::Block { snr_db, .. }) => snr_db, _ => None }).collect();
         v.sort_by(|a, b| a.total_cmp(b));
         v.get(v.len() / 2).copied().unwrap_or(f64::NAN)
@@ -133,7 +133,7 @@ fn latency() {
             let end = x.len();
             x.resize(end + 12 * SR, 0.0);
             let y = Channel::run(ChannelParams { snr_db: Some(s.need_db + s.level_db + 4.0), signal_power: block_power(s), clock_ppm: 30.0, seed: 100 + seed, ..Default::default() }, &x);
-            let mut rx = StreamReceiver::new(true, false, None);
+            let mut rx = StreamReceiver::new(true, kind == 2, None);
             let (mut packet, mut block, mut done, mut n) = (0.0, 0.0, 0.0, 0);
             for (j, piece) in y.chunks(STEP / 2).enumerate() {
                 let t = ((j + 1) * STEP / 2) as f64 / SR as f64;
@@ -161,15 +161,15 @@ fn latency() {
 /// A frame on air: when the receiver says that something begins (Event::Hint: the partner must not start over it), and
 /// when it has told the frame.
 fn frames_told() {
-    for (way, snr) in [(Way::Fsk, -6.0), (Way::Fsk, -4.0), (Way::Fsk, 0.0), (Way::Qpsk, -4.0), (Way::Qpsk, 0.0), (Way::Hop, -12.0), (Way::Hop, -10.0), (Way::Hop, -8.0), (Way::Hop, -5.0), (Way::Hop, 0.0)] {
+    for (ultra, way, snr) in [(true, Way::Qpsk, -5.0), (true, Way::Qpsk, 0.0), (true, Way::Hop, -10.0), (true, Way::Hop, -5.0), (true, Way::Hop, 0.0)].into_iter().chain([(Way::Fsk, -6.0), (Way::Fsk, -4.0), (Way::Fsk, 0.0), (Way::Qpsk, -4.0), (Way::Qpsk, 0.0), (Way::Hop, -12.0), (Way::Hop, -10.0), (Way::Hop, -8.0), (Way::Hop, -5.0), (Way::Hop, 0.0)].map(|(w, s)| (false, w, s))) {
         let v = on_all_cores(16, |i| {
             let mut x = vec![0.0; SR * 3 + i * 777];
             let start = x.len() as f64 / SR as f64;
-            x.extend(frame_in(&Frame::Ask { session: 77, id: i as u16, silent: 9 }, way));
+            x.extend(frame_in(&Frame::Ask { session: 77, id: i as u16, silent: 9 }, way, ultra));
             let end = x.len() as f64 / SR as f64;
             x.resize(x.len() + 6 * SR, 0.0);
             let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: block_power(&ladders()[0][0]), clock_ppm: 30.0, seed: i as u64, ..Default::default() }, &x);
-            let mut rx = StreamReceiver::new(true, false, None);
+            let mut rx = StreamReceiver::new(true, ultra, None);
             let (mut hint, mut told) = (f64::NAN, f64::NAN);
             for (j, piece) in y.chunks(STEP / 2).enumerate() {
                 let t = ((j + 1) * STEP / 2) as f64 / SR as f64;
@@ -182,7 +182,7 @@ fn frames_told() {
         });
         let col = |f: &dyn Fn(&(f64, f64)) -> f64| { let mut c: Vec<f64> = v.iter().map(f).filter(|v| !v.is_nan()).collect(); c.sort_by(|a, b| a.total_cmp(b)); (c.len(), c.get(c.len() / 2).copied().unwrap_or(f64::NAN), c.last().copied().unwrap_or(f64::NAN)) };
         let (h, t) = (col(&|v| v.0), col(&|v| v.1));
-        println!("{:13} at {snr} dB: seen to begin {} of 16, {:.2} s after its start (longest {:.2}); told {} of 16, {:.2} s after its end (longest {:.2})", way.modem(false), h.0, h.1, h.2, t.0, t.1, t.2);
+        println!("{:13} at {snr} dB: seen to begin {} of 16, {:.2} s after its start (longest {:.2}); told {} of 16, {:.2} s after its end (longest {:.2})", way.modem(ultra), h.0, h.1, h.2, t.0, t.1, t.2);
     }
 }
 
@@ -250,7 +250,7 @@ struct Talk { seconds: Option<f64>, bursts: usize, frames: usize, wrong: bool }
 fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, rt60: f64, echo: &[f64]) -> Talk {
     let l = ladders()[kind as usize].clone();
     let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![[Way::Fsk; 2]; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
-    let side = |name: &str, s: u64| Side { st: Station::new(name, cfg.clone(), seed * 2 + s), rx: StreamReceiver::new(true, false, None), ear: Ear::default(), out: None,
+    let side = |name: &str, s: u64| Side { st: Station::new(name, cfg.clone(), seed * 2 + s), rx: StreamReceiver::new(true, kind == link::KIND_ULTRA, None), ear: Ear::default(), out: None,
                                            objects: BTreeMap::new(), next: BTreeMap::new(), bursts: 0, got: vec![], done: vec![] };
     let mut s = [side("A", 0), side("B", 1)];
     let mut r = Rng::new(seed ^ 0xA0D10);
@@ -281,12 +281,12 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
                         Do::Tell(t) => side.done.push((now, t)),
                         Do::Send(f, way) => {
                             frames += 1;
-                            side.out = Some((frame_in(&f, way), 0));
+                            side.out = Some((frame_in(&f, way, kind == link::KIND_ULTRA), 0));
                         }
                         Do::Text { way, .. } => {
                             bursts += 1;
                             let f: Vec<_> = link::text_frames(side.st.session(), 7, TEXT, 2).unwrap().iter().map(|f| f.to_bytes()).collect();
-                            side.out = Some((TxStream::frames(&f, way, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
+                            side.out = Some((TxStream::frames(&f, way, &TxParams::new(if kind == link::KIND_ULTRA { "ultra-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
                         }
                         // (a session here has one object: nobody has a text to send beside another's)
                         Do::SendText(..) => unreachable!("one object in a session"),

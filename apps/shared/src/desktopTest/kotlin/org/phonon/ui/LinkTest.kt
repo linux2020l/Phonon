@@ -301,6 +301,23 @@ class LinkTest : RxRig() {
         p.rx.close()
     }
 
+    /** By ultrasound: the other one needs no setting, and the next call to it goes the same way. */
+    @Test
+    fun byUltrasound() {
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan", LinkModel.ULTRA) }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        assertEquals(LinkModel.ULTRA to LinkModel.ULTRA, p.view.kind to SettingsStore.current.linkWay)
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        user { LinkModel.sendText("Тихо") }
+        talk(p, "our message") { mine().lastOrNull()?.state == "delivered" }
+        assertEquals("Тихо" to "ultra-qpsk-x7", p.texts.single() to mine().single().modem)
+        assertEquals(LinkModel.ULTRA, LinkModel.talk!!.way)
+        p.rx.close()
+    }
+
     /** A file on its way, stopped by our user: its burst is cut, the partner is told, the next message goes. */
     @Test
     fun aSendingStopped() {
@@ -432,7 +449,7 @@ class LinkTest : RxRig() {
     /** What did not arrive waits for its partner; a listening that ends says so of it. */
     @Test
     fun aPartnerGone() {
-        SettingsStore.update { it.copy(linkRadio = true, linkHand = true, linkPauseS = 2) }
+        SettingsStore.update { it.copy(linkWay = LinkModel.RADIO, linkHand = true, linkPauseS = 2) }
         val p = Partner("Ivan")
         user { LinkModel.call("ivan") }
         until("listening") { RxModel.listening }

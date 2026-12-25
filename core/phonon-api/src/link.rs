@@ -81,7 +81,7 @@ pub struct LinkView {
     pub state: &'static str,
     /// the partner's name, or whom we call ("": anybody)
     pub partner: String,
-    /// the ladder of modems (link::KIND_RADIO, KIND_AIR)
+    /// the ladder of modems (link::KIND_RADIO, KIND_AIR, KIND_ULTRA)
     pub kind: u8,
     /// the modem our data go with now
     pub modem: String,
@@ -183,16 +183,18 @@ fn snr_words(v: &[f64]) -> String {
     format!("{} blocks, SNR {:.1} ({:.1}-{:.1})", s.len(), s[s.len() / 2], s[0], s[s.len() - 1])
 }
 
-fn sound(o: &Order, s: &LinkSettings) -> Result<TxStream> {
+/// `ultra`: the band of the frames (data have it in their modem).
+fn sound(o: &Order, s: &LinkSettings, ultra: bool) -> Result<TxStream> {
+    let frames = if ultra { "ultra-fsk16" } else { "fsk16" };
     let set = |mut p: TxParams| {
         (p.lead_in_s, p.fm_emphasis_comp, p.end_sound) = (s.lead_in_s, s.fm_comp, false);
         p
     };
     let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, None, None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
     Ok(match o {
-        Order::Frame(f, way) => TxStream::frame(f.to_bytes(), *way, &modem("fsk16", None)?),
-        Order::Both(r, f, way) => TxStream::frames(&std::iter::once(r).chain(f).map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem("fsk16", None)?),
-        Order::Text(f, way) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem("fsk16", None)?),
+        Order::Frame(f, way) => TxStream::frame(f.to_bytes(), *way, &modem(frames, None)?),
+        Order::Both(r, f, way) => TxStream::frames(&std::iter::once(r).chain(f).map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem(frames, None)?),
+        Order::Text(f, way) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem(frames, None)?),
         Order::Burst { layout, codec, bytes, step, first, packets, round } =>
             TxStream::burst(&[bytes.as_slice()], layout, *codec, &modem(&step.modem, Some(&step.fec))?, *first, *packets, *round),
     }.map_err(|e| e.to_string())?)
@@ -201,7 +203,7 @@ fn sound(o: &Order, s: &LinkSettings) -> Result<TxStream> {
 impl LinkApp {
     fn config(settings: &LinkSettings) -> Result<Config> {
         if link::name_on_air(&settings.name).is_empty() { return Err(invalid("a name is needed: the partner sees who calls")); }
-        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() })?;
+        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() }, false)?;
         Ok(Config { ladders: link::ladders(), ways: link::ways(), turn_s: settings.pause_s.max(settings.lead_in_s), lead_s: settings.lead_in_s, frame_s: bye.total_samples() as f64 / FS, decode_s: DECODE_S,
                            burst_s: BURST_S, extra: 0.1, margin_db: 2.0 })
     }
@@ -209,6 +211,11 @@ impl LinkApp {
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
         Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
                      bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_by: "", shown: LinkView::default(), log: vec![] })
+    }
+
+    /// Its sound is in the ultrasonic band.
+    fn ultra(&self) -> bool {
+        self.st.kind() == link::KIND_ULTRA
     }
 
     /// The receiver must not hear now: it is our own sound.
@@ -221,7 +228,9 @@ impl LinkApp {
         for e in events {
             match e {
                 StreamEvent::Rx(Event::Link { frame, way, snr_db, start }) => {
-                    self.heard_by = way.modem(false);
+                    // (a call says itself what the link will be)
+                    let ultra = if let Frame::Call { kind, .. } = frame { *kind == link::KIND_ULTRA } else { self.ultra() };
+                    self.heard_by = way.modem(ultra);
                     self.log.push((now, format!("heard {} by {}, SNR {:.1}, begun at {:.2}", frame.words(), self.heard_by, snr_db.unwrap_or(f64::NAN), *start as f64 / FS)));
                 }
                 StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
@@ -247,20 +256,20 @@ impl LinkApp {
             match d {
                 Do::Tell(t) => out.extend(self.news(now, t)),
                 Do::Send(f, way) => {
-                    let modem = way.modem(false);
+                    let modem = way.modem(self.ultra());
                     self.log.push((now, format!("say {} by {modem}", f.words())));
                     (self.order, self.sending) = (Some(Order::Frame(f, way)), true);
                     out.push(RxEvent::LinkSend { data: false, id: 0, modem: modem.into(), packets: 0, of: 0 });
                 }
                 Do::SendText(r, way, id) => {
-                    let modem = way.modem(false);
+                    let modem = way.modem(self.ultra());
                     let f = self.text_frames(id, modem);
                     self.log.push((now, format!("say {}, and send {id:04x}, a text in {} frames, by {modem}", r.words(), f.len())));
                     (self.order, self.sending) = (Some(Order::Both(r, f, way)), true);
                     out.push(RxEvent::LinkSend { data: true, id, modem: modem.into(), packets: 0, of: 0 });
                 }
                 Do::Text { id, way } => {
-                    let modem = way.modem(false);
+                    let modem = way.modem(self.ultra());
                     let f = self.text_frames(id, modem);
                     self.log.push((now, format!("send {id:04x}, a text in {} frames of {modem}", f.len())));
                     (self.order, self.sending) = (Some(Order::Text(f, way)), true);
@@ -464,7 +473,7 @@ impl Receiver {
         self.link(|_, _| Ok(())).map(|v| v.1)
     }
 
-    /// `to` "": anybody; `kind`: link::KIND_RADIO, KIND_AIR.
+    /// `to` "": anybody; `kind`: link::KIND_RADIO, KIND_AIR, KIND_ULTRA.
     pub fn link_call(&self, to: &str, kind: u8) -> Result<LinkView> {
         self.link(|l, now| {
             l.log.push((now, "our user calls".into()));
@@ -517,11 +526,13 @@ impl Receiver {
 
     /// The sound asked for by [`RxEvent::LinkSend`], into `tx` to be read (Transmitter::read_signal).
     pub fn link_take(&self, tx: &Transmitter, speaker: &str, level: f64) -> Result<SignalInfo> {
-        let (order, settings) = self.link(|l, _| {
-            Ok((l.order.take().ok_or_else(|| state("the link has nothing to send"))?, l.settings.clone()))
+        let (order, mut settings, ultra) = self.link(|l, _| {
+            Ok((l.order.take().ok_or_else(|| state("the link has nothing to send"))?, l.settings.clone(), l.ultra()))
         })?.0;
+        // (what a radio needs: a call by radio answered by a station set up so, and one through the air by the same)
+        if ultra { (settings.lead_in_s, settings.fm_comp) = (0.0, false); }
         // (planned without the receiver's lock)
-        Ok(tx.play(sound(&order, &settings)?, speaker, level))
+        Ok(tx.play(sound(&order, &settings, ultra)?, speaker, level))
     }
 
     /// That sound is over, or could not be played. `behind_s`: the sound recorded and not fed yet (our own is in it).
@@ -704,6 +715,49 @@ mod tests {
         two[0].rx.link_text("далі").unwrap();
         talk(&mut two, &mut r, 30.0, |a| a[1].texts.contains(&"далі".to_string()));
         assert!(two[1].texts.contains(&"далі".to_string()));
+    }
+
+    /// The whole of a link in the ultrasonic band: the call, a text, a file; and nothing of it below 16 kHz.
+    #[test]
+    fn a_link_that_people_do_not_hear() {
+        // (one is set up for a radio's VOX: its tone has no place here)
+        let mut two = [app("a", false), app("b", true)];
+        let mut r = Rng::new(11);
+        two[0].rx.link_call("b", link::KIND_ULTRA).unwrap();
+        talk(&mut two, &mut r, 30.0, |a| told(&a[1]).contains(&"ringing"));
+        assert_eq!(two[1].rx.link_view().unwrap().kind, link::KIND_ULTRA);
+        two[1].rx.link_answer().unwrap();
+        two[0].rx.link_text("Тихо").unwrap();
+        let s = talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"delivered"));
+        assert!(s < 25.0, "{s} s");
+        assert_eq!((&two[1].texts, two[0].news.last().unwrap().modem.as_str()), (&vec!["Тихо".to_string()], "ultra-qpsk-x7"));
+        let bytes: Vec<u8> = (0..3000).map(|_| (r.uniform() * 256.0) as u8).collect();
+        two[1].tx.encode_file(&bytes, "a.bin", false, "room-qpsk", false).unwrap();
+        two[1].rx.link_content(&two[1].tx, "a.bin", "").unwrap();
+        talk(&mut two, &mut r, 120.0, |a| told(&a[1]).contains(&"delivered"));
+        assert!(told(&two[0]).contains(&"received"), "{:?} {:?}", told(&two[0]), told(&two[1]));
+        assert!(two[1].news.last().unwrap().modem.starts_with("ultra-"), "{}", two[1].news.last().unwrap().modem);
+        two[0].rx.link_end().unwrap();
+        talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"goodbye"));
+        assert!(told(&two[1]).contains(&"goodbye"));
+        // every frame and every modem of the ladder, as it is played
+        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false };
+        for way in link::ways()[link::KIND_ULTRA as usize] {
+            let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, true).unwrap().collect().unwrap().0;
+            assert!(audible_db(&x) < -30.0, "{}: {:.1} dB", way.modem(true), audible_db(&x));
+        }
+        assert!(link::ladders()[link::KIND_ULTRA as usize].iter().all(|s| s.modem.starts_with("ultra-")));
+    }
+
+    /// The power below 16 kHz against all of it: a high-pass by a moving difference is not enough, so by the DFT at some tones.
+    fn audible_db(x: &[f64]) -> f64 {
+        let at = |hz: f64| {
+            let w = 2.0 * std::f64::consts::PI * hz / FS;
+            let (c, s) = x.iter().enumerate().fold((0.0, 0.0), |(c, s), (i, v)| (c + v * (w * i as f64).cos(), s + v * (w * i as f64).sin()));
+            c * c + s * s
+        };
+        let mean = |from: f64, to: f64| (0..60).map(|i| at(from + (to - from) * i as f64 / 60.0)).sum::<f64>() / 60.0;
+        10.0 * (mean(200.0, 15_500.0) / mean(17_300.0, 19_700.0)).log10()
     }
 
     #[test]

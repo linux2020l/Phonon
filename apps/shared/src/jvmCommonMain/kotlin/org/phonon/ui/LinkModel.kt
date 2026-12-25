@@ -117,9 +117,10 @@ class LinkDraft internal constructor(internal val bytes: ByteArray, internal val
  * thread only (RxModel.post, one queue: in the order it was told).
  */
 object LinkModel {
-    /** Both sides must have the same: phonon-core link::KIND_RADIO, KIND_AIR. */
+    /** Both sides must have the same: phonon-core link::KIND_RADIO, KIND_AIR, KIND_ULTRA. */
     const val RADIO = 0
     const val AIR = 1
+    const val ULTRA = 2
     const val NAME_MAX = 9
     /** Seconds of our sound that a goodbye waits for. */
     private const val CUT_S = 3.0
@@ -166,11 +167,10 @@ object LinkModel {
     fun open(t: Talk?) { open = t }
 
     /** Call [to] ("": anybody), by radio or through the air; starts listening first if it is off. */
-    fun call(to: String, radio: Boolean = SettingsStore.current.linkRadio) {
+    fun call(to: String, kind: Int = SettingsStore.current.linkWay) {
         error = TxModel.soundWarning() ?: ""
         said = ""
-        if (radio != SettingsStore.current.linkRadio) { SettingsStore.update { it.copy(linkRadio = radio) }; settingsChanged() }
-        val kind = if (radio) RADIO else AIR
+        if (kind != SettingsStore.current.linkWay) { SettingsStore.update { it.copy(linkWay = kind) }; settingsChanged() }
         val f = { r: CoreReceiver -> show(r.linkCall(to.trim(), kind)) }
         if (!RxModel.listening) asked.clear()
         ask(f)
@@ -472,9 +472,10 @@ object LinkModel {
         // (during a link the core refuses other settings: again when it is over)
         old = busy
         if (old) return
-        val vox = s.linkRadio && !s.linkHand
-        show(r.linkOpen(s.linkName, if (s.linkRadio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
-            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, s.linkRadio && s.linkHand, s.linkRadio && s.fmEmphasisComp))
+        val radio = s.linkWay == RADIO
+        val vox = radio && !s.linkHand
+        show(r.linkOpen(s.linkName, if (radio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
+            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp))
     }
     @Volatile private var busy = false                   // the station is not idle
     /** When the listening ends by itself, on [fed]'s clock: somebody has said goodbye (the author, 2026-12-25). */

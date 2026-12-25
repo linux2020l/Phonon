@@ -161,14 +161,14 @@ private fun TalkHead(t: Talk, wide: Boolean) {
         Column(Modifier.weight(1f)) {
             Text(t.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (with && v.state == "linked") liveWords() else if (with && v.state == "calling") tr("calling") else if (with) tr("Saying goodbye…")
-                else if (t.way == LinkModel.RADIO) tr("by radio") else tr("through the air"),
+                else wayWords(t.way),
                 style = monoStyle(12, color = if (!with) tok().muted else if (v.sending) tok().air else tok().ok), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
             with && v.state == "ending" || with && wide -> {}
             with -> Btn2(if (v.state == "calling") tr("Stop calling") else tr("End the link"), { LinkModel.end() }, small = true)
             v.state == "idle" -> {
-                Btn2(tr("Call"), { LinkModel.call(t.name, (t.way ?: LinkModel.AIR) == LinkModel.RADIO) }, kind = BtnKind.Primary, small = true,
+                Btn2(tr("Call"), { LinkModel.call(t.name, t.way ?: LinkModel.AIR) }, kind = BtnKind.Primary, small = true,
                     enabled = SettingsStore.current.linkName.isNotBlank() && !RxModel.stopping)
                 Icon2(Ico.Trash, Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = tr("Delete the talk") }
                     .clickable { asks = true }.padding(10.dp), tok().muted)
@@ -255,7 +255,7 @@ fun RingingCard(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(trf("%s calls", v.partner), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text(if (v.kind == LinkModel.RADIO) tr("by radio") else tr("through the air"), style = monoStyle(12, color = t.muted))
+            Text(wayWords(v.kind), style = monoStyle(12, color = t.muted))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn2(tr("Answer"), { LinkModel.answer() }, Modifier.weight(1f), BtnKind.Primary)
@@ -269,7 +269,7 @@ fun RingingCard(modifier: Modifier = Modifier) {
 private fun Ptt() {
     val s = SettingsStore.current
     val v = LinkModel.view
-    if (!s.linkRadio || !s.linkHand || !LinkModel.active) return
+    if (s.linkWay != LinkModel.RADIO || !s.linkHand || !LinkModel.active) return
     val t = tok()
     val shape = RoundedCornerShape(14.dp)
     Box(Modifier.fillMaxWidth().height(76.dp).clip(shape).background(if (v.ptt) t.air else t.surface)
@@ -309,8 +309,8 @@ private fun NowCard() {
                 }
                 OutlinedTextField(to, { to = it.take(LinkModel.NAME_MAX) }, fieldHeight.fillMaxWidth(),
                     label = { Text(tr("Whom to call (empty: anybody)")) }, singleLine = true)
-                Seg2(listOf(false to tr("Through the air"), true to tr("By radio")), s.linkRadio, { r ->
-                    SettingsStore.update { it.copy(linkRadio = r) }
+                Seg2(listOf(LinkModel.AIR to tr("Through the air"), LinkModel.RADIO to tr("By radio"), LinkModel.ULTRA to tr("Ultrasound")), s.linkWay, { w ->
+                    SettingsStore.update { it.copy(linkWay = w) }
                     LinkModel.settingsChanged()
                 })
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,6 +326,8 @@ private fun NowCard() {
         if (LinkModel.error.isNotEmpty()) Notice(LinkModel.error, bad = true)
     }
 }
+
+private fun wayWords(kind: Int?): String = when (kind) { LinkModel.RADIO -> tr("by radio"); LinkModel.ULTRA -> tr("by ultrasound"); else -> tr("through the air") }
 
 /** Linked: what goes on now. */
 private fun liveWords(): String {
@@ -350,10 +352,10 @@ private fun NameField(focus: (Boolean) -> Unit = {}) = OutlinedTextField(Setting
 private fun Setup() {
     val s = SettingsStore.current
     fun set(f: (Settings) -> Settings) { SettingsStore.update(f); LinkModel.settingsChanged() }
-    Acc2(tr("Link settings"), listOf(s.linkName, if (s.linkRadio) (if (s.linkHand) "PTT" else "VOX") + " ${s.linkPauseS} " + tr("s") else "")
+    Acc2(tr("Link settings"), listOf(s.linkName, if (s.linkWay == LinkModel.RADIO) (if (s.linkHand) "PTT" else "VOX") + " ${s.linkPauseS} " + tr("s") else "")
         .filter { it.isNotBlank() }.joinToString(" · ")) {
         NameField()
-        if (s.linkRadio) {
+        if (s.linkWay == LinkModel.RADIO) {
             Labelled(tr("How the radio is switched to transmit")) {
                 Seg2(listOf(true to tr("PTT by hand"), false to "VOX"), s.linkHand, { v -> set { it.copy(linkHand = v) } })
             }

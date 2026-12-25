@@ -168,7 +168,7 @@ class LinkScreenTest : RxRig() {
         val quiet = SettingsStore.current.copy(updateAsked = true, updateCheck = false, betaNoticeSeen = "test", language = "uk")
         SettingsStore.update { quiet }
         shot("1_no_name") { onNodeWithText(tr("Call")).assertIsNotEnabled() }
-        SettingsStore.update { quiet.copy(linkName = "Оля", linkRadio = true) }
+        SettingsStore.update { quiet.copy(linkName = "Оля", linkWay = LinkModel.RADIO) }
         shot("2_idle") { onNodeWithText(tr("Call")).assertIsEnabled() }
         LinkModel.view = LinkView("ringing", "Ivan", LinkModel.RADIO)
         shot("3_ringing", screen = Screen.Receive) { onNodeWithText(tr("Answer")).assertIsEnabled() }

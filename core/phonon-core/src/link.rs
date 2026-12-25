@@ -45,7 +45,7 @@ pub const FRAME_FORMAT: u8 = 1;
 /// What both apps must have alike for a link: the frames, the ladders (a step is told by its number), the contents. One more
 /// with every change of these, 1-7 and round again (0: the builds before 2026-12-26). It goes in the call and the answer: a
 /// partner with another one is told so, instead of a link that breaks somewhere later (run 52).
-pub const LINK_VERSION: u8 = 3;
+pub const LINK_VERSION: u8 = 4;
 /// Letters of a name: two names, the type and the session fill the record's 22 bytes.
 pub const NAME_MAX: usize = 9;
 /// Unanswered calls before the station gives up: about a minute, the partner's user has to see the card and tap.
@@ -433,7 +433,8 @@ impl Step {
     }
 }
 
-/// The ladders a session can use, by the call's `kind`: through a radio (narrow), through the air (room, wide-room). One
+/// The ladders a session can use, by the call's `kind`: through a radio (narrow), through the air (room, wide-room), through the air
+/// in the ultrasonic band. One
 /// code for all of a ladder, so its packets add up; under it M-FSK's long blocks (packets of their own size), for the
 /// frames pass deeper than the slowest OFDM's data: fsk16 by radio, room-fsk64 through the air (the author, after run 55:
 /// "fsk16 does not fit a room at all"), and there room-qpsk-x3 with the same packets over it, eight times as fast. (modem, threshold: SNR in 3 kHz where 10 % of the codewords are lost,
@@ -441,19 +442,31 @@ impl Step {
 /// link_audio levels).
 pub fn ladders() -> Vec<Vec<Step>> {
     let of = |l: &[Row]| l.iter().map(|&(m, db, level, band_db, best_db)| Step { band_db, best_db, ..Step::of(m, "ldpc12", db, level) }).collect();
-    vec![of(&RADIO), of(&AIR)]
+    vec![of(&RADIO), of(&AIR), of(&ULTRA)]
 }
 /// ... and the kinds their frames go in ([`Config::ways`]).
 pub fn ways() -> Vec<[Way; 2]> {
-    vec![[Way::Fsk; 2], [Way::Qpsk, Way::Hop]]
+    vec![[Way::Fsk; 2], [Way::Qpsk, Way::Hop], [Way::Qpsk, Way::Hop]]
 }
 pub const KIND_RADIO: u8 = 0;
 pub const KIND_AIR: u8 = 1;
+/// As through the air, and not heard by people (17-19.5 kHz): the same frames and steps in the ultrasonic band.
+pub const KIND_ULTRA: u8 = 2;
+/// The receiver tells of the ultrasonic band so much later (tone_track.rs: it follows the movement first; link_audio frame).
+const ULTRA_LATE_S: f64 = 1.15;
+pub fn late_s(kind: u8) -> f64 {
+    if kind == KIND_ULTRA { ULTRA_LATE_S } else { 0.0 }
+}
 type Row = (&'static str, f64, f64, f64, f64);
 const RADIO: [Row; 6] = [("fsk16", -6.6, 0.0, 0.0, f64::INFINITY), ("narrow-bpsk", -2.4, -2.9, 0.0, 12.3), ("narrow-qpsk", 0.6, -2.9, 0.0, 12.6), ("narrow-16qam", 5.4, -5.3, 0.0, 21.7),
                          ("narrow-64qam", 10.3, -5.4, 0.0, 21.8), ("narrow-256qam", 14.6, -6.2, 0.0, 25.6)];
-const AIR: [Row; 7] = [("room-fsk64", -11.0, 0.0, 0.0, f64::INFINITY), ("room-qpsk-x3", -1.0, -3.0, 0.8, 10.65), ("room-bpsk", 2.5, -2.8, 4.4, 10.8), ("room-qpsk", 5.8, -2.9, 4.4, 10.8), ("wide-room-qpsk", 10.7, -2.2, 9.0, 13.3),
+const AIR: [Row; 7] = [("room-fsk64", -12.0, 0.0, 0.0, f64::INFINITY), ("room-qpsk-x3", -1.0, -3.0, 0.8, 10.65), ("room-bpsk", 2.5, -2.8, 4.4, 10.8), ("room-qpsk", 5.8, -2.9, 4.4, 10.8), ("wide-room-qpsk", 10.7, -2.2, 9.0, 13.3),
                        ("wide-room-16qam", 15.4, -4.2, 10.4, 19.6), ("wide-room-64qam", 19.8, -5.0, 10.6, 23.2)];
+/// Measured the same way (the frames: ultra-qpsk-x7 is heard from -8 dB, at a walk of 1 m/s and in echoes; ultra-room-fsk64 from -12, in
+/// echoes, up to 0.3 m/s). The ultra-room modems below, for the frames pass where the others' data would not; no echo of 0.3 s passes
+/// ultra-64qam, a step that then fails is not told again for a while.
+const ULTRA: [Row; 7] = [("ultra-room-fsk64", -12.6, 0.0, 0.0, f64::INFINITY), ("ultra-qpsk-x3", -3.1, -4.4, 0.8, 10.5), ("ultra-room-bpsk", -1.2, -4.9, 0.9, 12.4), ("ultra-room-qpsk", 2.0, -4.8, 0.3, 12.5),
+                         ("ultra-room-16qam", 7.3, -5.7, 0.2, 18.7), ("ultra-64qam", 11.8, -6.4, 0.4, 21.3), ("ultra-256qam", 15.8, -7.1, 0.2, 31.1)];
 /// The channel's noise can be told from the transmitter's own while it is at most this much weaker (the told SNR scatters by
 /// 0.2-0.3 dB; 6 dB weaker it takes 1 dB off).
 const SEEN_OVER_DB: f64 = 6.0;
@@ -808,8 +821,8 @@ impl Station {
         if self.state != State::Ringing { return; }
         self.state = State::Linked;
         // still in the pause after the call: at once; else after the next call, and if none comes anyway
-        let period = LISTEN_S + self.call_turn.max(CALL_TURN_S) + 4.0 * self.cfg.frame_s + self.ways()[1].longer_s();
-        let at_once = now + self.cfg.frame_s + 2.0 * self.cfg.decode_s < self.call_at + self.pause();
+        let period = self.listen_s() + self.call_turn.max(CALL_TURN_S) + 4.0 * self.cfg.frame_s + self.ways()[1].longer_s();
+        let at_once = now + self.cfg.frame_s + 2.0 * self.decode_s() < self.call_at + self.pause();
         self.timer = if at_once { now } else { (self.call_at + period + 1.0).max(now) };
     }
 
@@ -903,10 +916,10 @@ impl Station {
         if self.state == State::Ringing || f.session() != self.session { return vec![]; }
         let lost = match (f, self.told) {
             // (it has heard something after our receipt began: that very receipt. A second is between the two at the least)
-            (Frame::Ask { id, silent, .. }, Some((told, end))) if told == *id => *silent as f64 > now - self.cfg.decode_s - self.cfg.frame_s - way.longer_s() - end + 1.0,
+            (Frame::Ask { id, silent, .. }, Some((told, end))) if told == *id => *silent as f64 > now - self.decode_s() - self.cfg.frame_s - way.longer_s() - end + 1.0,
             _ => false,
         };
-        self.heard_end = now - self.cfg.decode_s;
+        self.heard_end = now - self.decode_s();
         self.follow(way, lost);
         // (its data say more than a frame of 1.4 s)
         if self.snrs.is_empty() { self.tell_step = step_for(self.ladder(), snr_db, self.cfg.margin_db); }
@@ -1017,7 +1030,12 @@ impl Station {
 
     /// How long after our end its reply may still come.
     fn reply_s(&self) -> f64 {
-        self.cfg.reply_s(self.turn) + self.longer_s()
+        self.cfg.reply_s(self.turn) + 2.0 * late_s(self.kind) + self.longer_s()
+    }
+
+    /// From a transmission's end until its receiver has told of it.
+    fn decode_s(&self) -> f64 {
+        self.cfg.decode_s + late_s(self.kind)
     }
 
     /// The partner is heard in this session: the link is made.
@@ -1040,7 +1058,12 @@ impl Station {
 
     /// The caller's pause after a call, at the least.
     fn pause(&self) -> f64 {
-        LISTEN_S + self.call_turn
+        self.listen_s() + self.call_turn
+    }
+
+    /// What our user has for a tap: the call is told so much later there, and the answer here.
+    fn listen_s(&self) -> f64 {
+        LISTEN_S + 2.0 * late_s(self.kind)
     }
 
     /// The end of the partner's short text: `missing` of its frames were not heard; `again`: the same text was whole here
@@ -1082,7 +1105,7 @@ impl Station {
         let mut out = self.surely(now);
         let missing = lack.map_or(NOTHING as usize, |l| l.missing);
         self.told = None;
-        self.heard_end = now - self.cfg.decode_s;
+        self.heard_end = now - self.decode_s();
         let before = self.heard.insert(id, missing);
         self.last = Some(id);
         self.choose(blocks);
@@ -1123,7 +1146,7 @@ impl Station {
         self.timer = match self.state {
             State::Sending if beside => now + self.wait(),
             // (random by 3 calls' length: two callers at once must not meet again every time)
-            State::Calling => now + LISTEN_S + self.call_turn.max((CALL_LONGER_S * self.tries as f64).min(CALL_TURN_S)) + 3.0 * self.rng.uniform() * self.cfg.frame_s,
+            State::Calling => now + self.listen_s() + self.call_turn.max((CALL_LONGER_S * self.tries as f64).min(CALL_TURN_S)) + 3.0 * self.rng.uniform() * self.cfg.frame_s,
             // (longer than the caller's pause: it calls again if it did not hear us)
             State::Linked if !self.sure => now + self.pause() + self.cfg.frame_s + self.wait(),
             // ours is unanswered and the partner has just sent its own: they met, it did not hear ours. It listens now and
@@ -1250,7 +1273,7 @@ impl Station {
     /// a caller one try ahead waited just as long as the called, and their short texts met six times (link_sim texts).
     fn wait(&mut self) -> f64 {
         let frame_s = self.cfg.frame_s + self.longer_s();
-        let second = if self.caller { 0.0 } else { frame_s + 2.0 * self.cfg.decode_s };
+        let second = if self.caller { 0.0 } else { frame_s + 2.0 * self.decode_s() };
         self.reply_s() + second + self.rng.uniform() * frame_s
     }
 

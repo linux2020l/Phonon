@@ -404,8 +404,8 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
       neither of the others was. Radio keeps fsk16. Where the partner is heard only in the long kind, two of three exchanges begin in it.
     - link_sim kinds: an echo all the time 62 s for 20 kB (128 with fsk16 first), nothing lost in any of the mixes; motion all the time 77 s.
       The first rule (every exchange begins in the short kind) lost half of the links at -2 dB: both sides said the long frames at once.
-    - The slowest step through the air is room-fsk64 too: it passes a walk and an echo together, at a quarter of fsk16's speed. Its threshold in
-      `link::ladders` (-11 dB) is an estimate: to measure (`margin -- db room-fsk64`, over 7 min).
+    - The slowest step through the air is room-fsk64 too: it passes a walk and an echo together, at a quarter of fsk16's speed. Its threshold
+      is measured: -12 dB (2026-12-26, below).
     - A failed step is forgotten when the SNR is 4 dB better; an object the partner has nothing of begins from its first packet, not with
       repair packets (the author: "0 % arrived"); after a goodbye both stop listening, who said it 12 s later.
   - **Run 56, 2026-12-25** (still the build before that): a burst of wide-room-16qam lost live (31 of 144) comes whole with the new
@@ -431,6 +431,17 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     before its words (`link::Mark`), so a short reply still fits one frame, and receipts and repeats are the text's own.
   - A burst of one block that is lost bans its modem for one burst, not for four.
   link_sim stress, 4000 sessions: no faults, 5962 objects delivered.
+
+  **The link by ultrasound, 2026-12-26 (KIND_ULTRA, LINK_VERSION 4)**, a third choice beside air and radio (17-19.5 kHz). Not tried live.
+  - Frames: ultra-qpsk-x7 first, ultra-room-fsk64 where it is not heard. Measured, each at the same peak as fsk16: the first from -8 dB, in echoes of
+    0.4-0.8 s and at 1 m/s; the second from -12 dB, in echoes, only up to 0.3 m/s. At 2 m/s only ultra-fsk16 is heard: not used, an echo of
+    0.4 s kills it. A walk of 1 m/s and an echo of 0.8 s together kill all three.
+  - Data: ultra-room-fsk64, ultra-qpsk-x3, ultra-room-bpsk / qpsk / 16qam, ultra-64qam, ultra-256qam: 6 to 714 bytes/s, 10 % lost at -12.6, -3.1, -1.2, 2.0, 7.3,
+    11.8, 15.8 dB of their own signal (ldpc12, white noise).
+  - The receiver tells of this band 1.15 s later (it follows the movement first): the waits are longer by that. A text takes 8 s against 6 through the
+    air, 6000 bytes 28 s against 12 (15 dB, fades of 3 dB, link_audio session).
+  - Fault found on the way: the receiver took the frame of ultra-qpsk-x7 for the start of an M-FSK block, and each reply waited 5 s for nothing.
+  - room-fsk64's need was an estimate (-11 dB): measured, 1 of 4 codewords at -13 and 4 of 4 at -12; the ladder has -12 now.
 
   **Dense QAM for a room, and movement** (the author, 2026-12-26; not begun, a design first). wide-room has qpsk, 16qam, 64qam; to
   try 256qam. If wide-room is as good as air at every density, air-* goes and its tab is joined with "close range".

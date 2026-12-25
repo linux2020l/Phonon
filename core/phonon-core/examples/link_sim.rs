@@ -210,7 +210,7 @@ impl World {
                     continue;
                 }
                 Do::Data { id, packets, step, fresh } => {
-                    let s = &self.cfg.ladders[0][step as usize];
+                    let s = &self.cfg.ladders[kind_of(&self.cfg) as usize][step as usize];
                     let next = self.next.entry((id, s.symbol)).or_insert(0);
                     if fresh { *next = 0; }
                     let first = *next;
@@ -228,8 +228,15 @@ impl World {
     }
 }
 
+/// The kind of link a session has: the last of its ladders.
+fn kind_of(cfg: &Config) -> u8 {
+    cfg.ladders.len() as u8 - 1
+}
+
 /// One session. `taps`: (when, who, what); a card is answered after `answer_s` (None: never).
 fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Option<f64>, seed: u64, trace: bool) -> Outcome {
+    let link_kind = kind_of(cfg);
+    let late = link::late_s(link_kind);
     let mut r = Rng::new(seed);
     let fade = Fade::new(&path, &mut r);
     let mut w = World { st: [Station::new("A", cfg.clone(), seed * 2 + 1), Station::new("B", Config { turn_s: path.turn_b, ..cfg.clone() }, seed * 2 + 2)], cfg: cfg.clone(), path, fade, r,
@@ -265,7 +272,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     let partner = w.st[1 - who].name.clone();
                     if trace { println!("{now:8.1} {} user: {tap:?}", w.st[who].name); }
                     match tap {
-                        Tap::Call => w.st[who].call(now, &partner, 0),
+                        Tap::Call => w.st[who].call(now, &partner, link_kind),
                         Tap::Send(b) => {
                             // (the link has closed by itself: the object waits for the next call, no fault)
                             w.out.after_end |= w.out.linked_at > 0.0 && w.st[who].state == State::Idle;
@@ -307,7 +314,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             w.st[to].text(now, session, id, 2 - heard, way, guess, again)
                         }
                         What::Data { id, first, packets, step } => {
-                            let s = cfg.ladders[0][step].clone();
+                            let s = cfg.ladders[link_kind as usize][step].clone();
                             let of_block = |b: usize| s.per_block.min(packets - b * s.per_block);
                             let (mut good, mut snrs) = (vec![], vec![]);
                             if !w.passes(w.snr(to, a.start + 1.0), (s.need_db - 3.0).max(-6.0)) { continue; }
@@ -338,16 +345,16 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     let until = match a.what {
                         What::Data { .. } => a.end + DATA_TOLD_S,
                         // (seen to begin, then its first frame told: it says that another one follows)
-                        What::Text { .. } if now > a.start + way_s(way) => a.end + FRAME_TOLD_S,
+                        What::Text { .. } if now > a.start + late + way_s(way) => a.end + FRAME_TOLD_S,
                         _ => a.start + way_s(way) + FRAME_TOLD_S,
                     };
                     let snr = w.snr(to, now);
                     // (the robust QPSK's frames are not seen to begin)
-                    let (start, first) = (a.start, now <= a.start + way_s(way));
+                    let (start, first) = (a.start, now <= a.start + late + way_s(way));
                     let passes = matches!(w.air[i].what, What::Data { .. }) || (way != Way::Qpsk || !first) && w.frame_passes(to, start, 99.0, way);
                     let a = &w.air[i];
-                    let seen = matches!(a.what, What::Data { .. }) || passes && snr > if now > a.start + way_s(way) { FRAME_NEED_DB } else if way == Way::Hop { HOP_HINT_NEED_DB } else { HINT_NEED_DB };
-                    if seen && !w.air.iter().any(|b| b.from == to && b.end > a.start && b.start < now) { w.st[to].busy(until); }
+                    let seen = matches!(a.what, What::Data { .. }) || passes && snr > if now > a.start + late + way_s(way) { FRAME_NEED_DB } else if way == Way::Hop { HOP_HINT_NEED_DB } else { HINT_NEED_DB };
+                    if seen && !w.air.iter().any(|b| b.from == to && b.end > a.start && b.start < now) { w.st[to].busy(until + late); }
                 }
                 _ => w.st[i].answer(now),
             }
@@ -355,13 +362,13 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
         for a in n_air..w.air.len() {
             let (start, end, data) = (w.air[a].start, w.air[a].end, matches!(w.air[a].what, What::Data { .. }));
             if w.air[a].last { events.push((end, 1, a)); }
-            events.push((end + if data { DATA_TOLD_S } else { FRAME_TOLD_S } - 0.01, 2, a));
-            if data { events.push((start + 1.5, 3, a)); } else {
+            events.push((end + late + if data { DATA_TOLD_S } else { FRAME_TOLD_S } - 0.01, 2, a));
+            if data { events.push((start + late + 1.5, 3, a)); } else {
                 // (a hopping frame's first array is as long as 7 of its symbols: seen later)
                 let hop = matches!(w.air[a].what, What::Frame(_, Way::Hop) | What::Text { way: Way::Hop, .. });
-                events.push((start + if hop { HOP_HINT_S } else { HINT_S }, 3, a));
+                events.push((start + late + if hop { HOP_HINT_S } else { HINT_S }, 3, a));
             }
-            if let What::Text { way, .. } = w.air[a].what { events.push((start + way_s(way) + FRAME_TOLD_S, 3, a)); }
+            if let What::Text { way, .. } = w.air[a].what { events.push((start + late + way_s(way) + FRAME_TOLD_S, 3, a)); }
         }
         for (who, t) in tells {
             match &t {
@@ -431,7 +438,9 @@ fn random_session(seed: u64, trace: bool) -> Outcome {
     // (half of them with frames of two kinds, and spells of echo and motion)
     let (cfg, path) = if seed % 2 == 0 { (cfg, path) } else {
         let echo = u(0.0, 0.5);
-        (Config { ways: vec![link::ways()[1]], ladders: vec![link::ladders()[1].clone()], ..cfg }, Path { echo, motion: u(0.0, 1.0 - echo).max(0.0) * 0.5, spell_s: u(5.0, 120.0), alike: u(0.0, 1.0), ..path })
+        // (and half of those by ultrasound: its steps, all told later)
+        let (ways, ladders) = if seed % 4 == 3 { (link::ways(), link::ladders()) } else { (vec![link::ways()[1]], vec![link::ladders()[1].clone()]) };
+        (Config { ways, ladders, ..cfg }, Path { echo, motion: u(0.0, 1.0 - echo).max(0.0) * 0.5, spell_s: u(5.0, 120.0), alike: u(0.0, 1.0), ..path })
     };
     let mut taps = vec![(0.0, 0, Tap::Call)];
     if u(0.0, 1.0) < 0.2 { taps.push((u(0.0, 3.0), 1, Tap::Call)); }

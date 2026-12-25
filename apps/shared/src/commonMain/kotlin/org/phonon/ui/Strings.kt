@@ -655,6 +655,7 @@ val UK: Map<String, String> = mapOf(
     "Calls: %d" to "Виклики: %d",
     "%s calls" to "%s кличе",
     "by radio" to "рацією",
+    "by ultrasound" to "ультразвуком",
     "through the air" to "повітрям",
     "Answer" to "Відповісти",
     "Ignore" to "Ігнорувати",

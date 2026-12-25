@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use crate::link::{text_id, Blocks, Do, Frame, Lack, Station, Way, TEXT_PARTS};
+use crate::link::{late_s, text_id, Blocks, Do, Frame, Lack, Station, Way, KIND_ULTRA, TEXT_PARTS};
 use crate::rx::{Event, Locked, RxMemory};
 use crate::stream::StreamEvent;
 use crate::tx::TxParams;
@@ -67,6 +67,8 @@ pub struct Ear {
     told: Option<u16>,
     whole: VecDeque<u16>,
     texting: Option<Texting>,
+    /// where the frame heard last ends (seconds of audio)
+    framed: f64,
     /// the last short texts, by their objects
     texts: VecDeque<(u16, String)>,
 }
@@ -77,6 +79,12 @@ impl Ear {
     pub fn hear(&mut self, now: f64, events: &[StreamEvent], memory: &Locked<RxMemory>, st: &mut Station) -> Vec<Do> {
         let mut out = vec![];
         for e in events {
+            // (a frame that is here is over, and what began within it was the frame itself: the ultrasonic robust QPSK's looks like the
+            // start of an M-FSK block, and every reply to it came 5 s late)
+            if let StreamEvent::Rx(Event::Link { way, start, .. }) = e {
+                self.framed = *start as f64 / SR + way.block_s(st.kind() == KIND_ULTRA);
+                st.quiet(now);
+            }
             match e {
                 StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, more, letters }, way, snr_db, .. }) => {
                     // (a text whose last frame was lost, and the next one here already)
@@ -85,7 +93,7 @@ impl Ear {
                     t.way = *way;
                     t.parts[*part as usize] = Some(letters.clone());
                     t.snr_db = t.snr_db.min(snr_db.unwrap_or(SNR_UNKNOWN_DB));
-                    let block_s = way.block_s(false);
+                    let block_s = way.block_s(st.kind() == KIND_ULTRA);
                     if *more {
                         // (near the threshold a frame is told up to 2 s late)
                         t.until = now + block_s + 2.0;
@@ -117,7 +125,7 @@ impl Ear {
                     self.end = if postamble { now }
                         else if mfsk && last < 0 { now + 1.5 * block_s }
                         // (by where the block lay, not by when it was told: the robust QPSK's 0.6 s after its end, fsk16's 0.1)
-                        else if mfsk && left > 0.0 { *start as f64 / SR + block_s + left + 0.6 }
+                        else if mfsk && left > 0.0 { *start as f64 / SR + block_s + left + 0.6 + late_s(st.kind()) }
                         else if mfsk { now }
                         else { now + left + step.map_or(TAIL_S, |s| s.head_s / 2.0) };
                     st.busy(self.end);
@@ -155,7 +163,7 @@ impl Ear {
                     self.is_whole(*image_id);
                     self.over(*image_id);
                 }
-                StreamEvent::Rx(Event::Hint { end, .. }) => st.busy((*end as f64 / SR).min(now + HINT_MAX_S)),
+                StreamEvent::Rx(Event::Hint { start, end, .. }) => if *start as f64 / SR > self.framed - 0.1 { st.busy((*end as f64 / SR + late_s(st.kind())).min(now + HINT_MAX_S)) },
                 StreamEvent::Done(_) => {
                     (self.ended, self.closed) = (true, true);
                     if self.hearing.as_ref().is_some_and(|b| !self.whole.contains(&b.id)) { st.quiet(now); }
@@ -237,7 +245,7 @@ impl Ear {
 mod tests {
     use super::*;
     use crate::header::Layout;
-    use crate::link::{ladders, Config, Frame, Tell, KIND_AIR};
+    use crate::link::{ladders, Config, Frame, State, Tell, KIND_AIR};
     use crate::packet::{make_image_id, CODEC_FILE};
     use crate::stream::StreamReceiver;
     use crate::tx_stream::TxStream;
@@ -292,6 +300,19 @@ mod tests {
                 for d in h.st.tick(h.now) { if let Do::Send(f, _) = d { says.push((h.now, f)); over = h.now + 2.0; } }
             }
         }
+    }
+
+    /// The ultrasonic robust QPSK's frame looks like the start of an M-FSK block: nobody waits for the end of that.
+    #[test]
+    fn a_frame_is_not_the_start_of_something_else() {
+        let cfg = Config { ways: crate::link::ways(), ladders: ladders(), turn_s: 0.5, lead_s: 0.0, frame_s: 2.0, decode_s: 0.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+        let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
+        let call = Frame::Call { session: 5, kind: KIND_ULTRA, pause: 0, from: "A".into(), to: "b".into() };
+        b.hear(&[0.0; 48000]);
+        b.hear(&TxStream::frame(call.to_bytes(), Way::Qpsk, &TxParams::new("ultra-fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+        assert_eq!(b.st.state, State::Ringing);
+        b.st.answer(b.now);
+        assert!(b.st.due() < b.now + 0.6, "{} s", b.st.due() - b.now);
     }
 
     #[test]
