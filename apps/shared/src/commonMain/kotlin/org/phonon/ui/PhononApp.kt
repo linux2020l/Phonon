@@ -46,10 +46,10 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** The five screens. The shell that shows them is UI v2's (ui2/Shell2.kt: PhononApp2; UI v1's
+/** The screens. The shell that shows them is UI v2's (ui2/Shell2.kt: PhononApp2; UI v1's
  *  PhononApp removed 2026-12-20). */
 enum class Screen(val title: String) {
-    Transmit("Transmit"), Receive("Receive"), Channel("Channel"), Storage("Storage"), Settings("Settings")
+    Transmit("Transmit"), Receive("Receive"), Link("Link"), Channel("Channel"), Storage("Storage"), Settings("Settings")
 }
 
 /** The screen shown, outside the composition: content dropped, pasted or shared into the
@@ -103,6 +103,8 @@ internal fun NavIcon(s: Screen) {
         when (s) {
             Screen.Transmit -> { line(12f, 15f, 12f, 3f); line(7f, 8f, 12f, 3f, 17f, 8f); wave() }
             Screen.Receive -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); wave() }
+            // two arrows, there and back
+            Screen.Link -> { line(4f, 8.5f, 20f, 8.5f); line(16f, 4.5f, 20f, 8.5f, 16f, 12.5f); line(20f, 16.5f, 4f, 16.5f); line(8f, 12.5f, 4f, 16.5f, 8f, 20.5f) }
             Screen.Channel -> { line(4f, 20f, 4f, 15f); line(8f, 20f, 8f, 9f); line(12f, 20f, 12f, 12f); line(16f, 20f, 16f, 6f); line(20f, 20f, 20f, 11f) }
             Screen.Storage -> {                    // an archive box: the lid, the box, a handle slot
                 // (Keys, its inner tab now, had this place: the author, 2026-12-20)

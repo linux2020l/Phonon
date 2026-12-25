@@ -937,7 +937,7 @@ object TxModel {
     private var buildSeq = 0
 
     /** Nothing plays: neither this screen's signal nor the queue's. */
-    val speakerFree: Boolean get() = !playing && !TxQueue.running
+    val speakerFree: Boolean get() = !playing && !TxQueue.running && !LinkModel.view.sending
 
     /** Why a transmission now would not be heard, or null: the chosen output is not there
      *  (unplugged: the sound would go to the system's default) or the volume is 0 (the
@@ -951,12 +951,15 @@ object TxModel {
         else -> null
     }
 
+    private fun linkWarning(): String? =
+        if (LinkModel.active) tr("A two-way link is on: this transmission would disturb it. Send from the Link screen.") else null
+
     /** A warning waiting for an answer (TxWarning): its text and what "Send anyway" does. */
     var pendingWarning by mutableStateOf<Pair<String, () -> Unit>?>(null)
 
     fun play(more: Boolean = false, checked: Boolean = false) {
         if (TxQueue.running) return
-        if (!checked) soundWarning()?.let { w -> pendingWarning = w to { play(more, checked = true) }; return }
+        if (!checked) (linkWarning() ?: soundWarning())?.let { w -> pendingWarning = w to { play(more, checked = true) }; return }
         if (more) {
             val o = runCatching { tx.buildMore(moreRound + 1) }.getOrNull() ?: return
             moreRound++

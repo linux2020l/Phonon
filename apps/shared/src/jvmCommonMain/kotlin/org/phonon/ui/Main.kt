@@ -82,7 +82,9 @@ private fun Screens(about: String) {
             Screen.Transmit -> TransmitScreen(wide)
             Screen.Storage -> StorageScreen(wide)
             Screen.Channel -> ChannelScreen(wide)
+            Screen.Link -> org.phonon.ui2.LinkScreen(wide)
         }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { org.phonon.ui2.RingingCard() }
     }
 }
 

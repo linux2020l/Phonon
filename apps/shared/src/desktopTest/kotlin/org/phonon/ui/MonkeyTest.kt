@@ -43,6 +43,7 @@ class MonkeyTest {
         "Transmit", "Transmit (beacon)", "Send more", "Self-test: listen while sending", "Self-test",
         "Listen", "●  Record", "▶  Play", "▶  Play voice message", "▶", "Play probe", "Record probe",
         "Українська",
+        "Call", "Wait for a call", "Answer",
         // the system clipboard is the author's: never written by a test
         "Copy my key", "Copied ✓",
         // its dialog writes the clipboard, opens the browser and the file manager
@@ -161,6 +162,7 @@ class MonkeyTest {
         val what = when {
             TxModel.playing -> "TxModel.playing"
             RxModel.listening -> "RxModel.listening"
+            LinkModel.active || LinkModel.sending -> "LinkModel ${LinkModel.view.state}"
             ChannelModel.state in setOf("playing", "recording", "self") -> "ChannelModel.${ChannelModel.state}"
             else -> return
         }

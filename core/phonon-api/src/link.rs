@@ -61,7 +61,7 @@ pub struct LinkItem {
 /// The link as the app shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkView {
-    /// "idle", "calling", "ringing", "linked"
+    /// "idle", "calling", "ringing", "linked", "ending" (our user has ended it, goodbye is not said yet)
     pub state: &'static str,
     /// the partner's name, or whom we call ("": anybody)
     pub partner: String,
@@ -217,6 +217,7 @@ impl LinkApp {
     fn view(&self, now: f64, memory: &Locked<RxMemory>) -> LinkView {
         let item = |id: u16| self.contents.get(&id).map(|c| LinkItem { id, label: c.label.clone(), missing: c.missing, of: c.of, to: self.st.waits_for(id).into() });
         let state = match self.st.state {
+            State::Idle if self.st.ending() => "ending",
             State::Idle => "idle",
             State::Calling => "calling",
             State::Ringing => "ringing",

@@ -32,7 +32,10 @@ data class PlaybackPlan(val seconds: Double, val rate: Double, val aheadSeconds:
  * Beacon (loop): after each round [loopGapS] of silence, then the signal again.
  */
 class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSink, private val cacheDir: File,
-                     private val memoryCapBytes: Long = playbackMemoryCap()) {
+                     private val memoryCapBytes: Long = playbackMemoryCap(),
+                     /** opens the signal in [tx] to be read: its frames */
+                     private val open: (speaker: String, level: Double, more: Boolean) -> Long =
+                         { speaker, level, more -> tx.signalOpen(speaker, level, more).frames }) {
     /** One start's stop flag. Each start gets its own: with one shared flag, start() set it
      *  back to false at once, and the previous start's producer thread (waiting in the queue
      *  or in a core call) went on reading the NEW signal: pieces went to the wrong player,
@@ -76,10 +79,6 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
     fun stop() {
         session.stopped = true
         player.stop()
-    }
-
-    private fun open(speaker: String, level: Double, more: Boolean): Long {
-        return tx.signalOpen(speaker, level, more).frames
     }
 
     private fun prepareAndPlay(s: Session, speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean,

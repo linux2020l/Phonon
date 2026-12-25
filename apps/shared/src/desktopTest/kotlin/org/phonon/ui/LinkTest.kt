@@ -1,0 +1,231 @@
+package org.phonon.ui
+
+import org.phonon.app.AudioDevice
+import org.phonon.app.CoreReceiver
+import org.phonon.app.CoreTransmitter
+import org.phonon.app.LinkView
+import org.phonon.app.PcmFeed
+import org.phonon.app.PcmSink
+import org.phonon.app.PcmSource
+import org.phonon.app.Player
+import org.phonon.app.Recorder
+import org.phonon.app.RxAudioQueue
+import org.phonon.app.RxEvent
+import org.phonon.app.RxListener
+import java.io.File
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * The app's two-way link against another station, over an "air" of the test's own: no speaker, no microphone. The
+ * app is the real one (RxModel, LinkModel, SignalPlayback, the core); the other station is a receiver and a
+ * transmitter of the core. Time runs as fast as the decoding goes (about ten times faster than life).
+ */
+class LinkTest : RxRig() {
+    /** The app's speaker: [take] is what it plays in the next 100 ms (mono, the left channel). */
+    private class Speaker : PcmSink {
+        @Volatile private var feed: PcmFeed? = null
+        private var onEnd: (String?) -> Unit = {}
+        private var left = ByteArray(0)
+        private var last = false                           // the feed has given all (it is not asked after its end)
+        override val playing get() = feed != null
+        @Volatile override var framesPlayed = 0L
+        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: (String?) -> Unit) {
+            this.onEnd = onEnd; framesPlayed = 0; left = ByteArray(0); last = false; this.feed = feed
+        }
+        override fun stop() = over()
+        private fun over() { if (feed != null) { feed = null; onEnd(null) } }
+        fun take(): ShortArray {
+            val out = ShortArray(TICK)
+            val f = feed ?: return out
+            while (!last && left.size < TICK * 4) f.next().let { if (it == null) last = true else left += it }
+            val n = minOf(left.size, TICK * 4)
+            if (n == 0) { over(); return out }
+            for (i in 0 until n / 4) out[i] = short(left, 4 * i)
+            left = left.copyOfRange(n, left.size)
+            framesPlayed += n / 4
+            return out
+        }
+    }
+
+    private class Mic : PcmSource {
+        override val levelDb = -20.0
+        override val lostMs = 0.0
+        override val inUse = "test air"
+        @Volatile private var to: ((ByteArray) -> Unit)? = null
+        override fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) { to = onChunk }
+        override fun stop() { to = null }
+        fun give(b: ByteArray) { to?.invoke(b) }
+    }
+
+    /** The other station. */
+    private inner class Partner(name: String) {
+        val news = mutableListOf<String>()
+        var view = LinkView()
+        private var asks = false
+        private var playing = false
+        val tx = CoreTransmitter()
+        val rx: CoreReceiver = CoreReceiver(object : RxListener {
+            override fun onEvent(kind: String, json: String) {
+                when (val e = RxEvent.parse(kind, json)) {
+                    is RxEvent.LinkSend -> asks = true
+                    is RxEvent.LinkState -> view = e.view
+                    is RxEvent.LinkNews -> news += e.what
+                    else -> {}
+                }
+            }
+        }).also { it.linkOpen(name, 1.0, 0.0, false, false) }
+
+        fun plays(): ShortArray {
+            val out = ShortArray(TICK)
+            if (!playing) return out
+            val b = tx.signalRead(TICK)
+            if (b.isEmpty()) { playing = false; rx.linkSent(0.0) }
+            for (i in 0 until b.size / 4) out[i] = short(b, 4 * i)
+            return out
+        }
+
+        fun hears(b: ByteArray) {
+            rx.feedPcm16(b)
+            if (asks) { asks = false; rx.linkTake(tx, "both", 0.8); playing = true }
+        }
+
+        fun count(what: String) = news.count { it == what }
+        fun message() = rx.fileInfo(File(home, "partner").path, "").message
+    }
+
+    private val speaker = Speaker()
+    private val mic = Mic()
+    private val rnd = java.util.Random(7)
+
+    @BeforeTest
+    fun air() {
+        SettingsStore.update { it.copy(linkName = "Оля", linkPicture = "240p") }
+        RxModel.recorder = mic
+        LinkModel.sink = { speaker }
+        LinkModel.lines.clear()
+    }
+
+    @AfterTest
+    fun quietAgain() {
+        if (RxModel.listening) stopListening()
+        RxModel.queue = RxAudioQueue({ File(home, "tmp") })
+        RxModel.recorder = Recorder()
+        LinkModel.sink = { Player() }
+    }
+
+    /** Both hear each other, and themselves louder, with some noise; until [done], at most [most] s of sound. */
+    private fun talk(p: Partner, what: String, most: Double = 60.0, done: () -> Boolean): Double {
+        var t = 0.0
+        while (!done()) {
+            assertTrue(t < most, "$what: not in $most s; app ${LinkModel.view}, ${LinkModel.lines.map { it.copy(picture = null) }}, \"${LinkModel.error}\"; partner ${p.view} ${p.news}")
+            val a = speaker.take()
+            val b = p.plays()
+            fun mix(own: ShortArray, other: ShortArray) = ByteArray(2 * TICK).also { out ->
+                for (i in 0 until TICK) {
+                    val v = (own[i] * 0.9 + other[i] * 0.3 + 300 * rnd.nextGaussian()).toInt().coerceIn(-32768, 32767)
+                    out[2 * i] = v.toByte(); out[2 * i + 1] = (v shr 8).toByte()
+                }
+            }
+            mic.give(mix(a, b))
+            p.hears(mix(b, a))
+            while (RxModel.queue.isNotEmpty()) Thread.sleep(1)
+            Thread.sleep(8)
+            t += TICK / 48000.0
+        }
+        return t
+    }
+
+    private fun mine() = LinkModel.lines.filter { it.mine }
+    private fun theirs() = LinkModel.lines.filter { !it.mine && it.kind != "note" }
+
+    @Test
+    fun aTalkBothWays() {
+        val p = Partner("Ivan")
+        RxModel.listen()
+        until("listening") { RxModel.listening }
+        talk(p, "a second of quiet", done = { RxModel.recordedS > 1.0 })
+        p.rx.linkCall("оля", LinkModel.AIR)
+        talk(p, "the call") { LinkModel.view.state == "ringing" }
+        assertEquals("Ivan" to false, LinkModel.view.partner to LinkModel.active)
+        LinkModel.answer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
+        assertEquals(Screen.Link, AppNav.screen)
+
+        LinkModel.sendText(" Привіт! ")
+        talk(p, "our message") { mine().lastOrNull()?.state == "delivered" }
+        assertEquals("Привіт!", p.message())
+        p.rx.linkText("Здоров, Олю")
+        talk(p, "their message") { theirs().isNotEmpty() }
+        assertEquals(listOf("text" to "Здоров, Олю"), theirs().map { it.kind to it.text })
+
+        LinkModel.sendPicture(File("../../samples/test_card.png").readBytes(), "card.png")
+        talk(p, "our picture", 120.0) { mine().last().let { it.kind == "picture" && it.state == "delivered" } }
+        assertNotNull(mine().last().picture)
+        assertTrue(p.rx.av1Png().isNotEmpty())
+        p.tx.encodeFile(ByteArray(700) { (it * 31 % 251).toByte() }, "a.bin", false, "room-qpsk")
+        p.rx.linkContent(p.tx, "a.bin")
+        talk(p, "their file") { theirs().size == 2 }
+        assertEquals("file", theirs().last().kind)
+        assertTrue(theirs().last().text.endsWith("a.bin") && File(received, theirs().last().text).isFile, theirs().last().text)
+
+        // (ended at once: the receipt they wait for goes with the goodbye)
+        LinkModel.end()
+        talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("ended") == 1 && !LinkModel.sending }
+        assertEquals(2 to 2, p.count("received") to p.count("delivered"))
+        assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** The user ends the link in the middle of a long burst: it is cut, the partner is told. */
+    @Test
+    fun anEndInTheMiddle() {
+        val p = Partner("Ivan")
+        LinkModel.call("Ivan")
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
+        LinkModel.sendFile(ByteArray(60_000).also { rnd.nextBytes(it) }, "big.bin")      // (random: a pattern packs to nothing)
+        talk(p, "a part of the file") { (p.view.incoming?.of ?: 0) > 0 && LinkModel.sending }
+        LinkModel.end()
+        val t = talk(p, "goodbye", 90.0) { LinkModel.view.state == "idle" && !LinkModel.sending }
+        assertTrue(t < 8.0, "$t s to say goodbye")
+        talk(p, "the partner knows", 90.0) { p.view.state == "idle" }
+        assertEquals(1 to 0, p.count("ended") to p.count("lost"))
+        p.rx.close()
+    }
+
+    /** What did not arrive waits for its partner; a listening that ends says so of it. */
+    @Test
+    fun aPartnerGone() {
+        SettingsStore.update { it.copy(linkRadio = true, linkHand = true, linkPauseS = 2) }
+        val p = Partner("Ivan")
+        LinkModel.call("ivan")
+        until("listening") { RxModel.listening }
+        until("calling") { mic.give(ByteArray(2 * TICK)); LinkModel.view.state == "calling" }
+        assertTrue(LinkModel.view.ptt && !LinkModel.sending, "first the hand, then the sound: ${LinkModel.view}")
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
+        val away = Partner("nobody")                       // (Ivan's radio is off)
+        LinkModel.sendText("Агов")
+        talk(away, "lost", 240.0) { LinkModel.view.state == "idle" }
+        until("said") { LinkModel.lines.last().kind == "note" }
+        assertEquals("waiting" to "Ivan", mine().single().let { it.state to it.to })
+        stopListening()
+        until("said") { mine().single().state == "failed" }
+        assertTrue(!LinkModel.active && !LinkModel.sending)
+        p.rx.close()
+        away.rx.close()
+    }
+
+    private companion object {
+        const val TICK = 4800
+        fun short(b: ByteArray, i: Int): Short = ((b[i].toInt() and 255) or (b[i + 1].toInt() shl 8)).toShort()
+    }
+}

@@ -325,6 +325,39 @@ class CoreReceiver(private val listener: RxListener) {
      *  core (empty: not an .avif: the platform decodes the file itself). */
     fun fileAvifPng(): ByteArray = Core.rxCallBytes(handle, "file_avif_png", "[]")
 
+    // --- the two-way link (EXPERIMENT exp/two-way, phonon-api link.rs). Its clock is the sound fed, so it does
+    // nothing without feed; every call gives the link as it is after it.
+
+    private fun link(name: String, vararg args: Any?): LinkView = CoreJson.decodeFromString(Core.rxCallStr(handle, name, Core.json(args)))
+
+    /** This receiver is a station called [name] (up to 9 letters) from now on; already one: other settings, refused
+     *  during a link. [pauseS]: from the partner's end to our first block; [leadInS]: a tone within it, for a VOX;
+     *  [hand]: the PTT is pressed by hand. */
+    fun linkOpen(name: String, pauseS: Double, leadInS: Double, hand: Boolean, fmComp: Boolean): LinkView =
+        link("link_open", name, pauseS, leadInS, hand, fmComp)
+
+    fun linkClose() { Core.rxCallStr(handle, "link_close", "[]") }
+
+    /** Call [to] ("": anybody) with the ladder [kind] (LinkModel.RADIO, AIR). */
+    fun linkCall(to: String, kind: Int): LinkView = link("link_call", to, kind)
+    fun linkAnswer(): LinkView = link("link_answer")
+    fun linkIgnore(): LinkView = link("link_ignore")
+    fun linkEnd(): LinkView = link("link_end")
+
+    /** Our object [id] is not wanted any more (one on its way goes on). */
+    fun linkDrop(id: Int): LinkView = link("link_drop", id)
+    fun linkText(text: String): LinkView = link("link_text", text)
+
+    /** The picture or file [tx] holds, as one object. */
+    fun linkContent(tx: CoreTransmitter, label: String): LinkView = link("link_content", tx.handle, label)
+
+    /** The sound asked for by RxEvent.LinkSend, opened in [tx] to be read (signalRead). */
+    fun linkTake(tx: CoreTransmitter, speaker: String, level: Double): SignalInfo =
+        CoreJson.decodeFromString(Core.rxCallStr(handle, "link_take", Core.json(arrayOf(tx.handle, speaker, level))))
+
+    /** That sound is over, or was not played; [behindS]: the sound recorded up to its end and not fed yet. */
+    fun linkSent(behindS: Double): LinkView = link("link_sent", behindS)
+
     /** Classic SSTV next to Phonon on / off (Settings). */
     fun detectSstv(on: Boolean) { Core.rxCallStr(handle, "detect_sstv", Core.json(arrayOf(on))) }
 

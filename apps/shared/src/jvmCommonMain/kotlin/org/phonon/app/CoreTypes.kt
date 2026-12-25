@@ -453,6 +453,16 @@ sealed interface RxEvent {
     /** a kind this app does not know (a newer core) */
     data class Unknown(val kind: String) : RxEvent
 
+    /** The two-way link's (EXPERIMENT exp/two-way, phonon-api link.rs). */
+    sealed interface OfLink : RxEvent
+    /** a frame of a link heard, ours or not */
+    @Serializable data class Link(val text: String = "", @SerialName("snr_db") val snrDb: Double? = null) : OfLink
+    /** the station has something to send: take it (CoreReceiver.linkTake), play it, then linkSent */
+    @Serializable data class LinkSend(val data: Boolean = false) : OfLink
+    data class LinkState(val view: LinkView) : OfLink
+    /** told once: "ringing", "linked", "no_answer", "delivered", "received", "lost", "ended"; [name]: the partner */
+    @Serializable data class LinkNews(val what: String = "", val name: String = "", val id: Int = 0, val label: String = "") : OfLink
+
     companion object {
         /** The event the core sent as [kind] + [json]. */
         fun parse(kind: String, json: String): RxEvent = when (kind) {
@@ -467,6 +477,10 @@ sealed interface RxEvent {
             "object" -> CoreJson.decodeFromString<ObjectDone>(json)
             "analog_progress" -> CoreJson.decodeFromString<AnalogProgress>(json)
             "block" -> Block
+            "link" -> CoreJson.decodeFromString<Link>(json)
+            "link_send" -> CoreJson.decodeFromString<LinkSend>(json)
+            "link_state" -> LinkState(CoreJson.decodeFromString<LinkView>(json))
+            "link_news" -> CoreJson.decodeFromString<LinkNews>(json)
             "symbols" -> Symbols
             "post" -> CoreJson.decodeFromString<Post>(json)
             "done" -> CoreJson.decodeFromString<Done>(json)
@@ -476,6 +490,39 @@ sealed interface RxEvent {
         }
     }
 }
+
+/** An object on its way over the two-way link, ours or the partner's (phonon-api link.rs LinkItem). */
+@Serializable
+data class LinkItem(
+    val id: Int = 0,
+    val label: String = "",
+    /** packets missing and all (0: not known yet) */
+    val missing: Int = 0,
+    val of: Int = 0,
+    /** ours: the partner it is for */
+    val to: String = "",
+)
+
+/** The two-way link as it is now (phonon-api link.rs LinkView). */
+@Serializable
+data class LinkView(
+    /** "idle", "calling", "ringing", "linked", "ending" (ended by our user, goodbye not said yet) */
+    val state: String = "idle",
+    /** the partner's name, or whom we call ("": anybody) */
+    val partner: String = "",
+    /** the ladder of modems: LinkModel.RADIO, AIR */
+    val kind: Int = 0,
+    /** the modem our data go with now */
+    val modem: String = "",
+    /** something of ours is on air */
+    val sending: Boolean = false,
+    /** the PTT must be down: on air, or about to be */
+    val ptt: Boolean = false,
+    /** ours, not delivered yet, the one on its way first */
+    val items: List<LinkItem> = emptyList(),
+    /** the partner's, while it comes */
+    val incoming: LinkItem? = null,
+)
 
 /** A classic SSTV picture being received (phonon-api receiver.rs SstvInfo). */
 @Serializable

@@ -287,8 +287,15 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     10 000 at 12 +- 4 dB 48 / 122, 20 000 at 20 +- 5 dB 22 / 108.
   - 300,000 random sessions without sound: no hang, nothing told wrongly; 2 on a good channel ended as "lost" (a receipt
     lost, then both asked at the same moment four times running) and would go on at the next call.
+  - A goodbye waits for the end of the partner's sending, and a receipt still owed says goodbye itself (one bit of the
+    frame): before, a link ended right after an object arrived left the partner without the receipt.
   - Later: one packet size for the whole ladder (108 bytes; now fsk16's packets do not add to the OFDM ones'), a tenth of
     the OFDM speed for the worst 10 % at 0-3 dB.
+  **In the app since 2026-12-25** (same branch, "Phonon exp" only): the screen "Link" (name, Call, messages, a picture or
+  a file with what part of it has arrived, PRESS THE PTT) and the card "X is calling" over any screen. `LinkModel.kt`
+  makes the core's calls on the decoder thread between two pieces of audio; `LinkTest.kt` is the real app talking with
+  another station, without a speaker. Not yet: any real sound (the air between two devices first, then the radios).
+  Contents waiting to be sent are lost when listening is stopped (shown as "not sent").
 
 ## 2. Release 1.0
 

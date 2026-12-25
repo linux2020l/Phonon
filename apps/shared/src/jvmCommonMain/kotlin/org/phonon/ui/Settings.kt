@@ -99,6 +99,12 @@ data class Settings(
     val betaNoticeSeen: String = "",           // the version (About line) whose beta notice was closed: shown once per version
     val callsignCorner: String = "bottom-left",
     val callsignSize: Int = 8,                 // letter height, % of the picture's shorter side
+    // the two-way link (EXPERIMENT exp/two-way; LinkModel)
+    val linkName: String = "",                 // what the partner sees, up to 9 letters; "": nobody can call
+    val linkRadio: Boolean = false,            // between radios (narrow modems), else through the air (room)
+    val linkHand: Boolean = true,              // the radio's PTT is pressed by hand, else by its VOX (a tone first)
+    val linkPauseS: Int = 2,                   // a radio: from the partner's end to our first block
+    val linkPicture: String = "480p",          // pictures at most this large (CorePictures.sizePresets)
     // the update check (UpdateCheck, DECISIONS I9): on by default, but nothing goes to the
     // network before the user answered the first-start question (updateAsked)
     val updateCheck: Boolean = true,

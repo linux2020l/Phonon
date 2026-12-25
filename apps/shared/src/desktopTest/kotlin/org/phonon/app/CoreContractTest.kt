@@ -238,6 +238,50 @@ class CoreContractTest {
         assertTrue(parts.objectBytes().values.all { it.isNotEmpty() })
     }
 
+    /** The two-way link: a call sent by one station and heard by another. */
+    @Test
+    fun theLinksAnswersMatchTheKotlinClasses() {
+        fun station(name: String, events: MutableList<Pair<String, String>>) =
+            CoreReceiver(object : RxListener { override fun onEvent(kind: String, json: String) { events += kind to json } })
+                .also { it.linkOpen(name, 1.0, 0.0, false, false) }
+        val (ea, eb) = mutableListOf<Pair<String, String>>() to mutableListOf<Pair<String, String>>()
+        val (a, b) = station("Оля", ea) to station("Ivan", eb)
+        val (viewKeys, itemKeys) = mutableSetOf<String>() to mutableSetOf<String>()
+        try {
+            a.linkText("Привіт")
+            val view = Core.rxCallStr(a.handle, "link_view", "[]")
+            strictly(LinkView.serializer(), view, viewKeys)
+            val item = (Json.parseToJsonElement(view).jsonObject["items"] as kotlinx.serialization.json.JsonArray).single().toString()
+            assertEquals("Привіт", strictly(LinkItem.serializer(), item, itemKeys).label)
+            allSent(LinkView.serializer(), LinkView(), viewKeys)
+            allSent(LinkItem.serializer(), LinkItem(), itemKeys)
+            a.linkCall("ivan", org.phonon.ui.LinkModel.AIR)
+            val second = ByteArray(96_000)
+            a.feedPcm16(second)
+            b.feedPcm16(second)
+            assertEquals(false, (ea.single { it.first == "link_send" }.let { RxEvent.parse(it.first, it.second) } as RxEvent.LinkSend).data)
+            assertTrue(a.linkTake(tx, "both", 0.8).seconds in 1.0..3.0)
+            while (true) {
+                val s = tx.signalRead(4800)
+                if (s.isEmpty()) break
+                b.feedPcm16(ByteArray(s.size / 2) { i -> s[i / 2 * 4 + i % 2] })
+            }
+            assertEquals("calling", a.linkSent(0.0).state)
+            repeat(20) { b.feedPcm16(ByteArray(9600)) }
+            b.flush()
+        } finally { a.close(); b.close() }
+        val byKind = (ea + eb).groupBy({ it.first }, { it.second })
+        for ((kind, pair) in mapOf<String, Pair<KSerializer<*>, Any>>("link" to (RxEvent.Link.serializer() to RxEvent.Link()),
+                "link_send" to (RxEvent.LinkSend.serializer() to RxEvent.LinkSend()), "link_state" to (LinkView.serializer() to LinkView()),
+                "link_news" to (RxEvent.LinkNews.serializer() to RxEvent.LinkNews()))) {
+            @Suppress("UNCHECKED_CAST") val ser = pair.first as KSerializer<Any>
+            val seen = mutableSetOf<String>()
+            assertNotNull(byKind[kind], "no \"$kind\" event: ${byKind.keys}").forEach { strictly(ser, it, seen) }
+            allSent(ser, pair.second, seen)
+        }
+        assertEquals("ringing" to "Оля", (RxEvent.parse("link_news", byKind["link_news"]!!.single()) as RxEvent.LinkNews).let { it.what to it.name })
+    }
+
     /** The last build's signal through a fresh receiver (100 ms pieces, 2 s of quiet after);
      *  [use] looks at the receiver before it is closed. */
     private fun <T> heard(use: (CoreReceiver) -> T): T {

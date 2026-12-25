@@ -316,7 +316,7 @@ object RxModel {
      * each one recomposing the packet map: 566 for one Full HD picture on air-256qam, ~280 a
      * second while a recording decodes (RxBudgetTest).
      */
-    private fun post(f: () -> Unit) {
+    internal fun post(f: () -> Unit) {
         UiCounters.rxPosts++
         pending.add(f)
         if (flushing.compareAndSet(false, true)) ui.launch {
@@ -332,12 +332,19 @@ object RxModel {
     private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val BATCH_MS = 50L
 
-    fun listen() {
+    fun listen(answer: (Boolean) -> Unit = {}) {
         if (listening) return
         UiHooks.requestMic { ok ->
-            if (ok) start() else post { statusLine = tr("No permission to record: allow the microphone in the system settings.") }
+            if (ok) start() else post { statusLine = noMicrophone() }
+            post { answer(ok) }
         }
     }
+
+    fun noMicrophone() = tr("No permission to record: allow the microphone in the system settings.")
+
+    /** Seconds of sound recorded by this listening. */
+    @Volatile internal var recordedS = 0.0
+        private set
 
     /** The app was opened or touched, or the notification's button pressed. */
     fun keepListening() = idle.touch()
@@ -402,6 +409,7 @@ object RxModel {
         inputNote = if (choice.missing) trf("input \"%s\" not found: the default microphone is used", st.inputDevice) else ""
         if (choice.missing) org.phonon.app.AppLog.event("listen: input \"${st.inputDevice}\" not found, the default microphone used")
         idle = IdleStop()
+        recordedS = 0.0
         lastReceived = tr("Nothing received yet")
         listenNote = lastReceived
         stopsSoon = false
@@ -417,7 +425,7 @@ object RxModel {
             runCatching { old?.close() }
             var rx: CoreReceiver? = null
             try {
-                rx = newReceiver(me, "i16")
+                rx = newReceiver(me, "i16")?.also { LinkModel.begun(it) }
             } catch (e: Exception) {
                 // (no receiver: the loop below still drains the queue, so Stop works)
                 org.phonon.app.AppLog.error("receiver start", e)
@@ -445,6 +453,7 @@ object RxModel {
                 }
                 try {
                     rx?.feedPcm16(block)
+                    rx?.let { LinkModel.turn(it, heard) }
                     rx?.let { pollStatus(it, levelDb ?: -120.0, force = false) }
                     // (it goes on after an error: said long enough to be read, not to the end)
                     if (failedAt >= 0 && heard - failedAt > 5.0) {
@@ -471,6 +480,7 @@ object RxModel {
                     }
                 }
             }
+            LinkModel.over()
             runCatching { rx?.flush() }
             queue.clear()               // deletes the disk file, if one was needed
             post {
@@ -493,6 +503,7 @@ object RxModel {
             writeWav(block)                 // first: saved even if decoding fails or lags
             levelDb = peakDb(block)
             if (SettingsStore.current.waterfall) waterfall.push(block, SettingsStore.current)
+            recordedS += block.size / 2.0 / SAMPLE_RATE
             try { queue.put(block) } catch (e: java.io.IOException) { waitingLost(e) }
         }) { reason ->
             // the input is gone (a call, another app, unplugged) or could not be opened:
@@ -851,6 +862,13 @@ object RxModel {
     /** From the core, on the thread that feeds [r]. */
     private fun event(r: CoreReceiver, kind: String, json: String) {
         val e = org.phonon.app.RxEvent.parse(kind, json)
+        if (e is org.phonon.app.RxEvent.OfLink) {
+            if (e is org.phonon.app.RxEvent.Link) {
+                receivedSomething(whole = false)
+                post(r) { addLog(String.format(Locale.US, "%s  %s  SNR %.0f dB", clock(), e.text, e.snrDb ?: Double.NaN)) }
+            }
+            return LinkModel.event(r, e)
+        }
         // new points come with a block; a new modem's preamble or an SSTV picture drops the old
         if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
             (e is org.phonon.app.RxEvent.Sstv && e.phase == "start")) showConstellation(r)
@@ -907,8 +925,7 @@ object RxModel {
                     listOf(tr("The same picture again: it was received complete before, nothing new in it")))
                 is org.phonon.app.RxEvent.Preamble -> {
                     val h = e.header ?: "header not decoded"
-                    log.add(0, String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), e.score, e.df, humanFec(h)))
-                    if (log.size > 40) log.removeAt(log.size - 1)
+                    addLog(String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), e.score, e.df, humanFec(h)))
                 }
                 is org.phonon.app.RxEvent.Packet -> {
                     val old = mapRows[e.obj]
@@ -973,11 +990,16 @@ object RxModel {
                     val name = status?.progress?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }
                     caption = if (ok) name else "$name · ${if (e.damaged) "damaged" else "partial"}, kept for the next transmission"
-                    if (SettingsStore.current.autoStop && ok && listening) stop()
+                    if (SettingsStore.current.autoStop && ok && listening && !LinkModel.active) stop()
                 }
                 else -> {}                          // the rest: shown through the status and the picture
             }
         }
+    }
+
+    private fun addLog(line: String) {
+        log.add(0, line)
+        if (log.size > 40) log.removeAt(log.size - 1)
     }
 
     /** The result card's title; [what] = "Picture", "File", ... */

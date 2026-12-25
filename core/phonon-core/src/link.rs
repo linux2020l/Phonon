@@ -20,6 +20,8 @@
 //! 4. An answer goes out right after a call is heard, when the caller surely listens (a tap comes 5-20 s after the
 //!    card appeared: sent at once, the answer met the next call and both were lost). The caller confirms it, with
 //!    its data or with an answer of its own; until then the called one does not count the link as made.
+//!    A goodbye that meets the partner's sending waits for its end, and a receipt still owed says goodbye itself; a
+//!    partner that goes on all the same is told again, [`GOODBYES`] times.
 //! 5. Every wait has an end: [`TRIES`] unanswered asks and the link is lost, with no further sending.
 //! 6. Who hears chooses the speed ([`step_by_yield`]: the step that would have brought the most through its last
 //!    blocks), who sends follows it, a step slower for every burst that brought nothing.
@@ -52,6 +54,8 @@ const CALL_TURN_S: f64 = 6.0;
 pub const TRIES: u32 = 6;
 /// Receipts one after another that bring nothing new, before the link is lost (frames pass, data do not).
 pub const STALLS: u32 = 6;
+/// A partner that goes on after our user's goodbye is told again so many times.
+pub const GOODBYES: u32 = 3;
 /// Answers nobody confirmed before the one who was called gives up.
 pub const ANSWER_TRIES: u32 = 3;
 /// A card "NAME is calling" stays this long after the last call heard.
@@ -85,8 +89,8 @@ pub enum Frame {
     Ask { session: u16, id: u16 },
     /// `missing` packets of `symbol` bytes of the object (0: it is whole, [`NOTHING`]: not heard; K less the fountain
     /// decoder's RANK, not less the packets received: a packet can be a sum of those already there); `step`: send at
-    /// this one; `want`: the replier has something to send itself
-    Receipt { session: u16, id: u16, missing: u16, symbol: u8, step: u8, want: bool },
+    /// this one; `want`: the replier has something to send itself; `last`: and goodbye, as [`Frame::Bye`]
+    Receipt { session: u16, id: u16, missing: u16, symbol: u8, step: u8, want: bool, last: bool },
     Bye { session: u16 },
 }
 
@@ -129,7 +133,7 @@ impl Frame {
         }
     }
 
-    /// Byte 0: format (2 bits), type (3), want (1), 0 (2); the session; the rest by the type; CRC-16 as a text
+    /// Byte 0: format (2 bits), type (3), want (1), last (1), 0 (1); the session; the rest by the type; CRC-16 as a text
     /// record's.
     pub fn to_bytes(&self) -> [u8; FRAME_BYTES] {
         let (kind, want, rest) = match self {
@@ -147,8 +151,9 @@ impl Frame {
             }
             Frame::Bye { .. } => (4, false, vec![]),
         };
+        let last = matches!(self, Frame::Receipt { last: true, .. });
         let mut r = [0u8; FRAME_BYTES];
-        r[0] = FRAME_FORMAT << 6 | kind << 3 | (want as u8) << 2;
+        r[0] = FRAME_FORMAT << 6 | kind << 3 | (want as u8) << 2 | (last as u8) << 1;
         r[1..3].copy_from_slice(&self.session().to_be_bytes());
         r[3..3 + rest.len()].copy_from_slice(&rest);
         let crc = crate::crc::crc16_ccitt(&r[..FRAME_BYTES - 2], 0xFFFF);
@@ -171,7 +176,7 @@ impl Frame {
             0 => Frame::Call { session, kind: r[3] & 15, pause: r[3] >> 4, from: name(4), to: name(4 + NAME_MAX) },
             1 => Frame::Answer { session, step: r[3] & 15, pause: r[3] >> 4, want, from: name(4) },
             2 => Frame::Ask { session, id: two(3) },
-            3 => Frame::Receipt { session, id: two(3), missing: two(5), symbol: r[7], step: r[8], want },
+            3 => Frame::Receipt { session, id: two(3), missing: two(5), symbol: r[7], step: r[8], want, last: r[0] >> 1 & 1 == 1 },
             4 => Frame::Bye { session },
             _ => return None,
         })
@@ -388,6 +393,8 @@ pub struct Station {
     reply: Option<(f64, Frame)>,
     /// the partner said it has something to send: it starts first
     partner_first: bool,
+    /// our user has ended the link: this many times more its partner is told so, if it goes on (it did not hear it)
+    goodbyes: u32,
     queue: VecDeque<Wait>,
     out: Option<Out>,
     /// the partner's objects of this session: packets missing; and the one heard last
@@ -403,7 +410,7 @@ pub struct Station {
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
         Station { name: name.into(), state: State::Idle, cfg, kind: 0, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
-                  timer: f64::INFINITY, on_air: false, busy: 0.0, reply: None, partner_first: false, queue: VecDeque::new(), out: None,
+                  timer: f64::INFINITY, on_air: false, busy: 0.0, reply: None, partner_first: false, goodbyes: 0, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0 }
     }
 
@@ -519,13 +526,21 @@ impl Station {
     }
 
     pub fn end(&mut self, now: f64) {
-        if matches!(self.state, State::Linked | State::Sending) {
-            let bye = Frame::Bye { session: self.session };
-            self.close();
-            self.reply = Some((now, bye));
-        } else {
-            self.close();
-        }
+        let (linked, owed) = (matches!(self.state, State::Linked | State::Sending), self.reply.take());
+        self.close();
+        if !linked { return; }
+        self.goodbyes = GOODBYES;
+        self.reply = Some(match owed {
+            // a receipt we owe says goodbye itself: without it the partner would not know that its object is here
+            Some((at, Frame::Receipt { session, id, missing, symbol, step, .. })) => (at, Frame::Receipt { session, id, missing, symbol, step, want: false, last: true }),
+            // (the partner is still sending: it would not hear us. After it, with the receipt of that: Station::data)
+            _ => (if self.busy > now { self.after(self.busy) } else { now }, Frame::Bye { session: self.session }),
+        });
+    }
+
+    /// Goodbye is not said yet, or is on air.
+    pub fn ending(&self) -> bool {
+        self.state == State::Idle && (self.reply.is_some() || self.on_air)
     }
 
     // ---- what is heard
@@ -545,7 +560,8 @@ impl Station {
         if let Frame::Call { session, kind, pause, from, to } = f {
             return self.called(now, *session, *kind, pause_s(*pause), from, to, snr_db);
         }
-        if self.state == State::Idle || self.state == State::Ringing || f.session() != self.session { return vec![]; }
+        if self.state == State::Idle { return self.late(now, f, have); }
+        if self.state == State::Ringing || f.session() != self.session { return vec![]; }
         // (its data say more than a frame of 1.4 s)
         if self.snrs.is_empty() { self.tell_step = step_for(self.ladder(), snr_db, self.cfg.margin_db); }
         (self.used, self.heard_at, self.tries, self.partner_first) = (now, now, 0, false);
@@ -574,12 +590,41 @@ impl Station {
                 }
                 self.owe(now, id, lack);
             }
-            Frame::Receipt { id, missing, symbol, step, want, .. } => out.extend(self.receipt(now, id, missing, symbol, step, want)),
+            Frame::Receipt { id, missing, symbol, step, want, last, .. } => {
+                out.extend(self.receipt(now, id, missing, symbol, step, want));
+                if last && self.state != State::Idle {
+                    self.close();
+                    out.push(Do::Tell(Tell::Ended));
+                }
+            }
             Frame::Bye { .. } => {
                 self.close();
                 out.push(Do::Tell(Tell::Ended));
             }
             Frame::Call { .. } => unreachable!("above"),
+        }
+        out
+    }
+
+    /// After our own goodbye: a partner that goes on did not hear it.
+    fn late(&mut self, now: f64, f: &Frame, have: &dyn Fn(u16) -> Option<Lack>) -> Vec<Do> {
+        if self.goodbyes == 0 || f.session() != self.session || self.on_air { return vec![]; }
+        let mut out = vec![];
+        match *f {
+            Frame::Receipt { id, missing: 0, .. } if self.queue.iter().any(|w| w.id == id) => {
+                self.drop_waiting(id);
+                out.push(Do::Tell(Tell::Delivered(id)));
+            }
+            _ => {}
+        }
+        if matches!(f, Frame::Bye { .. } | Frame::Receipt { last: true, .. }) {
+            self.goodbyes = 0;
+            return out;
+        }
+        if self.reply.is_none() { self.goodbyes -= 1; }
+        match *f {
+            Frame::Ask { id, .. } => self.owe(now, id, have(id)),
+            _ => self.reply = Some((self.after(now), Frame::Bye { session: self.session })),
         }
         out
     }
@@ -610,6 +655,12 @@ impl Station {
     /// The end of a burst of the partner's object: what is still missing (None: nothing came of it), the SNR of every
     /// block of it, on the frames' scale ([`Step::level_db`]).
     pub fn data(&mut self, now: f64, id: u16, lack: Option<Lack>, snrs_db: &[f64]) -> Vec<Do> {
+        if self.state == State::Idle && matches!(self.reply, Some((_, Frame::Bye { .. }))) {
+            // our user said goodbye while the partner was sending this
+            let missing = lack.map_or(NOTHING as usize, |l| l.missing);
+            self.owe(now, id, lack);
+            return if missing == 0 && self.heard.insert(id, 0) != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
+        }
         if !matches!(self.state, State::Linked | State::Sending) { return vec![]; }
         (self.used, self.heard_at, self.tries, self.partner_first) = (now, now, 0, false);
         let mut out = self.surely(now);
@@ -693,7 +744,7 @@ impl Station {
         (self.caller, self.sure, self.kind) = (caller, false, kind);
         let own = pause_s(pause_code(self.cfg.turn_s));
         (self.turn, self.call_turn) = (own.max(partner_turn), if caller { own } else { partner_turn });
-        (self.session, self.tries, self.out, self.reply, self.last) = (session, 0, None, None, None);
+        (self.session, self.tries, self.out, self.reply, self.last, self.goodbyes) = (session, 0, None, None, None, 0);
         self.heard.clear();
         self.snrs.clear();
         (self.send_step, self.tell_step) = (0, 0);
@@ -702,7 +753,7 @@ impl Station {
     /// Objects waiting are kept for the next link with the same partner; the one on its way goes back to the front.
     fn close(&mut self) {
         if let Some(o) = self.out.take() { self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, to: self.to.clone() }); }
-        (self.state, self.timer, self.reply) = (State::Idle, f64::INFINITY, None);
+        (self.state, self.timer, self.reply, self.goodbyes) = (State::Idle, f64::INFINITY, None, 0);
     }
 
     fn give_up(&mut self, why: Tell) -> Vec<Do> {
@@ -735,7 +786,7 @@ impl Station {
     fn owe(&mut self, now: f64, id: u16, lack: Option<Lack>) {
         let missing = lack.map_or(NOTHING, |l| l.missing.min(NOTHING as usize - 1) as u16);
         let f = Frame::Receipt { session: self.session, id, missing, symbol: lack.map_or(0, |l| l.symbol.min(255) as u8), step: self.tell_step,
-                                 want: self.next().is_some() };
+                                 want: self.next().is_some() && self.state != State::Idle, last: self.state == State::Idle };
         self.reply = Some((self.after(now), f));
     }
 
@@ -883,7 +934,7 @@ mod tests {
     fn frames_go_there_and_back() {
         for f in [Frame::Call { session: 0xBEEF, kind: 1, pause: 8, from: "Оля".into(), to: "Ivan-1234".into() }, Frame::Call { session: 1, kind: 0, pause: 0, from: "a".into(), to: String::new() },
                   Frame::Answer { session: 7, step: 3, pause: 2, want: true, from: "Їжак".into() }, Frame::Ask { session: 7, id: 0xF00D },
-                  Frame::Receipt { session: 7, id: 0xF00D, missing: 513, symbol: 163, step: 1, want: false }, Frame::Bye { session: 65535 }] {
+                  Frame::Receipt { session: 7, id: 0xF00D, missing: 513, symbol: 163, step: 1, want: false, last: true }, Frame::Bye { session: 65535 }] {
             let b = f.to_bytes();
             assert_eq!(Frame::parse(&b), Some(f));
             // today's receivers: "a newer format", not a text
@@ -919,12 +970,12 @@ mod tests {
         a.sent(t + 21.0);
         assert_eq!(b.data(t + 21.0, 7, lack(5), &[5.0, 0.0, -1.0]), []);
         let Do::Send(r) = b.tick(b.due()).remove(0) else { panic!() };
-        assert_eq!(r, Frame::Receipt { session: a.session, id: 7, missing: 5, symbol: 120, step: 0, want: false }, "the middle step would bring one block of three at twice the speed");
+        assert_eq!(r, Frame::Receipt { session: a.session, id: 7, missing: 5, symbol: 120, step: 0, want: false, last: false }, "the middle step would bring one block of three at twice the speed");
         assert_eq!(a.frame(t + 23.0, &r, 12.0, &nothing), [Do::Tell(Tell::Lacks { id: 7, missing: 5, of: 20 })]);
         assert_eq!(a.tick(a.due()), [Do::Data { id: 7, packets: 8, step: 0 }]);
         assert_eq!(b.data(t + 40.0, 7, lack(0), &[12.0]), [Do::Tell(Tell::Received(7))]);
         assert_eq!(b.data(t + 40.0, 7, lack(0), &[12.0]), [], "told once");
-        assert_eq!(a.frame(t + 42.0, &Frame::Receipt { session: a.session, id: 7, missing: 0, symbol: 0, step: 2, want: false }, 12.0, &nothing), [Do::Tell(Tell::Delivered(7))]);
+        assert_eq!(a.frame(t + 42.0, &Frame::Receipt { session: a.session, id: 7, missing: 0, symbol: 0, step: 2, want: false, last: false }, 12.0, &nothing), [Do::Tell(Tell::Delivered(7))]);
         assert_eq!(a.state, State::Linked);
     }
 
@@ -980,8 +1031,46 @@ mod tests {
         let ask = a.tick(a.due());
         assert_eq!(ask, [Do::Send(Frame::Ask { session: a.session, id: 7 })]);
         a.sent(t + 68.0);
-        a.frame(t + 71.0, &Frame::Receipt { session: a.session, id: 7, missing: 3, symbol: 120, step: 1, want: false }, 5.0, &nothing);
+        a.frame(t + 71.0, &Frame::Receipt { session: a.session, id: 7, missing: 3, symbol: 120, step: 1, want: false, last: false }, 5.0, &nothing);
         assert_eq!(a.tick(a.due()), [Do::Data { id: 7, packets: 4, step: 1 }]);
+    }
+
+    /// The user ends the link the moment the partner's object is whole: the partner is told both.
+    #[test]
+    fn a_goodbye_does_not_eat_the_receipt() {
+        let whole = Some(Lack { missing: 0, symbol: 120 });
+        let (mut a, mut b, t) = linked();
+        a.send(t, 7, 100, false);
+        assert!(matches!(a.tick(a.due())[..], [Do::Data { id: 7, .. }]));
+        assert_eq!(b.data(t + 9.0, 7, whole, &[12.0]), [Do::Tell(Tell::Received(7))]);
+        a.sent(t + 9.8);
+        b.end(t + 9.1);
+        let Do::Send(f) = b.tick(b.due()).remove(0) else { panic!() };
+        assert!(matches!(f, Frame::Receipt { id: 7, missing: 0, last: true, .. }));
+        assert!(b.ending());
+        b.sent(t + 11.0);
+        assert!(!b.ending() && b.due().is_infinite());
+        assert_eq!(a.frame(t + 12.0, &f, 12.0, &nothing), [Do::Tell(Tell::Delivered(7)), Do::Tell(Tell::Ended)]);
+        assert_eq!((a.state, a.due()), (State::Idle, f64::INFINITY));
+        // while it is still being heard: after it, with its receipt
+        let (mut a, mut b, t) = linked();
+        a.send(t, 8, 2400, false);
+        a.tick(a.due());
+        b.busy(t + 20.0);
+        b.end(t + 10.0);
+        assert!(b.due() >= t + 20.5, "not into its sending");
+        assert_eq!(b.data(t + 19.0, 8, lack(3), &[12.0]), []);
+        assert!(matches!(b.tick(b.due())[..], [Do::Send(Frame::Receipt { id: 8, missing: 3, last: true, .. })]));
+        b.sent(t + 22.0);
+        // it was not heard: the partner asks, and is told again; not for ever
+        let ask = Frame::Ask { session: b.session, id: 8 };
+        for i in 0..GOODBYES as usize + 2 {
+            let now = t + 30.0 + 10.0 * i as f64;
+            b.frame(now, &ask, 12.0, &|_| lack(3));
+            let said = b.due().is_finite().then(|| b.tick(now + 1.0));
+            assert_eq!(said.is_some(), i < GOODBYES as usize);
+            if said.is_some() { b.sent(now + 2.4); }
+        }
     }
 
     #[test]
@@ -1035,7 +1124,7 @@ mod tests {
         a.tick(a.due());
         a.sent(t + 30.0);
         // "fast" has packets of another size: the best of the same size goes on
-        a.frame(t + 32.0, &Frame::Receipt { session: a.session, id: 3, missing: 30, symbol: 120, step: 2, want: false }, 20.0, &nothing);
+        a.frame(t + 32.0, &Frame::Receipt { session: a.session, id: 3, missing: 30, symbol: 120, step: 2, want: false, last: false }, 20.0, &nothing);
         assert!(matches!(a.tick(a.due())[..], [Do::Data { step: 1, .. }]));
     }
 

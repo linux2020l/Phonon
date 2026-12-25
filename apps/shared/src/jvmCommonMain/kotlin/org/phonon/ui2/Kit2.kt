@@ -187,6 +187,7 @@ enum class Ico(val stroke: Float, vararg val paths: Pair<String, Boolean>) {
     Sort(2f, "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4" to false),
     Rows(2f, "M8 6h13M8 12h13M8 18h13M3.5 6h.5M3.5 12h.5M3.5 18h.5" to false),
     Grid(2f, "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" to false),
+    Send(2f, "M4 12h15M13 6l6 6-6 6" to false),
     Close(2.4f, "M6 6l12 12M18 6L6 18" to false),
     More(2f, "M12 5v.5M12 12v.5M12 19v.5" to false),
     ;

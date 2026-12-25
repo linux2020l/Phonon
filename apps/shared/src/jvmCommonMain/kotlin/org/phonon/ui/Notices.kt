@@ -33,6 +33,10 @@ object Notices {
             return sendingLine(e.item.name, i + 1, all.size,
                 if (e.state == QState.Sending) e.played else -1.0, e.airtime)
         }
+        if (LinkModel.active) {
+            val v = LinkModel.view
+            return Sending(tr("Two-way link"), if (v.state == "calling") tr("calling") + " " + v.partner else v.partner, -1.0)
+        }
         if (TxModel.playing)
             return sendingLine(screenContent(), 0, 0, TxModel.position, TxModel.playingAirtime, loop = TxModel.beacon)
         return null
@@ -74,7 +78,8 @@ object Notices {
     /** Something started or stopped playing (TxModel.play / its end, the queue's start / end):
      *  tells the platform when the answer of "is anything on air" changes. */
     fun changed() {
-        val now = TxModel.playing || TxQueue.running
+        // (a link is "on air" from the call to its end, not frame by frame)
+        val now = TxModel.playing || TxQueue.running || LinkModel.active
         if (now == wasSending) return
         wasSending = now
         UiHooks.sendingChanged(now)
@@ -83,7 +88,7 @@ object Notices {
     /** The notification's Stop: the queue if it runs, else the Transmit screen's signal. [why]: not the
      *  user stopped it, the screen says what did. */
     fun stopSending(why: String = "") {
-        if (TxQueue.running) TxQueue.stop(why) else if (TxModel.playing) TxModel.stop(why)
+        if (TxQueue.running) TxQueue.stop(why) else if (TxModel.playing) TxModel.stop(why) else if (LinkModel.active) LinkModel.end()
     }
 
     /** Something about the sending that goes on, for the screen (on the UI thread). */
@@ -91,7 +96,7 @@ object Notices {
         if (TxQueue.running) TxQueue.note = text else if (TxModel.playing) TxModel.playNote = text
     }
 
-    /** One reception: [kind] is "Picture", "Message", "Voice message" or "File" (English, as
+    /** One reception: [kind] is "Picture", "Message", "Voice message", "File" or "Call" (English, as
      *  tr() takes it); [path]: where it was saved, or null (auto-save off). */
     data class Got(val kind: String, val name: String, val ok: Boolean, val path: String?)
 
@@ -129,7 +134,7 @@ object Notices {
 
     fun summary(items: List<Got>): Summary? {
         if (items.isEmpty()) return null
-        val order = listOf("Picture" to "Pictures", "Message" to "Messages", "Voice message" to "Voice messages", "File" to "Files")
+        val order = listOf("Call" to "Calls", "Picture" to "Pictures", "Message" to "Messages", "Voice message" to "Voice messages", "File" to "Files")
         val kinds = order.mapNotNull { (one, many) ->
             items.count { it.kind == one }.takeIf { it > 0 }?.let { trf("$many: %d", it) }
         }.joinToString(" · ")
