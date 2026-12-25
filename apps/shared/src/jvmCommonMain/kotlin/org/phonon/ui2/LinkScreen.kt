@@ -22,8 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
@@ -32,17 +30,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -138,9 +143,11 @@ private fun NowCard() {
             }
             "ending" -> Text(tr("Saying goodbye…"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             else -> {
-                if (s.linkName.isBlank()) {
+                // (it stays until the typing is over: gone with the first letter, it took the keyboard with it)
+                var asks by remember { mutableStateOf(s.linkName.isBlank()) }
+                if (asks || s.linkName.isBlank()) {
                     Sub(tr("Give your station a name first: the other one sees who calls."))
-                    NameField()
+                    NameField { asks = true; if (!it && SettingsStore.current.linkName.isNotBlank()) asks = false }
                 }
                 OutlinedTextField(to, { to = it.take(LinkModel.NAME_MAX) }, fieldHeight.fillMaxWidth(),
                     label = { Text(tr("Whom to call (empty: anybody)")) }, singleLine = true)
@@ -162,10 +169,10 @@ private fun NowCard() {
 }
 
 @Composable
-private fun NameField() = OutlinedTextField(SettingsStore.current.linkName, { n ->
+private fun NameField(focus: (Boolean) -> Unit = {}) = OutlinedTextField(SettingsStore.current.linkName, { n ->
     SettingsStore.update { it.copy(linkName = n.take(LinkModel.NAME_MAX)) }
     LinkModel.settingsChanged()
-}, fieldHeight.fillMaxWidth(), label = { Text(trf("Your name, up to %d letters", LinkModel.NAME_MAX)) }, singleLine = true)
+}, fieldHeight.fillMaxWidth().onFocusChanged { focus(it.isFocused) }, label = { Text(trf("Your name, up to %d letters", LinkModel.NAME_MAX)) }, singleLine = true)
 
 /** What rarely changes: the name, the radio's ways, the pictures' size. */
 @Composable
@@ -174,7 +181,7 @@ private fun Setup() {
     fun set(f: (Settings) -> Settings) { SettingsStore.update(f); LinkModel.settingsChanged() }
     Acc2(tr("Link settings"), listOf(s.linkName, if (s.linkRadio) (if (s.linkHand) "PTT" else "VOX") + " ${s.linkPauseS} " + tr("s") else "", s.linkPicture)
         .filter { it.isNotBlank() }.joinToString(" · ")) {
-        if (s.linkName.isNotBlank()) NameField()
+        NameField()
         if (s.linkRadio) {
             Labelled(tr("How the radio is switched to transmit")) {
                 Seg2(listOf(true to tr("PTT by hand"), false to "VOX"), s.linkHand, { v -> set { it.copy(linkHand = v) } })
@@ -261,8 +268,12 @@ private fun Write() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         IconBtn(Ico.Img, tr("Send a picture"), !LinkModel.preparing) { LinkModel.pickPicture() }
         IconBtn(Ico.File, tr("Send a file"), !LinkModel.preparing) { LinkModel.pickFile() }
-        OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(tr("Message")) }, maxLines = 4,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }))
+        // (the author: Enter is a new line, Ctrl+Enter or the arrow sends)
+        OutlinedTextField(text, { text = it }, Modifier.weight(1f).onPreviewKeyEvent { e ->
+            val sends = e.isCtrlPressed && (e.key == Key.Enter || e.key == Key.NumPadEnter)
+            if (sends && e.type == KeyEventType.KeyDown && text.isNotBlank()) send()
+            sends
+        }, placeholder = { Text(tr("Message")) }, maxLines = 6)
         IconBtn(Ico.Send, tr("Send the message"), text.isNotBlank()) { send() }
     }
 }

@@ -133,6 +133,18 @@ impl Frame {
         }
     }
 
+    /// For a log: without the names (they are personal).
+    pub fn words(&self) -> String {
+        match self {
+            Frame::Call { session, kind, pause, to, .. } => format!("call {session:04x} kind {kind} pause {} s to {}", pause_s(*pause), if to.is_empty() { "anybody" } else { "a name" }),
+            Frame::Answer { session, step, pause, want, .. } => format!("answer {session:04x} step {step} pause {} s{}", pause_s(*pause), if *want { " want" } else { "" }),
+            Frame::Ask { id, .. } => format!("ask {id:04x}"),
+            Frame::Receipt { id, missing, symbol, step, want, last, .. } => format!("receipt {id:04x} missing {} of {symbol} B step {step}{}{}",
+                if *missing == NOTHING { "all".into() } else { missing.to_string() }, if *want { " want" } else { "" }, if *last { " goodbye" } else { "" }),
+            Frame::Bye { .. } => "goodbye".into(),
+        }
+    }
+
     /// Byte 0: format (2 bits), type (3), want (1), last (1), 0 (1); the session; the rest by the type; CRC-16 as a text
     /// record's.
     pub fn to_bytes(&self) -> [u8; FRAME_BYTES] {
@@ -410,7 +422,7 @@ pub struct Station {
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
         Station { name: name.into(), state: State::Idle, cfg, kind: 0, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
-                  timer: f64::INFINITY, on_air: false, busy: 0.0, reply: None, partner_first: false, goodbyes: 0, queue: VecDeque::new(), out: None,
+                  timer: f64::INFINITY, on_air: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0 }
     }
 
@@ -425,7 +437,8 @@ impl Station {
     pub fn due(&self) -> f64 {
         if self.on_air { return f64::INFINITY; }
         // (a reply owed goes before anything of our own: the partner is waiting for it)
-        self.reply.as_ref().map_or(self.timer, |r| r.0).max(self.busy)
+        // (the pause counts from the end of what is being heard: without it a receipt began in its partner's postamble)
+        self.reply.as_ref().map_or(self.timer, |r| r.0).max(self.after(self.busy))
     }
 
     /// This session's ladder of modems.
@@ -845,6 +858,9 @@ impl Station {
             self.timer = self.next_start(now, want);
             return vec![Do::Tell(Tell::Delivered(id))];
         }
+        // told already and not acted on yet, or said before the burst that is on air now: the same word once more. Taken
+        // for a new one it "brought nothing": a slower step, and the next burst at once, over its receipt (run 50)
+        if o.burst || self.on_air { return vec![]; }
         // (packets of a size we do not send: as if nothing were there)
         let left = (missing != NOTHING && known).then_some(missing as usize);
         if left.is_some() && (left != o.missing || o.symbol != Some(symbol as usize)) { self.stalls = 0; } else { self.stalls += 1; }
@@ -1070,6 +1086,26 @@ mod tests {
             let said = b.due().is_finite().then(|| b.tick(now + 1.0));
             assert_eq!(said.is_some(), i < GOODBYES as usize);
             if said.is_some() { b.sent(now + 2.4); }
+        }
+    }
+
+    /// The same receipt heard twice, before our next burst or told during it (run 50): nothing new, the next burst goes
+    /// at the same step and its own receipt is waited for.
+    #[test]
+    fn a_receipt_told_twice_changes_nothing() {
+        for late in [false, true] {
+            let (mut a, _, t) = linked();
+            a.send(t, 7, 12000, false);
+            assert!(matches!(a.tick(a.due())[..], [Do::Data { id: 7, .. }]));
+            a.sent(t + 30.0);
+            let r = Frame::Receipt { session: a.session, id: 7, missing: 60, symbol: 120, step: 1, want: false, last: false };
+            assert!(matches!(a.frame(t + 33.0, &r, 12.0, &nothing)[..], [Do::Tell(Tell::Lacks { missing: 60, .. })]));
+            if !late { assert_eq!(a.frame(t + 33.3, &r, 12.0, &nothing), []); }
+            assert!(a.due() < t + 34.0);
+            assert!(matches!(a.tick(a.due())[..], [Do::Data { id: 7, step: 1, .. }]), "not a slower one");
+            if late { assert_eq!(a.frame(t + 35.0, &r, 12.0, &nothing), []); }
+            a.sent(t + 60.0);
+            assert!(a.due() > t + 60.0 + 2.0, "the receipt has its time: {}", a.due() - t - 60.0);
         }
     }
 

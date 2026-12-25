@@ -460,6 +460,8 @@ sealed interface RxEvent {
     /** the station has something to send: take it (CoreReceiver.linkTake), play it, then linkSent */
     @Serializable data class LinkSend(val data: Boolean = false) : OfLink
     data class LinkState(val view: LinkView) : OfLink
+    /** a line for the link's log; [t]: seconds of sound */
+    @Serializable data class LinkLog(val t: Double = 0.0, val line: String = "") : OfLink
     /** told once: "ringing", "linked", "no_answer", "delivered", "received", "lost", "ended"; [name]: the partner */
     @Serializable data class LinkNews(val what: String = "", val name: String = "", val id: Int = 0, val label: String = "") : OfLink
 
@@ -480,6 +482,7 @@ sealed interface RxEvent {
             "link" -> CoreJson.decodeFromString<Link>(json)
             "link_send" -> CoreJson.decodeFromString<LinkSend>(json)
             "link_state" -> LinkState(CoreJson.decodeFromString<LinkView>(json))
+            "link_log" -> CoreJson.decodeFromString<LinkLog>(json)
             "link_news" -> CoreJson.decodeFromString<LinkNews>(json)
             "symbols" -> Symbols
             "post" -> CoreJson.decodeFromString<Post>(json)

@@ -15,6 +15,10 @@ const SR: f64 = 48000.0;
 const WHOLE_MAX: usize = 4;
 /// A frame whose SNR was not measured counts as this weak.
 const SNR_UNKNOWN_DB: f64 = -6.0;
+/// What follows a burst's last block (the postamble: half of Step::head_s) when its modem is not of the ladder.
+const TAIL_S: f64 = 1.5;
+/// A postamble this long after the end its burst had said is another burst's.
+const TAIL_LATE_S: f64 = 2.0;
 /// A start seen early (Event::Hint) keeps us silent, but not longer than this: it can be nothing, and fsk256's block is 36 s.
 const HINT_MAX_S: f64 = 6.0;
 
@@ -27,8 +31,19 @@ struct Hearing {
     snrs: Vec<f64>,
 }
 
+/// A burst the station was told of, for a log.
+#[derive(Debug, Clone)]
+pub struct Heard {
+    pub id: u16,
+    pub lack: Option<Lack>,
+    /// of its blocks, on the frames' scale
+    pub snrs: Vec<f64>,
+}
+
 #[derive(Default)]
 pub struct Ear {
+    /// the last one: whoever keeps a log takes it
+    pub heard: Option<Heard>,
     hearing: Option<Hearing>,
     /// its last block is over
     ended: bool,
@@ -36,6 +51,10 @@ pub struct Ear {
     closed: bool,
     /// the content whose header was heard last (packets and objects name none), and whether a modem of the ladder sent it
     latest: Option<(u16, bool)>,
+    /// when the burst heard last ends (seconds of audio, by its headers), and its object once the station was told of its
+    /// end: the postamble comes after that and is not another burst (run 50: every long burst got two receipts)
+    end: f64,
+    told: Option<u16>,
     whole: VecDeque<u16>,
 }
 
@@ -61,8 +80,18 @@ impl Ear {
                     let block_s = TxParams::new(&h.modem, Some(&h.fec), (!mfsk).then_some(h.depth as usize), None).map_or(0.0, |p| p.block_samples() as f64 / SR);
                     let (first, total) = (h.first_block as i64, h.total_blocks as i64);
                     let last = if mfsk && h.postamble { first } else { total - 1 };
-                    if mfsk && last < 0 { st.busy(now + 1.5 * block_s); }
-                    else if mfsk || !h.postamble { st.busy(now + (last + 1 - first - mfsk as i64).max(0) as f64 * block_s + 0.5); }
+                    let left = (last + 1 - first - mfsk as i64).max(0) as f64 * block_s;
+                    let postamble = h.postamble && !mfsk;
+                    let same = postamble && self.told == Some(h.image_id) && now <= self.end + TAIL_LATE_S;
+                    // (a postamble is told as it ends: that is the end of the burst, whatever its first header promised)
+                    self.end = if postamble { now }
+                        else if mfsk && last < 0 { now + 1.5 * block_s }
+                        else if mfsk { now + left + 0.5 }
+                        else { now + left + step.map_or(TAIL_S, |s| s.head_s / 2.0) };
+                    st.busy(self.end);
+                    if postamble { st.quiet(now); }
+                    if same { continue; }
+                    self.told = None;
                     if ours && self.hearing.as_ref().is_none_or(|b| b.id != h.image_id) {
                         self.hearing = Some(Hearing { id: h.image_id, last_block: last, level_db, snrs: vec![] });
                         (self.ended, self.closed) = (false, false);
@@ -111,6 +140,8 @@ impl Ear {
         };
         let b = self.hearing.take().expect("above");
         self.ended = false;
+        self.told = Some(b.id);
+        self.heard = Some(Heard { id: b.id, lack, snrs: b.snrs.clone() });
         out.extend(st.data(now, b.id, lack, &b.snrs));
         out
     }
@@ -171,6 +202,58 @@ mod tests {
             let Do::Send(f) = self.st.tick(at).remove(0) else { panic!("a frame") };
             self.st.sent(at);
             f
+        }
+    }
+
+    /// As an app: the station speaks when it is due, 2 s a frame, while the sound goes on. When it began to say what
+    /// (run 50: a long burst got its receipt twice, and a receipt went out into the partner's postamble).
+    fn talk(h: &mut Hears, x: &[f64], says: &mut Vec<(f64, Frame)>) {
+        let mut over = f64::INFINITY;
+        for c in [x, &[0.0; 5 * 48000]].concat().chunks(4800) {
+            h.rx.feed(c);
+            while h.rx.has_jobs() {
+                while h.rx.running() { std::thread::sleep(std::time::Duration::from_millis(1)); }
+                h.rx.feed(&[]);
+            }
+            h.now += c.len() as f64 / 48000.0;
+            let (ev, memory) = (h.rx.take_events(), h.rx.memory.clone());
+            h.ear.hear(h.now, &ev, &memory, &mut h.st);
+            if h.now >= over { h.st.sent(h.now); over = f64::INFINITY; }
+            if h.st.due() <= h.now {
+                for d in h.st.tick(h.now) { if let Do::Send(f) = d { says.push((h.now, f)); over = h.now + 2.0; } }
+            }
+        }
+    }
+
+    #[test]
+    fn a_burst_gets_one_receipt_after_its_end() {
+        let l = ladders();
+        for (step, blocks, k_more) in [(2, 10, 8), (2, 3, 0), (1, 1, 4), (3, 2, 24), (2, 1, 0)] {
+            let s = l[KIND_AIR as usize][step].clone();
+            let cfg = Config { ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+            let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
+            b.hear(&[0.0; 48000]);
+            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), 4, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.st.answer(b.now);
+            b.says();
+            let n = blocks * s.per_block;
+            let mut r = crate::channel::Rng::new(3);
+            // (whole one block before the end, or `k_more` packets short)
+            let k = if k_more == 0 { (n - s.per_block).max(1) } else { n + k_more };
+            let noise: Vec<u8> = (0..k * s.symbol - 60).map(|_| r.next_u64() as u8).collect();
+            let object = crate::filedata::wrap(&noise, "a.bin", false, false, false);
+            let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+            let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
+            p.end_sound = false;
+            let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, n, 0).unwrap().collect().unwrap().0;
+            let sound = x.iter().rposition(|v| v.abs() > 1e-6).unwrap() as f64 / 48000.0;
+            let (t0, mut says) = (b.now, vec![]);
+            talk(&mut b, &x, &mut says);
+            let at: Vec<String> = says.iter().map(|(t, f)| format!("{:+.1} s: {f:?}", t - t0 - sound)).collect();
+            println!("{} x {blocks}: the sound {sound:.1} s; from its end {at:?}", s.modem);
+            assert_eq!(says.len(), 1, "{at:?}");
+            assert!(matches!(says[0].1, Frame::Receipt { missing, .. } if (missing == 0) == (k_more == 0)), "{at:?}");
+            assert!((0.9..1.6).contains(&(says[0].0 - t0 - sound)), "{at:?}");
         }
     }
 

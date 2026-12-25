@@ -273,7 +273,7 @@ class CoreContractTest {
         val byKind = (ea + eb).groupBy({ it.first }, { it.second })
         for ((kind, pair) in mapOf<String, Pair<KSerializer<*>, Any>>("link" to (RxEvent.Link.serializer() to RxEvent.Link()),
                 "link_send" to (RxEvent.LinkSend.serializer() to RxEvent.LinkSend()), "link_state" to (LinkView.serializer() to LinkView()),
-                "link_news" to (RxEvent.LinkNews.serializer() to RxEvent.LinkNews()))) {
+                "link_news" to (RxEvent.LinkNews.serializer() to RxEvent.LinkNews()), "link_log" to (RxEvent.LinkLog.serializer() to RxEvent.LinkLog()))) {
             @Suppress("UNCHECKED_CAST") val ser = pair.first as KSerializer<Any>
             val seen = mutableSetOf<String>()
             assertNotNull(byKind[kind], "no \"$kind\" event: ${byKind.keys}").forEach { strictly(ser, it, seen) }

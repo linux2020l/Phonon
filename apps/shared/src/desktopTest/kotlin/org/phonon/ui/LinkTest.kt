@@ -98,7 +98,7 @@ class LinkTest : RxRig() {
         fun message() = rx.fileInfo(File(home, "partner").path, "").message
     }
 
-    private val speaker = Speaker()
+    @Volatile private var speaker = Speaker()
     private val mic = Mic()
     private val rnd = java.util.Random(7)
 
@@ -106,7 +106,8 @@ class LinkTest : RxRig() {
     fun air() {
         SettingsStore.update { it.copy(linkName = "Оля", linkPicture = "240p") }
         RxModel.recorder = mic
-        LinkModel.sink = { speaker }
+        LinkModel.sink = { Speaker().also { speaker = it } }         // (a new one for each sound, as the app has)
+        LinkLog.dir = { File(home, "links") }
         LinkModel.lines.clear()
     }
 
@@ -116,7 +117,12 @@ class LinkTest : RxRig() {
         RxModel.queue = RxAudioQueue({ File(home, "tmp") })
         RxModel.recorder = Recorder()
         LinkModel.sink = { Player() }
+        LinkLog.next()
+        LinkLog.dir = { File(org.phonon.app.appDataDir(), "links") }
     }
+
+    /** The log's lines without the clock and the seconds. */
+    private fun log() = File(home, "links").listFiles()!!.single().readLines().drop(2).map { it.drop(23) }
 
     /** Both hear each other, and themselves louder, with some noise; until [done], at most [most] s of sound. */
     private fun talk(p: Partner, what: String, most: Double = 60.0, done: () -> Boolean): Double {
@@ -177,6 +183,10 @@ class LinkTest : RxRig() {
         LinkModel.end()
         talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("ended") == 1 && !LinkModel.sending }
         assertEquals(2 to 2, p.count("received") to p.count("delivered"))
+        val log = log()
+        for (w in listOf("heard call ", "our user answers", "say answer ", "send ", "the speaker is quiet at ", "heard receipt ", "delivered ", "heard a burst of ", "received ", "our user ends it"))
+            assertTrue(log.any { it.startsWith(w) }, "\"$w\" is not in the log: $log")
+        assertTrue(log.none { "Ivan" in it || "Оля" in it || "Привіт" in it || "a.bin" in it }, "no names, no contents: $log")
         assertEquals("", LinkModel.error)
         p.rx.close()
     }
@@ -190,8 +200,12 @@ class LinkTest : RxRig() {
         talk(p, "the call") { p.view.state == "ringing" }
         p.rx.linkAnswer()
         talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
-        LinkModel.sendFile(ByteArray(60_000).also { rnd.nextBytes(it) }, "big.bin")      // (random: a pattern packs to nothing)
+        LinkModel.sendFile(ByteArray(160_000).also { rnd.nextBytes(it) }, "big.bin")      // (random: a pattern packs to nothing)
         talk(p, "a part of the file") { (p.view.incoming?.of ?: 0) > 0 && LinkModel.sending }
+        // (a burst of many blocks and its receipt; then the next one, not over it: run 50)
+        talk(p, "the second burst", 90.0) { log().count { it.startsWith("send ") } == 2 && LinkModel.sending }
+        assertEquals(1, log().count { it.startsWith("heard receipt ") }, "one receipt for one burst: ${log()}")
+        // (ended the moment it begins: its sound is not even open yet)
         LinkModel.end()
         val t = talk(p, "goodbye", 90.0) { LinkModel.view.state == "idle" && !LinkModel.sending }
         assertTrue(t < 8.0, "$t s to say goodbye")

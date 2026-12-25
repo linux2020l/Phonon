@@ -294,7 +294,13 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   **In the app since 2026-12-25** (same branch, "Phonon exp" only): the screen "Link" (name, Call, messages, a picture or
   a file with what part of it has arrived, PRESS THE PTT) and the card "X is calling" over any screen. `LinkModel.kt`
   makes the core's calls on the decoder thread between two pieces of audio; `LinkTest.kt` is the real app talking with
-  another station, without a speaker. Not yet: any real sound (the air between two devices first, then the radios).
+  another station, without a speaker.
+  **First live link 2026-12-25** (run 50, laptop <-> phone by air): everything heard in the recording was delivered both
+  ways, two pictures of 88 and 13 kB, seven texts. The big one took 272 s where its data alone are 169 s: a long burst got two receipts (its last
+  block, then its postamble), the second was taken for a new one that brought nothing: a slower step and the next burst
+  at once, over the partner's receipt; and a receipt could begin in the partner's postamble. All three fixed. In the simulator
+  (4 sessions each): frames a session 12 -> 7.8 by air, 8 -> 5.8 by radio, 12 000 bytes by radio 118 -> 78 s. Each listening with a link now
+  leaves its log in `links/` of the app's folder (LinkLog.kt; no names, no contents). Not tried live since, nor the radios.
   Contents waiting to be sent are lost when listening is stopped (shown as "not sent").
 
 ## 2. Release 1.0

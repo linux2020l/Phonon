@@ -108,7 +108,7 @@ object LinkModel {
         if (linked) note(tr("The link is over"))
         ask {
             show(it.linkEnd())
-            player?.takeIf { p -> sending && soundS - p.framesPlayed / SAMPLE_RATE.toDouble() > CUT_S }?.stop()
+            player?.takeIf { p -> sending && data && soundS - p.framesPlayed / SAMPLE_RATE.toDouble() > CUT_S }?.stop()
         }
     }
 
@@ -161,6 +161,7 @@ object LinkModel {
     internal fun begun(r: CoreReceiver) {
         rx = r
         fed = 0.0
+        LinkLog.next()
         tried { open(r) }
     }
 
@@ -186,6 +187,7 @@ object LinkModel {
 
     private fun tried(f: () -> Unit) = try { f() } catch (e: Exception) {
         AppLog.error("link", e)
+        LinkLog.line(fed, "ERROR ${e.message}")
         RxModel.post { error = e.message ?: "$e" }
     }
 
@@ -204,9 +206,10 @@ object LinkModel {
     /** The core's word about the link, from RxModel.event. */
     internal fun event(r: CoreReceiver, e: RxEvent.OfLink) {
         when (e) {
-            is RxEvent.LinkSend -> play(r)
+            is RxEvent.LinkSend -> play(r, e.data)
             is RxEvent.LinkState -> show(e.view)
             is RxEvent.LinkNews -> news(r, e)
+            is RxEvent.LinkLog -> LinkLog.line(e.t, e.line)
             is RxEvent.Link -> {}
         }
     }
@@ -263,11 +266,13 @@ object LinkModel {
     private val soundTx by lazy { CoreTransmitter() }
     private val contentTx by lazy { CoreTransmitter() }
     @Volatile private var player: SignalPlayback? = null
-    @Volatile private var soundS = 0.0                   // how long it is
+    /** How long it is; infinite until it is open: an end asked for in that moment must cut it too. */
+    @Volatile private var soundS = 0.0
+    @Volatile private var data = false                   // a burst, not a frame
 
     /** What the station asked for. Whatever happens to it, the station is told when it is over: until then it hears
      *  nothing (it would hear itself). */
-    private fun play(r: CoreReceiver) {
+    private fun play(r: CoreReceiver, burst: Boolean) {
         val s = SettingsStore.current
         if (TxModel.playing || TxQueue.running) {
             RxModel.post { error = tr("The speaker is busy with another transmission") }
@@ -275,16 +280,19 @@ object LinkModel {
             return
         }
         sending = true
+        soundS = Double.POSITIVE_INFINITY
+        data = burst
         val p = SignalPlayback(soundTx, sink(), TxModel.signalDir().apply { mkdirs() }) { speaker, level, _ -> r.linkTake(soundTx, speaker, level).frames.also { soundS = it / SAMPLE_RATE.toDouble() } }
         player = p
         p.start(TxModel.speaker, s.level.toDouble(), false, AudioDevices.outputs().firstOrNull { it.label == s.outputDevice },
             onEnd = {
                 // (where in the sound heard our own ends: the receiver may not have come to it yet)
                 val end = RxModel.recordedS
+                LinkLog.line(fed, String.format(java.util.Locale.US, "the speaker is quiet at %.2f, %.1f s of %.1f s played", end, p.framesPlayed / SAMPLE_RATE.toDouble(), soundS))
                 ask { q -> if (q === r) show(q.linkSent(end - fed)) }
                 sending = false
             },
-            onError = { why -> AppLog.error("link: sound", why); RxModel.post { error = trf("Error: %s", why) } })
+            onError = { why -> AppLog.error("link: sound", why); LinkLog.line(fed, "ERROR sound: $why"); RxModel.post { error = trf("Error: %s", why) } })
     }
 
     private fun prepare(kind: String, name: String, encode: (CoreTransmitter, Long) -> Unit) {

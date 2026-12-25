@@ -142,6 +142,8 @@ pub enum RxEvent {
     LinkSend { data: bool },
     LinkState(crate::link::LinkView),
     LinkNews(crate::link::LinkNews),
+    /// a line of the link's own log, `t`: seconds of audio (no names and no contents in it)
+    LinkLog { t: f64, line: String },
     /// a part received partly
     Partial { obj: u8 },
     /// a part complete
@@ -176,6 +178,7 @@ impl RxEvent {
             RxEvent::LinkSend { .. } => "link_send",
             RxEvent::LinkState(_) => "link_state",
             RxEvent::LinkNews(_) => "link_news",
+            RxEvent::LinkLog { .. } => "link_log",
             RxEvent::Partial { .. } => "partial",
             RxEvent::Object { .. } => "object",
             RxEvent::AnalogProgress { .. } => "analog_progress",

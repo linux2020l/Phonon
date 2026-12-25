@@ -13,6 +13,7 @@ use phonon_core as ic;
 use ic::header::Layout;
 use ic::link::{self, Config, Do, Frame, State, Station, Step, Tell};
 use ic::link_ear::Ear;
+use ic::rx::Event;
 use ic::rx::{Locked, RxMemory};
 use ic::stream::StreamEvent;
 use ic::tx::TxParams;
@@ -124,6 +125,16 @@ pub(crate) struct LinkApp {
     deaf_until: f64,
     incoming: Option<u16>,
     shown: LinkView,
+    /// lines for the link's log ([`RxEvent::LinkLog`]) since the last step
+    log: Vec<(f64, String)>,
+}
+
+/// "5 blocks, SNR 11.2 (8.6-11.8)"
+fn snr_words(v: &[f64]) -> String {
+    if v.is_empty() { return "no SNR".into(); }
+    let mut s = v.to_vec();
+    s.sort_by(f64::total_cmp);
+    format!("{} blocks, SNR {:.1} ({:.1}-{:.1})", s.len(), s[s.len() / 2], s[0], s[s.len() - 1])
 }
 
 fn sound(o: &Order, s: &LinkSettings) -> Result<TxStream> {
@@ -149,7 +160,7 @@ impl LinkApp {
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
         Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), sent_ids: VecDeque::new(),
-                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, shown: LinkView::default() })
+                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, shown: LinkView::default(), log: vec![] })
     }
 
     /// The receiver must not hear now: it is our own sound.
@@ -159,13 +170,27 @@ impl LinkApp {
 
     /// After every piece of audio: the receiver's events, the time; what the shell is to know.
     pub(crate) fn step(&mut self, now: f64, events: &[StreamEvent], memory: &Locked<RxMemory>) -> Vec<RxEvent> {
+        for e in events {
+            match e {
+                StreamEvent::Rx(Event::Link { frame, snr_db, start, .. }) =>
+                    self.log.push((now, format!("heard {}, SNR {:.1}, begun at {:.2}", frame.words(), snr_db.unwrap_or(f64::NAN), *start as f64 / FS))),
+                StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) =>
+                    self.log.push((now, format!("heard a header {:04x} {} block {} of {}{}", h.image_id, h.modem, h.first_block, h.total_blocks, if h.postamble { ", the last" } else { "" }))),
+                _ => {}
+            }
+        }
         let mut todo = self.ear.hear(now, events, memory, &mut self.st);
+        if let Some(h) = self.ear.heard.take() {
+            let left = h.lack.map_or("nothing of it".to_string(), |l| if l.missing == 0 { "whole".into() } else { format!("missing {} of {} B", l.missing, l.symbol) });
+            self.log.push((now, format!("heard a burst of {:04x}: {left}; on a frame's scale {}", h.id, snr_words(&h.snrs))));
+        }
         if self.st.due() <= now { todo.extend(self.st.tick(now)); }
         let mut out = vec![];
         for d in todo {
             match d {
-                Do::Tell(t) => out.extend(self.news(t)),
+                Do::Tell(t) => out.extend(self.news(now, t)),
                 Do::Send(f) => {
+                    self.log.push((now, format!("say {}", f.words())));
                     (self.order, self.sending) = (Some(Order::Frame(f)), true);
                     out.push(RxEvent::LinkSend { data: false });
                 }
@@ -175,6 +200,7 @@ impl LinkApp {
                     let next = c.next.entry(step.symbol).or_insert(0);
                     // (past the last number a packet can have: from the first again)
                     if *next + packets > ic::packet::MAX_ESI as usize { *next = 0; }
+                    self.log.push((now, format!("send {id:04x}, {} B, {}: {packets} packets of {}", c.bytes.len(), step.modem, step.symbol)));
                     self.order = Some(Order::Burst { layout: c.layout, codec: c.codec, bytes: c.bytes.clone(), step, first: *next, packets, round: self.bursts % 256 });
                     *next += packets;
                     self.bursts += 1;
@@ -189,13 +215,15 @@ impl LinkApp {
         if self.st.state == State::Idle { self.incoming = None; }
         let v = self.view(now, memory);
         if v != self.shown {
+            if v.state != self.shown.state { self.log.push((now, format!("{} -> {}", if self.shown.state.is_empty() { "closed" } else { self.shown.state }, v.state))); }
             self.shown = v.clone();
             out.push(RxEvent::LinkState(v));
         }
+        out.extend(self.log.drain(..).map(|(t, line)| RxEvent::LinkLog { t, line }));
         out
     }
 
-    fn news(&mut self, t: Tell) -> Option<RxEvent> {
+    fn news(&mut self, now: f64, t: Tell) -> Option<RxEvent> {
         let (what, name, id) = match t {
             Tell::Ringing(n) => ("ringing", n, 0),
             Tell::Linked(n) => ("linked", n, 0),
@@ -209,6 +237,7 @@ impl LinkApp {
                 return None;
             }
         };
+        self.log.push((now, if id == 0 { what.to_string() } else { format!("{what} {id:04x}") }));
         let label = if what == "delivered" { self.contents.remove(&id).map(|c| c.label) } else { None }.unwrap_or_default();
         if what == "received" && self.incoming == Some(id) { self.incoming = None; }
         Some(RxEvent::LinkNews(LinkNews { what, name, id, label }))
@@ -242,6 +271,7 @@ impl LinkApp {
         if self.contents.contains_key(&id) { return Err(state("this is waiting to be sent already")); }
         let len = bytes.len();
         self.contents.insert(id, Content { layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0 });
+        self.log.push((now, format!("to send: {id:04x}, {len} B")));
         self.st.send(now, id, len, self.sent_ids.contains(&id));
         Ok(id)
     }
@@ -308,6 +338,7 @@ impl Receiver {
     /// `to` "": anybody; `kind`: link::KIND_RADIO, KIND_AIR.
     pub fn link_call(&self, to: &str, kind: u8) -> Result<LinkView> {
         self.link(|l, now| {
+            l.log.push((now, "our user calls".into()));
             l.st.call(l.start(now), to, kind);
             Ok(())
         }).map(|v| v.1)
@@ -315,6 +346,7 @@ impl Receiver {
 
     pub fn link_answer(&self) -> Result<LinkView> {
         self.link(|l, now| {
+            l.log.push((now, "our user answers".into()));
             l.st.answer(l.start(now));
             Ok(())
         }).map(|v| v.1)
@@ -330,6 +362,7 @@ impl Receiver {
     /// Say goodbye (calling: stop calling).
     pub fn link_end(&self) -> Result<LinkView> {
         self.link(|l, now| {
+            l.log.push((now, "our user ends it".into()));
             l.st.end(l.start(now));
             Ok(())
         }).map(|v| v.1)
@@ -371,6 +404,7 @@ impl Receiver {
     pub fn link_sent(&self, behind_s: f64) -> Result<LinkView> {
         self.link(|l, now| {
             let now = now + behind_s.max(0.0);
+            l.log.push((now, format!("our sound is over ({behind_s:.2} s of it not heard yet)")));
             if l.sending { l.st.sent(now); }
             (l.order, l.sending, l.deaf_until) = (None, false, now + DEAF_S);
             Ok(())
