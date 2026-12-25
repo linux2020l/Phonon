@@ -352,6 +352,17 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     object that a broken link left unfinished goes on in the same line.
   - Storage shows a talk as one entry that opens it, not a file for each picture. The Channel tab is a page inside Link.
 
+  **Run 53, 2026-12-25: the fast modems pass, the frames do not** (phone and laptop by air, a445092 on both sides):
+  - 62 kB in one burst of 21.5 s (wide-room-64qam, 576 of 576 codewords); from the phone wide-room-16qam. The step climbs
+    after the first burst, as meant.
+  - Further away a text came whole at once (wide-room-16qam, 48 of 48), and its receipt was not heard: six asks, 42 s, until
+    the phone was carried nearer. The other way the same with wide-room-64qam, two asks, 25 s.
+  - Why: the lost receipt was 26 dB over the quiet, but 63 % of its energy came later than 10 ms, and a symbol of fsk16 is 8 ms.
+    That echo (deconvolved from the recording, 0.5-2.5 kHz) put on new frames at 20 and 5 dB: fsk16 0 of 24, fsk64's short block
+    0 of 24, **room-fsk64 11 of 12**. The author's idea, and what E74 had found: a frame for a room must hop.
+  - Proposed: a SHORT room block (24 bytes, 4 tone groups, 172 symbols of 32 ms = 5.5 s; the long one is 17 s) for a frame that
+    was not answered in fsk16.
+
 ## 2. Release 1.0
 
 **Beta first** (the author 2026-12-05): v0.3.0-beta as a GitHub pre-release with the MSI and
