@@ -343,7 +343,7 @@ mod tests {
             let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
             let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
             (p.end_sound, p.link) = (false, Some(5));
-            let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, n, 0).unwrap().collect().unwrap().0;
+            let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], 0, n, 0).unwrap().collect().unwrap().0;
             let sound = x.iter().rposition(|v| v.abs() > 1e-6).unwrap() as f64 / 48000.0;
             let (t0, mut says) = (b.now, vec![]);
             talk(&mut b, &x, &mut says);
@@ -374,7 +374,7 @@ mod tests {
         let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
         (p.end_sound, p.link) = (false, Some(5));
-        let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, 18 * s.per_block, 0).unwrap().collect().unwrap().0;
+        let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], 0, 18 * s.per_block, 0).unwrap().collect().unwrap().0;
         let mut says = vec![];
         talk(&mut b, &x, &mut says);
         assert!(matches!(says[..], [(_, Frame::Receipt { missing: 0, .. })]), "{says:?}");
@@ -405,7 +405,7 @@ mod tests {
             let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
             let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
             (p.end_sound, p.link) = (false, Some(5));
-            let (mut x, at) = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, n, 0).unwrap().collect().unwrap();
+            let (mut x, at) = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], 0, n, 0).unwrap().collect().unwrap();
             // (a segment's sync lies before its first block)
             let mut heads: Vec<(usize, usize)> = vec![(0, at[0].start)];
             heads.extend(at.windows(2).filter(|w| w[0].segment != w[1].segment).map(|w| (w[0].end, w[1].start)));
@@ -448,7 +448,7 @@ mod tests {
             let burst = |link: Option<u16>| {
                 let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
                 (p.end_sound, p.link) = (false, link);
-                TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, s.per_block, 0).unwrap().collect().unwrap().0
+                TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], 0, s.per_block, 0).unwrap().collect().unwrap().0
             };
             let headers = |x: &[f64], link: Option<u16>| {
                 let mut rx = StreamReceiver::new(true, false, None);
@@ -497,7 +497,7 @@ mod tests {
         let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
         (p.end_sound, p.link) = (false, Some(5));
-        let burst = |first: usize, n: usize, round: usize| TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, first, n, round).unwrap().collect().unwrap().0;
+        let burst = |first: usize, n: usize, round: usize| TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], first, n, round).unwrap().collect().unwrap().0;
         assert_eq!(b.hear(&burst(0, 16, 0)), [Do::Tell(Tell::Linked("A".into()))]);
         assert!(b.st.due() >= b.now - 3.0, "not while it was sending");
         let Frame::Receipt { id: of, missing, symbol, step, .. } = b.says() else { panic!() };

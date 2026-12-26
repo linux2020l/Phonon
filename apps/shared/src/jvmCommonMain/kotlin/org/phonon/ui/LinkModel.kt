@@ -148,8 +148,6 @@ object LinkModel {
     const val MAP_CELLS = 104
     /** Seconds of our sound that a goodbye waits for. */
     private const val CUT_S = 3.0
-    /** After our goodbye we listen so long yet: a partner that did not hear it asks, and is told again. */
-    private const val LAST_WORD_S = 12.0
     /** Pictures go as AV1 in strips with a preview: all of it shows blurred first, then sharp from the top. */
     private const val PICTURE_MODE = "av1-8p"
     /** Documents, schematics: only black and white (codec 4), a few times shorter, no preview. */
@@ -288,9 +286,14 @@ object LinkModel {
         if (knows) { tell(t, "delete", l, ""); next() }
     }
 
-    fun pickPicture() = UiHooks.openFile("image/*") { b, name -> if (b != null) RxModel.post { attach(b, name ?: "") } }
+    fun pickPicture() = pick("image/*") { b, name -> attach(b, name ?: "") }
 
-    fun pickFile() = UiHooks.openFile("*/*") { b, name -> if (b != null) RxModel.post { sendFile(b, name ?: "file") } }
+    fun pickFile() = pick("*/*") { b, name -> sendFile(b, name ?: "file") }
+
+    private fun pick(mime: String, then: (ByteArray, String?) -> Unit) = UiHooks.openFile(mime) { b, name -> RxModel.post {
+        // (a name without its bytes: it was chosen and cannot be read; neither: cancelled)
+        if (b != null) then(b, name) else if (name != null) error = trf("Cannot read %s", name)
+    } }
 
     /** The picture on the sheet; null: no sheet. */
     var draft by mutableStateOf<LinkDraft?>(null)
@@ -543,9 +546,10 @@ object LinkModel {
             if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp))
     }
     @Volatile private var busy = false                   // the station is not idle
-    /** When the listening ends by itself, on [fed]'s clock: somebody has said goodbye (the author, 2026-12-25). */
+    /** When the listening ends by itself, on [fed]'s clock: both have said goodbye, or nobody answered ours (the core says when:
+     *  "ending" is over). */
     @Volatile private var stopAt = Double.POSITIVE_INFINITY
-    @Volatile private var ending = false                 // our goodbye is not said yet
+    @Volatile private var ending = false                 // goodbyes are being said
 
     /** The microphone's sound did not all come (the recorder's thread was late): in the session's log, beside the losses it makes. */
     internal fun soundLost(ms: Double) {
@@ -568,7 +572,7 @@ object LinkModel {
 
     private fun show(v: LinkView) {
         busy = v.state != "idle"
-        if (busy) stopAt = Double.POSITIVE_INFINITY else if (ending) stopAt = fed + LAST_WORD_S
+        if (busy) stopAt = Double.POSITIVE_INFINITY else if (ending) stopAt = fed
         ending = v.state == "ending"
         up = v.state == "linked"
         folder = if (v.state == "linked" || v.state == "ending") folder ?: Talks.folder(v.partner) else null
@@ -618,7 +622,6 @@ object LinkModel {
     private fun news(r: CoreReceiver, e: RxEvent.LinkNews) {
         AppLog.event("link: ${e.what}")                  // (no name: it may be personal)
         if (e.what == "received") return received(r, e)
-        if (e.what == "goodbye") stopAt = fed
         RxModel.post {
             when (e.what) {
                 "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null))

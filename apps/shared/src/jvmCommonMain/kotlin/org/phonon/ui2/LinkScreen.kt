@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -77,7 +78,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -116,6 +119,7 @@ import org.phonon.ui.Talk
 import org.phonon.ui.Talks
 import org.phonon.ui.drawPacketStrip
 import org.phonon.ui.fieldHeight
+import org.phonon.ui.isDesktop
 import org.phonon.ui.UiHooks
 import org.phonon.ui.tr
 import org.phonon.ui.trf
@@ -693,8 +697,7 @@ private fun DraftSheet() {
             Text(if (ready) listOf(d.size.joinToString("x"), StorageModel.size(d.length), LinkModel.seconds(d.length)?.let(::about) ?: "")
                 .filter { it.isNotEmpty() }.joinToString(" · ") else if (d.error.isEmpty()) tr("preparing") else "", style = monoStyle(12, color = t.muted), maxLines = 1)
             if (d.error.isNotEmpty()) Notice(d.error, bad = true)
-            OutlinedTextField(words, { words = LinkModel.captionOf(it) }, Modifier.fillMaxWidth().sendsOnCtrlEnter { send() },
-                placeholder = { Text(tr("Caption")) }, maxLines = 4)
+            WordsField(words, { words = LinkModel.captionOf(it) }, tr("Caption"), 4, Modifier.fillMaxWidth()) { send() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Btn2(tr("Cancel"), { LinkModel.draftAway() }, Modifier.weight(1f))
                 Btn2(tr("Send"), { send() }, Modifier.weight(1f), BtnKind.Primary, icon = Ico.Send, enabled = ready)
@@ -728,11 +731,25 @@ private fun FormSwitch(content: @Composable () -> Unit) = Box(Modifier.fillMaxWi
 /** "about 40 s": the modem can change on the way. */
 private fun about(s: Double): String = trf("about %s", if (s < 90) "${((s + 4) / 5).toInt() * 5} " + tr("s") else "${(s / 60 + 0.5).toInt()} " + tr("min"))
 
-/** (the author: Enter is a new line, Ctrl+Enter or the arrow sends) */
-private fun Modifier.sendsOnCtrlEnter(send: () -> Unit) = onPreviewKeyEvent { e ->
-    val sends = e.isCtrlPressed && (e.key == Key.Enter || e.key == Key.NumPadEnter)
-    if (sends && e.type == KeyEventType.KeyDown) send()
-    sends
+/** A field for words. On the PC as in Telegram (the author, 2026-12-26): Enter sends, Shift+Enter is a new line. On the phone
+ *  Enter is a new line, the arrow (or a keyboard's Ctrl+Enter) sends. */
+@Composable
+private fun WordsField(words: String, onWords: (String) -> Unit, hint: String, maxLines: Int, modifier: Modifier, send: () -> Unit) {
+    // (with the cursor: Compose gives Shift+Enter no meaning, so the new line is put there by us)
+    var at by remember { mutableStateOf(TextFieldValue(words, TextRange(words.length))) }
+    // (changed from outside: sent, another message to change, or cut to what fits)
+    if (at.text != words) at = TextFieldValue(words, TextRange(minOf(at.selection.end, words.length).let { if (it == at.text.length) words.length else it }))
+    fun set(v: TextFieldValue) { at = v; if (v.text != words) onWords(v.text) }
+    OutlinedTextField(at, ::set, modifier.onPreviewKeyEvent { e ->
+        val enter = e.key == Key.Enter || e.key == Key.NumPadEnter
+        val line = enter && isDesktop && e.isShiftPressed && !e.isCtrlPressed
+        val sends = enter && !line && (isDesktop || e.isCtrlPressed)
+        if (e.type == KeyEventType.KeyDown) {
+            if (line) at.selection.let { s -> set(TextFieldValue(at.text.replaceRange(s.min, s.max, "\n"), TextRange(s.min + 1))) }
+            if (sends) send()
+        }
+        line || sends
+    }, placeholder = { Text(hint) }, maxLines = maxLines)
 }
 
 /** How well the last reception was heard. */
@@ -780,7 +797,7 @@ private fun Write(t: Talk) {
                 if (UiHooks.place != null) DropdownMenuItem({ Text(tr("My place")) }, { open = false; LinkModel.askPlace() }, leadingIcon = { Icon2(Ico.Pin) })
             }
         }
-        OutlinedTextField(t.typed, { t.typed = it }, Modifier.weight(1f).sendsOnCtrlEnter { if (t.typed.isNotBlank()) send() }, placeholder = { Text(tr("Message")) }, maxLines = 6)
+        WordsField(t.typed, { t.typed = it }, tr("Message"), 6, Modifier.weight(1f)) { if (t.typed.isNotBlank()) send() }
         IconBtn(Ico.Send, tr("Send the message"), t.typed.isNotBlank()) { send() }
     }
 }

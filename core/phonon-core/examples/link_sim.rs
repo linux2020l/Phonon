@@ -31,6 +31,8 @@ const HINT_S: f64 = 1.0;
 const HINT_NEED_DB: f64 = -2.0;
 /// Objects under this size go as short texts.
 const TEXT_BYTES: usize = 40;
+/// ... and one of three under this as a longer text, before the others.
+const WORDS_BYTES: usize = 3000;
 /// From the end until the receiver has told (link_audio latency: 0.1 s and the sound cards' buffers; the data 0.8 s before
 /// their end, less some CPU time).
 const FRAME_TOLD_S: f64 = 0.4;
@@ -278,7 +280,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             w.out.after_end |= w.out.linked_at > 0.0 && w.st[who].state == State::Idle;
                             let id = (1 + who as u16) << 8 | i as u16;
                             w.bytes.insert(id, b);
-                            if b < TEXT_BYTES { w.st[who].send_text(now, id) } else { w.st[who].send(now, id, b, false) }
+                            if b < TEXT_BYTES { w.st[who].send_text(now, id) } else if b < WORDS_BYTES && id % 3 == 0 { w.st[who].send_words(now, id, b, false) } else { w.st[who].send(now, id, b, false) }
                         }
                         Tap::End => w.st[who].end(now),
                         Tap::Off => w.off[who] = now,

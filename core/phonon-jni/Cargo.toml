@@ -21,5 +21,7 @@ serde_json = "1"
 # rfd: MIT. Not built for Android.
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }
+# how rfd is told the window its dialog belongs to (already in the tree through rfd). MIT / Apache-2.0 / Zlib.
+raw-window-handle = "0.6"
 # WASAPI loopback: record what the PC plays (a WebSDR in the browser) -> loopback.rs. Apache-2.0.
 cpal = "0.15"

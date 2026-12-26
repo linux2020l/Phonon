@@ -71,7 +71,7 @@ fn frame_in(f: &Frame, way: Way, ultra: bool) -> Vec<f64> {
 }
 
 fn burst(bytes: &[u8], s: &Step, session: u16, first: usize, packets: usize, round: usize) -> TxStream {
-    TxStream::burst(&[bytes], &FILE, CODEC_FILE, &params(s, session), first, packets, round).unwrap()
+    TxStream::burst(&[bytes], &FILE, CODEC_FILE, &params(s, session), &[], first, packets, round).unwrap()
 }
 
 /// The mean power of the data blocks.

@@ -114,6 +114,26 @@ class AudioTest {
         assertTrue(peakDb(mono) > -30.0, "peak ${peakDb(mono)} dBFS")
     }
 
+    /** The bar does not show a rumble nobody hears; the modems' band as it is; an overload even when the rumble makes it. */
+    @Test
+    fun theLevelOfWhatIsHeard() {
+        fun tones(vararg t: Pair<Double, Double>) = ByteArray(9600).let { block -> LevelMeter().let { m ->
+            var db = 0.0
+            for (k in 0 until 10) {
+                for (i in 0 until 4800) {
+                    val v = t.sumOf { (hz, amp) -> amp * 32767 * kotlin.math.sin(2 * Math.PI * hz * (k * 4800 + i) / 48000) }.toInt().coerceIn(-32768, 32767)
+                    block[2 * i] = v.toByte(); block[2 * i + 1] = (v shr 8).toByte()
+                }
+                db = m.db(block)
+            }
+            db
+        } }
+        assertTrue(tones(15.0 to 0.1) < -58, "a rumble of -20 dBFS: ${tones(15.0 to 0.1)}")
+        for (hz in listOf(400.0, 1500.0, 18500.0)) assertEquals(-20.0, tones(hz to 0.1), 0.3, "$hz Hz")
+        assertEquals(-20.0, tones(15.0 to 0.3, 1500.0 to 0.1), 0.6)
+        assertTrue(tones(15.0 to 1.2, 1500.0 to 0.01) > -1.0)
+    }
+
     /** P6: a recording opened piece by piece (rxFeedWavChunk, odd sizes, then rxFeedWavEnd)
      *  gives the same events as the whole file (rxFeedWav). */
     @Test

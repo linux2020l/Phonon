@@ -535,9 +535,10 @@ object RxModel {
         val src = AudioDevices.sources().let { s -> s.firstOrNull { it.first == st.micSource } ?: s.first() }.first
         val dev = choice.device
         org.phonon.app.recorderBlockMs = 1000 / st.waterfallFps.coerceIn(5, 100)
+        val meter = org.phonon.app.LevelMeter()
         recorder.start(src, dev, { block ->
             writeWav(block)                 // first: saved even if decoding fails or lags
-            levelDb = peakDb(block)
+            levelDb = meter.db(block)
             loud(block)
             // (with a link the phone listens for long: drawn only while somebody sees it)
             if (SettingsStore.current.waterfall && (waterfall.seen > 0 || !LinkModel.active)) waterfall.push(block, SettingsStore.current)

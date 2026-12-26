@@ -46,11 +46,34 @@ mod imp {
     /// 0xRRGGBB -> COLORREF (0x00BBGGRR)
     fn colorref(rgb: u32) -> u32 { ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF) }
 
+    extern "system" fn first(h: Hwnd, lp: isize) -> i32 {
+        // SAFETY: lp is the &mut Hwnd passed to EnumWindows below, alive for the whole call
+        let found = unsafe { &mut *(lp as *mut Hwnd) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, &mut pid) };
+        if pid != std::process::id() || unsafe { IsWindowVisible(h) } == 0 { return 1; }
+        *found = h;
+        0 // enough
+    }
+
+    pub fn front() -> Option<std::num::NonZeroIsize> {
+        let mut h: Hwnd = std::ptr::null_mut();
+        // (from the topmost down: the one the user has just clicked, or ours under another program's)
+        unsafe { EnumWindows(first, &mut h as *mut Hwnd as isize) };
+        std::num::NonZeroIsize::new(h as isize)
+    }
+
     pub fn set(dark: bool, caption: u32, text: u32) -> usize {
         let mut w = Want { pid: std::process::id(), dark: dark as i32, caption: colorref(caption), text: colorref(text), n: 0 };
         unsafe { EnumWindows(each, &mut w as *mut Want as isize) };
         w.n
     }
+}
+
+/// This process's topmost visible window (HWND).
+#[cfg(windows)]
+pub fn front() -> Option<std::num::NonZeroIsize> {
+    imp::front()
 }
 
 /// Paint this process's windows' title bars; returns how many windows got it.

@@ -145,6 +145,41 @@ fun overloaded(b: ByteArray): Boolean {
     return n >= 3
 }
 
+/**
+ * The level bar's peak, dBFS: of the sound above 150 Hz. A room's rumble (a stove, a fan: 10-20 Hz) is not heard and no
+ * modem has anything there, yet it held a laptop's bar at 66 % in silence (run 60). A block at the end of the scale is told as it
+ * is: that overload spoils our sound too. One for each listening: the filter goes on from block to block.
+ */
+class LevelMeter {
+    private var x1 = 0.0
+    private var x2 = 0.0
+    private var y1 = 0.0
+    private var y2 = 0.0
+
+    fun db(b: ByteArray): Double {
+        var peak = 0.0
+        for (i in 0 until b.size - 1 step 2) {
+            val x = ((b[i].toInt() and 0xFF) or (b[i + 1].toInt() shl 8)).toShort().toDouble()
+            val y = B0 * (x - 2 * x1 + x2) - A1 * y1 - A2 * y2
+            x2 = x1; x1 = x; y2 = y1; y1 = y
+            peak = max(peak, abs(y))
+        }
+        val raw = peakDb(b)
+        return if (raw >= CLIP_DB) raw else 20 * log10(max(peak, 1.0) / 32768.0).coerceAtMost(0.0)
+    }
+
+    private companion object {
+        /** rx_status.rs INPUT_CLIP_DB */
+        const val CLIP_DB = -1.0
+        // a Butterworth high-pass of the second order (bilinear transform)
+        val W = kotlin.math.tan(Math.PI * 150.0 / SAMPLE_RATE)
+        val N = 1 + kotlin.math.sqrt(2.0) * W + W * W
+        val B0 = 1 / N
+        val A1 = 2 * (W * W - 1) / N
+        val A2 = (1 - kotlin.math.sqrt(2.0) * W + W * W) / N
+    }
+}
+
 /** Peak of a 16-bit little-endian block, dBFS. */
 fun peakDb(b: ByteArray, frameBytes: Int = 2): Double {
     var peak = 0

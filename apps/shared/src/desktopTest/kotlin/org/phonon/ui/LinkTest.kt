@@ -265,10 +265,10 @@ class LinkTest : RxRig() {
         user { LinkModel.end() }
         talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("goodbye") == 1 && !LinkModel.sending }
         assertEquals(listOf(tr("You ended the link")), lines().filter { it.kind == "note" }.drop(1).map { it.text })
-        // (we listen a little longer: a partner that did not hear it asks)
-        assertTrue(RxModel.listening)
+        // (the partner's goodbye says that it knows: nothing more to listen for)
+        assertEquals("idle", p.view.state)
         val more = talk(p, "the listening over") { !RxModel.listening }
-        assertTrue(more in 8.0..16.0, "$more s after the goodbye")
+        assertTrue(more < 2.0, "$more s after the goodbyes")
         assertEquals(4 to 3, p.count("received") to p.count("delivered"))
         val log = log()
         for (w in listOf("heard call ", "our user answers", "say answer ", "send ", "the speaker is quiet at ", "heard receipt ", "delivered ", "heard a burst of ", "received ", "our user ends it"))
@@ -399,8 +399,10 @@ class LinkTest : RxRig() {
         p.rx.linkAnswer()
         talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
         p.rx.linkEnd()
+        // (our confirmation of the link, their goodbye, and ours that says we have heard it)
         val t = talk(p, "goodbye") { LinkModel.view.state == "idle" && !RxModel.listening }
-        assertTrue(t < 8.0, "$t s")
+        assertTrue(t < 11.0, "$t s")
+        talk(p, "they know that we know") { p.view.state == "idle" }
         assertEquals(listOf(trf("You called %s: linked", "Ivan"), trf("%s ended the link", "Ivan")), Talks.with("Ivan").lines.filter { it.kind == "note" }.map { it.text })
         p.rx.close()
         val q = Partner("Ivan")

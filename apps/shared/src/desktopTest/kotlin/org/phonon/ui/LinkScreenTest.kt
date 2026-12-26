@@ -113,10 +113,14 @@ class LinkScreenTest : RxRig() {
         field.performClick()
         field.performTextInput("one")
         val typed = onNodeWithText("one")
-        typed.performKeyInput { pressKey(Key.Enter) }
-        assertEquals(0, lines.count { it.mine }, "Enter is a new line")
+        typed.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+        assertEquals(0, lines.count { it.mine }, "Shift+Enter is a new line")
         onNodeWithText("one\n").performTextInput("two")
-        onNodeWithText("one\ntwo").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        // (in the middle too, over what is selected, and the cursor stays after it)
+        onNodeWithText("one\ntwo").performKeyInput { repeat(3) { pressKey(Key.DirectionLeft) }; withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionLeft); pressKey(Key.Enter) } }
+        onNodeWithText("one\ntwo").performTextInput("2")
+        onNodeWithText("one\n2two").performKeyInput { pressKey(Key.Backspace) }
+        onNodeWithText("one\ntwo").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(listOf("one\ntwo"), lines.filter { it.mine }.map { it.text })
         onNodeWithText(tr("Message")).assertExists()

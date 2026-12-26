@@ -479,6 +479,16 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - What the receiver hears is seen beside a talk: a card on the PC (level, SNR, waterfall, points), on the phone a line above the talk and a sheet by a tap. An overloaded
     microphone is told in red, on Receive too. With a link the waterfall is worked out only while it is seen.
 
+  **After run 60, 2026-12-26 (LINK-1.2)**. Run 60, LINK-1.1: 13 of 13 messages. Through the air 2528 of 2528 codewords, up to wide-room-64qam (257 kB in 108 s); by ultrasound 5 of 456
+  lost from the PC, none from the phone, ultra-room-256qam for the first time live, 188 of 188.
+  - A noise of 0.25 s over the first block: no preview until the picture was whole, 105 s later, for the repair packets bring packet 0 with the last one. Now the next burst begins with
+    the lost packets of the caption and the preview (at most 2.5 % of the picture).
+  - The author's wishes: a goodbye is answered, so both stop listening at once; texts before pictures, a long one between two bursts too; on the PC Enter sends, Shift+Enter is a new line.
+  - The level bar shows the sound above 150 Hz (`LevelMeter`): a laptop's stood at 66 % in silence, a rumble of 10-20 Hz.
+  - The PC's file dialog showed for a part of a second and vanished, a few times, then no more; the cause was not found. Now it belongs to the app's window, has a thread of its own, one that
+    closes within 0.4 s is opened once more and the log says so (`PcDialogs`). A picked file that cannot be read is told.
+  - Open: a text over 72 letters written while the partner's picture is coming waits for its end.
+
   **Dense QAM for a room, 2026-12-26** (the author: 256qam and denser; DECISIONS B34; simulated, **to be tried live**): wide-room-256qam (5352 bytes/s in the
   link, 24.3 dB) and -1024qam (6244, 28 dB), ultra-room-256qam (780, 16.6 dB) and -1024qam (976, 19.7 dB). The link's ladders end with the 256qam ones
   (LINK_VERSION 6); 1024qam is a one-way modem until it has passed live. About 1 m, both lying still: from across a room and in an echo of 0.4 s nothing over 64qam

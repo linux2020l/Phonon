@@ -507,6 +507,8 @@ pub struct TxPart {
     pub repairs: Vec<f64>,
     pub first_esi: Option<Vec<usize>>,
     pub n_packets: Option<Vec<usize>>,
+    /// packets that go first, before those from `first_esi` on (a burst of the link: [`burst_part`])
+    pub again: Vec<usize>,
 }
 
 /// The least packets of a short transmission: the content once more than needed (but one
@@ -563,12 +565,12 @@ pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
         let rest: Vec<usize> = (1..objects.len()).collect();
         let rest_repairs = rest.iter().map(|&o| repairs[o]).collect();
         return vec![
-            TxPart { params: pp, objs: vec![0], repairs: vec![repairs[0]], first_esi: None, n_packets: None },
-            TxPart { params: p.clone(), objs: rest, repairs: rest_repairs, first_esi: None, n_packets: None },
+            TxPart { params: pp, objs: vec![0], repairs: vec![repairs[0]], first_esi: None, n_packets: None, again: vec![] },
+            TxPart { params: p.clone(), objs: rest, repairs: rest_repairs, first_esi: None, n_packets: None, again: vec![] },
         ];
     }
     let params = fit_depth(p, &sizes, &repairs, None);
-    vec![TxPart { params, objs: (0..objects.len()).collect(), repairs, first_esi: None, n_packets: None }]
+    vec![TxPart { params, objs: (0..objects.len()).collect(), repairs, first_esi: None, n_packets: None, again: vec![] }]
 }
 
 /// "Send more" round `more` (>= 1): new repair symbols only (PROTOCOL 9).
@@ -585,16 +587,16 @@ pub fn more_part(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, fract
     let first: Vec<usize> = (0..objects.len()).map(|o| used[o] + (more - 1) * (n[o] + p.depth)).collect();
     let params = fit_depth(p, &[], &[], Some(&n));
     Ok(vec![TxPart { params, objs: (0..objects.len()).collect(), repairs: vec![fraction; objects.len()],
-                     first_esi: Some(first), n_packets: Some(n) }])
+                     first_esi: Some(first), n_packets: Some(n), again: vec![] }])
 }
 
-/// A burst of the two-way link (EXPERIMENT, link.rs): packets first .. first + n of a content of ONE object. `n`: whole
-/// blocks of `p`, or fewer than a block, then in one block of that depth (link::Step::whole).
-pub fn burst_part(objects: &[&[u8]], p: &TxParams, first: usize, n: usize) -> Result<Vec<TxPart>, TxError> {
+/// A burst of the two-way link (EXPERIMENT, link.rs): `n` packets of a content of ONE object, those of `again`, then
+/// first, first + 1, ... `n`: whole blocks of `p`, or fewer than a block, then in one block of that depth (link::Step::whole).
+pub fn burst_part(objects: &[&[u8]], p: &TxParams, again: &[usize], first: usize, n: usize) -> Result<Vec<TxPart>, TxError> {
     if objects.len() != 1 { return Err(TxError::Layout(format!("a burst carries one object, not {}", objects.len()))); }
     let mut params = p.clone();
     if n < p.depth { params.depth = n.max(1); }
-    Ok(vec![TxPart { params, objs: vec![0], repairs: vec![0.0], first_esi: Some(vec![first]), n_packets: Some(vec![n]) }])
+    Ok(vec![TxPart { params, objs: vec![0], repairs: vec![0.0], first_esi: Some(vec![first]), n_packets: Some(vec![n]), again: again.to_vec() }])
 }
 
 /// Where one interleaved block sits in the signal.
@@ -693,7 +695,10 @@ impl PartPlan {
     pub fn new(objects: &[&[u8]], part: &TxPart, rank: &[usize]) -> Result<PartPlan, TxError> {
         let p = &part.params;
         let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
-        let order = schedule(&sizes, &part.repairs, p, part.first_esi.as_deref(), part.n_packets.as_deref(), Some(rank))?;
+        let mut order = schedule(&sizes, &part.repairs, p, part.first_esi.as_deref(), part.n_packets.as_deref(), Some(rank))?;
+        for (i, (_, esi)) in order.iter_mut().enumerate().filter(|_| !part.again.is_empty()) {
+            *esi = part.again.get(i).copied().unwrap_or_else(|| *esi - part.again.len());
+        }
         let sources = part.objs.iter().map(|&o| fountain::split_source(objects[o], p.symbol_size())).collect();
         Ok(PartPlan { params: p.clone(), objs: part.objs.clone(), order, sources, sizes })
     }

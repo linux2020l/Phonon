@@ -34,7 +34,9 @@ import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.rememberTrayState
+import org.phonon.app.AppLog
 import org.phonon.app.CorePc
+import org.phonon.app.PcDialogs
 import java.io.File
 import org.phonon.ui.AppNav
 import org.phonon.ui.Incoming
@@ -92,48 +94,62 @@ fun main() {
     // the PC's file dialogs: Windows' own Explorer dialogs through the core (dialogs.rs,
     // rfd); Java's as the fallback (another system, or the core without them)
     fun native(call: () -> String): String? = runCatching { call() }.getOrNull()   // null: not available here
-    fun pickPath(mime: String): File? {
+    fun pickPath(mime: String): String {
         val kind = if (mime.startsWith("image")) "image" else if (mime.startsWith("audio")) "audio" else "any"
         val title = when (kind) { "image" -> "Pick a picture"; "audio" -> "Open a recording"; else -> "Pick a file" }
-        val path = native { CorePc.dialogOpen(title, kind) } ?: run {
+        return native { CorePc.dialogOpen(title, kind) } ?: run {
             val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
             d.isVisible = true
             d.file?.let { java.io.File(d.directory, it).path } ?: ""
         }
-        return path.takeIf { it.isNotEmpty() }?.let(::File)
     }
+    // (a file that cannot be read: its name without the bytes; cancelled: neither)
     UiHooks.openFile = { mime, cb ->
-        val f = pickPath(mime)
-        cb(f?.let { runCatching { it.readBytes() }.getOrNull() }, f?.name)
+        PcDialogs.ask("open", { pickPath(mime) }) { path ->
+            val f = path.takeIf { it.isNotEmpty() }?.let(::File)
+            val bytes = f?.let { runCatching { it.readBytes() }.onFailure { e -> AppLog.error("reading a picked file", e.javaClass.simpleName) }.getOrNull() }
+            return@ask { cb(bytes, f?.name) }
+        }
     }
     // one or more files (several: the transmit queue); only paths here, read at their turn
     UiHooks.openFiles = { mime, cb ->
         val kind = if (mime.startsWith("image")) "image" else "any"
         val title = if (kind == "image") "Pick pictures" else "Pick files"
-        val joined = native { CorePc.dialogOpenMany(title, kind) } ?: run {
-            val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
-            d.isMultipleMode = true
-            d.isVisible = true
-            d.files.joinToString("\n") { it.path }
+        PcDialogs.ask("open", {
+            native { CorePc.dialogOpenMany(title, kind) } ?: run {
+                val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
+                d.isMultipleMode = true
+                d.isVisible = true
+                d.files.joinToString("\n") { it.path }
+            }
+        }) { joined ->
+            val items = joined.split('\n').filter { it.isNotBlank() }.map(::File).filter { it.isFile }
+                .map { f -> Incoming.Item(f.name, f.length(), null) { java.io.BufferedInputStream(f.inputStream(), 65536) } };
+            { cb(items) }
         }
-        cb(joined.split('\n').filter { it.isNotBlank() }.map(::File).filter { it.isFile }
-            .map { f -> Incoming.Item(f.name, f.length(), null) { java.io.BufferedInputStream(f.inputStream(), 65536) } })
     }
     // a recording as a stream (P6: never read whole)
     UiHooks.openStream = { mime, cb ->
-        val f = pickPath(mime)
-        val input = f?.let { runCatching { java.io.BufferedInputStream(java.io.FileInputStream(it), 65536) }.getOrNull() }
-        cb(input, f?.name, if (input != null) f.length() else -1L)
+        PcDialogs.ask("open", { pickPath(mime) }) { path ->
+            val f = path.takeIf { it.isNotEmpty() }?.let(::File)
+            val input = f?.let { runCatching { java.io.BufferedInputStream(java.io.FileInputStream(it), 65536) }.getOrNull() }
+            val size = if (input != null) f.length() else -1L;
+            { cb(input, f?.name, size) }
+        }
     }
     UiHooks.saveFile = { name, _, bytes, done ->
-        val path = native { CorePc.dialogSave("Save", name) } ?: run {
-            val d = java.awt.FileDialog(null as java.awt.Frame?, "Save", java.awt.FileDialog.SAVE)
-            d.file = name
-            d.isVisible = true
-            d.file?.let { java.io.File(d.directory, it).path } ?: ""
+        PcDialogs.ask("save", {
+            native { CorePc.dialogSave("Save", name) } ?: run {
+                val d = java.awt.FileDialog(null as java.awt.Frame?, "Save", java.awt.FileDialog.SAVE)
+                d.file = name
+                d.isVisible = true
+                d.file?.let { java.io.File(d.directory, it).path } ?: ""
+            }
+        }) { path ->
+            val said = if (path.isEmpty()) "Not saved"
+                       else runCatching { File(path).writeBytes(bytes); "Saved: $path" }.getOrElse { "Not saved: ${it.message}" };
+            { done(said) }
         }
-        done(if (path.isEmpty()) "Not saved"
-             else runCatching { File(path).writeBytes(bytes); "Saved: $path" }.getOrElse { "Not saved: ${it.message}" })
     }
     // voice messages: played by the system's player (Java has no Opus); recording them on the
     // PC needs an Opus encoder (later), so voiceStart stays "cannot"

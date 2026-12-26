@@ -186,7 +186,7 @@ before a picture's state. No `unsafe` holds any of this together.
   name with JSON (about 50 names in phonon-api `json.rs`, the platform's few in phonon-jni
   `lib.rs`); the JSON is phonon-api's typed results serialized (serde). In Kotlin they are
   typed (I2 step 3): `CorePictures`, `CoreKeys`, `CoreModems`, `CoreProbe`, `CoreStation`,
-  `CoreNets` (`Core.kt`), `CorePc` (desktopMain), the transmitter `CoreTransmitter`
+  `CoreNets` (`Core.kt`), `CorePc` (desktopMain; the file dialogs through `PcDialogs`), the transmitter `CoreTransmitter`
   (a handle: `txNew` / `txFree`) and the receiver `CoreReceiver` (a handle:
   `rxNew` / `rxFeed` / `rxFlush` / `rxFree`) with events through `RxListener`, parsed by
   `RxEvent.parse`; the classes in `CoreTypes.kt` mirror the serde structs and

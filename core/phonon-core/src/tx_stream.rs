@@ -102,10 +102,10 @@ impl TxStream {
         Self::of_parts(objects, l, codec, p, part_list, more, fm_scale)
     }
 
-    /// A burst of the two-way link: packets first .. first + n of a content of one object (tx::burst_part); `round`: the
+    /// A burst of the two-way link: `n` packets of a content of one object, those of `again`, then from `first` on (tx::burst_part); `round`: the
     /// how-manieth burst (two one after another must differ in it: the receiver takes one round for one transmission).
-    pub fn burst(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, first: usize, n: usize, round: usize) -> Result<TxStream, TxError> {
-        Self::of_parts(objects, l, codec, p, tx::burst_part(objects, p, first, n)?, round, None)
+    pub fn burst(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, again: &[usize], first: usize, n: usize, round: usize) -> Result<TxStream, TxError> {
+        Self::of_parts(objects, l, codec, p, tx::burst_part(objects, p, again, first, n)?, round, None)
     }
 
     /// A frame of the two-way link: `record` in one short block of the M-FSK modem of `sf` bits, with the lead-in tone and

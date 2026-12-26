@@ -35,9 +35,10 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-1.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-1.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
-  are told so. One more with every change of those sections. The count began anew at 1 on 2026-12-26; the experimental builds before it had 1-7.
+  are told so. One more with every change of those sections that a station of the
+  version before would not understand. The count began anew at 1 on 2026-12-26; the experimental builds before it had 1-7.
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
   revisions of one version understand each other.
 
@@ -124,8 +125,8 @@ secret (65536 sessions are soon tried): it keeps two pairs, and a stranger's pic
 
 ## 7. A burst
 
-A burst is an ordinary transmission of packets esi = first .. first + n - 1 of one object: source symbols, then repair symbols, never
-the same twice in a session unless nothing of the object came. Its header's `round` (P 19.3's too) counts the object's bursts: two in a row differ in it. n = whole blocks of the
+A burst is an ordinary transmission of n packets of one object. Each says its esi, and the receiver takes any in any order; ours go in
+order, source symbols, then repair symbols, a lost one not again but a new one in its place (exception: 10). Its header's `round` (P 19.3's too) counts the object's bursts: two in a row differ in it. n = whole blocks of the
 step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room, wide-room).
 
 ## 8. What the partner counts on
@@ -137,7 +138,7 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
    ordinary frame in the kind the call went in (1.4 s; the short room block 5.5) + the caller's `pause`. An answer tapped within 9 s + that `pause` begins at
    once, in the call's kind of frame; a later one after the next call.
 5. The caller confirms an answer by its data or by an answer of its own. Until then the called one does not count the link as made.
-6. After a goodbye both stop listening for the partner.
+6. After a goodbye nobody sends data. A goodbye may be answered by a goodbye (9); that one is not answered.
 
 ## 9. States and times
 
@@ -152,7 +153,11 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
                    v                                              v
 ```
 
-A goodbye, the user's or the partner's, leads from any state to Idle.
+A goodbye, the user's or the partner's, leads from any state to Idle. The partner's is answered by our own, and heard again, answered again. After our
+user's we wait for the partner's: heard, both stop listening; not heard, ours is said twice more, by turns in the two kinds of frame, and the link is over.
+
+Texts go before pictures and files. Between two bursts of a picture or a file goes a short text (frames, before the next burst or right after a
+receipt) or a longer one, an object: the picture waits until that is whole and goes on from where it was. While the partner's object is coming, only frames go: then a text up to 72 letters does.
 
 | time or count | value | in `link.rs` |
 |---|---|---|
@@ -168,7 +173,8 @@ A goodbye, the user's or the partner's, leads from any state to Idle.
 | silence after which a new object begins with a new call | 120 s | `IDLE_S` |
 | silence after which the link closes | 180 s | `CLOSE_S` |
 | a goodbye said again to a partner that goes on | 3 times | `GOODBYES` |
-| a short text in frames, at the most | 2 frames, by radio 3 (18 letters each) | `TEXT_FRAMES_*` (phonon-api) |
+| a goodbye nobody answered said again | 2 times | `GOODBYE_AGAIN` |
+| a short text in frames, at the most | 2 frames, by radio 3, while the partner's object is coming 4 (18 letters each) | `TEXT_FRAMES_*` (phonon-api) |
 
 When both start at once, both hear nothing and both ask: the caller sooner, the called one a frame later, with a random part.
 
@@ -179,12 +185,13 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | a call | the next one, by turns in the two kinds of frame (through the air, by ultrasound) |
 | an answer | the called one says it again, 3 times; or the next call comes |
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
+| the first packets of a picture | the next burst begins with them (`first_again`): without its caption and preview nothing shows, and new packets would bring them only with the last one of all |
 | the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
 | an ask or its reply | the ask again in the other kind of frame, 8 at the most |
 | the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest |
-| the goodbye | a partner that goes on is told again |
+| the goodbye, or its answer | the goodbye again, twice; a partner that goes on is told again |
 
 ## 11. The choice of speed
 

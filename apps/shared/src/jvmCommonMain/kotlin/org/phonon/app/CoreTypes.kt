@@ -533,7 +533,7 @@ data class LinkWords(
 /** The two-way link as it is now (phonon-api link.rs LinkView). */
 @Serializable
 data class LinkView(
-    /** "idle", "calling", "ringing", "linked", "ending" (ended by our user, goodbye not said yet) */
+    /** "idle", "calling", "ringing", "linked", "ending" (a goodbye is being said, or the partner's is waited for) */
     val state: String = "idle",
     /** the partner's name, or whom we call ("": anybody) */
     val partner: String = "",
