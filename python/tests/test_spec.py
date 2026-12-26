@@ -785,3 +785,106 @@ def test_short_mfsk_from_spec():
             q = np.rint(x16 * 2 ** 24).astype("<i4").tobytes()
             assert len(x16) == stored["fsk16_short_block"]["len"] == 172 * 384
             assert sha(q) == stored["fsk16_short_block"]["sha256"]
+
+
+# --- 20 The slow OFDM, 21 the two-way link -----------------------------------------------------
+
+def _stored():
+    import json
+    from pathlib import Path
+    return json.loads((Path(__file__).resolve().parents[2] / "core/phonon-core/tests/vectors.json").read_text())
+
+
+def _sha(b):
+    import hashlib
+    return hashlib.sha256(b).hexdigest()
+
+
+def _interleaver(n):
+    """19.2's, over n bits."""
+    p, x = list(range(n)), (0xE60 * 2654435761 + n) % 2 ** 32
+    for i in range(n - 1, 0, -1):
+        x ^= (x << 13) & M32
+        x ^= x >> 17
+        x ^= (x << 5) & M32
+        k = x % (i + 1)
+        p[i], p[k] = p[k], p[i]
+    return p
+
+
+def _long_message():
+    """19.3's vector block: number 14, last, round 2, part 2 of its description."""
+    desc = bytes([2, (2 << 4) | 3]) + (320).to_bytes(2, "big") + (240).to_bytes(2, "big") + (30).to_bytes(2, "big")
+    body = ((14).to_bytes(2, "big") + bytes([0x80 | 2 << 4]) + desc[4:6] + bytes([4, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2])
+            + (5000).to_bytes(3, "big") + (300).to_bytes(2, "big") + (bytes(range(256)) * 4)[:108])
+    return body + zlib.crc32(body).to_bytes(4, "big")
+
+
+def slow_block(message, q, n_sym, ultra=False):
+    """PROTOCOL 20: one block, no PAPR reduction, an ultrasonic one before its shift."""
+    fft, cp = (7680 if ultra else 15360), 960
+    bins = range(math.ceil(500 * fft / 48000), math.floor(2500 * fft / 48000) + 1)
+    n = len(bins) // 4 * 4
+    cw = core.ldpc_encode(message, "ldpc12" if len(message) == 127 else "short192")
+    size = 8 * len(cw)
+    perm, i, bodies = _interleaver(size), 0, []
+
+    def value(i):
+        b = perm[(i + 577 * (i // size)) % size]
+        return 1 - 2 * ((cw[b // 8] >> (7 - b % 8) & 1) ^ (fmix32(i + 65536 * q) & 1))
+    for s in range(n_sym):
+        X = np.zeros(fft // 2 + 1, complex)
+        for j in range(n):
+            if (s + j) % 4 == 0:
+                X[bins[j]] = (1 - 2 * (fmix32(s + 64 * q + 0x5A000) & 1)) * (1 - 2 * (fmix32(j + 0x510) & 1))
+            else:
+                X[bins[j]] = complex(value(i), value(i + 1)) / math.sqrt(2)
+                i += 2
+        bodies.append(np.fft.irfft(X, fft) * 0.3 * fft / math.sqrt(2 * n))
+    return np.clip(_join(bodies, cp), -1, 1)
+
+
+def _same_signal(x, vector):
+    return len(x) == vector["len"] and _sha(np.rint(x * 2 ** 24).astype("<i4").tobytes()) == vector["sha256"]
+
+
+def test_slow_ofdm_from_spec():
+    stored, msg = _stored(), _long_message()
+    assert _sha(msg) == stored["mfsk_message"]["sha256"]
+    assert _same_signal(slow_block(msg, 104, 6), stored["room_qpsk_x3_block"])
+    assert _same_signal(slow_block(msg, 114, 11, ultra=True), stored["ultra_qpsk_x3_block"])
+
+
+def test_link_from_spec():
+    """PROTOCOL 21: a frame of each type, the marks of a session, the receipt in both of the air's blocks."""
+    stored, session = _stored(), (0x1234).to_bytes(2, "big")
+    two = lambda v: v.to_bytes(2, "big")
+
+    def frame(name, kind, low, rest):
+        r = bytes([1 << 6 | kind << 3 | low]) + session + rest + bytes(19 - len(rest))
+        r += two(crc16(r))
+        assert len(r) == 24 and _sha(r) == stored[f"link_frame_{name}"]["sha256"], name
+        return r
+    text = lambda s, n: s.encode("koi8_u").ljust(n, bytes(1))
+    frame("call", 0, 6, bytes([1 << 4 | 1]) + text("Оля", 9) + text("Петро", 9))
+    frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([6]))
+    frame("ask", 2, 0, two(0xBEEF) + bytes([12]))
+    cells = "".join(str(int(all(not 120 <= p < 150 for p in range(c * 200 // 104, (c + 1) * 200 // 104)))) for c in range(104))
+    receipt = frame("receipt", 3, 4 | 1, two(0xBEEF) + two(37) + bytes([120, 5]) + int(cells, 2).to_bytes(13, "big"))
+    frame("text", 5, 1, bytes([7]) + text("як справи?", 18))
+
+    msg = _long_message()
+    marked = msg[:-4] + (int.from_bytes(msg[-4:], "big") ^ 0x5A1234).to_bytes(4, "big")
+    assert _sha(marked) == stored["mfsk_message_link"]["sha256"]
+    assert _same_signal(slow_block(receipt, 105, 4), stored["room_qpsk_x7_block"])
+
+    cw, perm = core.ldpc_encode(receipt, "short192"), _interleaver(576)
+    air = [cw[b // 8] >> (7 - b % 8) & 1 for b in perm]
+    tone_of = {s ^ (s >> 1): s for s in range(16)}
+    labels = [tone_of[int("".join(map(str, air[k:k + 4])), 2)] for k in range(0, 576, 4)]
+    tones = []
+    for a, array in enumerate(((2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4), (5, 0, 4, 2, 1, 3, 6))):
+        tones += [(2 * c + 1) * 64 // 14 for c in array]
+        for label in labels[36 * a:36 * (a + 1)]:
+            tones.append(len(tones) % 4 * 16 + label)
+    assert len(tones) == 172 and _sha(b"".join(two(t) for t in tones)) == stored["link_frame_room_symbols"]["sha256"]

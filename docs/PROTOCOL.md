@@ -1,7 +1,8 @@
 # Phonon: protocol specification
 
-Status: **draft, not frozen** (checked 2026-12-04). Header v8, packet v4, wrapped file v2,
-sealed v1, signed v2. This document describes what is on air, bit by bit, and what a
+Status: **draft, not frozen** (rewritten 2026-12-26 for the format of 0.7.0, which reads nothing of
+0.6.0 and older: DECISIONS C13). Header version 1 (counted anew), packet v4, wrapped file v2, sealed v1,
+signed v2, two-way link version 6. This document describes what is on air, bit by bit, and what a
 transmitter and a receiver must do so that independent implementations interoperate.
 It was first written from the Python code; the reference is now the Rust core
 (`core/phonon-core/src/`, DECISIONS H1), whose module names the sections give: where
@@ -36,6 +37,8 @@ Contents:
 17. Test vectors
 18. Known issues of the specification (fix before freezing)
 19. The M-FSK modems (fsk16 / 64 / 256, experimental)
+20. The slow OFDM modems (room-qpsk-x*, ultra-qpsk-x*, experimental)
+21. The two-way link (experimental)
 
 ---
 
@@ -54,9 +57,9 @@ Contents:
   Python `binascii.crc_hqx(data, 0xFFFF)`.
 - Reed-Solomon: GF(2^8) with primitive polynomial 0x11D, generator alpha = 2, first
   consecutive root 0 (fcr = 0), systematic: message bytes then parity bytes. This is
-  `reedsolo.RSCodec(nsym, nsize=255)` with its defaults. Shortened codes (header, meta
-  frames) are the same code with fewer message bytes. Only headers and meta frames use
-  it: packets are LDPC (7; packet RS was removed 2026-12-10, DECISIONS D1).
+  `reedsolo.RSCodec(nsym, nsize=255)` with its defaults. A shortened code is the same code with
+  fewer message bytes. Only analog's meta frame (12) uses it: a segment header is a polar code (5),
+  a packet LDPC (7).
 - SNR, when quoted, is in a 3 kHz noise bandwidth against the signal's mean power.
 
 ## 2. Layers and data flow
@@ -80,7 +83,7 @@ with its own body; it shares the preamble and the segment header.
 
 Names (informative, not on air; README "Names", DECISIONS A6): the layers from "objects"
 to "FEC" are **AFT** (Acoustic Fountain Transport). The modems are grouped in **PHY
-profiles**: ADP-1 (air-\*), AHP-1 (fsk4, narrow-\*, room-\*), AQP-1 (ultra-\*), AAP-1
+profiles**: ADP-1 (air-\*, wide-room-\*), AHP-1 (fsk4, narrow-\*, room-\*), AQP-1 (ultra-\*), AAP-1
 (air-analog), AXP-1 (reserved: cable). The modem id (5, 16) implies the PHY
 profile; the preamble and the segment header are shared by all of them.
 
@@ -110,8 +113,8 @@ profile; the preamble and the segment header are shared by all of them.
 | preamble 0.39 s | gap 20 ms | segment header | gap 20 ms | block | block | ... |
 ```
 
-- The header is the robust one (2.56 s) or the fast one (0.24 s), see 5.2; the
-  preamble's blip says which (4).
+- The header is one of four kinds: robust (2.05 s), fast (0.19 s), air (0.80 s), ultra (0.62 s),
+  see 5.2; the preamble's blip says robust or not (4).
 - `n_blocks` blocks follow, back to back, each exactly `samples_for_bytes(D * 255)`
   samples of the modem (6). No gaps between blocks or between segments.
 - **Normative** (the receiver places segments whose preamble was lost with it, 15):
@@ -137,7 +140,7 @@ bits, modulated as one unit (6). The FEC rate and D are in the header.
 
 Right after the last block of the transmission (where a next segment would start):
 `| preamble | gap 20 ms | header | gap 20 ms |`, the header a copy of the last segment's
-header with flags bit 0 set ("this header describes the segment that ENDS here"). A
+header with the postamble bit set ("this header describes the segment that ENDS here"). A
 postamble may come in the FAST kind whatever the modem (the exception to 5.2's rule). The described segment starts `n_blocks * block_samples +
 sync_len` samples before the postamble's preamble (sync_len = preamble + gaps + header).
 
@@ -149,8 +152,8 @@ heard, their distance over the sent one is the clock ratio (error ~3 ppm): a can
 the clock search on the first blocks, and the clock of the second pass if none was found.
 
 Transmitter policy (`TxParams.postamble`, None = auto), not for analog: one postamble, in the
-air kind for the air-header modems (air-\*, room-\*), else in the fast kind (0.65 s), whatever
-the length. Until TX-18 a transmission of one segment had it in its own header kind, 2.97 s
+modem's own kind when that is air or ultra, in the robust kind for narrow's widths that do not hold the
+fast header (6.3: @0.9, @1.5), else in the fast kind (0.60 s), whatever the length. Until TX-18 a transmission of one segment had it in its own header kind, 2.97 s
 for the robust modems (DECISIONS C4).
 
 ## 4. Preamble (`sync.rs`, `signals.rs`)
@@ -188,61 +191,91 @@ decodes (RX-34, DESIGN E57: ~4 dB lower, and speech or noise found that weak is 
 
 ## 5. Segment header (`header.rs`)
 
-### 5.1 Fields (24 bytes)
+### 5.1 Fields (152 bits)
 
-| offset | size | field | notes |
-|---|---|---|---|
-| 0 | 1 | version | 8 |
-| 1 | 1 | modem_id | index into MODEM_IDS (16.1) |
-| 2 | 1 | fec_id | 4 ldpc (7/8), 5 ldpc23, 6 ldpc12 (5G NR, 7.2); 1-3 the regular codes, received only (7.2a); 0 retired (packet RS until 2026-12-10, DECISIONS D1) |
-| 3 | 1 | rv | redundancy version 0..3 of the segment's codewords (7.2); 0 with the regular codes (ids 1-3). Since 2026-12-12 (DECISIONS D5); the RS parity until 2026-12-10 |
-| 4 | 1 | depth | D, codewords per block, >= 1 |
-| 5 | 1 | n_blocks | blocks in this segment |
-| 6 | 2 | first_block | index of this segment's first block in the transmission |
-| 8 | 2 | image_id | as in every packet (8) |
-| 10 | 1 | layout_mode | 0 raw, 1 image, 2 preview + image, 3 file, 4 picture stream, 5 preview + picture stream (10, 10.1, 10.2, 11) |
-| 11 | 2 | width | pixels; file: number of objects |
-| 13 | 2 | height | pixels; file: 0 |
-| 15 | 1 | grid | (cols << 4) \| rows; layout 4: (objects << 4) \| strips (10.1) |
-| 16 | 1 | reserved | 0 (the custom band's low edge until 2026-12-10, DECISIONS B8) |
-| 17 | 1 | reserved | 0 (its high edge) |
-| 18 | 2 | total_blocks | blocks in the whole transmission (all parts); 0 = unknown |
-| 20 | 1 | flags | bit 0: postamble (3.5); other bits 0 when sent, ignored when received |
-| 21 | 1 | round | 0 = the transmission itself, r = "send more" round r (9); repeats of a transmission (beacon, "send again") keep the same round (and may change rv) |
-| 22 | 2 | crc16 | CRC-16/CCITT-FALSE of bytes 0..21 |
+Packed without gaps, in this order, each most significant bit first:
 
-Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
-on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
-matches, version = 8, modem_id names a modem (not a retired id), fec_id names a FEC (1-6),
-depth >= 1, layout_mode <= 5 (layouts 4 and 5: 1..15 objects and strips valid for the
-height, 10.1), `first_block + n_blocks <=
-total_blocks` when total_blocks > 0, rv <= 3 (and 0 with fec ids 1-3), bytes 16 and 17 = 0.
+| bits | field | notes |
+|---|---|---|
+| 3 | version | 1 |
+| 1 | postamble | this header describes the segment that ends here (3.5) |
+| 7 | modem | the modem's number (16.1) |
+| 2 | fec | 0 ldpc (7/8), 1 ldpc23, 2 ldpc12 (7.2); 3 is garbage |
+| 2 | rv | redundancy version 0..3 of the segment's codewords (7.2; DECISIONS D5) |
+| 4 | depth | D, codewords per block, by its place in `DEPTHS` = (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 24, 32, 48, 64) |
+| 8 | n_blocks | blocks in this segment |
+| 16 | first_block | index of this segment's first block in the transmission |
+| 16 | total_blocks | blocks in the whole transmission (all parts); 0 = unknown |
+| 16 | image_id | of the content (8) |
+| 4 | kind | layout and codec together, by the place in `KINDS` below (append only) |
+| 13 | width - 1 | pixels; a file: number of objects - 1; raw: 0 |
+| 13 | height - 1 | pixels; a file, raw: 0 |
+| 4 | cols | layouts 1 and 2: tiles in a row, 0 reads as 1; layouts 4 and 5: the stream's objects (10.1, 10.2; 0 in layout 5: 10.4) |
+| 4 | rows | layouts 1 and 2: rows of tiles, 0 reads as 1; layouts 4 and 5: the strips |
+| 3 | round | 0 = the transmission itself; "send more" round r (9): ((r - 1) mod 7) + 1; a repeat of a transmission (beacon, "send again") keeps its round and may change rv. In the two-way link: 21.5 |
+| 13 | first | layouts 2 and 5 (not 10.4): the bytes of object 0, the preview. All others: the upper bits of `rest` (together below 2^32) |
+| 23 | rest | the bytes of all other objects together. A layout without a preview: `first x 2^23 + rest` |
+
+`KINDS` (layout, codec): 0 (0, WebP), 1 (1, WebP), 2 (2, WebP), 3 (3, file), 4 (4, AV1), 5 (4,
+black-and-white), 6 (5, AV1), 7 (5, black-and-white), 8 (0, file). Layouts: 10, codecs: 8.1.
+
+**The objects' lengths** (normative; the packets do not repeat them, 8): the objects after the preview are one
+byte string of `rest` bytes cut into n pieces of `ceil(rest / n)` bytes, the last one what is left; n = the
+layout's objects without the preview (10). An object that would begin past the end does not exist. A
+transmitter whose objects are cut otherwise cannot say so and refuses.
+
+**Code** (`polar.rs`): the 152 bits, then their CRC-24 = 176 bits in a polar code of 256 bits = **32 bytes
+on air**.
+- CRC-24: polynomial 0xB2B117 (5G's CRC24C), register started from 0xFFFFFF, bits in the order above, no
+  final XOR; sent most significant bit first. A header of a two-way link's session s has `0x5A0000 | s`
+  added to it by XOR (21.4).
+- Places: u[0..256] holds the 176 bits in ascending places, all other u are 0. The places are the 176 with the
+  smallest Bhattacharyya bound z_i, a tie to the lower place: z starts at 0.5, and for the bits of i from the
+  highest (weight 128) to the lowest, 0: z = 2 z - z^2, 1: z = z^2.
+- x = u G, Arikan's transform without bit reversal: x_j = the sum mod 2 of all u_i whose i has every 1 bit
+  of j (i AND j = j).
+- Order on air: x_j goes to place `order[j]`; order = Fisher-Yates over 0..256 (`for i in 255 down to 1:
+  swap(i, x mod (i + 1))`, x the next output of the xorshift32 of 19.2, seeded with 0x9E3779B9). Packed MSB
+  first into 32 bytes.
+
+**Receiver validation** (a header failing any rule is garbage): the CRC matches (plain, or with the mask of the
+session this receiver is in), version = 1, fec <= 2, the modem number names a modem (not a retired one), the
+kind is in `KINDS`, `first_block + n_blocks <= total_blocks` when total_blocks > 0, the layout and its sizes
+as 16.3 (layouts 4 and 5: strips valid for the height, 10.1, and at least 1 object, but 10.4), an analog or
+neural modem only with layout 1.
+
+Receiver behaviour: a list decoder of 8 paths on soft bits, the CRC choosing the path. Against the header
+until 0.6.0 (24 bytes, RS(40, 24), hard bits) it is read 1.6-5 dB lower and a fifth shorter.
 
 ### 5.2 Modulation of the header
 
 - **Robust header** (`header-fsk4`): 4-FSK, 62.5 baud (768 samples = 16 ms per symbol),
   tones `1000 + 250 * GRAY[v] + hop[k mod 4]` Hz, `GRAY = (0, 1, 3, 2)`, hop =
   (0, 62.5, 125, 187.5) Hz for symbol k, 2 bits per symbol MSB first, continuous phase
-  (inclusive running sum, 4), 1 ms (48-sample) fades at the start and end of the header. 40 bytes = 160 symbols = **2.56 s**. Band 1000-1937.5 Hz.
-- **Fast header**: the 40 bytes as one block of the OFDM modem `narrow-bpsk` (6.3, without
-  the carrier turn), scrambler included: 5 symbols = **0.24 s**, band 400-2600 Hz.
-- **Air header** (v8): `air-bpsk` (6.3, without the carrier turn), one block of 8 symbols (= the air profile's
-  min_block_symbols) = 1173 bytes: the 40 bytes repeated 29 times (copy k = bytes
-  40k..40k+39 of the block), then 13 zero bytes; scrambler, pilots and prefix (20 ms) as
-  any air block. **0.80 s**, band 300 Hz - 20 kHz. The receiver adds the 29 copies' soft
-  bits (reference; any combining is allowed). It is read with frequency offset 0 (the air
-  pilot's dewarping, 14, removes the clock error and the Doppler; the preamble's own
-  offset is biased by a long room echo: -2 Hz at 50 cm, DESIGN E28), and so is the data
-  of these modems. The room modems (since TX-7) send no pilot: their data is read with 0
-  too, the receiver's first-block check (15.3: the cyclic prefixes' offset, RX-13) taking
-  out what is left; they are acoustic modems, a radio's real offset is not expected.
-- **Which**: `receiver::header_kind(modem)` (normative, the receiver checks it): the
-  air header for every `air-*` and `room-*` modem (room
-  since TX-7, DESIGN E32, DECISIONS C9); the fast header for the other modems whose
-  modulation is 16QAM or denser; the robust one
-  otherwise. The blip (4) says robust (up) or fast (down: the fast or
-  the air header, the receiver tries both). A header received in the other kind than its modem
-  requires is garbage.
+  (inclusive running sum, 4), 1 ms (48-sample) fades at the start and end of the header. 32 bytes =
+  128 symbols = **2.05 s**. Band 1000-1937.5 Hz.
+- **Fast header**: the 32 bytes as one block of the OFDM modem `narrow-bpsk` (6.3, without
+  the carrier turn), scrambler included: 4 symbols = **0.19 s**, band 400-2600 Hz.
+- **Air header**: `air-bpsk` with pilots 1 in 4 (6.3, without the carrier turn), one block of 8 symbols = 1173
+  bytes: the 32 bytes repeated 36 times (copy k = bytes 32k..32k+31 of the block), then 21 zero bytes;
+  scrambler, pilots and prefix (20 ms) as any air block. **0.80 s**, band 300 Hz - 20 kHz. It is read with
+  frequency offset 0 (the pilot's dewarping, 14, removes the clock error and the Doppler; the preamble's own
+  offset is biased by a long room echo: -2 Hz at 50 cm, DESIGN E28), and so is the data of these modems. The
+  room modems send no pilot: their data is read with 0 too, the receiver's first-block check (15.3: the
+  cyclic prefixes' offset) taking out what is left.
+- **Ultra header** (since 2026-12-26, DECISIONS C14): `ultra-room-bpsk` (6.3, without the carrier turn), one
+  block of 3 symbols = 135 bytes: the 32 bytes repeated 4 times, then 7 zero bytes. **0.62 s**, in the
+  ultrasonic band (13). Read with frequency offset 0, as the air header.
+- The receiver adds the copies' soft bits (reference; any combining is allowed).
+- **Which**: `receiver::header_kind(modem)` (normative, the receiver checks it):
+  1. every ultrasonic OFDM modem (`ultra-*`, `ultra-room-*`): ultra;
+  2. every `air-*`, `room-*` and `wide-room-*` modem: air;
+  3. the other modems whose modulation is 16QAM or denser: fast, unless their carriers are fewer than the fast
+     header's 88 (narrow @0.9, @1.5): robust;
+  4. otherwise robust.
+  The blip (4) says robust (up) or not (down). In the audible band after a down blip the receiver tries the
+  fast and the air header; the ultrasonic path tries the ultra header alone, whichever way the blip went. A
+  header received in another kind than its modem requires is garbage (but 3.5's postamble).
 
 ## 6. Modems
 
@@ -250,7 +283,7 @@ total_blocks` when total_blocks > 0, rv <= 3 (and 0 with fec ids 1-3), bytes 16 
 
 A modem maps a block of `n` bytes to exactly `samples_for_bytes(n)` samples (so the
 receiver knows where every block starts) and back; the reference demodulator also
-returns per-byte quality (the header's RS erasures), per-bit LLRs (LDPC) and the block's timing
+returns per-byte quality (the meta frame's RS erasures), per-bit LLRs (LDPC, the header's polar code) and the block's timing
 offset (clock drift tracking). Receiver behaviour (reference, DECISIONS B6): an LLR is
 weighted by its carrier's |H|^2 / noise and by its symbol's trust (0 inside a dropout,
 else 1 / the symbol's pilot scatter relative to the median symbol, at most 1).
@@ -271,34 +304,55 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 | profile | band (Hz) | fft | spacing | cyclic prefix | symbol | backoff* | carriers | for |
 |---|---|---|---|---|---|---|---|---|
 | narrow | 400-2600 | 1920 | 25 Hz | 384 (8 ms) | 48 ms | 192 | 88 (bins 16..103) | radio (FM, SSB, HF) |
-| room | 800-6000 | 3840 | 12.5 Hz | 2160 (45 ms) | 125 ms | 144 | 416 (64..479) | speaker -> mic across a room |
-| air | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch) | close acoustics, cable |
+| room | 800-8000, notch 6925-7075 | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 144 | 1128 (128..1280 minus the notch) | speaker -> mic across a room |
+| wide-room | 300-20000, notch 6925-7075 | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 144 | 3128 (48..3200 minus the notch; 3126 with ps = 6) | the same, fast, the phone lying still |
+| air | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch; 1560 with ps = 6) | close acoustics, cable |
 | ultra | 400-3400 (baseband, 13) | 1920 | 25 Hz | 768 (16 ms) | 56 ms | 192 | 120 (16..135) | near ultrasound |
-| ultra-room | 400-3400 (baseband, 13) | 3840 | 12.5 Hz | 1536 (32 ms) | 112 ms | 192 | 240 (32..271) | near ultrasound, a long echo |
+| ultra-room | 400-3400 (baseband, 13) | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 192 | 480 (64..543) | near ultrasound, a long echo |
 
 \* backoff and the receiver settings (the channel estimate: DECISIONS B17, B29;
 per-symbol timing) are receiver behaviour; band, fft, prefix and the notch are normative.
 
-**Notch**: every profile has the Doppler pilot's notch 6925-7075 Hz; it removes carriers
-only where the band contains it (air).
-Such a modem also sends the 7 kHz pilot (14). ultra's baseband never reaches it.
+**Pilots 1 in 6** (normative, `ofdm::data_profile`, DECISIONS B30): narrow from 64QAM on and the BPSK and
+QPSK of room, wide-room and air have a pilot in every 6th cell, all other modems, every header (5.2) and
+the analog pictures in every 4th. `ps` below is that 6 or 4. A narrow modem with ps = 6 has the band
+400-2625 Hz, so 90 carriers (16..105).
+
+**Widths of narrow** (normative, DECISIONS B31): a narrow modem's name may end in `@` and a width; its carriers
+are then these bins, everything else as narrow. All hold the preamble and the robust header.
+
+| width | first bin | carriers | band | default depth |
+|---|---|---|---|---|
+| (none) | 16 | 88 (90 with ps = 6) | 400-2575 (2625) Hz | 8 |
+| @0.9 | 41 | 36 | 1025-1900 Hz | 3 |
+| @1.5 | 29 | 60 | 725-2200 Hz | 6 |
+| @2.7 | 13 | 108 | 325-3000 Hz | 10 |
+| @3.6 | 16 | 144 | 400-3975 Hz | 12 |
+| @4.2 | 16 | 168 | 400-4575 Hz | 16 |
+| @5.1 | 16 | 204 | 400-5475 Hz | 16 |
+| @6.0 | 16 | 240 | 400-6375 Hz | 24 |
+
+**Notch**: every audible profile has the Doppler pilot's notch 6925-7075 Hz; it removes carriers
+only where the band contains it (room, wide-room, air).
+wide-room and air also send the 7 kHz pilot (14); room leaves its notch empty (at 1 m the tone cost BPSK
+2 dB).
 
 **Carriers**: bins `ceil(lo / spacing) .. floor(hi / spacing)`, minus bins whose
 frequency lies inside the notch (inclusive), then truncated (from the top) to a
-multiple of 4. The carrier INDEX j = 0..n-1 counts these bins in ascending order
+multiple of ps. The carrier INDEX j = 0..n-1 counts these bins in ascending order
 (j < 4096: the pilot key below has 12 bits for it).
 
 **Symbol**: an inverse real FFT of length fft with the carrier values on their bins
 (all other bins 0), then the last `cp` samples copied in front (cyclic prefix).
 
 **Pilots** (scattered): carrier j of symbol s (s counted from the block start) is a
-pilot if `(j + s) mod 4 == 0`. Its value is real `1 - 2 * (fmix32((s << 12) | j) & 1)`.
-So every symbol has n/4 pilots, and every carrier is a pilot once in 4 symbols.
+pilot if `(j + s) mod ps == 0`. Its value is real `1 - 2 * (fmix32((s << 12) | j) & 1)`.
+So every symbol has n/ps pilots, and every carrier is a pilot once in ps symbols.
 
 **Carrier turn** (BPSK data modems only, DECISIONS B14): before the inverse FFT, carrier j's
 value (pilot or data) is multiplied by `exp(i * pi * j^2 / n)`, n = the modem's carrier count
 The receiver multiplies by the conjugate right after its FFT.
-Not turned: every QPSK / QAM modem, the uneven modems, the fast and air headers and analog's
+Not turned: every QPSK / QAM modem, the uneven modems, the fast, air and ultra headers and analog's
 meta frame (real BPSK as before). Why: with every cell real a symbol is even in time, and so
 is its clipping error, whose noise would then lie wholly on the data axis.
 
@@ -340,7 +394,7 @@ blocks (the echo canceller, 15) should join them as the transmitter does; ours a
 TX-14's joining, which costs a little on TX-13 audio (DECISIONS B16).
 
 **Samples per block** = `ceil(bits / bits_per_symbol) * (fft + cp)`,
-bits_per_symbol = data cells per symbol (3n/4) x bits_per_carrier.
+bits_per_symbol = data cells per symbol (n - n/ps) x bits_per_carrier.
 
 **Uneven modems** (`ofdm::uneven`, experimental, DESIGN E23): the carriers whose frequency
 (bin x spacing) is below LOW_HZ use a second modulation, each with its own constellation
@@ -355,40 +409,42 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 
 | id | modem | raw bit/s | default FEC | default depth | default repair | header (5.2) |
 |---|---|---|---|---|---|---|
-| 0 | fsk4 | 500 | ldpc12 (7/8 until TX-19) | 4 | 10 % | robust |
+| 0 | fsk4 | 500 | ldpc12 | 4 | 10 % | robust |
 | 1 | narrow-bpsk (**default**) | 1375 | ldpc12 | 8 | 10 % | robust |
 | 2 | narrow-qpsk | 2750 | ldpc12 | 8 | 10 % | robust |
 | 3 | narrow-16qam | 5500 | ldpc23 | 8 | 10 % | fast |
-| 10 | room-bpsk | 2496 | ldpc12 | 4 | 10 % | air |
-| 11 | room-qpsk | 4992 | ldpc12 | 4 | 10 % | air |
-| 12 | room-16qam | 9984 | ldpc23 | 4 | 10 % | air |
-| 13 | air-bpsk | 11730 | ldpc12 | 6 | 20 % | air |
-| 14 | air-qpsk | 23460 | ldpc12 | 12 | 20 % | air |
+| 32-35 | narrow-64qam / 256qam / 1024qam / 4096qam (exp.) | 9375 / 12500 / 15625 / 18750 | ldpc23 | 8 | 10 % | fast |
+| 64-112 | narrow at another width: 64 + 7 (w - 1) + m, w = the width's row in 6.3's table (1 = @0.9 .. 7 = @6.0), m = 0 bpsk, 1 qpsk, 2 16qam, 3 64qam, 4 256qam, 5 1024qam, 6 4096qam (exp.) | x carriers / 88 (90) | as narrow | 6.3 | 10 % | as narrow; @0.9, @1.5: robust |
+| 10 | room-bpsk | 4585 | ldpc12 | 4 | 10 % | air |
+| 11 | room-qpsk | 9171 | ldpc12 | 8 | 10 % | air |
+| 45 | wide-room-qpsk | 25415 | ldpc12 | 24 | 10 % | air |
+| 46 | wide-room-16qam | 45776 | ldpc23 | 48 | 10 % | air |
+| 47 | wide-room-64qam | 68663 | ldpc23 | 64 | 10 % | air |
+| 49, 50 | wide-room-256qam / 1024qam (exp.) | 91551 / 114439 | ldpc23 | 64 | 10 % | air |
+| 13 | air-bpsk | 13000 | ldpc12 | 6 | 20 % | air |
+| 14 | air-qpsk | 26000 | ldpc12 | 12 | 20 % | air |
 | 15 | air-16qam | 46920 | ldpc23 | 24 | 20 % | air |
 | 17 | air-64qam (exp.) | 70380 | ldpc23 | 32 | 20 % | air |
 | 20 | air-256qam (exp.) | 93840 | ldpc23 | 48 | 20 % | air |
 | 21 | air-1024qam (exp.) | 117300 | ldpc23 | 48 | 20 % | air |
 | 22 | air-4096qam (exp.) | 140760 | ldpc23 | 64 | 20 % | air |
-| 23-27 | ultra-bpsk / qpsk / 16qam / 64qam / 256qam (exp.) | 1607 ... 12857 | ldpc12 / 12 / 23 / 23 / 23 | 4 | 20 % | robust / robust / fast / fast / fast |
-| 28 | air-analog (exp., 12) | - | none | - | - | air |
 | 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | air |
+| 28 | air-analog (exp., 12) | - | none | - | - | air |
 | 30, 31 | air-jscc-c16-ml, air-jscc-h16-ml (exp., neural, 12.2) | - | none | - | - | air |
-| 32-35 | narrow-64qam / 256qam / 1024qam / 4096qam (exp.) | 8250 / 11000 / 13750 / 16500 | ldpc23 | 8 | 10 % | fast |
-| 36 | room-64qam (exp.) | 14976 | ldpc23 | 4 | 10 % | air |
-| 37-39 | room-256qam / 1024qam / 4096qam (exp.) | 19968 / 24960 / 29952 | ldpc23 | 8 | 10 % | air |
-| 40, 41 | ultra-1024qam / 4096qam (exp.) | 16071 / 19286 | ldpc23 | 4 | 20 % | fast |
-| 42-44 | ultra-room-bpsk / qpsk / 16qam (exp.) | 1607 / 3214 / 6429 | ldpc12 / 12 / 23 | 4 | 20 % | robust / robust / fast |
-| 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, the DCT air-analog; the name is the line scan's since 2026-11-29) | | | | | |
+| 23, 24 | ultra-bpsk / qpsk (exp.) | 1607 / 3214 | ldpc12 | 4 | 20 % | ultra |
+| 25-27, 40, 41 | ultra-16qam / 64qam / 256qam / 1024qam / 4096qam (exp.) | 6429 / 9643 / 12857 / 16071 / 19286 | ldpc23 | 4 | 20 % | ultra |
+| 42, 43 | ultra-room-bpsk / qpsk (exp.) | 1756 / 3512 | ldpc12 | 4 | 20 % | ultra |
+| 44, 48, 51 | ultra-room-16qam / 64qam / 256qam (exp.) | 7024 / 10537 / 14049 | ldpc23 | 4 | 20 % | ultra |
+| 52 | ultra-room-1024qam (exp.) | 17561 | ldpc23 | 5 | 20 % | ultra |
+| 4-9, 12, 16, 18, 19, 36-39 | retired (acoustic-*, wide-*, room-16qam .. -4096qam: wide-room took their place, wide-64qam, narrow-analog, the DCT air-analog) | | | | | |
 
-Defaults are transmitter policy (the header carries the actual choice). Default
-depth: the profile's `default_depth` (narrow 8 since TX-12, DECISIONS D3; the others 4;
-room-256 / 1024 / 4096qam 8 since TX-28: 4 codewords are only 3-4 of their symbols),
-or for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 12,
-16, 24, 32, 48, 64 whose block has at least that many OFDM symbols.
-Short content on fsk4 and narrow-\* (since TX-18): when all its packets (source + repair, at
-least 2; on fsk4 1 for a one-packet content since TX-21, 9) fit into a shallower block than
-the default, D = that number, but a block of at least 8 OFDM symbols; before, the rest of the
-block was more repair packets.
+Defaults are transmitter policy (the header carries the actual choice, a depth of `DEPTHS`, 5.1). Default
+depth: the profile's `default_depth` (narrow 8, its widths by 6.3's table; the others 4), or for a profile with
+`min_block_symbols` (air, room, wide-room: 8) the smallest of 4, 6, 8, 12, 16, 24, 32, 48, 64 whose block has
+at least that many OFDM symbols; ultra-room-1024qam 5 (as many symbols as 4 take).
+Short content on fsk4 and narrow-\*: when all its packets (source + repair, at
+least 2; on fsk4 1 for a one-packet content, 9) fit into a shallower block than
+the default, D = the smallest of `DEPTHS` that holds them, but a block of at least 8 OFDM symbols.
 
 ## 7. FEC and interleaving
 
@@ -397,18 +453,13 @@ block was more repair packets.
 Every packet becomes ONE 255-byte (2040-bit) codeword. The packet size is therefore
 fixed by the FEC:
 
-| fec (id) | code | packet bytes | packet data bytes (8) |
-|---|---|---|---|
-| ldpc (4) | 5G NR LDPC, K 1784, 2040 bits sent, rate 7/8 | 223 | 209 |
-| ldpc23 (5) | 5G NR LDPC, K 1360, 2040 bits sent, rate 2/3 | 170 | 156 |
-| ldpc12 (6) | 5G NR LDPC, K 1016, 2040 bits sent, rate 1/2 | 127 | 113 |
-| ldpc-reg / ldpc23-reg / ldpc12-reg (1 / 2 / 3) | the regular LDPC(2040, K) of 7.2a, same K | as above | as above |
+| fec (5.1) | code | packet bytes | data bytes, OFDM and fsk4 (8) | data bytes, M-FSK and slow OFDM (8) |
+|---|---|---|---|---|
+| ldpc (0) | 5G NR LDPC, K 1784, 2040 bits sent, rate 7/8 | 223 | 216 | - |
+| ldpc23 (1) | 5G NR LDPC, K 1360, 2040 bits sent, rate 2/3 | 170 | 163 | - |
+| ldpc12 (2) | 5G NR LDPC, K 1016, 2040 bits sent, rate 1/2 | 127 | 120 | 108 |
 
-A transmitter sends ids 4-6 (since 2026-12-10, DECISIONS D1: 0.2-0.4 dB stronger with the
-same decoder, DESIGN E39). Ids 1-3 are received until the format freeze, so older
-transmissions still decode; a transmitter may send them only for comparisons (tools).
-
-### 7.2 LDPC: the 5G NR codes (`ldpc.rs`, `ldpc_nr.rs`; ids 4-6)
+### 7.2 LDPC: the 5G NR codes (`ldpc.rs`, `ldpc_nr.rs`)
 
 The quasi-cyclic LDPC codes of 3GPP TS 38.212 5.3.2, with that document's base graphs and
 shift tables (V_ij of Table 5.3.2-2 / -3), rate-matched here to one 255-byte codeword.
@@ -471,7 +522,9 @@ from ldpc-toolbox's 38.212 tables) is checked against a second source (syndrome'
 tables) by `core/fec-lab check`, and `python/tests/test_spec.py` rebuilds the bit layout
 and the rate matching from this text.
 
-### 7.2a LDPC: the regular codes (`ldpc.rs`; ids 1-3, received only)
+### 7.2a LDPC: the regular codes (`ldpc.rs`; not on air since the header of 5.1)
+
+Kept in the code and its tests for comparisons; no header can name them.
 
 Normative construction of the parity-check matrix H (M = 2040 - K checks c = 0..M-1,
 column weight 3). Variables v = 0, 1, ..., 2039 in this order each get 3 distinct checks,
@@ -509,6 +562,9 @@ together (the LLRs are de-interleaved per byte).
 
 ## 8. Packets (`packet.rs`)
 
+**The whole packet** (what the CRC vouches for; on air in M-FSK and slow OFDM blocks, which have no segment
+header):
+
 | offset | size | field |
 |---|---|---|
 | 0 | 1 | version = 4 |
@@ -519,6 +575,11 @@ together (the LLRs are de-interleaved per byte).
 | 8 | 2 | esi: encoded symbol id (9) |
 | 10 | n | data: one fountain symbol, n = packet bytes - 14 |
 | 10+n | 4 | CRC-32 of bytes 0 .. 9+n |
+
+**On air in an OFDM or fsk4 block** (normative, DECISIONS D8): only what the segment header does not say,
+`obj (1) | esi (2) | data (n = packet bytes - 7) | CRC-32 (4)`. The CRC is still that of the whole packet
+above, with codec, image_id and obj_len (5.1) taken from the segment's header: a packet of another transmission,
+or under a wrongly read header, fails it. A packet whose obj the header's layout does not have is dropped.
 
 - `image_id = CRC-32(object 0 || object 1 || ...) & 0xFFFF` over all objects of the
   transmission in order, without their padding (normative since RX-52, DECISIONS D7; before,
@@ -534,7 +595,7 @@ together (the LLRs are de-interleaved per byte).
   analog or neural picture has no packets.
 - A packet with a bad CRC or another version is dropped (the CRC catches the LDPC
   "corrections" to a wrong codeword).
-- K of an object = `ceil(obj_len / n)` (at least 1); every packet tells it.
+- K of an object = `ceil(obj_len / n)` (at least 1); every packet, or its header, tells it.
 
 ### 8.1 Content codec registry (since 2026-11-29, DECISIONS E6)
 
@@ -543,12 +604,13 @@ together (the LLRs are de-interleaved per byte).
 | 0 | never used |
 | 1 | WebP picture objects (10) |
 | 2 | a wrapped file (11) |
-| 3 | an AV1 picture in strips, one byte stream (layout 4, 10.1; since 2026-12-14, DECISIONS E9), or the same after a preview (layout 5, 10.2; DECISIONS E11) |
-| 4 | a black-and-white picture in strips, one byte stream, lossless (layout 4, 10.3; since 2026-12-16, DECISIONS E12) |
+| 3 | an AV1 picture in strips, one byte stream (layout 4, 10.1; since 2026-12-14, DECISIONS E9), or the same after a preview (layout 5, 10.2, 10.4; DECISIONS E11) |
+| 4 | a black-and-white picture in strips, one byte stream, lossless (layout 4, 10.3; since 2026-12-16, DECISIONS E12; layout 5 only as 10.4) |
 | 5 .. 254 | reserved for later codecs (picture codecs such as JPEG XL, neural image codecs) |
 | 255 | never used |
 
-All packets of a transmission carry the same codec. Receiver behaviour (normative):
+All packets of a transmission carry the same codec (a segment header says it by its `kind`: a new codec
+there is a new number of `KINDS`, 5.1). Receiver behaviour (normative):
 decode only the codecs it knows. A packet with another codec is dropped (its codeword
 still counts as decoded for the receiver's own tracking) and never handed to a decoder
 of another codec; a transmission of which only such packets arrived is reported as
@@ -589,10 +651,11 @@ The header's layout fields say how objects form the picture:
 | 2 preview | object 0 = a preview (ceil(w/4) x ceil(h/4)), objects 1 .. cols*rows = tiles |
 | 3 file | objects 0 .. width-1 = pieces of a wrapped file (11); height 0 |
 | 4 stream | objects 0 .. cols-1 = pieces of ONE picture stream (codec 3: 10.1, codec 4: 10.3); rows = its strips |
-| 5 stream + preview | object 0 = the preview (10.2), objects 1 .. cols = pieces of the picture stream as in layout 4; rows = its strips |
+| 5 stream + preview | object 0 = the preview (10.2), objects 1 .. cols = pieces of the picture stream as in layout 4; rows = its strips. cols = 0: one object with a caption, the preview and the stream (10.4) |
 
 Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // (2 cols)`,
 y edge j = `(2 j height + rows) // (2 rows)` (i * width / cols rounded half up).
+Tiles are equally long on air (5.1): the shorter ones are filled up with zeros after the WebP file, which says its own length.
 Every picture object is a complete WebP file (lossy, any quality: transmitter policy;
 "greyscale" is a WebP of a grey picture) whose own width and height are exactly its place's: its
 box's, the preview's ceil(w/4) x ceil(h/4) (normative since RX-53; our transmitter always did so).
@@ -701,6 +764,21 @@ once, from its start to its first unknown byte. The decoder counts how far into 
 each row has read: the rows that needed nothing past the hole are exact, the others are
 mid-grey.
 
+### 10.4 A picture in one object (`picture::join_preview`, codecs 3 and 4, layout 5 with cols = 0)
+
+What the two-way link sends (21), whose bursts carry one object each; any transmitter may. The one object:
+
+| offset | size | field |
+|---|---|---|
+| 0 | 1 | C = the caption's bytes (0: none) |
+| 1 | C | the caption, UTF-8 (a receiver drops control characters but the line feed) |
+| 1 + C | 2 | V = the preview's bytes (0: none) |
+| 3 + C | V | the preview, as object 0 of 10.2 |
+| 3 + C + V | the rest | the picture stream of 10.1 or 10.3 |
+
+Width, height and rows (the strips) as in 10.1. Its packets go in order, so the words and the preview come first. A black-and-white
+picture (codec 4) has no preview. In a header the object's length is said as in a layout without a preview (5.1). Receiver behaviour: as 10.2, the offsets known once the bytes that say them are.
+
 ## 11. Files, text, voice, encryption, signatures
 
 ### 11.1 Wrapped file (`filedata.rs`, codec 2, layout 3)
@@ -776,10 +854,10 @@ No packets, no FEC: the picture's values ride on the air profile's OFDM carriers
 | lead | preamble (fast) | gap | header | gap | meta frame | gap | body | tail |
 ```
 
-- Header: as 5, modem `air-analog`, fec field "ldpc" (id 4; 1 before 2026-12-10), depth 1, n_blocks 1,
+- Header: as 5, modem `air-analog`, fec "ldpc", depth 1, n_blocks 1, first = rest = 0,
   layout 1 (width, height, 1x1); an analog or neural modem with another layout is garbage.
-- **Meta frame**: 22 bytes padded, + CRC-16 (as the header), RS 16 parity, modulated as
-  the header's kind (5.2; the air header since v8): `flags (bit 0 grey) | n_sym (2) | keep (1..32)
+- **Meta frame**: 22 bytes padded, + CRC-16 (1), + 16 Reed-Solomon parity bytes (1) = 40 bytes,
+  modulated as the air header (5.2) with these 40 bytes repeated 29 times, then 13 zero bytes: `flags (bit 0 grey) | n_sym (2) | keep (1..32)
   | 18 bytes: log2 variance per kind (luma sum, luma difference, chroma) x 6
   coefficient bins (0, 1, 2-3, 4-7, 8-15, 16-31), b = 8 (log2 lambda + 4)`.
 - **Picture -> row groups**: YCbCr (JPEG / PIL conversion) minus 128; group g = rows 2g,
@@ -845,7 +923,8 @@ streaming receiver on a thread of its own (the audio goes on meanwhile).
 ## 13. Near ultrasound (`ultra.rs`, ultra-*, experimental)
 
 The whole transmission (lead, preamble, header, blocks, tail) is built exactly as an
-audible one with the ultra or ultra-room profile (6) in the **baseband** 400-3400 Hz, then:
+audible one with the ultra or ultra-room profile (6) and the ultra header (5.2) in the
+**baseband** 400-3400 Hz, then:
 
 1. multiplied by `2 cos(2 pi 17000 n / 48000)` (17/48: an exact 48-sample table);
 2. high-passed (linear-phase Kaiser FIR, 70 dB, transition 16.6-17.4 kHz, delay
@@ -863,9 +942,10 @@ A plain tone through the whole signal (lead and tail included): `0.12 cos(2 pi P
 48000)`, n counted from the first sample of the transmission, before `AMPLITUDE` (~-11 dB of
 the OFDM power), with fades (4) of r = min(960, n_total // 2) samples at both ends:
 
-- every OFDM modem whose band contains 7000 Hz (every air-* modem, air-analog):
+- every air-* and wide-room-* modem, air-analog:
   **7000 Hz**, in the notch 6925-7075 Hz (6.3);
-- ultra: **17 200 Hz** (on air, below the band).
+- every ultra-* and ultra-room-* OFDM modem: **17 200 Hz** (on air, below the band); the slow OFDM's
+  ultrasonic modems (20) the same tone at amplitude 0.19; no M-FSK modem.
 
 Receiver behaviour: follows the pilot's phase -> path delay D(t) (two-stage filter,
 consistency gate: steady envelope + consistent phase steps for 100 ms, smoothing
@@ -884,11 +964,12 @@ Not normative, but what the reference receiver relies on:
    each (kind from the blip, fast = the fast or the air header; if unclear or failing,
    the other kinds; robust header
    retried at -4, -8, -6, -2, -10, +2 ms in reverberant rooms). If nothing: the ultra
-   path (13) on the same recording.
+   path (13) on the same recording, with the ultra header alone.
 2. Group segments into parts: runs, in time order, of segments with the same image_id, layout
    and settings, each where the one before it says (within 10 ms or 300 ppm); a repeat in the same
    recording is a part of its own (RX-52). Segment j of a part starts
-   at anchor + j x segment length; found preambles give exact positions, lost ones are
+   at anchor + j x segment length (a preamble timed by an echo, more than the pilots can see: the window is
+   moved to where the symbols' prefixes repeat, `OfdmModem::cp_late`); found preambles give exact positions, lost ones are
    interpolated (this also absorbs the clock drift and recovers blocks before the first
    preamble heard). A segment whose preamble was found but whose header did not decode
    starts with the frequency offset of the part's nearest preamble whose header did; the
@@ -949,63 +1030,57 @@ Not normative, but what the reference receiver relies on:
 
 ```
 0 fsk4, 1 narrow-bpsk, 2 narrow-qpsk, 3 narrow-16qam, 4-6 retired (acoustic-*),
-7-9 retired (wide-*), 10 room-bpsk, 11 room-qpsk, 12 room-16qam, 13 air-bpsk,
+7-9 retired (wide-*), 10 room-bpsk, 11 room-qpsk, 12 retired (room-16qam), 13 air-bpsk,
 14 air-qpsk, 15 air-16qam, 16 retired (wide-64qam), 17 air-64qam,
 18-19 retired (narrow-analog, the DCT air-analog), 20 air-256qam, 21 air-1024qam,
 22 air-4096qam, 23 ultra-bpsk, 24 ultra-qpsk, 25 ultra-16qam, 26 ultra-64qam,
 27 ultra-256qam, 28 air-analog, 29 air-1024qam-lo64, 30 air-jscc-c16-ml,
 31 air-jscc-h16-ml, 32 narrow-64qam, 33 narrow-256qam, 34 narrow-1024qam,
-35 narrow-4096qam, 36 room-64qam, 37 room-256qam, 38 room-1024qam, 39 room-4096qam,
-40 ultra-1024qam, 41 ultra-4096qam, 42 ultra-room-bpsk, 43 ultra-room-qpsk,
-44 ultra-room-16qam
+35 narrow-4096qam, 36-39 retired (room-64qam .. -4096qam), 40 ultra-1024qam,
+41 ultra-4096qam, 42 ultra-room-bpsk, 43 ultra-room-qpsk, 44 ultra-room-16qam,
+45 wide-room-qpsk, 46 wide-room-16qam, 47 wide-room-64qam, 48 ultra-room-64qam,
+49 wide-room-256qam, 50 wide-room-1024qam, 51 ultra-room-256qam, 52 ultra-room-1024qam,
+53-63 free, 64-112 narrow at the widths of 6.3 (6.5), 113-127 free
 ```
 
-FEC_IDS: 0 retired (packet RS until 2026-12-10, DECISIONS D1), 1 ldpc-reg, 2 ldpc23-reg,
-3 ldpc12-reg (the regular codes, received only), 4 ldpc, 5 ldpc23, 6 ldpc12 (5G NR, since
-2026-12-10) (append only; the names are internal, the ids are on air).
+The header has 7 bits for it. The codes a header names: 5.1 (`FEC_SENT`: 0 ldpc, 1 ldpc23, 2 ldpc12, append
+only). M-FSK and slow OFDM blocks carry no modem number: their ids, from 200 on, are names for the apps (19.1, 20).
 
 ### 16.2 Rules
 
 - A change to anything normative bumps the version of its layer (header, packet,
   wrapped, sealed, signed) or, for a modem, needs a NEW modem id.
 - Exception while not frozen (author's decision, 2026-11-26): changes may break old
-  recordings (the air notch did); the reference receiver reads header v8 only.
-- The header's reserved bytes 16, 17 (freed 2026-12-10: the custom band) must be 0 and
-  are refused otherwise, so they cannot carry a new field for old receivers; they go when
-  the header is tidied before the freeze (ROADMAP 6). Byte 3 (freed the same day: the RS
-  parity) carries rv since 2026-12-12: a receiver of RX-23 or older refuses rv != 0 as
-  garbage, so a repeat with another rv is lost to it, never misread. Bits 1-7 of
-  `flags` (sent 0, ignored on receive) are for features old receivers may ignore; a
-  field they must understand needs a new header version.
+  recordings; the reference receiver reads header version 1 of 5.1 only (0.6.0 and older sent another
+  header, v8, which it does not hear as one).
+- A header has no reserved bits: a new meaning is a free value (a modem number, fec 3, `KINDS` 9-15) or a new
+  header version.
 - Every change to a normative part must update this document, its test vector, and
   DECISIONS.md.
-- A header whose RS and CRC are fine but whose version is HIGHER than the receiver's is
+- A header whose CRC is right but whose version is HIGHER than the receiver's is
   reported as "sent with a newer protocol version: update the program" (not as garbage).
   The same for a wrapped file of a higher version, and for a header of the receiver's own
-  version whose modem id it does not know (reported as "modem id N"), or whose layout
-  mode it does not know while every other field is valid and bytes 16, 17 are 0
-  (reported as "picture layout N"; since RX-30, 2026-12-15: RX-29 was silent on layout 5).
+  version whose modem number it does not know (reported as "modem id N"), or whose `kind` it does not know
+  (reported as "picture layout N") while every other field is valid.
 
 ### 16.2a Adding modems (agreed with the author 2026-11-27)
 
-1. **Unknown id = "update"**: a receiver that reads a sound header (RS, CRC, its version)
+1. **Unknown id = "update"**: a receiver that reads a sound header (CRC, its version)
    with a modem id it does not know reports a newer modem and does not decode it (done).
-2. **Experimental ids 200-254**: a modem under test gets an id there; while experimental
-   its definition may change under the same id (a receiver with another definition loses
-   codewords, the packet CRCs keep wrong data out). A stable modem gets a permanent id
-   below 200 (append only, never reused).
+2. **Experimental modems** are marked so in 6.5 and the apps; while experimental a modem's
+   definition may change under the same id (a receiver with another definition loses
+   codewords, the packet CRCs keep wrong data out).
 3. **A permanent id is its definition forever** after the freeze: profile, carriers,
    pilots, mapping, classes, interleaving. An improved modem is a NEW id; the old one stays
    decodable.
-4. **255 is reserved** (modem_id and fec_id): an extension, e.g. the real id in a field of
+4. **127 is reserved** (the modem number): an extension, e.g. the real id in a field of
    a later header version.
 5. **After the freeze**, a change of the frame (preamble, header layout) only with a new
    header version; a new receiver reads the older versions too, an older one says "update
    the program". A rewrite stays possible for something critical or a large gain.
 
 Before the freeze (planned): the retired ids and placeholders are removed and the ids
-renumbered in a fixed order (by profile and speed), the experimental modems moved to
-200-254; this breaks old recordings once (allowed while not frozen, 16.2). Until then the
+renumbered in a fixed order (by profile and speed); this breaks old recordings once (allowed while not frozen, 16.2). Until then the
 current ids stay.
 
 ### 16.3 Limits (normative for receivers and transmitters)
@@ -1018,10 +1093,11 @@ cannot open; a transmitter refuses to send it.
 |---|---|---|
 | picture (layout 1, 2; analog) width, height | 1 .. 8192 each, width x height <= 2^25 | header |
 | file (layout 3) | 1 .. 255 objects, height 0 | header, M-FSK description (19.3) |
-| picture stream (layout 4) | width, height as pictures; 1 .. 15 objects; 1 .. 15 strips with (N - 1) S < height (10.1) | header |
+| picture stream (layouts 4, 5) | width, height as pictures; 1 .. 15 objects (0 only in layout 5: 10.4); 1 .. 15 strips with (N - 1) S < height (10.1) | header |
+| the objects' bytes together | a preview < 2^13, the rest of a picture < 2^23, without a preview < 2^32; one object < 2^24 (the whole packet's obj_len) | header |
 | source symbols K of one object | <= 8192; a transmitter cuts a file into objects of <= 2048 (11.1), a receiver takes a file's object up to 8192 as well | packet (obj_len) |
 | blocks of one transmission (or "send more" round) | <= 65535: first_block, total_blocks and the M-FSK block number have 16 bits | header, M-FSK block (19.3) |
-| depth D | 1 .. 255 (a receiver's memory for a block grows with it) | header |
+| depth D | one of `DEPTHS`, at most 64 (5.1) | header |
 | file content after decompression | <= 100 000 000 bytes | wrapped file |
 | analog n_sym | exactly the value 12 computes from (width, height, grey, keep), <= 65535 | meta frame |
 | sealed KDF | ops 1..8, mem_log2 13..26 | sealed blob |
@@ -1037,23 +1113,23 @@ All computed by running the reference code (the Rust core), never typed in:
 - `core/phonon-core/tests/vectors.json` (written by `cargo run --release -p phonon-core
   --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
   checked by `cargo test -p phonon-core --test vectors`):
-  packet, the image_id of two objects (8), header (with postamble flag, round and rv 2), the six LDPC codewords (5G NR and
-  regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
-  room QPSK, air 16QAM / 1024QAM, ultra and ultra-room QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
-  signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
+  a whole packet, the image_id of two objects (8), header (with postamble bit, round and rv 2), the same in a two-way
+  link's session (21.4), the six LDPC codewords (5G NR and regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
+  room QPSK, wide-room 16QAM, air 16QAM / 1024QAM, ultra and ultra-room QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
+  signal, the air and the ultra header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
   decoded Y / U / V planes of each strip), the header of the same picture with a preview
   (layout 5) and that preview (16x12: its bytes and decoded planes, 10.2), a black-and-white
   picture (codec 4, 61x45 in 2 strips: its pixels, its stream, the same as a .jb2 file), analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
-  modem (5 "Which"; TX-7), the M-FSK modems (19: a description, one block's 127 message
+  modem (5.2 "Which"), the M-FSK modems (19: a description, one block's 127 message
   bytes with header C, its frame's tone numbers for each SF, the fsk16 block's audio; the
   short block: KOI8-U's upper half, a record in each charset, its frame for each SF and its
   fsk16 audio, 19.5; the room block: that message's frame on room-fsk64 / -fsk256 and the
   room-fsk64 audio, 19.7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
-  (a black-and-white stream encoded from 10.3's text, regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-16 and RS, the robust header's
+  (a black-and-white stream encoded from 10.3's text, regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-24, polar code and order on air, the robust header's
   hopping 4-FSK and `fsk4`, OFDM blocks, preambles, the M-FSK message, frames and fsk16
   audio of 19, the short block's record, KOI8-U, frames and fsk16 audio of 19.5, the room
   block's frames and room-fsk64 audio of 19.7), compared with the core.
@@ -1096,7 +1172,7 @@ receiver can begin at any block.
 | fsk64 | 6 | 64 | 31.25 Hz | 32 ms | 368 symbols = 11.776 s | 73.4 bit/s | -11 dB |
 | fsk256 | 8 | 256 | 7.8125 Hz | 128 ms | 283 symbols = 36.224 s | 23.9 bit/s | -16 dB |
 
-The ids 200, 201, 202 (16.2a) name the modems to the apps only: **no id is on air** (the
+The ids 200, 201, 202 name the modems to the apps only: **no id is on air** (the
 symbol length and the Costas arrays name the mode). Band 500-2500 Hz for every SF. The
 ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 (ids 203, 204, 205): 19.6; the room block
 there, ultra-room-fsk64 (id 208): 19.7. The room
@@ -1143,6 +1219,8 @@ objects, height 0; total_blocks = the blocks of this round, 0 = unknown).
 Overhead: 5 of 113 symbol bytes (4.4 %) against a segment's packet of the same code; no
 preamble or segment header. A receiver that **begins in the middle** has the picture's
 layout after the blocks with parts 0, 1, 2 (at most 4 blocks without losses).
+
+**In a two-way link** of session s the CRC-32 is sent with `0x005A0000 | s` added by XOR (21.4).
 
 **Receiver validation**: the codeword decodes, the CRC-32 matches (else the block is
 dropped), format = 0 (else "a newer format: update", 16.2); the layout as 5.1 / 16.3, by the same rules as a
@@ -1253,7 +1331,7 @@ tones, Gray labels, modulation and frame rule of 19.2, with three differences:
 
 | offset | size | field | notes |
 |---|---|---|---|
-| 0 | 1 | format, charset, length | bits 7-6 `format` = 0; bit 5 `charset`: 0 UTF-8, 1 KOI8-U; bits 4-0 the text's length L in bytes, 0..21 |
+| 0 | 1 | format, charset, length | bits 7-6 `format` = 0 (1: a frame of the two-way link, 21.1); bit 5 `charset`: 0 UTF-8, 1 KOI8-U; bits 4-0 the text's length L in bytes, 0..21 |
 | 1 | L | text | in its charset |
 | 1 + L | 21 - L | padding | zeros (sent 0; covered by the CRC, otherwise ignored on receive) |
 | 22 | 2 | CRC | CRC-16/CCITT-FALSE (1: start 0xFFFF) of bytes 0..22, big-endian |
@@ -1296,7 +1374,7 @@ into the ultra band by 13's steps 1-2 (multiplied by `2 cos(2 pi 17000 n / 48000
 high-pass) **without the Doppler pilot** (14): it gave M-FSK nothing measurable (DESIGN E66)
 and cost ~0.7 dB of peak. Tones 17.5-19.5 kHz, inside the ultra band 17.4-20.4 kHz. Nothing on air
 names the variant: the band does (a receiver hears it only through its ultra path). Ids
-203, 204, 205 for the apps only (16.2a). Default repair 10 % as the audible M-FSK (not the
+203, 204, 205 for the apps only. Default repair 10 % as the audible M-FSK (not the
 ultra OFDM's 20 %).
 
 Receiver behaviour (reference, since RX-40): the ultra path's front end (13: high-pass, mix
@@ -1366,3 +1444,156 @@ nothing over ultra-fsk256 (DESIGN E77).
 Locked by the vectors `room-fsk64_symbols`, `room-fsk256_symbols` (19.3's vector message
 as a room block's frame) and `room_fsk64_block` (its audio), rebuilt from this text by
 `python/tests/test_spec.py`; `ultra_room_fsk64_block` (that audio shifted up).
+
+## 20. The slow OFDM modems (`slow.rs`; room-qpsk-x3 .. -x23, ultra-qpsk-x3 .. -x21, experimental)
+
+Between the M-FSK modems and the OFDM ones (DECISIONS B32): every bit of a codeword goes out several times, on
+other carriers and at other times, and the receiver, which knows the channel from pilots, adds the copies in
+phase. No preamble, segment header or postamble: a block is found, and its modem told, by its pilots.
+
+**A block's content** is an M-FSK long block's: the 127 message bytes of 19.3 (header C and the whole packet, 108
+data bytes) in one ldpc12 codeword, 2040 bits in the code's air order (7.2). Files, rounds, repeats and what a
+receiver does with them are 19.3 / 19.4's.
+
+| modem | code q | symbols S | block | copies of a bit | id (apps) |
+|---|---|---|---|---|---|
+| room-qpsk-x23 | 101 | 48 | 16.32 s | 22.6 | 209 |
+| room-qpsk-x11 | 102 | 24 | 8.16 s | 11.3 | 210 |
+| room-qpsk-x6 | 103 | 12 | 4.08 s | 5.6 | 211 |
+| room-qpsk-x3 | 104 | 6 | 2.04 s | 2.8 | 212 |
+| ultra-qpsk-x21 | 111 | 90 | 16.20 s | 21.2 | 213 |
+| ultra-qpsk-x11 | 112 | 45 | 8.10 s | 10.6 | 214 |
+| ultra-qpsk-x5 | 113 | 22 | 3.96 s | 5.2 | 215 |
+| ultra-qpsk-x3 | 114 | 11 | 1.98 s | 2.6 | 216 |
+
+Two more carry the two-way link's frames (21.1), 24 message bytes in one short192 codeword of 576 bits (7.2), and
+nothing else: **room-qpsk-x7** (q 105, S = 4, 1.36 s) and **ultra-qpsk-x7** (q 115, S = 8, 1.44 s), 6.7 copies.
+
+**The signal** (normative):
+- Band 500-2500 Hz. Audible: fft 15360 (3.125 Hz), prefix 960 (20 ms), 640 carriers (bins 160..799), a symbol of
+  340 ms. Ultrasonic: fft 7680 (6.25 Hz), prefix 960, 320 carriers (bins 80..399), 180 ms, then shifted up as 13
+  (17.5-19.5 kHz on air), with the 17.2 kHz tone of 14 at amplitude 0.19.
+- Symbols as 6.3 (inverse real FFT, prefix, joining); the level (target PAPR 4 dB) is transmitter policy.
+- **Pilots**: carrier j (0 .. n-1) of symbol s (0 .. S-1) is a pilot when `(s + j) mod 4 == 0`; its value is real,
+  a(s) b(j), with `a(s) = 1 - 2 (fmix32(s + 64 q + 0x5A000) & 1)`, `b(j) = 1 - 2 (fmix32(j + 0x510) & 1)`.
+- **Data**: the other cells, symbol by symbol, carriers ascending, take the stream's bits in pairs, the first on I,
+  the second on Q, each `(1 - 2 bit) / sqrt(2)`. With L = 2040 (576) and P = the interleaver of 19.2 over 0..L (its
+  seed with L), the stream's bit i is codeword bit `P[(i + 577 floor(i / L)) mod L]`, inverted when
+  `fmix32(i + 65536 q) & 1` is 1.
+- Blocks follow each other without a gap. No scrambler besides.
+
+Receiver behaviour (reference): spectra every 5 ms; the products of neighbouring pilots, whose signs are known,
+added up over ~1 s find a block and its modem; the channel of every cell from the pilots around it (15.3); the copies'
+soft bits added. A transmission waits at least 12 s for its next block. Transmitter policy as 19.4 (repair 10 %, a
+one-packet text in one block, the end sound on the audible ones); a text never goes in a record.
+
+Vectors: `room_qpsk_x3_block`, `ultra_qpsk_x3_block` (the baseband, no shift), `room_qpsk_x7_block` (no PAPR
+reduction), rebuilt from this text by `python/tests/test_spec.py`.
+
+## 21. The two-way link (`link.rs`, `link_ear.rs`, experimental)
+
+Two stations on one channel take turns: a call, an answer, then objects (texts, pictures, files), each sent in bursts
+until the receiver says it is whole. The data are ordinary segments (3) and blocks (19, 20) of the modems above; this
+section adds the frames that steer them. `LINK_VERSION` = 6: what both sides must have alike (the frames, the ladders of
+21.3, the contents), 1-7 and round again. No encryption and no identity yet: a name is what its sender typed.
+
+### 21.1 Frames
+
+A frame is a 24-byte record of 19.5 with format 1, in one block of its own. All integers big-endian.
+
+| offset | size | field |
+|---|---|---|
+| 0 | 1 | bits 7-6 format = 1; bits 5-3 type; bits 2-0 by the type |
+| 1 | 2 | session: a random number the caller chooses |
+| 3 | 19 | by the type, the rest 0 |
+| 22 | 2 | CRC-16/CCITT-FALSE of bytes 0..22 |
+
+| type | bits 2-0 | bytes 3 .. 21 |
+|---|---|---|
+| 0 call | LINK_VERSION | `pause << 4 \| kind` (1), the caller's name (9), whom it calls (9; empty: anybody) |
+| 1 answer | bit 2 want | `pause << 4 \| step` (1), the answerer's name (9), LINK_VERSION (1, at offset 13) |
+| 2 ask | 0 | object (2), silent (1): seconds since the asker last heard the partner, at most 255 |
+| 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), step (1), map (13) |
+| 4 goodbye | 0 | - |
+| 5 text | bit 2 more, bits 1-0 part | n (1), letters (18) |
+
+- **Names** and text letters: KOI8-U (19.5), padded with 0; a name at most 9 letters, one KOI8-U has not is "?".
+- **kind**: the ladder of the session (21.3). **step**: the ladder's step the partner may send at.
+- **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
+  7, 10 s. Both sides keep the longer of the two.
+- **want**: the sender of the frame has an object of its own to send. **last**: and goodbye. **more** (receipt): a short text
+  follows in the same transmission.
+- **missing**: how many more packets of `symbol` data bytes the receiver needs, i.e. K less the fountain decoder's rank;
+  0 = the object is whole, 0xFFFF = nothing of it was heard. **object**: the content's image_id (8); a short text n: 0xFE00 | n.
+- **map**: which parts of the object are here, for people: with K source packets and c = min(K, 104) cells, cell i (bit 7 of the
+  first byte first) stands for packets floor(i K / c) .. floor((i + 1) K / c) - 1 and is 1 when all are here. All 0: not told.
+- A receiver of another LINK_VERSION reads only the names (an answer's version is at offset 13, a call's in byte 0) and tells its user.
+
+**What a frame goes in** (normative): by radio the short block of fsk16 (19.5). Through the air either room-qpsk-x7 (20) or the
+**short room block**; by ultrasound ultra-qpsk-x7 or the short room block moved up (19.6). The short room block is
+19.7's room block of SF 6 with one short192 codeword instead of ldpc12: N = 576 / 4 = 144 data symbols, the interleaver over 576 as
+19.5, and Costas arrays of its own, in frame order (2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4),
+(5, 0, 4, 2, 1, 3, 6): 172 symbols, 5.504 s. A receiver hears both; the first is four times as short and passes an echo, the
+second a walk too. A frame that was not answered goes again in the other one, and a reply goes in the one its frame came in.
+
+### 21.2 Objects
+
+Every object is one fountain object (9), its image_id over that object alone:
+- a **short text** (at most 4 x 18 letters of KOI8-U): frames of type 5, part 0, 1, ..., `more` in all but the last, one after another in
+  one transmission. No packets; a receipt with missing = 0 says it came;
+- a longer text, a file: the wrapped file (11.1) as layout 3 with one object;
+- a picture: 10.4's object, codec 3 or 4.
+
+**Marks**: a text, or a picture's caption, may begin with 4 letters: a control letter 1 (a reply to), 2 (these words instead of), 3
+(take away), 4 (the rest of that object will not come), then three letters `0x30 + d`, d = 6 bits each, the high ones first, of the 18 bits
+`own (1) | 0 (1) | object (16)`: the message it speaks of, `own` = 1 the writer's own. After 3 and 4 no words follow.
+
+**A place** is a text of the form of RFC 5870, `geo:LAT,LON;u=METRES` (degrees with 5 decimals, u = the radius of doubt): a receiver that knows
+no such texts shows the words.
+
+### 21.3 Ladders
+
+`kind` of the call: 0 radio, 1 air, 2 ultrasound. A step is its place in the list, from 0; all with ldpc12, rv 0.
+
+| step | radio | air | ultrasound |
+|---|---|---|---|
+| 0 | fsk16 | room-fsk64 | ultra-room-fsk64 |
+| 1 | narrow-bpsk | room-qpsk-x3 | ultra-qpsk-x3 |
+| 2 | narrow-qpsk | room-bpsk | ultra-room-bpsk |
+| 3 | narrow-16qam | room-qpsk | ultra-room-qpsk |
+| 4 | narrow-64qam | wide-room-qpsk | ultra-room-16qam |
+| 5 | narrow-256qam | wide-room-16qam | ultra-room-64qam |
+| 6 | - | wide-room-64qam | ultra-room-256qam |
+| 7 | - | wide-room-256qam | - |
+
+The sender may go slower than it was told (its bursts that brought nothing), never needs to say so: the headers do. Packets of one
+size only add up (108 bytes at the M-FSK and x3 steps, 120 at the others): a receipt counts packets of `symbol` bytes.
+
+### 21.4 Whose data (normative)
+
+Every segment header of a link's data has `0x5A0000 | session` added by XOR to its CRC-24 (5.1), and every M-FSK or slow OFDM block's message the same number
+to its CRC-32 (19.3). A station in session s reads both kinds: with the mask, its partner's data; without, anybody's
+transmission, which is no part of the talk. A receiver outside the session reads neither the header nor the packets of it. This is no
+secret (65536 sessions are soon tried): it keeps two pairs, and a stranger's picture, apart.
+
+### 21.5 A burst
+
+A burst is an ordinary transmission of packets esi = first .. first + n - 1 of one object: source symbols, then repair symbols, never
+the same twice in a session unless nothing of the object came. Its header's `round` (19.3's too) counts the object's bursts: two in a row differ in it. n = whole blocks of the
+step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room, wide-room).
+
+### 21.6 Behaviour (reference)
+
+The rules a station follows are the module comment of `link.rs`; what an implementation must share with it:
+1. Nobody transmits unless its user acted, or in reply. The one who starts an exchange (an object) holds the only timer: it asks (type 2) when no receipt
+   came, the other side only replies. A reply begins `pause` seconds after the partner's end.
+2. A call is repeated up to 8 times, with at least 7 s of listening after each. The caller confirms an answer by its data or by an answer of its own.
+3. The receiver of a burst answers with a receipt that chooses the next step, by the SNR of the last 12 blocks: the step that would have brought the
+   most through them; never the one that has just lost most of a burst. The step a frame of SNR x allows needs a table of
+   thresholds (`link.rs` `ladders`), which is the receiver's own affair.
+4. 8 asks without an answer: the link is lost. 120 s of silence: a new object begins with a new call; 180 s: the link is closed.
+5. After a goodbye both stop listening for the partner; one that goes on is told again, 3 times at most.
+
+Vectors: `link_frame_call`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes),
+`link_frame_room_symbols` (the receipt's short room block, its tones), `header_coded_link` (5.1), `mfsk_message_link` (19.3), rebuilt from this text by
+`python/tests/test_spec.py`.

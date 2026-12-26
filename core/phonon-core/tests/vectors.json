@@ -264,11 +264,15 @@
   "ultra-64qam": "ultra",
   "ultra-bpsk": "ultra",
   "ultra-qpsk": "ultra",
+  "ultra-room-1024qam": "ultra",
   "ultra-room-16qam": "ultra",
+  "ultra-room-256qam": "ultra",
   "ultra-room-64qam": "ultra",
   "ultra-room-bpsk": "ultra",
   "ultra-room-qpsk": "ultra",
+  "wide-room-1024qam": "air",
   "wide-room-16qam": "air",
+  "wide-room-256qam": "air",
   "wide-room-64qam": "air",
   "wide-room-qpsk": "air"
  },
@@ -387,6 +391,36 @@
   "len": 72,
   "sha256": "2a46841620884e56211a8985bd82a9a0dd5d5938c1699c5fee2e932fa706748e"
  },
+ "link_frame_answer": {
+  "head": "4c123405f0c5d4d2cf00000000060000",
+  "len": 24,
+  "sha256": "f81fb107280c56f3954b4130c84368ba79000ea1c9848f7fb988cdb9de1f6d7e"
+ },
+ "link_frame_ask": {
+  "head": "501234beef0c00000000000000000000",
+  "len": 24,
+  "sha256": "d5b63bb44e5daa31668bc462ba1d02dddb7e073b07af6c6f1023c6ff225c32ed"
+ },
+ "link_frame_call": {
+  "head": "46123411efccd1000000000000f0c5d4",
+  "len": 24,
+  "sha256": "7c128391cdd6a391e2e8c1d0000662375d3fb561dc305028e79873b0231cca63"
+ },
+ "link_frame_receipt": {
+  "head": "5d1234beef00257805ffffffffffffff",
+  "len": 24,
+  "sha256": "5c3ac6f7254a166de2916bbadea944494d10841c9e4c46c44c225b22b9622437"
+ },
+ "link_frame_room_symbols": {
+  "head": "0016000d003b0029003200040020003f",
+  "len": 344,
+  "sha256": "fa8079ff9cf1de565139851c75b2d73baf7deff2468906d8cc13eb1153785557"
+ },
+ "link_frame_text": {
+  "head": "69123407d1cb20d3d0d2c1d7c93f0000",
+  "len": 24,
+  "sha256": "82e020c57d413e95403957ff0afefd97336e78beb9a8b6d3aa9cc32ffbd6a84c"
+ },
  "mfsk_description": {
   "head": "0223014000f0001e",
   "len": 8,
@@ -396,6 +430,11 @@
   "head": "000ea000f00401beef02001388012c00",
   "len": 127,
   "sha256": "dd512f98c29e9eaa7d8f8ea2805f76459972434ee8e23be22f60bf7c1450a4bf"
+ },
+ "mfsk_message_link": {
+  "head": "000ea000f00401beef02001388012c00",
+  "len": 127,
+  "sha256": "46d2bcd02076bd5ed733d4d99ec67bd9c9b466362f24aa58dd0a1bea9321dce4"
  },
  "mfsk_record_koi8u": {
   "head": "33b7d6c1cb20bdc1d7c120a43a205068",
@@ -562,6 +601,26 @@
   "len": 826368,
   "sha256": "858d9d32fbb04eefb3295366b060ba6ee821f8093efa46ac55f3d2224a7ccd8f"
  },
+ "room_qpsk_x3_block": {
+  "head": [
+   0.000018792,
+   0.000426113,
+   0.001941183,
+   0.005265522
+  ],
+  "len": 97920,
+  "sha256": "22c4620f1bf9db6790737cf9b7a9426e883540352c0859e556aae28f96ce8e89"
+ },
+ "room_qpsk_x7_block": {
+  "head": [
+   -5.819e-6,
+   -0.000121096,
+   -0.000559256,
+   -0.001571401
+  ],
+  "len": 65280,
+  "sha256": "e479d81824717ee274ce062c03ef62dedaac807a9a064681bc631901e80d4930"
+ },
  "ultra_fsk16_short_block": {
   "head": [
    4.136e-6,
@@ -571,6 +630,16 @@
   ],
   "len": 66048,
   "sha256": "2ef1758f830783ac697546fb1dd1bf45ef96403505b53278bc2a5b096928272f"
+ },
+ "ultra_qpsk_x3_block": {
+  "head": [
+   0.000121086,
+   0.001187688,
+   0.003378217,
+   0.006414918
+  ],
+  "len": 95040,
+  "sha256": "d72775b8aaae46eae4d9135b0d92ef9437f003aa54382f86587eeb636dfdcee0"
  },
  "ultra_room_fsk64_block": {
   "head": [

@@ -180,6 +180,7 @@ enum class Ico(val stroke: Float, vararg val paths: Pair<String, Boolean>) {
     ShieldW(2f, SHIELD to false, "M12 8v5M12 16v.3" to false),
     Img(1.8f, "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" to false,
         "M3 16l5-5 4 4 3-3 6 6" to false, "M14.4 9a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0" to false),
+    Pin(1.8f, "M12 21s-7-6.5-7-11.5a7 7 0 0 1 14 0c0 5-7 11.5-7 11.5z" to false, "M9.5 9.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0" to false),
     File(1.8f, "M6 2h8l5 5v15H6z" to false, "M14 2v5h5" to false),
     Chev(2.4f, "M9 4.5l7.5 7.5-7.5 7.5" to false),
     Wave(2f, "M3 12h3l3-7 4 14 3-7h5" to false),

@@ -88,6 +88,7 @@ import org.phonon.ui.Lang
 import org.phonon.ui.LinkLine
 import org.phonon.ui.LinkModel
 import org.phonon.ui.PictureViewer
+import org.phonon.ui.Place
 import org.phonon.ui.RxModel
 import org.phonon.ui.RxPacketStrip
 import org.phonon.ui.Settings
@@ -97,6 +98,7 @@ import org.phonon.ui.Talk
 import org.phonon.ui.Talks
 import org.phonon.ui.drawPacketStrip
 import org.phonon.ui.fieldHeight
+import org.phonon.ui.UiHooks
 import org.phonon.ui.tr
 import org.phonon.ui.trf
 import java.io.File
@@ -221,6 +223,7 @@ internal fun TalkRow(t: Talk, chosen: Boolean, more: String = "", onClick: () ->
 }
 
 private fun lineWords(l: LinkLine) = when (l.kind) {
+    "text" -> Place.of(l.text)?.let { tr("Place") + ": ${it.degrees}" } ?: l.text
     "picture" -> tr("Picture") + if (l.text.isNotEmpty()) ": ${l.text}" else ""
     else -> l.text.ifEmpty { tr("File") }
 }.replace('\n', ' ')
@@ -483,7 +486,7 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
             .border(1.dp, t.line, shape).then(taps).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (to != null) Quote(to, onQuote)
             when (l.kind) {
-                "text" -> Words(l.text, wide)
+                "text" -> Place.of(l.text)?.let { PlaceCard(it, l.mine) } ?: Words(l.text, wide)
                 "picture" -> Head(Ico.Img, l.text.ifEmpty { tr("Picture") })
                 else -> Head(Ico.File, l.text.ifEmpty { tr("A message or a file is coming") })
             }
@@ -491,6 +494,40 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
             if (l.state == "coming" || l.state == "sending" && l.of > 0) Packets(l)
             else if (how) HowItCame(l)
             Foot(l, here) { how = !how }
+        }
+    }
+}
+
+/** A place: where, how exactly, and how far from us, if we have asked for our own place since the start. */
+@Composable
+private fun PlaceCard(p: Place, mine: Boolean) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Head(Ico.Pin, p.degrees.replace(",", ", "))
+    val far = LinkModel.here?.takeIf { !mine }?.let { Place.way(it, p) } ?: ""
+    val words = listOf(far, p.error?.let { "±$it " + tr("m") } ?: "").filter { it.isNotEmpty() }.joinToString(" · ")
+    if (words.isNotEmpty()) Text(words, style = monoStyle(12, color = tok().muted))
+    UiHooks.showPlace?.let { show -> Btn2(tr("On the map"), { if (!show(p)) LinkModel.trouble(tr("There is no map program")) }, Modifier.fillMaxWidth()) }
+}
+
+/** Our place before it goes: it is sent by a tap, once. */
+@Composable
+private fun PlaceSheet() {
+    if (!LinkModel.placing) return
+    val t = tok()
+    Dialog(onDismissRequest = { LinkModel.placeAway() }) {
+        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(t.surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val p = LinkModel.here
+            Head(Ico.Pin, tr("My place"))
+            Text(when {
+                p != null -> p.degrees.replace(",", ", ") + (p.error?.let { " · ±$it " + tr("m") } ?: "")
+                LinkModel.placeWhy.isNotEmpty() -> LinkModel.placeWhy
+                else -> tr("looking for it, up to half a minute")
+            }, style = monoStyle(13, color = if (LinkModel.placeWhy.isNotEmpty()) t.bad else t.fg))
+            Notice(tr("It goes unencrypted: everybody in range can read it."))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn2(tr("Cancel"), { LinkModel.placeAway() }, Modifier.weight(1f))
+                if (LinkModel.placeWhy.isNotEmpty()) Btn2(tr("Try again"), { LinkModel.askPlace() }, Modifier.weight(1f))
+                else Btn2(tr("Send"), { LinkModel.sendPlace() }, Modifier.weight(1f), BtnKind.Primary, icon = Ico.Send, enabled = p != null)
+            }
         }
     }
 }
@@ -613,8 +650,10 @@ private fun DraftSheet() {
                 if (d.length == 0L && d.error.isEmpty()) Text(tr("preparing"), color = t.muted)
             }
             Seg2(LinkModel.PICTURE_SIZES.map { it to it }, SettingsStore.current.linkPicture, { LinkModel.draftSize(it) })
+            Seg2(LinkModel.PICTURE_QUALITIES.map { (q, name) -> q to tr(name) }, SettingsStore.current.linkQuality, { LinkModel.draftQuality(it) })
             // (one line all the time: nothing jumps)
-            Text(if (d.length > 0) listOf(d.size.joinToString("x"), StorageModel.size(d.length), LinkModel.seconds(d.length)?.let(::about) ?: "")
+            Text(if (d.length > 0) listOf(d.size.joinToString("x"), StorageModel.size(d.length), LinkModel.seconds(d.length)?.let(::about) ?: "",
+                if (d.asDocument > 0) trf("b/w: %s", StorageModel.size(d.asDocument)) else "")
                 .filter { it.isNotEmpty() }.joinToString(" · ") else "", style = monoStyle(12, color = t.muted), maxLines = 1)
             if (d.error.isNotEmpty()) Notice(d.error, bad = true)
             OutlinedTextField(words, { words = LinkModel.captionOf(it) }, Modifier.fillMaxWidth().sendsOnCtrlEnter { send() },
@@ -660,6 +699,7 @@ private fun stateWords(l: LinkLine, here: Boolean): String = when (l.state) {
 @Composable
 private fun Write(t: Talk) {
     DraftSheet()
+    PlaceSheet()
     fun send() { LinkModel.sendText(t.typed); t.typed = "" }
     (t.edits ?: t.answers)?.let { l ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -678,6 +718,7 @@ private fun Write(t: Talk) {
             DropdownMenu(open, { open = false }) {
                 DropdownMenuItem({ Text(tr("Picture")) }, { open = false; LinkModel.pickPicture() }, leadingIcon = { Icon2(Ico.Img) })
                 DropdownMenuItem({ Text(tr("File")) }, { open = false; LinkModel.pickFile() }, leadingIcon = { Icon2(Ico.File) })
+                if (UiHooks.place != null) DropdownMenuItem({ Text(tr("My place")) }, { open = false; LinkModel.askPlace() }, leadingIcon = { Icon2(Ico.Pin) })
             }
         }
         OutlinedTextField(t.typed, { t.typed = it }, Modifier.weight(1f).sendsOnCtrlEnter { if (t.typed.isNotBlank()) send() }, placeholder = { Text(tr("Message")) }, maxLines = 6)

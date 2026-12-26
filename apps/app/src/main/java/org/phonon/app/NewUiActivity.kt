@@ -39,6 +39,7 @@ class NewUiActivity : ComponentActivity() {
      */
     private companion object Waiting {
         var micAnswer: ((Boolean) -> Unit)? = null
+        var placeAnswer: ((Boolean) -> Unit)? = null
         var picked: ((ByteArray?, String?) -> Unit)? = null
         var manyPicked: ((List<Incoming.Item>) -> Unit)? = null
         var streamPicked: ((java.io.InputStream?, String?, Long) -> Unit)? = null
@@ -53,6 +54,11 @@ class NewUiActivity : ComponentActivity() {
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         micAnswer?.invoke(ok)
         micAnswer = null
+    }
+    /** (Android asks: exact, approximate, or not at all; approximate will do) */
+    private val askPlace = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
+        placeAnswer?.invoke(got.values.any { it })
+        placeAnswer = null
     }
     /** Android 13+: without this permission the listening notification stays hidden. */
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -229,6 +235,17 @@ class NewUiActivity : ComponentActivity() {
                 false
             } else runCatching { UpdateNotice.post(app, title, text, url) }
                 .onFailure { android.util.Log.w("phonon", "update notification", it) }.isSuccess
+        }
+        UiHooks.place = { done ->
+            val may = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            val go = { ok: Boolean -> if (ok) Whereabouts.once(app, done) else done(null, org.phonon.ui.tr("The app may not know the place")) }
+            if (may.any { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }) go(true)
+            else { placeAnswer = go; askPlace.launch(may.toTypedArray()) }
+        }
+        UiHooks.showPlace = { p ->
+            // (the place twice: the first is where the map goes, the second puts a pin there)
+            val uri = android.net.Uri.parse("geo:${p.degrees}?q=${p.degrees}")
+            runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }.isSuccess
         }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
         UiHooks.openStream = { mime, cb -> streamPicked = cb; pickStream.launch(mime) }

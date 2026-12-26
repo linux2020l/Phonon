@@ -22,6 +22,14 @@
    "air-256qam  (93.8 kbit/s, ~4 s/4 kB)"
   ],
   [
+   "wide-room-1024qam",
+   "wide-room-1024qam  (114.4 kbit/s, ~4 s/4 kB)"
+  ],
+  [
+   "wide-room-256qam",
+   "wide-room-256qam  (91.6 kbit/s, ~4 s/4 kB)"
+  ],
+  [
    "wide-room-64qam",
    "wide-room-64qam  (68.7 kbit/s, ~5 s/4 kB)"
   ],
@@ -46,6 +54,10 @@
    "ultra-4096qam  (19.3 kbit/s, ~6 s/4 kB)"
   ],
   [
+   "ultra-room-1024qam",
+   "ultra-room-1024qam  (17.6 kbit/s, ~6 s/4 kB)"
+  ],
+  [
    "air-qpsk",
    "air-qpsk  (26.0 kbit/s, ~7 s/4 kB)"
   ],
@@ -60,6 +72,10 @@
   [
    "narrow-256qam",
    "narrow-256qam  (12.5 kbit/s, ~7 s/4 kB)"
+  ],
+  [
+   "ultra-room-256qam",
+   "ultra-room-256qam  (14.0 kbit/s, ~8 s/4 kB)"
   ],
   [
    "ultra-256qam",
@@ -431,10 +447,20 @@
    "description": "QPSK with every bit sent 5 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header",
    "info": "QPSK with every bit sent 5 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~200 bit/s of a file; a block lasts 4 s; the devices must not move (walking: FSK)"
   },
+  "ultra-room-1024qam": {
+   "analog": false,
+   "description": "OFDM 1024QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
+   "info": "OFDM 1024QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc23, ultra header, depth 5, repair 20%\nEXPERIMENTAL: near ultrasound, 1.7 times ultra-room-64qam's speed for 8 dB more; the phone at the speaker, both still; measured in simulation only"
+  },
   "ultra-room-16qam": {
    "analog": false,
    "description": "OFDM 16QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
    "info": "OFDM 16QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-16qam for a room's echo at 2-3 m, the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet"
+  },
+  "ultra-room-256qam": {
+   "analog": false,
+   "description": "OFDM 256QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
+   "info": "OFDM 256QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, 1.3 times ultra-room-64qam's speed for 4.5 dB more; close, both still; measured in simulation only"
   },
   "ultra-room-64qam": {
    "analog": false,
@@ -456,10 +482,20 @@
    "description": "OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
    "info": "OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
   },
+  "wide-room-1024qam": {
+   "analog": false,
+   "description": "OFDM 1024QAM (wide room), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
+   "info": "OFDM 1024QAM (wide room), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 10%\nEXPERIMENTAL: 1.7 times wide-room-64qam's speed for 8 dB more; the phone at the speaker, both still; measured in simulation only"
+  },
   "wide-room-16qam": {
    "analog": false,
    "description": "OFDM 16QAM (wide room), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
    "info": "OFDM 16QAM (wide room), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 48, repair 10%\nEXPERIMENTAL (this build only): air-16qam's speed at 1-3 m, where air-16qam loses to the echo; keep the phone still; measured in simulation only"
+  },
+  "wide-room-256qam": {
+   "analog": false,
+   "description": "OFDM 256QAM (wide room), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
+   "info": "OFDM 256QAM (wide room), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 10%\nEXPERIMENTAL: 1.4 times wide-room-64qam's speed for 4.5 dB more; about 1 m in a quiet room; keep the phone still; measured in simulation only"
   },
   "wide-room-64qam": {
    "analog": false,
@@ -472,6 +508,6 @@
    "info": "OFDM QPSK (wide room), 3126 carriers x 6.25 Hz, 300-19988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 24, repair 10%\nEXPERIMENTAL (this build only): air-qpsk's speed at 1-3 m; keep the phone still; measured in simulation only"
   }
  },
- "rx_version": "RX-58",
- "tx_version": "TX-28"
+ "rx_version": "RX-59",
+ "tx_version": "TX-29"
 }

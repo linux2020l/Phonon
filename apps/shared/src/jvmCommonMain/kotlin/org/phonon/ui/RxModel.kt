@@ -92,6 +92,11 @@ object UiHooks {
      *  pictures under Pictures/Phonon, the rest under Download/Phonon); returns a line for
      *  the screen, or throws. null: this platform has no gallery (the PC: Show in folder). */
     var saveToGallery: ((file: java.io.File) -> String)? = null
+    /** Where the device is, asked once (the user is asked for the permission first): the place, or why there is none.
+     *  null: this device cannot tell (the PC). */
+    var place: ((done: (Place?, why: String) -> Unit) -> Unit)? = null
+    /** Show a place in the device's map program; false: it has none. null: it cannot (the PC). */
+    var showPlace: ((Place) -> Boolean)? = null
     /** A newer version is out (UpdateCheck): a system notification whose click opens [url]
      *  (always under UpdateCheck.RELEASES). Returns whether it could be shown (Android
      *  without the notification permission: false, so it is tried again another day). */
@@ -490,8 +495,6 @@ object RxModel {
             runCatching { rx?.flush() }
             queue.clear()               // deletes the disk file, if one was needed
             post {
-                listening = false
-                stopping = false
                 // (sound the app could not keep up with: said, never hidden; ChunkPump)
                 val lost = recorder.lostMs
                 org.phonon.app.AppLog.event("listen: stop after %.0f s, %.0f ms lost%s".format(java.util.Locale.US, heard, lost, stopNote))
@@ -499,6 +502,9 @@ object RxModel {
                     (if (wavNames.isEmpty()) "" else "; audio saved: " + wavNames.joinToString(", ")) +
                     (if (fileNote.isEmpty()) "" else "; $fileNote") + stopNote +
                     (if (lost > 0) "; " + trf("%.0f ms of sound lost: the app fell behind", lost) else "")
+                // (after the line: who sees that listening is over finds why beside it)
+                listening = false
+                stopping = false
                 UiHooks.listeningChanged(false)
             }
         }

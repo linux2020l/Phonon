@@ -43,8 +43,8 @@ class ModemFoldersTest {
         val room = fs[1].modems.map { it.id }
         val rfsk = listOf("room-fsk64", "room-fsk256")
         // wide-room (EXPERIMENT) there too, the faster ones above room's
-        assertEquals(listOf("wide-room-64qam" to "64QAM wide", "wide-room-16qam" to "16QAM wide", "wide-room-qpsk" to "QPSK wide",
-            "room-qpsk" to "QPSK", "room-bpsk" to "BPSK"), fs[1].modems.take(5).map { it.id to t.nameInFolder(fs[1], it) })
+        assertEquals(listOf("wide-room-1024qam" to "1024QAM wide", "wide-room-256qam" to "256QAM wide", "wide-room-64qam" to "64QAM wide", "wide-room-16qam" to "16QAM wide", "wide-room-qpsk" to "QPSK wide",
+            "room-qpsk" to "QPSK", "room-bpsk" to "BPSK"), fs[1].modems.take(7).map { it.id to t.nameInFolder(fs[1], it) })
         assertEquals(rfsk, room.takeLast(2))
         // QPSK with every bit repeated (EXPERIMENT; the author, 2026-12-25: set apart as FSK is) before them
         assertEquals(listOf("room-qpsk-x3", "room-qpsk-x6", "room-qpsk-x11", "room-qpsk-x23"), room.dropLast(2).takeLast(4))

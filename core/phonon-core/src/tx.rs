@@ -44,14 +44,14 @@ fn more_robust_base(base: &str) -> &str {
         "narrow-16qam" => "narrow-qpsk", "narrow-qpsk" => "narrow-bpsk", "narrow-bpsk" => "fsk4",
         "fsk4" => "fsk4",
         "room-qpsk" => "room-bpsk", "room-bpsk" => "room-bpsk",
-        "wide-room-64qam" => "wide-room-16qam", "wide-room-16qam" => "wide-room-qpsk", "wide-room-qpsk" => "room-qpsk",
+        "wide-room-1024qam" => "wide-room-256qam", "wide-room-256qam" => "wide-room-64qam", "wide-room-64qam" => "wide-room-16qam", "wide-room-16qam" => "wide-room-qpsk", "wide-room-qpsk" => "room-qpsk",
         "air-16qam" => "air-qpsk", "air-qpsk" => "air-bpsk", "air-bpsk" => "air-bpsk",
         "air-64qam" => "air-16qam", "air-256qam" => "air-64qam", "air-1024qam" => "air-256qam",
         "air-4096qam" => "air-1024qam", "air-1024qam-lo64" => "air-256qam",
         "ultra-4096qam" => "ultra-1024qam", "ultra-1024qam" => "ultra-256qam",
         "ultra-256qam" => "ultra-64qam", "ultra-64qam" => "ultra-16qam", "ultra-16qam" => "ultra-qpsk",
         "ultra-qpsk" => "ultra-bpsk", "ultra-bpsk" => "ultra-bpsk",
-        "ultra-room-64qam" => "ultra-room-16qam", "ultra-room-16qam" => "ultra-room-qpsk", "ultra-room-qpsk" => "ultra-room-bpsk",
+        "ultra-room-1024qam" => "ultra-room-256qam", "ultra-room-256qam" => "ultra-room-64qam", "ultra-room-64qam" => "ultra-room-16qam", "ultra-room-16qam" => "ultra-room-qpsk", "ultra-room-qpsk" => "ultra-room-bpsk",
         "ultra-room-bpsk" => "ultra-room-bpsk",
         other => other,
     }
@@ -248,10 +248,14 @@ impl TxParams {
 
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
     /// profile's default_depth (narrow 8, others 4; FSK 4), or the smallest DEPTH_STEPS value whose
-    /// block lasts min_block_symbols symbols when the profile has one (air, room, wide-room).
+    /// block lasts min_block_symbols symbols when the profile has one (air, room, wide-room). ultra-room-1024qam: 5, as
+    /// many symbols as 4 take, so a quarter faster (with 4 it was no faster than 256QAM).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
         let need = m.profile.min_block_symbols;
+        if self.modem == "ultra-room-1024qam" {
+            return 5;
+        }
         if need == 0 {
             return m.profile.default_depth;
         }

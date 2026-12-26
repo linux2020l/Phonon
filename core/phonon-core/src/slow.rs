@@ -1,4 +1,4 @@
-//! The slow OFDM (EXPERIMENT exp/slow-ofdm, not in PROTOCOL): room-qpsk-x3 .. -x23 (500-2500 Hz, for rooms) and
+//! The slow OFDM (PROTOCOL 20, experimental): room-qpsk-x3 .. -x23 (500-2500 Hz, for rooms) and
 //! ultra-qpsk-x3 .. -x21 (17.5-19.5 kHz). Between the M-FSK modems and the OFDM ones: every bit of a codeword goes
 //! out several times on other carriers and at other times, and the receiver, which knows the channel from
 //! pilots, adds the copies up in phase. M-FSK cannot: an echo's notches cost it 5-7 dB (notes, 2026-12-24).
@@ -99,13 +99,15 @@ impl Mode {
 /// The modulator of a band (its IFFT, PAPR reduction and symbol joints are ofdm.rs's).
 fn modem(ultra: bool) -> &'static OfdmModem {
     static M: [OnceLock<OfdmModem>; 2] = [OnceLock::new(), OnceLock::new()];
-    M[ultra as usize].get_or_init(|| {
-        let (fft_size, cp) = shape(ultra);
-        let p = Profile { name: "slow", band_hz: (500.0, 2500.0), cp, backoff: 480, early_backoff: None, wola: 48, freq_smooth: 1,
-                          fft_size, pilot_spacing: PS, min_block_symbols: 0, default_depth: 1, time_smooth: 1,
-                          timing_per_symbol: false, long_time_smooth: None, notch_hz: None };
-        OfdmModem::new(p, modulation("qpsk").expect("qpsk exists"), Some(4.0), None)
-    })
+    M[ultra as usize].get_or_init(|| modem_at(ultra, Some(4.0)))
+}
+
+fn modem_at(ultra: bool, papr_db: Option<f64>) -> OfdmModem {
+    let (fft_size, cp) = shape(ultra);
+    let p = Profile { name: "slow", band_hz: (500.0, 2500.0), cp, backoff: 480, early_backoff: None, wola: 48, freq_smooth: 1,
+                      fft_size, pilot_spacing: PS, min_block_symbols: 0, default_depth: 1, time_smooth: 1,
+                      timing_per_symbol: false, long_time_smooth: None, notch_hz: None };
+    OfdmModem::new(p, modulation("qpsk").expect("qpsk exists"), papr_db, None)
 }
 
 fn sign(bit: u32) -> f64 {
@@ -138,10 +140,18 @@ fn turned(sf: u32, i: usize) -> f64 {
 
 /// One block's audio at 48 kHz: its 127 (a frame: 24) message bytes in. None: the wrong length.
 pub fn modulate_block(message: &[u8], sf: u32) -> Option<Vec<f64>> {
+    modulate_by(message, sf, modem(mode(sf)?.ultra))
+}
+
+/// ... without the PAPR reduction, which is the transmitter's own affair: the test vectors (PROTOCOL 20).
+pub fn modulate_block_plain(message: &[u8], sf: u32) -> Option<Vec<f64>> {
+    modulate_by(message, sf, &modem_at(mode(sf)?.ultra, None))
+}
+
+fn modulate_by(message: &[u8], sf: u32, o: &OfdmModem) -> Option<Vec<f64>> {
     let m = mode(sf)?;
     let cw = m.block.code().encode(message)?;
     let bit = |i: usize| { let b = source(m.block, i); sign((cw[b / 8] >> (7 - b % 8)) as u32) * turned(sf, i) * FRAC_1_SQRT_2 };
-    let o = modem(m.ultra);
     let nc = o.carriers.len();
     let mut i = 0;
     let grid: Vec<Complex64> = (0..m.n_sym * nc).map(|c| {

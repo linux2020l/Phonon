@@ -206,6 +206,17 @@ class LinkTest : RxRig() {
         assertEquals("Тестова картка", p.rx.pictureCaption())
         assertEquals("card.png" to d.size, File(mine().last().file).let { it.name to org.phonon.app.PlatformImages.bounds(it.readBytes())?.toList() })
         assertTrue(p.rx.av1Png().isNotEmpty())
+        // the same in black and white, with a caption too: a few times shorter, only the two colours arrive
+        val colour = mine().last().let { d.length }
+        user { LinkModel.draftQuality(0); LinkModel.attach(File("../../samples/test_card.png").readBytes(), "plan.png") }
+        val bw = LinkModel.draft!!
+        until("encoded in black and white") { bw.length > 0 }
+        assertTrue(bw.length < colour, "${bw.length} of $colour")
+        user { LinkModel.sendDraft("План"); LinkModel.draftQuality(LinkModel.PICTURE_QUALITIES[1].first) }
+        talk(p, "our plan", 120.0) { mine().last().let { it.text == "План" && it.state == "delivered" } }
+        assertEquals("План", p.rx.pictureCaption())
+        val plan = org.phonon.app.PlatformImages.decode(p.rx.av1Png())!!
+        assertEquals(setOf(0, 0xFFFFFF), plan.argb.map { it and 0xFFFFFF }.toSet())
         p.tx.encodeFile(ByteArray(700) { (it * 31 % 251).toByte() }, "a.bin", false, "room-qpsk")
         p.rx.linkContent(p.tx, "a.bin")
         talk(p, "their file") { theirs().size == 2 && theirs().last().state == "" }
@@ -243,7 +254,7 @@ class LinkTest : RxRig() {
         assertTrue(RxModel.listening)
         val more = talk(p, "the listening over") { !RxModel.listening }
         assertTrue(more in 8.0..16.0, "$more s after the goodbye")
-        assertEquals(3 to 3, p.count("received") to p.count("delivered"))
+        assertEquals(4 to 3, p.count("received") to p.count("delivered"))
         val log = log()
         for (w in listOf("heard call ", "our user answers", "say answer ", "send ", "the speaker is quiet at ", "heard receipt ", "delivered ", "heard a burst of ", "received ", "our user ends it"))
             assertTrue(log.any { it.startsWith(w) }, "\"$w\" is not in the log: $log")

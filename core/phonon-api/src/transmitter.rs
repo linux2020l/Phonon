@@ -912,12 +912,14 @@ impl Transmitter {
         let t = self.tx();
         match (&t.strips, &t.file_plain) {
             (Some((stream, l, None, codec)), _) if caption.is_empty() => Ok((*l, stream.clone(), *codec)),
-            (Some((stream, l, Some(preview), codec)), _) => {
+            // (without a preview, as every black-and-white one: its length is 0)
+            (Some((stream, l, preview, codec)), _) => {
+                let preview = preview.as_ref().map_or(&[][..], |p| p);
                 let joined = ic::picture::join_preview(caption, preview, stream)
                     .ok_or_else(|| invalid(format!("a caption has at most {} bytes", ic::picture::CAPTION_MAX)))?;
-                Ok((Layout { cols: 0, ..*l }, Arc::new(joined), *codec))
+                Ok((Layout { mode: ic::picture::LAYOUT_STREAM_PREVIEW, cols: 0, ..*l }, Arc::new(joined), *codec))
             }
-            (_, Some(_)) | (Some(_), _) if !caption.is_empty() => Err(invalid("a caption goes with a picture that has a preview")),
+            (_, Some(_)) if !caption.is_empty() => Err(invalid("a caption goes with a picture")),
             (None, Some(bytes)) => Ok((file_layout(1), bytes.clone(), ic::packet::CODEC_FILE)),
             _ => Err(state("the link takes a picture in strips, or a file")),
         }

@@ -457,24 +457,22 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     M-FSK messages (`header::link_mask`, no bits): the link takes only its own, a stranger's goes to Receive, nobody else reads the link's. No encryption.
   - The sender remembers a step that brought nothing: 4 good bursts, or a partner heard 4 dB better, before it is tried again, by a short burst.
   - The packet map stays with a message and is shown by a tap on its time and modem; the call's card counts the seconds left.
-  - **To do (the author): ultra-room-256qam and denser**, together with the dense QAM below; ultra-256qam stays the link's last step until then.
+  - **To do (the author): ultra-room-256qam and denser**, together with the dense QAM below; done, see below.
 
-  **Dense QAM for a room, and movement** (the author, 2026-12-26; not begun, a design first). wide-room has qpsk, 16qam, 64qam, ultra-room
-  the same; to try 256qam and denser in both. If wide-room is as good as air at every density, air-* goes and its tab is joined with "close range".
-  - Peaks: the clipping of the transmitter sets the best SNR a block can show, and 256qam needs more than that: clip less, play softer.
-  - Movement: an even speed stretches the whole sound, and the receiver could measure that within a block and take it back (no change
-    on air): first. Paths that move differently cannot be put right so: denser pilots or a shorter symbol, both cost speed.
+  **Dense QAM for a room, 2026-12-26** (the author: 256qam and denser; DECISIONS B34; simulated, **to be tried live**): wide-room-256qam (5352 bytes/s in the
+  link, 24.3 dB) and -1024qam (6244, 28 dB), ultra-room-256qam (780, 16.6 dB) and -1024qam (976, 19.7 dB). The link's ladders end with the 256qam ones
+  (LINK_VERSION 6); 1024qam is a one-way modem until it has passed live. About 1 m, both lying still: from across a room and in an echo of 0.4 s nothing over 64qam
+  passes. If wide-room is as good as air at every density, air-* goes and its tab is joined with "close range".
+  - **Movement breaks them all** (open, the author: separately): an even speed stretches the whole sound, and the receiver could measure that within a block and take it
+    back (no change on air): first. Paths that move differently cannot be put right so: denser pilots or a shorter symbol, both cost speed.
+  - Peaks: 4096qam needs more than our clipping leaves (33 dB); no room passed it: dropped.
   - To check with it: the single blocks lost in runs 56 and 57.
 
-  **To add to the link** (the author, 2026-12-25; each: a design first):
-  - **Each other's location**: send where I am to the partner, on a tap. Two coordinates to about a metre are 7 bytes, so it could go
-    in one service frame, like a short text. To decide: once or repeated while walking; what the screen shows without internet
-    (distance and bearing, a pin on an offline map later); the PC has no GPS (typed in, or only receives). It goes in the clear,
-    everybody in range hears it: never without a tap, and the app says so. A new kind of frame: LINK_VERSION + 1.
-  - **How strongly a picture is compressed**: the sheet before sending has only the size (240p / 480p / 720p), the AV1 quality is
-    fixed at 50 (`LinkModel.PICTURE_QUALITY`). A choice beside it, with the bytes and the seconds it gives.
-  - **The 1-bit codec for a picture** (codec 4, PROTOCOL 10.3, "bw-N"): Transmit has it, with its hint "looks like a document"; the
-    link always sends AV1 (`LinkModel.PICTURE_MODE`). The same choice in the sheet, for documents, schematics and screenshots.
+  **Added to the link 2026-12-26** (the author's wishes of the day before; to be tried live):
+  - **A location**, on a tap (DECISIONS J5): an ordinary text `geo:LAT,LON;u=M`; the partner sees a card with the distance and the bearing and can open a map. The Android app finds
+    the place itself (up to 30 s, no library of Google's); the PC only receives. Not tried on a phone yet. Left: repeated while walking, an offline map.
+  - **How strongly a picture is compressed**: Shorter / Normal / Sharper (AV1 quality 30 / 50 / 70) in the sheet before sending, with the bytes and the seconds; kept for the next one.
+  - **B/W** in the same row: the 1-bit codec for documents and schematics, with a caption, without a preview.
 
 ## 2. Release 1.0
 

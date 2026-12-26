@@ -55,9 +55,10 @@ data class LinkLine(
     val modem: String = "",
     /** a coming picture's size: its place is there before it is */
     val size: List<Int> = listOf(0, 0),
-    /** ours, not delivered yet: the file it is made from, and a picture's largest size */
+    /** ours, not delivered yet: the file it is made from, a picture's largest size and its AV1 quality (0: black and white) */
     val source: String = "",
     val box: String = "",
+    val quality: Int = LinkModel.PICTURE_QUALITY,
     /** ours: the number the partner knows it by, once it was handed to the core ([id] is only until it is delivered) */
     val air: Int = -1,
     /** the line this one answers ([n]); 0: none */
@@ -106,8 +107,12 @@ class LinkDraft internal constructor(internal val bytes: ByteArray, internal val
     var error by mutableStateOf("")
         internal set
     internal var png = ByteArray(0)
-    /** the size it was asked in */
+    /** the size and the quality it was asked in */
     internal var box = ""
+    internal var quality = 0
+    /** bytes in black and white, if it looks like a document; 0: it does not */
+    var asDocument by mutableStateOf(0L)
+        internal set
 
     private var tx: CoreTransmitter? = CoreTransmitter()
     /** [f] with what holds the encoded picture; null: it is gone. One at a time. */
@@ -142,16 +147,20 @@ object LinkModel {
     private const val LAST_WORD_S = 12.0
     /** Pictures go as AV1 in strips with a preview: all of it shows blurred first, then sharp from the top. */
     private const val PICTURE_MODE = "av1-8p"
+    /** Documents, schematics: only black and white (codec 4), a few times shorter, no preview. */
+    private const val PICTURE_DOCUMENT = "bw-8"
     /** About a burst at its longest, and the turn to a receipt and back: for [seconds]. */
     private const val BURST_S = 45.0
     private const val REPLY_S = 4.0
     /** The pause before a reply without a radio: nothing has to be switched. */
     private const val PAUSE_AIR_S = 0.5
-    private const val PICTURE_QUALITY = 50
+    internal const val PICTURE_QUALITY = 50
     /** Bytes of UTF-8 a caption can have (the core's picture::CAPTION_MAX, less link::MARK_LETTERS). */
     const val CAPTION_MAX = 251
     /** The sizes a picture can go in, at most (CorePictures.sizePresets). */
     val PICTURE_SIZES = listOf("240p", "480p", "720p")
+    /** AV1's quality; 0: black and white. */
+    val PICTURE_QUALITIES = listOf(30 to "Shorter", PICTURE_QUALITY to "Normal", 70 to "Sharper", 0 to "B/W")
 
     var view by mutableStateOf(LinkView())
         internal set                                     // (a test shows a state of its own)
@@ -215,9 +224,16 @@ object LinkModel {
         val t = open ?: return
         if (text.isBlank()) return
         error = ""
-        val old = t.edits
-        if (old != null) edit(t, old, text.trim()) else add(t, "text", text.trim(), LinkLine(0, "", true, "", 0, re = answered(t)))
+        val old = t.edits ?: return sendWords(text.trim())
+        edit(t, old, text.trim())
         t.edits = null
+        next()
+    }
+
+    private fun sendWords(words: String) {
+        val t = open ?: return
+        error = ""
+        add(t, "text", words, LinkLine(0, "", true, "", 0, re = answered(t)))
         next()
     }
 
@@ -233,7 +249,7 @@ object LinkModel {
     fun justWrite() { open?.let { if (it.edits != null) it.typed = ""; it.answers = null; it.edits = null } }
 
     /** Ours that did not go yet, or that the partner has and knows by its number: a text of ours half-way is neither. */
-    fun canChange(l: LinkLine): Boolean = l.mine && l.kind == "text" && (notBegun(l) || atPartner(l))
+    fun canChange(l: LinkLine): Boolean = l.mine && l.kind == "text" && Place.of(l.text) == null && (notBegun(l) || atPartner(l))
 
     private fun notBegun(l: LinkLine) = l.mine && l.id < 0 && (l.state == "waiting" || l.state == "failed") && handing != l.n
     private fun atPartner(l: LinkLine) = l.mine && l.state == "delivered" && open?.named(l.key, true)?.n == l.n
@@ -288,6 +304,38 @@ object LinkModel {
         draft?.let(::encode)
     }
 
+    fun draftQuality(quality: Int) {
+        SettingsStore.update { it.copy(linkQuality = quality) }
+        draft?.let(::encode)
+    }
+
+    // ---- our place, on a tap only: the partner and everybody who listens gets it
+
+    /** Where we are, on its sheet; null: not asked. */
+    var here by mutableStateOf<Place?>(null)
+        private set
+    /** The sheet is open: with no [here] yet the device looks for it, or [placeWhy] says why not. */
+    var placing by mutableStateOf(false)
+        private set
+    var placeWhy by mutableStateOf("")
+        private set
+
+    fun askPlace() {
+        val ask = UiHooks.place ?: return
+        placing = true
+        placeWhy = ""
+        here = null                                      // (an old one is not where we are now)
+        ask { p, why -> RxModel.post { if (placing) { here = p; placeWhy = if (p == null) why.ifEmpty { tr("The place is not known") } else "" } } }
+    }
+
+    fun placeAway() { placing = false }
+
+    fun sendPlace() {
+        val p = here ?: return
+        placing = false
+        sendWords(p.words)
+    }
+
     fun draftAway() {
         draft?.let(::letGo)
         draft = null
@@ -299,16 +347,17 @@ object LinkModel {
     private fun encode(d: LinkDraft) {
         d.length = 0
         d.error = ""
-        val size = SettingsStore.current.linkPicture
+        val (size, quality) = SettingsStore.current.let { it.linkPicture to it.linkQuality }
         drafts.submit {
             var why = ""
             try {
-                val c = d.use { picture(it, d.bytes, size) } ?: return@submit
+                val c = d.use { picture(it, d.bytes, size, quality) } ?: return@submit
                 val png = c.previewPng()
                 val small = png.takeIf { it.isNotEmpty() }?.let { PlatformImages.decode(it) }?.let(::thumbnail)
                 RxModel.post {
-                    if (draft === d && size == SettingsStore.current.linkPicture) {
-                        d.picture = small; d.png = png; d.box = size; d.size = c.sent ?: listOf(0, 0); d.length = c.bytes
+                    if (draft === d && size == SettingsStore.current.linkPicture && quality == SettingsStore.current.linkQuality) {
+                        d.asDocument = c.bilevelBytes ?: 0
+                        d.picture = small; d.png = png; d.box = size; d.quality = quality; d.size = c.sent ?: listOf(0, 0); d.length = c.bytes
                     }
                 }
             } catch (e: OutOfMemoryError) {
@@ -321,9 +370,9 @@ object LinkModel {
         }
     }
 
-    private fun picture(tx: CoreTransmitter, bytes: ByteArray, size: String): org.phonon.app.ContentSet {
+    private fun picture(tx: CoreTransmitter, bytes: ByteArray, size: String, quality: Int): org.phonon.app.ContentSet {
         val box = CorePictures.sizePresets().sizes.firstOrNull { it.name == size }?.limit ?: listOf(854, 480)
-        return Pictures.encodePicture(tx, bytes, PICTURE_MODE, 0, 0, box[0], box[1], PICTURE_QUALITY, false, "")
+        return Pictures.encodePicture(tx, bytes, if (quality > 0) PICTURE_MODE else PICTURE_DOCUMENT, 0, 0, box[0], box[1], if (quality > 0) quality else PICTURE_QUALITY, false, "")
     }
 
     /** The sheet's Send. */
@@ -332,7 +381,7 @@ object LinkModel {
         val d = draft?.takeIf { it.length > 0 } ?: return
         draft = null
         error = ""
-        val n = add(t, "picture", caption.trim(), LinkLine(0, "", true, "", 0, picture = d.picture, size = d.size, box = d.box, re = answered(t)))
+        val n = add(t, "picture", caption.trim(), LinkLine(0, "", true, "", 0, picture = d.picture, size = d.size, box = d.box, quality = d.quality, re = answered(t)))
         ready?.let { letGo(it.second) }                  // (an earlier one goes from its file)
         ready = n to d
         val name = d.name.substringBeforeLast('.').ifEmpty { "picture" }
@@ -737,7 +786,7 @@ object LinkModel {
     private fun fromFile(t: Talk, l: LinkLine, caption: String) {
         try {
             val bytes = File(l.source).readBytes()
-            if (l.kind == "picture") picture(contentTx, bytes, l.box)
+            if (l.kind == "picture") picture(contentTx, bytes, l.box, l.quality)
             else contentTx.encodeFile(bytes, TxModel.airName(l.text, SettingsStore.current.sendFileNames), false, "room-qpsk")
             // (contentTx keeps it until the station has taken it: the next line waits for that)
             ask { r -> take(r, t, l.n) { it.linkContent(contentTx, l.kind, if (l.kind == "picture") caption else "") } }

@@ -223,6 +223,21 @@ class LinkScreenTest : RxRig() {
             onNodeWithText(how, useUnmergedTree = true).assertExists()
         }
         shot("12_pictures_pc", 1280, 800)
+        // our place on its sheet, and the partner's as a card; the coordinates are the city's middle
+        val asked = mutableListOf<(Place?, String) -> Unit>()
+        UiHooks.place = { asked += it }
+        UiHooks.showPlace = { true }
+        try {
+            LinkModel.askPlace()
+            shot("20_place_asked") { onNodeWithText(tr("Send")).assertIsNotEnabled() }
+            asked.single()(Place(50.45010, 30.52340, 12), "")
+            until("the place") { LinkModel.here != null }
+            shot("21_place") { onNodeWithText("50.45010, 30.52340 · ±12 " + tr("m")).assertExists(); onNodeWithText(tr("Send")).assertIsEnabled() }
+            LinkModel.placeAway()
+            lines += LinkLine(24, "text", false, "geo:50.45600,30.53000;u=8", at(14, 9), 14, modem = "room-qpsk-x7")
+            shot("22_their_place") { onNodeWithText(tr("On the map")).assertExists(); onNodeWithText("805 " + tr("m") + ", " + tr("NE") + " (35°) · ±8 " + tr("m")).assertExists() }
+            lines.removeAt(lines.size - 1)
+        } finally { UiHooks.place = null; UiHooks.showPlace = null }
         LinkModel.view = linked(false).copy(speed = 400.0)
         LinkModel.attach(f.readBytes(), "p.png")
         until("encoded") { LinkModel.draft!!.length > 0 }

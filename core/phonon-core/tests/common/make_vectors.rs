@@ -14,7 +14,8 @@
 #![allow(dead_code)]
 
 use phonon_core::header::{self, Carried, Header, Kind, Layout};
-use phonon_core::{analog, filedata, fountain, interleave, ldpc, mfsk, ofdm, packet, receiver, signals};
+use phonon_core::link::{self, Frame};
+use phonon_core::{analog, filedata, fountain, interleave, ldpc, mfsk, ofdm, packet, receiver, signals, slow};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -202,7 +203,7 @@ pub fn vectors() -> Value {
     put("mfsk_message", bytes(&msg));
     let long = mfsk::Block::Long;
     // (the ultrasonic names send the same symbols: the audible ones only; the room ones
-    // their own block, below; the slow OFDM, an experiment, has no tones and no vector yet)
+    // their own block, below; the slow OFDM has no tones: its own vectors at the end)
     for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| !m.0.starts_with("ultra-") && mfsk::block_of(m.0) == long) {
         let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, long).unwrap(), sf, long);
         put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
@@ -236,6 +237,24 @@ pub fn vectors() -> Value {
     // the ultrasonic variant (PROTOCOL 19.6): that block shifted up as 13 says, without
     // the pilot, as ultra-fsk16 sends it
     put("ultra_fsk16_short_block", signal(&signals::ultra_shift(&mfsk::modulate_block(&rec, 4, short).unwrap(), false)));
+
+    // the slow OFDM (PROTOCOL 20): the same long message, without PAPR reduction; the ultrasonic one in the baseband
+    put("mfsk_message_link", bytes(&mfsk::sealed(msg.clone(), 0x1234)));
+    put("room_qpsk_x3_block", signal(&slow::modulate_block_plain(&msg, 104).unwrap()));
+    put("ultra_qpsk_x3_block", signal(&slow::modulate_block_plain(&msg, 114).unwrap()));
+    // the two-way link (PROTOCOL 21): a frame of each type in session 0x1234, the receipt in both blocks of the air
+    let s = 0x1234;
+    let mut map = |f: Frame, name: &str| { let r = f.to_bytes(); put(&format!("link_frame_{name}"), bytes(&r)); r };
+    map(Frame::Call { session: s, kind: link::KIND_AIR, pause: 1, from: "Оля".into(), to: "Петро".into() }, "call");
+    map(Frame::Answer { session: s, step: 5, pause: 0, want: true, from: "Петро".into() }, "answer");
+    map(Frame::Ask { session: s, id: 0xBEEF, silent: 12 }, "ask");
+    let here = link::packet_map(200, |i| !(120..150).contains(&i));
+    let receipt = map(Frame::Receipt { session: s, id: 0xBEEF, missing: 37, symbol: 120, step: 5, want: true, last: false, more: true, map: here }, "receipt");
+    map(Frame::Text { session: s, n: 7, part: 1, more: false, letters: mfsk::koi8u_encode("як справи?").unwrap() }, "text");
+    put("room_qpsk_x7_block", signal(&slow::modulate_block_plain(&receipt, 105).unwrap()));
+    let hop = mfsk::Block::RoomShort;
+    let syms = mfsk::frame_symbols(&mfsk::data_symbols(&receipt, 6, hop).unwrap(), 6, hop);
+    put("link_frame_room_symbols", bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
 
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
     // ones send the air header by their own rule)

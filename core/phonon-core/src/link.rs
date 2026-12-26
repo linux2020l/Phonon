@@ -1,4 +1,4 @@
-//! The two-way link (EXPERIMENT exp/two-way: not in PROTOCOL; ROADMAP 1 "Half-duplex link").
+//! The two-way link (PROTOCOL 21, experimental; ROADMAP 1 "Half-duplex link").
 //!
 //! Two stations on one channel take turns: call -> answer -> data -> receipt "N missing" -> only those again. The
 //! data are ordinary transmissions; the frames of the link itself ([`Frame`]) go in M-FSK short blocks (24 bytes,
@@ -45,7 +45,7 @@ pub const FRAME_FORMAT: u8 = 1;
 /// What both apps must have alike for a link: the frames, the ladders (a step is told by its number), the contents. One more
 /// with every change of these, 1-7 and round again (0: the builds before 2026-12-26). It goes in the call and the answer: a
 /// partner with another one is told so, instead of a link that breaks somewhere later (run 52).
-pub const LINK_VERSION: u8 = 5;
+pub const LINK_VERSION: u8 = 6;
 /// Letters of a name: two names, the type and the session fill the record's 22 bytes.
 pub const NAME_MAX: usize = 9;
 /// Unanswered calls before the station gives up: about a minute, the partner's user has to see the card and tap.
@@ -460,13 +460,13 @@ pub fn late_s(kind: u8) -> f64 {
 type Row = (&'static str, f64, f64, f64, f64);
 const RADIO: [Row; 6] = [("fsk16", -6.6, 0.0, 0.0, f64::INFINITY), ("narrow-bpsk", -2.4, -2.9, 0.0, 12.3), ("narrow-qpsk", 0.6, -2.9, 0.0, 12.6), ("narrow-16qam", 5.4, -5.3, 0.0, 21.7),
                          ("narrow-64qam", 10.3, -5.4, 0.0, 21.8), ("narrow-256qam", 14.6, -6.2, 0.0, 25.6)];
-const AIR: [Row; 7] = [("room-fsk64", -12.0, 0.0, 0.0, f64::INFINITY), ("room-qpsk-x3", -1.0, -3.0, 0.8, 10.65), ("room-bpsk", 2.5, -2.8, 4.4, 10.8), ("room-qpsk", 5.8, -2.9, 4.4, 10.8), ("wide-room-qpsk", 10.7, -2.2, 9.0, 13.3),
-                       ("wide-room-16qam", 15.4, -4.2, 10.4, 19.6), ("wide-room-64qam", 19.8, -5.0, 10.6, 23.2)];
+const AIR: [Row; 8] = [("room-fsk64", -12.0, 0.0, 0.0, f64::INFINITY), ("room-qpsk-x3", -1.0, -3.0, 0.8, 10.65), ("room-bpsk", 2.5, -2.8, 4.4, 10.8), ("room-qpsk", 5.8, -2.9, 4.4, 10.8), ("wide-room-qpsk", 10.7, -2.2, 9.0, 13.3),
+                       ("wide-room-16qam", 15.4, -4.2, 10.4, 19.6), ("wide-room-64qam", 19.8, -5.0, 10.6, 23.2), ("wide-room-256qam", 24.3, -5.8, 9.1, 27.5)];
 /// Measured the same way (the frames: ultra-qpsk-x7 is heard from -8 dB, at a walk of 1 m/s and in echoes; ultra-room-fsk64 from -12, in
 /// echoes, up to 0.3 m/s). The ultra-room modems, for the frames pass where the others' data would not (run 58: in a room's
 /// echo ultra-64qam never came).
 const ULTRA: [Row; 7] = [("ultra-room-fsk64", -12.6, 0.0, 0.0, f64::INFINITY), ("ultra-qpsk-x3", -3.1, -4.4, 0.8, 10.5), ("ultra-room-bpsk", -1.0, -4.5, 0.2, 12.7), ("ultra-room-qpsk", 2.1, -4.7, 0.1, 12.7),
-                         ("ultra-room-16qam", 7.4, -5.8, -0.4, 18.8), ("ultra-room-64qam", 12.1, -6.4, -1.9, 21.6), ("ultra-256qam", 15.8, -7.1, 0.2, 31.1)];
+                         ("ultra-room-16qam", 7.4, -5.8, -0.4, 18.8), ("ultra-room-64qam", 12.1, -6.4, -1.9, 21.6), ("ultra-room-256qam", 16.6, -6.9, -1.9, 26.0)];
 /// The channel's noise can be told from the transmitter's own while it is at most this much weaker (the told SNR scatters by
 /// 0.2-0.3 dB; 6 dB weaker it takes 1 dB off).
 const SEEN_OVER_DB: f64 = 6.0;

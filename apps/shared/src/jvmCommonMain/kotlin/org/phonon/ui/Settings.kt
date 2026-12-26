@@ -105,6 +105,7 @@ data class Settings(
     val linkHand: Boolean = true,              // the radio's PTT is pressed by hand, else by its VOX (a tone first)
     val linkPauseS: Int = 2,                   // a radio: from the partner's end to our first block
     val linkPicture: String = "480p",          // pictures at most this large (CorePictures.sizePresets)
+    val linkQuality: Int = LinkModel.PICTURE_QUALITY, // ... and this good (LinkModel.PICTURE_QUALITIES)
     // the update check (UpdateCheck, DECISIONS I9): on by default, but nothing goes to the
     // network before the user answered the first-start question (updateAsked)
     val updateCheck: Boolean = true,

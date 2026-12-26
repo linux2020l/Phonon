@@ -34,12 +34,12 @@ replaced (text kept at the end).
 | B1 | Own modem, standard everything else | active | |
 | B2 | OFDM for data, 4-FSK only as fallback | active | |
 | B3 | Profiles instead of one modem | active | 2026-11-25 |
-| B4 | Scattered pilots 1 in 4 | active | |
-| B5 | Cyclic prefix per profile | active | |
+| B4 | Scattered pilots 1 in 4 | active; 1 in 6 where enough: B30 | |
+| B5 | Cyclic prefix per profile | active; a room's: B33 | |
 | B6 | Soft decisions with per-carrier and per-symbol weights | active | 2026-11-27 |
 | B7 | PAPR: clip + filter to a target per modulation | active (TX-10); narrow 16QAM waits for a live A/B | 2026-12-10 |
 | B8 | Custom band `@LO-HI` | superseded by B15 | 2026-12-10 |
-| B9 | Doppler pilot tone | active | |
+| B9 | Doppler pilot tone | active; also in wide-room (B33) | |
 | B10 | Near ultrasound as a transverter | active | |
 | B11 | Dense QAM (64-4096QAM) kept experimental | active | |
 | B12 | The 7 kHz notch belongs to every profile | active | 2026-11-26 |
@@ -52,29 +52,39 @@ replaced (text kept at the end).
 | B21 | M-FSK's sequence estimator for a room's echo: BCJR + PSP after the plain ways fail | in use (RX-47) | 2026-12-20 |
 | B22 | room: a failed long block is tried with one delay for the block, not one per symbol | in use (RX-48) | 2026-12-22 |
 | B23 | air / ultra: a failed block or air header is tried with the window in the middle of the prefix | in use (RX-49) | 2026-12-22 |
-| B24 | ultra-room-bpsk / -qpsk / -16qam (32 + 80 ms symbols) and ultra-room-fsk64 | experimental (TX-27 / RX-50) | 2026-12-22 |
+| B24 | ultra-room-bpsk / -qpsk / -16qam (32 + 80 ms symbols) and ultra-room-fsk64 | active; the symbol changed by B33 | 2026-12-22 |
 | B25 | narrow / ultra: a failed block is tried with a longer channel average | in use (RX-51); since RX-58 the last way of B29 | 2026-12-22 |
 | B26 | The soft bits' weights: volume, class, tone, short block | in use (RX-55) | 2026-12-23 |
 | B27 | An impossible clock is not believed; fsk4 follows the drift | in use (RX-56) | 2026-12-23 |
 | B28 | A tone near 7 kHz that is not the pilot: the delay stands still for modems without one | in use (RX-57) | 2026-12-23 |
 | B29 | The channel of every cell from the pilots around it (Wiener), its likeness read from the block | in use (RX-58) | 2026-12-23 |
+| B30 | Pilots 1 in 6 where they are enough | experimental (0.7.0) | 2026-12-24 |
+| B31 | narrow in eight widths, 0.9 to 6 kHz | experimental (0.7.0) | 2026-12-25 |
+| B32 | The slow OFDM: a codeword's bits several times, found by pilots, no header | experimental (0.7.0) | 2026-12-24 |
+| B33 | A room's symbol of 160 + 45 ms: room, wide-room, ultra-room; room-16qam and denser retired | in use (0.7.0) | 2026-12-24 / 26 |
+| B34 | 256QAM and 1024QAM for wide-room and ultra-room | experimental (0.7.0), not tried live | 2026-12-26 |
+| B35 | The ultrasonic tone followed as the likeliest curve | in use (0.7.0) | 2026-12-24 |
 | C1 | Costas-array preamble + blip | active | |
-| C2 | A segment header every ~30 s, three kinds | active | |
+| C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
 | C4 | No frequent sync word; a postamble instead | active | 2026-11-26 |
-| C5 | Header v7: flags and round | active | 2026-11-26 |
+| C5 | Header v7: flags and round | the fields: superseded by C13 | 2026-11-26 |
 | C6 | Rules for adding modems | active | 2026-11-27 |
-| C7 | Header v8: the air header, frequency offset 0 for air | active | 2026-11-27 |
+| C7 | Header v8: the air header, frequency offset 0 for air | active; the frame's length by C13 | 2026-11-27 |
 | C8 | Frequency offset from the cyclic prefixes (RX-13) | active | 2026-12-03 |
 | C9 | The air header for the room modems too (TX-7) | active | 2026-12-03 |
 | C10 | The end of the input is searched too (RX-14) | active | 2026-12-03 |
 | C11 | The look back; a header-less preamble's frequency second (RX-33) | active | 2026-12-17 |
+| C13 | The next format: a polar header of 32 bytes that says the objects' lengths; versions counted anew | in use (0.7.0) | 2026-12-24 |
+| C14 | A header of its own for every ultrasonic OFDM modem | in use (0.7.0) | 2026-12-26 |
+| C15 | A block timed by an echo is tried where its prefixes repeat | in use (0.7.0) | 2026-12-25 |
 | D1 | LDPC with soft decisions, the only packet FEC (RS removed); layered f32 decoder | active | 2026-12-10 |
 | D2 | Fountain code (random linear over GF(2)) | active | |
 | D3 | Interleaving depth by modem | active | 2026-12-12 |
 | D4 | Repair 10 %, 20 % for air and ultra | active | |
 | D5 | Chase combining of repeats | built (RX-23) | 2026-12-12 |
 | D7 | Kept packets in sets; complete only when the image_id fits | active (RX-52) | 2026-12-23 |
+| D8 | Packets without what the header says: 7 bytes instead of 14 | in use (0.7.0) | 2026-12-24 |
 | D6 | Beacon rounds alternate repeats and new symbols | open | 2026-11-26 |
 | E1 | WebP, whole / tiles / hybrid preview | active | |
 | E2 | Files, text, voice as wrapped objects | active | |
@@ -89,6 +99,7 @@ replaced (text kept at the end).
 | E11 | Layout 5: an AV1 picture with a quarter-size preview first, its own object with 100 % repair | active (TX-16, RX-30) | 2026-12-14 |
 | E12 | Codec 4: black-and-white documents, lossless JBIG2 generic regions in strips; chosen by hand | active (RX-31, the apps TX-17) | 2026-12-16 |
 | E13 | A file's own name is not sent unless the user allows it | active (the apps) | 2026-12-21 |
+| E14 | A picture, its preview and its caption in one object | in use (the link) | 2026-12-25 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -108,6 +119,11 @@ replaced (text kept at the end).
 | I7 | `python/` split into CLI and lab | done | 2026-12-04 |
 | I8 | One-shot app jobs on one bounded executor | active | 2026-12-04 |
 | I10 | The phone's sound while sending: exclusive focus; only a pulled-out cable stops it | active | 2026-12-23 |
+| J1 | The two-way link: a layer above the one-way modems, one receiver | experimental (0.7.0) | 2026-12-25 |
+| J2 | The link's frames: 24 bytes in blocks of their own, two kinds through the air | experimental (0.7.0) | 2026-12-25 / 26 |
+| J3 | Who hears chooses the speed; a lost step is remembered | experimental (0.7.0) | 2026-12-25 / 26 |
+| J4 | The session in the CRC of a link's data | experimental (0.7.0) | 2026-12-26 |
+| J5 | A location is a text, sent on a tap | experimental (0.7.0), not tried on a phone | 2026-12-26 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
@@ -123,8 +139,8 @@ receivers may listen; a return channel doubles the airtime of every exchange.
 protocol into a session.
 **Cost**: lost packets must be covered in advance (fountain repair, D2), and the receiver
 must work without settings (A2).
-**Revisit if**: a duplex link appears (e.g. two phones): "send more" (C5) is the manual
-version today.
+**Beside it** since 0.7.0: a two-way link (J1), for two stations that both transmit; one transmission for many
+listeners stays what it was.
 
 ### A2. Settings-free receiver
 **Decision**: every segment header names the modem, FEC, depth, layout and band; the
@@ -255,6 +271,7 @@ different spacing / prefix.
 both live), their ids retired.
 
 ### B4. Scattered pilots (1 in 4, shifting by one carrier per symbol)
+(Since 0.7.0 some modems have 1 in 6 (B30).)
 **Decision**: every 4th carrier is a pilot, the comb shifts by one carrier per symbol;
 every carrier is estimated over +-SMOOTH symbols.
 **Why**: a 15 ms echo ripples the response every ~67 Hz: a fixed pilot comb cannot follow
@@ -264,6 +281,7 @@ estimates (E7 variant: lost badly on HF fading).
 **Cost**: 25 % of the carriers.
 
 ### B5. Cyclic prefix per profile
+(A room's symbol and prefix since 0.7.0: B33.)
 **Decision**: narrow 8 ms (radio has little echo), room 45 ms (rooms reflect ~40 ms;
 symbol doubled to 80 ms so the prefix stays ~1/3), air 20 ms (close range), ultra 16 ms.
 **Rejected**: air prefix 10 ms (E13: only +4 %, no margin).
@@ -304,6 +322,7 @@ test-only override of the data blocks' target; the apps never set it).
 **Revisit if**: SC-FDE (ROADMAP 13c) would lower PAPR at the source.
 
 ### B9. Doppler pilot tone (ultra 17.2 kHz, air 7 kHz in a notch)
+(wide-room has it too (B33); followed in ultrasound as B35 says.)
 **Decision**: a tone (~-11 dB of the signal) through the whole transmission; the receiver
 follows its phase and undoes the warp before anything else; no pilot = audio unchanged.
 **Why**: a phone in a hand is a time warp (0.1 m/s = 290 ppm); **live**: ultra-bpsk lost
@@ -767,6 +786,7 @@ failure, 172 transmissions): lost codewords 83 -> 72, 22 -> 11, 8 -> 4, 70 -> 66
 recording 1 symbol fewer, 96 = 96 complete.
 
 ### B24. The ultra-room modems (2026-12-22, TX-27 / RX-50)
+(Since 0.7.0 the symbol is 160 + 45 ms (B33) and the header its own (C14).)
 **Decision** (the author, 2026-12-22: format and transmitter changes are welcome when they
 are for the better; proposed as options A and B): four experimental modems for a long echo
 near ultrasound. (1) ultra-room-bpsk / -qpsk / -16qam (ids 42-44): the ultra band with twice
@@ -894,6 +914,62 @@ with all of the block's a hostile or an unlucky long block took minutes (`wiener
 symbol (a format matter, ROADMAP).
 **Evidence**: DESIGN E87; `wiener::tests`, `tests/receptions.rs` `a_phone_in_a_hand`.
 
+### B30. Pilots 1 in 6 where they are enough (2026-12-24, experimental)
+**Decision**: narrow from 64QAM on and the BPSK / QPSK of room, wide-room and air have a pilot in every 6th cell; all else keeps every 4th
+(PROTOCOL 6.3).
+**Why**: +11 % speed for nothing else, since B29 reads the channel from the pilots around each cell and needs fewer.
+**Price** (simulated, 10 % of the codewords lost): 0-0.25 dB still, 0.1-0.6 dB in an echo (narrow-256qam the most), 0.2-0.4 dB in a hand.
+**Rejected**: 1 in 6 for narrow up to 16QAM (short-wave fading, paths 4 ms apart, 2 Hz: 20-90 % of the codewords lost against 0-5 %), for
+air-16qam (in a hand 26 % against 4 %), for room's 16QAM (2 dB in a hand).
+
+### B31. narrow in eight widths (2026-12-25, experimental)
+**Decision** (the author's idea): `narrow-DENSITY@W`, W = 0.9 1.5 2.7 3.6 4.2 5.1 6.0 kHz beside the 2.2 kHz one; fixed steps, not any band
+(B8, B15: a free band multiplies what has to be tested). The depth grows with the width, so a block lasts as long (D3).
+**Why**: a radio that passes more than 2.2 kHz carries the same speed at a lower density: on the measured response of two FRS handhelds
+16qam@3.6 has narrow-64qam's speed and stands 4 dB more hiss, 16qam@5.1 has 256qam's and stands 8 dB more.
+**Not won**: narrower than 2.2 kHz gains nothing against noise alone. **Open**: which widths stay; the apps do not offer them; not tried live.
+
+### B32. The slow OFDM (2026-12-24, experimental)
+**Decision**: room-qpsk-x3 .. -x23 and ultra-qpsk-x3 .. -x21 (PROTOCOL 20): an M-FSK block's message in QPSK on 640 (320) carriers, every bit 3-23
+times on other carriers and at other times; no preamble, no header, the pilots alone say where a block is and which modem it is.
+**Why**: in a room M-FSK loses 5-7 dB to the echo's notches, for it cannot add its copies in phase; and it is slow. Through an echo measured in a flat
+(run 53) room-qpsk-x3, -x6 and -x11 came 18 times of 18 at 20, 5 and 0 dB, where fsk16 and fsk64's short blocks came 0 of 24.
+**Price**: movement. At 1 m/s an audible one is lost (0 of 24, fsk16 24 of 24): a walk is M-FSK's.
+**Names**: x and the number of copies (the author). **Evidence**: HARDWARE_TESTS runs 47-49, `slow::tests`.
+
+### B33. A room's symbol: 160 ms + 45 ms (2026-12-24, 2026-12-26)
+**Decision**: room, the new wide-room (the same symbol in air's band, with air's pilot tone) and ultra-room have a symbol of 7680 samples behind a prefix of 2160.
+room goes up to 8 kHz. room-16qam .. -4096qam are retired: wide-room took their place.
+**Why**: room spent 36 % of its time on the prefix. Simulated in the rooms of runs 30 and 31: room-bpsk / -qpsk 1.6 times as fast at the same
+threshold, room-qpsk through three rooms 37 -> 18 dB; wide-room-qpsk 1.9 times as fast as room-16qam was and 6 dB easier. ultra-room (it had 80 + 32 ms) after
+run 58: 16QAM in an echo of 0.4 s 1 % -> 97 % of the codewords, 9 % faster.
+**Live**: run 57, wide-room-16qam from the other end of a room: 8 pictures without a lost codeword; run 54: 2 of 2 where air-16qam gave 0 of 2.
+**Price**: movement, for the carriers lie closer: wide-room up to 9 dB worse than air in a hand (so air stays for now), room-bpsk 1 dB, ultra-room-qpsk in
+a hand AND a strong echo 94 -> 61-78 % of the codewords.
+**Rejected**: a prefix of 20 ms (faster, QPSK lost through three rooms); the 7 kHz tone in room (helped at 2-3 m, cost 2 dB at 1 m).
+
+### B34. 256QAM and 1024QAM for wide-room and ultra-room (2026-12-26, experimental)
+**Decision** (the author: "we will make even denser ones"): wide-room-256qam / -1024qam, ultra-room-256qam / -1024qam. The link's ladders end with the 256QAM ones; 1024QAM
+is chosen by hand only until it has passed live. ultra-room-1024qam has depth 5: with 4 it was no faster than 256QAM.
+
+| modem (ldpc12) | bytes/s | 10 % lost at (3 kHz, noise) | a measured room, 45 / 35 / 28 dB |
+|---|---|---|---|
+| wide-room-64qam | 3746 | 19.8 dB | |
+| wide-room-256qam | 5352 | 24.3 dB | 100 / 99 / 0 % |
+| wide-room-1024qam | 6244 | 28 dB | 100 / 0 / 0 % |
+| ultra-room-64qam | 585 | 12.1 dB | |
+| ultra-room-256qam | 780 | 16.6 dB | 100 / 100 / 100 % |
+| ultra-room-1024qam | 976 | 19.7 dB | 100 / 100 / 95 % |
+
+**Limits**: from across a room (the second measured one) and in an echo of 0.4 s nothing above 64QAM passes, at any SNR; and none stands a moving hand.
+**Rejected**: 4096QAM (no room passed it). **Evidence**: simulated only.
+
+### B35. The ultrasonic tone followed as the likeliest curve (receiver only, 2026-12-24)
+**Decision**: `tone_track.rs` follows the 17.2 kHz tone by a Viterbi search over its frequency, not step by step.
+**Why**: the tone was lost below ~10 dB, and a moving phone's data with it. Simulated, 10 % of the codewords lost, the phone moving: ultra-room-qpsk 14.1 -> 2.2 dB,
+ultra-qpsk 12.0 -> 2.1, ultra-bpsk 12.0 -> 0.7; still and in an echo the same.
+**Price**: the ultrasonic band is decoded 1.1 s later; in a trembling hand 0.2-0.35 dB.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
@@ -903,6 +979,7 @@ tones time poorly in rooms (+-12 ms), the blip gives ~1 ms.
 **Rejected**: Zadoff-Chu (chirp-like: offset becomes timing error; siren-like).
 
 ### C2. A segment header every ~30 s, three kinds
+(Since 0.7.0 four kinds: the ultrasonic one is C14.)
 **Decision**: every segment starts with a preamble and a header in one of three kinds
 (PROTOCOL 5.2), chosen by the modem (`pipeline.uses_fast_header`): **air**, 8 air BPSK
 symbols with 29 copies (0.8 s): air-\* (since C7) and room-\* (since C9) in their own band;
@@ -944,6 +1021,7 @@ heard from its start it arrives nearly as before.
 of 240 codewords, depth 48 12 -> 0 lost (DESIGN E20).
 
 ### C5. Header v7: flags and round (2026-11-26)
+(The meaning of the postamble and the round stays; the layout of the header is C13's.)
 **Decision**: the two reserved bytes became `flags` (bit 0 postamble) and `round` ("send
 more" round, 0 = the transmission itself).
 **Why** (round): Chase combining (D5) may only add the soft bits of IDENTICAL codewords;
@@ -961,6 +1039,7 @@ garbage; experiments do not use up the id space.
 **Status (open)**: before the freeze: remove the retired ids, renumber in a fixed order.
 
 ### C7. Header v8: the air header, frequency offset 0 for the air modems (2026-11-27, E28)
+(Since C13 the frame is 32 bytes, 36 times.)
 **Decision**: the air modems (default band) send header, meta frame and postamble as 8
 symbols of air BPSK on all air carriers, the 40 bytes 29 times (0.80 s, PROTOCOL 5.2);
 their header and data are read with frequency offset 0 (after the pilot's dewarping), not
@@ -1086,6 +1165,28 @@ weak preamble whose header fails is lost (as before, when it was not found at al
 **Evidence**: E57: headers 3-6 dB lower (fsk4 awgn -2 -> -6, fm 1 -> -3), fsk4 data on fm
 1 -> -1; `stream_regress` live 185 and sim 240 the same; stream.rs test
 a_weak_preamble_counts_only_with_its_header (fails without: every preamble there is weak).
+
+### C13. The next format: a polar header that says more (2026-12-24)
+**Decision** (the author, 2026-12-23 / 24): a segment header is 152 bits and a CRC-24 in a polar code of 256 bits (PROTOCOL 5.1), read by a list decoder. It says
+the codec and the objects' lengths too, so the packets need not (D8). Versions are counted anew from 1. 0.7.0 reads nothing of 0.6.0 and older, nor they of it.
+**Why**: at this length a Reed-Solomon code with hard decisions wastes 1.6-5 dB, and the header was what decided whether a radio's weak transmission was heard. It is also
+a fifth shorter: robust 2.56 -> 2.05 s. Whole transmissions of 40 kB take 5-19 % less time (with D8, B30, B33).
+**Price**: every old recording needs an old build. Fields are packed bits, no spare ones: a new meaning is a free value or a new version. A depth is one of 16 values, WebP tiles
+are filled up to equal lengths.
+**Rejected**: 200 bits on air (1.60 s: weaker than the old header in FM fading); a CRC of 16 bits (a list decoder tries many words: false "update the program" alarms, one CRC-24 false header in ~50 000 hours).
+**Evidence**: `python/tests/test_spec.py` builds the header from the text; notes format-candidates.
+
+### C14. A header of its own for the ultrasonic OFDM (2026-12-26)
+**Decision**: every ultra-* and ultra-room-* OFDM modem sends its header as 3 symbols of ultra-room-bpsk, 0.62 s (PROTOCOL 5.2).
+**Why**: run 58, live: 5 of 6 bursts of ultra-room-16qam and ultra-64qam were not heard at all. Their fast header has a prefix of 8 ms and died in the room's echo; with
+the header supplied by hand 24 of 26 blocks decoded. The new one: 7-8 of 8 in echoes of 0.4-0.6 s (fast 0; robust, 2 s long: 8, 8, 1), in noise from -3 dB, under every modem's data.
+**Price**: the BPSK modems' header was heard from -8 dB, the data after it need -1.
+
+### C15. A block timed by an echo (receiver only, 2026-12-25)
+**Decision**: a block that lost codewords is tried where its cyclic prefixes say its symbols begin (`OfdmModem::cp_late`).
+**Why**: the start is taken from the preamble's strongest arrival, and in a room that can be an echo (run 55: 26 and 32 ms late, 0 of 144 and 110 of 176 codewords, 25-40 dB over the
+quiet). The pilots, 6 carriers apart, see timing only modulo 26.7 ms and called such a window exact. The same recordings now give 120 of 144 and 176 of 176.
+**Price**: one more try of a failed block. **Evidence**: `stream::tests::a_burst_timed_by_an_echo_past_what_the_pilots_see`; `margin quick` unchanged.
 
 ## D. Error protection
 
@@ -1365,6 +1466,12 @@ blocks the picture); a new transmission clearing the old one (loses what D2 and 
 keeping every version of a packet (a solver over all choices; the newest other one is
 enough with "this transmission alone").
 
+### D8. Packets without what the header says (2026-12-24)
+**Decision**: an OFDM or fsk4 packet carries its object, its number, the data and the CRC-32: 7 bytes besides the data, not 14. Codec, image_id and the object's length come from
+the segment header; the CRC still runs over the whole old packet, so it vouches for them too.
+**Why**: 3-6 % of every packet said the same thing again. **Price**: a packet without a header is worth nothing (it was so before: no header, no modem). M-FSK and slow OFDM blocks have no
+header and keep whole packets.
+
 ## E. Content
 
 ### E1. WebP, whole / tiles / hybrid preview
@@ -1628,6 +1735,11 @@ and digits with a letter among them, and a short list of longer ones.
 a file (a document's author, a photo sent as a file) is not touched.
 **Evidence**: Kotlin `theFilesNameStaysHome` (queue -> sound -> receiver), `airNames`,
 `theNameSwitchMakesTheSignalAgain`.
+
+### E14. A picture, its preview and its caption in one object (2026-12-25)
+**Decision**: the link sends a picture as one object: caption, preview, stream, each behind its length (PROTOCOL 10.4, layout 5 with 0 stream objects).
+**Why**: a burst of the link carries one object, and a receipt counts one. The packets go in order, so the words and the preview come first by themselves. One byte when there is no caption.
+**Price**: the preview has no repair of its own (E11 gives it 100 %): the link sends what is missing instead.
 
 ## F. Analog and neural pictures
 
@@ -2052,6 +2164,42 @@ played from the phone's own speaker.
 hole, and a pause makes none shorter. Ordinary focus (`GAIN`): notifications still sound.
 **Evidence**: Android's documentation (audio focus); the words and the stop: `QueueTest`,
 `NoticesTest`. Not tried on a phone yet (HARDWARE_TESTS 4).
+
+## J. The two-way link (2026-12-25, experimental)
+
+### J1. A layer above the one-way modems (2026-12-25, the author)
+**Decision**: two stations take turns: call, answer, data, a receipt "N missing", only those again (PROTOCOL 21). The data are ordinary transmissions; `link.rs` steers them, with no sound and no clock
+in it. One receiver, one format. A device never sends by itself: a call and an answer need a tap.
+**Why**: one way, the sender must guess the modem and the repair. In simulated channels 10 kB one modem step too fast arrived in 0-76 % of the cases; the link always arrives, and nobody chooses.
+It is not faster than a lucky guess. A1 stays for everything else: one transmission for many listeners.
+**The receipt counts what the fountain decoder lacks** (K less its rank), not packets: 8 repair packets for 5 missing leave an object open in 9 % of the cases.
+**Rejected**: ARQ of single packets (a receipt costs ~5 s through a radio, so bursts of 30-60 s); full duplex (one channel); a station that starts when it likes (two starts at once are the one thing that
+broke sessions in simulation).
+**Evidence**: `examples/link_sim.rs` (300,000 random sessions), `examples/link_audio.rs` (with sound), HARDWARE_TESTS runs 50-58 through the air and by ultrasound. **Not tried**: radios.
+
+### J2. Frames in blocks of their own, two kinds through the air (2026-12-25 / 26)
+**Decision**: call, answer, question, receipt, goodbye and a short text are records of 24 bytes in one short block: fsk16's by radio; through the air room-qpsk-x7 (ultra-qpsk-x7), and one that was not
+answered goes in a hopping short block of room-fsk64.
+**Why**: live (run 53) the data passed and fsk16's receipts did not, 26 dB over the quiet: the echo is longer than its symbol. room-qpsk-x7, as long as fsk16's block, was then heard 22 times of 22 (run 55); the
+hopping one, four times as long, passes a walk too. Radio keeps fsk16: no echo there, and it needs 3.5 dB less.
+**A version** in the call and the answer: two builds that differ say so at once (run 52: an old build on one side, a broken picture and no reason told).
+
+### J3. Who hears chooses the speed (2026-12-25 / 26)
+**Decision**: the receiver tells the next step in every receipt, from the SNRs of the last 12 blocks: the one that would have brought the most through them. One code (ldpc12) for a whole ladder, so packets add up.
+A step that lost most of a burst is not told again for 4 bursts or until the blocks come 4 dB better; the sender remembers the same of its own (run 58: 16QAM sent again after each loss, four times).
+**Why an SNR is corrected**: a block's reading ends at the noise the transmitter makes by cutting peaks (room-qpsk 10.8 dB at best). Taken as it came, the link could never climb (run 51: 238 s for 90 kB, then 70).
+**Price**: ldpc12 everywhere is a quarter slower than each modem's own code on a steady channel, and better in the worst 10 % of a fading one.
+
+### J4. The session in the CRC (2026-12-26)
+**Decision**: a link's headers and M-FSK messages have the session added to their CRC by XOR. No bits. The partner reads them, nobody else does, and a stranger's transmission amid a talk is told apart.
+**Why**: run 58, a stranger's picture was taken for the partner's and got a receipt from both sides.
+**Not a secret**: 65536 sessions are soon tried. Encryption and identity are to be designed (ROADMAP 1).
+**Price**: a third listener can no longer receive a link's pictures.
+
+### J5. A location is a text (2026-12-26, the author's wish)
+**Decision**: `geo:LAT,LON;u=METRES` (RFC 5870) as an ordinary short text, shown as a card with the distance, the bearing and "open the map". Sent only on a tap, after a sheet that shows it and says that everybody in range
+can read it. The phone's own receiver, up to 30 s, no library of Google's; the PC only receives.
+**Why a text**: it fits two frames, needs no new kind on air, and an older app shows the numbers. **Rejected**: 7 bytes in a frame of its own (one frame shorter, a kind more); sending again and again while walking.
 
 ## Superseded
 
