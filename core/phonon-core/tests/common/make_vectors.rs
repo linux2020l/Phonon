@@ -250,7 +250,9 @@ pub fn vectors() -> Value {
     map(Frame::Ask { session: s, id: 0xBEEF, silent: 12 }, "ask");
     let here = link::packet_map(200, |i| !(120..150).contains(&i));
     let receipt = map(Frame::Receipt { session: s, id: 0xBEEF, missing: 37, symbol: 120, step: 5, want: true, last: false, more: true, map: here }, "receipt");
-    map(Frame::Text { session: s, n: 7, part: 1, more: false, letters: mfsk::koi8u_encode("як справи?").unwrap() }, "text");
+    map(Frame::Text { session: s, n: 7, part: 1, last: true, more: false, letters: mfsk::koi8u_encode("як справи?").unwrap() }, "text");
+    let texts = [(200u8, "Перше".to_string()), (201, "друге".to_string()), (203, "a third one".to_string())];
+    put("link_texts_object", bytes(link::texts_object(&texts).as_bytes()));
     put("room_qpsk_x7_block", signal(&slow::modulate_block_plain(&receipt, 105).unwrap()));
     let hop = mfsk::Block::RoomShort;
     let syms = mfsk::frame_symbols(&mfsk::data_symbols(&receipt, 6, hop).unwrap(), 6, hop);

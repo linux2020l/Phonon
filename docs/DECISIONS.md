@@ -124,6 +124,9 @@ replaced (text kept at the end).
 | J3 | Who hears chooses the speed; a lost step is remembered | experimental (0.7.0) | 2026-12-25 / 26 |
 | J4 | The session in the CRC of a link's data | experimental (0.7.0) | 2026-12-26 |
 | J5 | A location is a text, sent on a tap | experimental (0.7.0), not tried on a phone | 2026-12-26 |
+| J6 | The link has a specification and a version of its own | experimental (0.7.0) | 2026-12-26 |
+| J7 | Messages that wait go together | experimental (0.7.0) | 2026-12-26 |
+| J8 | Silence does not end a link | experimental (0.7.0) | 2026-12-26 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
@@ -2209,7 +2212,23 @@ can read it. The phone's own receiver, up to 30 s, no library of Google's; the P
 ### J6. The link has a specification and a version of its own (2026-12-26, the author)
 **Decision**: docs/LINK.md beside PROTOCOL.md; LINK-1.0, the first number on air (who differs is told so), the second for our station's behaviour. The count began anew at 1.
 **Why**: the two change apart: a one-way transmission has no session, and a new wait or choice of speed changes nothing on air. The logs of a live test now say by which rules it went.
+**With the first release that has the link the version goes back to 1** (the author, 2026-12-26): the experimental ones are forgotten.
 **Rejected**: one version for both (every change of the link would seem to make recordings unreadable); a whole byte for it (3 bits are 7 versions, and any change of the frames can widen them).
+
+### J7. Messages that wait go together (2026-12-26, the author)
+**Decision** (LINK-2.0): messages of which nothing was sent yet are one transmission with one receipt, up to 1200 letters: a few words as one short text in frames, more as one object. Between two of them
+stands the letter 5; every message has a number of its own (a byte, counted up), which marks name. A receipt of a short text says which of its pieces came, and only the others go again.
+**Why**: run 61, two texts written while there was no link went one after the other: 14 s, the second's exchange alone 7.
+**Rejected**: frames of several messages with a list of them in the receipt (a new kind of frame and a second kind of receipt; with the pieces' map the frames that were lost are named more finely than by
+message); each message as an object of its own in one burst (every short one would fill whole packets).
+**Price**: a pack shows only when all of it is here, a few seconds later for the first message when a part of it is lost; one message taken away after the pack went out is taken away at the partner's by a mark.
+
+### J8. Silence does not end a link (2026-12-26, the author)
+**Decision** (LINK-2.0): through the air and by ultrasound a silent link is checked every 10 minutes by an ask for object 0 (its receipt: "nothing"); six asks without a reply, over about 5 minutes, and it is
+lost. By radio nothing is sent without a user: the link closes after 15 minutes.
+**Why**: run 61, "where did the link go?" after 3 minutes. An ask needs no new frame, and six exchanges an hour of 2 x 2 s are under half a minute of sound.
+**Rejected**: 15 minutes for all (the first idea; the link would still vanish), a check on every start of a message only (the user would not see that the partner is gone).
+**Price**: the microphone listens as long as the link is there: the phone's battery.
 
 ## Superseded
 

@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -89,6 +92,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -343,7 +347,7 @@ private fun NowCard() {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn2(tr("Call"), { LinkModel.call(to) }, Modifier.weight(1f), BtnKind.Primary, enabled = s.linkName.isNotBlank() && v.state == "idle" && !RxModel.stopping)
                     // (the same place and width for both words: nothing jumps)
-                    if (RxModel.listening) Btn2(tr("Stop listening"), { RxModel.stop() }, Modifier.weight(1f))
+                    if (RxModel.listening) Btn2(tr("Stop listening"), { RxModel.stop() }, Modifier.weight(1f), BtnKind.Stop)
                     else Btn2(tr("Wait for a call"), { RxModel.listen() }, Modifier.weight(1f), BtnKind.Soft, enabled = s.linkName.isNotBlank())
                 }
                 if (LinkModel.said.isNotEmpty()) Text(LinkModel.said, fontSize = 15.sp)
@@ -400,6 +404,52 @@ private fun Labelled(label: String, content: @Composable () -> Unit) = Column(ve
     content()
 }
 
+/**
+ * The talk stays at its very end while its user is there or nearly: a new line, a picture that grows in its line, the phone's keyboard
+ * that takes half of the screen. Who has gone up to read is left alone, until they write or send something themselves.
+ */
+@Composable
+private fun FollowTheEnd(t: Talk, lines: List<LinkLine>, list: LazyListState) {
+    var follows by remember(t) { mutableStateOf(true) }
+    // (the line's number: a line of ours that only changes its state is nothing new)
+    val ours = lines.lastOrNull { it.mine }?.n ?: 0L
+    var seen by remember(t) { mutableStateOf(ours) }
+    if (ours > seen) { seen = ours; follows = true }
+    var typed by remember(t) { mutableStateOf(t.typed) }
+    if (t.typed != typed) {
+        // (an earlier message that is being changed is what its writer looks at)
+        if (t.typed.isNotEmpty() && t.edits == null) follows = true
+        typed = t.typed
+    }
+    // (only the user's own scrolling says where they want to be: a new line below is no scrolling)
+    LaunchedEffect(t, list) { snapshotFlow { list.isScrollInProgress }.drop(1).collect { if (!it) follows = nearEnd(list.layoutInfo) } }
+    // (written or sent, from wherever the list was)
+    LaunchedEffect(t, list, ours, typed) { if (follows) toEnd(list) }
+    LaunchedEffect(t, list) {
+        // (what is in the list has changed, or its place on the screen; not that it was scrolled a little)
+        var was: Pair<List<Int>, Map<Any, Int>>? = null
+        snapshotFlow { list.layoutInfo.run { listOf(totalItemsCount, viewportSize.height) to visibleItemsInfo.associate { it.key to it.size } } }.collect { now ->
+            val old = was
+            was = now
+            val changed = old == null || old.first != now.first || now.second.any { (line, size) -> old.second[line].let { it != null && it != size } }
+            if (changed && follows && !list.isScrollInProgress) toEnd(list)
+        }
+    }
+}
+
+/** (asked for, done at the next layout: a change is often told of in the middle of one) */
+private fun toEnd(list: LazyListState) {
+    val n = list.layoutInfo.totalItemsCount
+    if (n > 0) list.requestScrollToItem(n - 1, Int.MAX_VALUE / 2)
+}
+
+/** At most half a screen above the end, by the height of the lines that are seen. */
+private fun nearEnd(i: LazyListLayoutInfo): Boolean {
+    val last = i.visibleItemsInfo.lastOrNull() ?: return true
+    val below = last.offset + last.size - i.viewportEndOffset + (i.totalItemsCount - 1 - last.index) * (i.visibleItemsInfo.sumOf { it.size } / i.visibleItemsInfo.size)
+    return below <= i.viewportSize.height / 2
+}
+
 /** The lines, the newest at the bottom; the days apart. */
 @Composable
 private fun Talk(t: Talk, modifier: Modifier, wide: Boolean) {
@@ -407,7 +457,7 @@ private fun Talk(t: Talk, modifier: Modifier, wide: Boolean) {
     val list = rememberLazyListState(maxOf(0, lines.size - 1))
     val scope = rememberCoroutineScope()
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }     // the picture open full-screen: its file
-    LaunchedEffect(lines.lastOrNull()?.n) { if (lines.isNotEmpty()) list.scrollToItem(lines.size - 1) }
+    FollowTheEnd(t, lines, list)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // a picture's width, as in Telegram: about 0.7 of a phone's screen, at most 430 on a PC
         val photo = if (wide) minOf(430.dp, maxWidth * 0.8f) else maxWidth * 0.76f

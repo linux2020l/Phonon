@@ -489,6 +489,12 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     closes within 0.4 s is opened once more and the log says so (`PcDialogs`). A picked file that cannot be read is told.
   - Open: a text over 72 letters written while the partner's picture is coming waits for its end.
 
+  **After run 61, 2026-12-26 (LINK-2.0)**. Run 61, LINK-1.2 by ultrasound: 8 of 8 messages, 776 of 776 codewords; 42 kB in 87 s to the phone (256QAM whole), in 146 s back (16QAM all the way).
+  - The author's wishes: messages that wait go together with one receipt, of a damaged one only what is lost goes again (J7); the link is not closed by silence but checked now and then (J8); the chat stays
+    at its end for who is there, and goes there when they write; the tab's icon, an arrow up and one down over the wave.
+  - The way back could have gone at 64QAM. Tried: the next step after 8 clean blocks instead of 12 (`link_audio session 2 SNR 2 41900 8`). Median at 10 / 14 / 18 dB 278 / 165 / 118 s against 271 / 154 / 118:
+    no gain, left as it was. What is open there: ldpc23 at the top, and how the SNR of a phone's 16QAM is told.
+
   **Dense QAM for a room, 2026-12-26** (the author: 256qam and denser; DECISIONS B34; simulated, **to be tried live**): wide-room-256qam (5352 bytes/s in the
   link, 24.3 dB) and -1024qam (6244, 28 dB), ultra-room-256qam (780, 16.6 dB) and -1024qam (976, 19.7 dB). The link's ladders end with the 256qam ones
   (LINK_VERSION 6); 1024qam is a one-way modem until it has passed live. About 1 m, both lying still: from across a room and in an echo of 0.4 s nothing over 64qam

@@ -35,6 +35,8 @@ const DECODE_S: f64 = 0.7;
 /// radio over three (narrow 5.2-8.2 s).
 const TEXT_FRAMES_AIR: usize = 2;
 const TEXT_FRAMES_RADIO: usize = 3;
+/// Messages go together up to so many letters (a burst of a few seconds: none of them is shown before all are there).
+const TOGETHER_LETTERS: usize = 1200;
 /// Contents sent before that are remembered: the partner is asked what it has of one before it is sent again.
 const SENT_MAX: usize = 64;
 
@@ -110,7 +112,7 @@ pub struct LinkNews {
     /// delivered, received: the object
     pub id: u16,
     pub label: String,
-    /// received: a short text's words (a mark before them: link::unmark)
+    /// received: a message's words (a mark before them: link::unmark)
     pub text: String,
     /// received, delivered: the modem it came or went with last
     pub modem: String,
@@ -118,8 +120,12 @@ pub struct LinkNews {
 
 /// One object to send.
 struct Content {
-    /// a short text: its number; it goes in frames (link::text_frames)
-    text: Option<(u8, String)>,
+    /// messages, with their numbers; empty: a picture or a file
+    texts: Vec<(u8, String)>,
+    /// those of them our user has taken away since they went out: not told of any more
+    gone: Vec<u8>,
+    /// they go in frames (link::text_frames), not as an object
+    frames: bool,
     layout: Layout,
     codec: u8,
     bytes: Arc<Vec<u8>>,
@@ -170,6 +176,9 @@ pub(crate) struct LinkApp {
     deaf_until: f64,
     incoming: Option<u16>,
     coming: Coming,
+    /// the object whose header was heard last, and the messages of the one that came whole last (link::texts_of_object)
+    heard_id: u16,
+    words: Option<(u16, Vec<(u8, String)>)>,
     /// the modem of the partner's last frame
     heard_by: &'static str,
     shown: LinkView,
@@ -218,7 +227,7 @@ impl LinkApp {
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
         Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
-                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_by: "", shown: LinkView::default(), log: vec![] })
+                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_id: 0, words: None, heard_by: "", shown: LinkView::default(), log: vec![] })
     }
 
     /// Its sound is in the ultrasonic band.
@@ -248,10 +257,15 @@ impl LinkApp {
                 }
                 StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
                     let picture = h.layout.mode != ic::picture::LAYOUT_FILE;
+                    self.heard_id = h.image_id;
                     // (an M-FSK block's header says the content only after a few of them: its size is 0 until then)
                     if ic::mfsk::is_mfsk(&h.modem) && h.total_blocks == 0 { self.coming = Coming { modem: h.modem.clone(), ..Default::default() } }
                     else { self.coming = Coming { modem: h.modem.clone(), kind: if picture { "picture" } else { "file" }, size: if picture { [h.layout.width, h.layout.height] } else { [0; 2] } } }
                     self.log.push((now, format!("heard a header {:04x} {} block {} of {}{}", h.image_id, h.modem, h.first_block, h.total_blocks, if h.postamble { ", the last" } else { "" })));
+                }
+                StreamEvent::Rx(Event::Object { obj: 0, data }) if self.coming.kind == "file" => {
+                    let text = ic::filedata::unwrap(data, None).ok().filter(|f| f.text).and_then(|f| String::from_utf8(f.data).ok());
+                    if let Some(texts) = text.and_then(|t| link::texts_of_object(&t)) { self.words = Some((self.heard_id, texts)); }
                 }
                 _ => {}
             }
@@ -276,14 +290,14 @@ impl LinkApp {
                 }
                 Do::SendText(r, way, id) => {
                     let modem = way.modem(self.ultra());
-                    let f = self.text_frames(id, modem);
+                    let f = self.text_frames(id, modem, 0);
                     self.log.push((now, format!("say {}, and send {id:04x}, a text in {} frames, by {modem}", r.words(), f.len())));
                     (self.order, self.sending) = (Some(Order::Both(r, f, way)), true);
                     out.push(RxEvent::LinkSend { data: true, id, modem: modem.into(), packets: 0, of: 0 });
                 }
-                Do::Text { id, way } => {
+                Do::Text { id, way, here } => {
                     let modem = way.modem(self.ultra());
-                    let f = self.text_frames(id, modem);
+                    let f = self.text_frames(id, modem, here);
                     self.log.push((now, format!("send {id:04x}, a text in {} frames of {modem}", f.len())));
                     (self.order, self.sending) = (Some(Order::Text(f, way)), true);
                     out.push(RxEvent::LinkSend { data: true, id, modem: modem.into(), packets: 0, of: 0 });
@@ -317,7 +331,9 @@ impl LinkApp {
                     c.modem.clone_from(&modem);
                     // (the partner said how many it lacks of them; nothing yet: all)
                     if c.of != of { (c.missing, c.of, c.map) = (of, of, link::NO_MAP); }
-                    out.push(RxEvent::LinkSend { data: true, id, modem, packets, of });
+                    // (the app knows a message by its number; several: none of them alone is on air)
+                    let shown = if let [(n, _)] = c.texts[..] { link::text_id(n) } else { id };
+                    out.push(RxEvent::LinkSend { data: true, id: shown, modem, packets, of });
                 }
             }
         }
@@ -333,26 +349,48 @@ impl LinkApp {
         out
     }
 
-    /// The frames of our short text, which go with `modem`.
-    fn text_frames(&mut self, id: u16, modem: &str) -> Vec<Frame> {
+    /// The frames of our short text the partner lacks, which go with `modem`.
+    fn text_frames(&mut self, id: u16, modem: &str, here: u8) -> Vec<Frame> {
         let c = self.contents.get_mut(&id).expect("the station sends what it was given");
         c.modem = modem.into();
-        let (n, text) = c.text.as_ref().expect("a short text");
-        link::text_frames(self.st.session(), *n, text, link::TEXT_PARTS).expect("checked when it was given")
+        let f = link::text_frames(self.st.session(), c.texts[0].0, &link::join_texts(&c.texts), link::TEXT_PARTS).expect("checked when it was given");
+        link::text_frames_lacked(f, here)
     }
 
     /// Our object is not wanted any more. The partner, if it has a part of it, is told that the rest will not come.
     fn cancel(&mut self, now: f64, id: u16) -> Result<()> {
-        if !self.contents.contains_key(&id) { return Ok(()); }
-        self.log.push((now, format!("our user cancels {id:04x}")));
+        let message = |c: &Content| c.texts.iter().position(|t| link::text_id(t.0) == id);
+        // (a message can be one of several that go together)
+        let Some((id, at, several)) = self.contents.iter().find_map(|(&k, c)| message(c).map(|i| (k, i, c.texts.len() > 1))).or_else(|| self.contents.contains_key(&id).then_some((id, 0, false))) else { return Ok(()) };
+        self.log.push((now, format!("our user cancels {id:04x}{}", if several { ", one of its messages" } else { "" })));
+        if several {
+            let alone = self.st.untouched(id);
+            let c = self.contents.get_mut(&id).expect("found above");
+            let n = c.texts[at].0;
+            if alone {
+                c.texts.remove(at);
+                let left = std::mem::take(&mut c.texts);
+                self.withdraw(id);
+                return self.put_texts(now, left);
+            }
+            // (they are on their way, as they were put together: the partner takes that one away when it is there)
+            c.gone.push(n);
+            return self.send_text(now, &link::marked(link::Mark::Delete, link::text_id(n), true, ""));
+        }
         let begun = self.st.cancel(now, id);
         // (a short text on its way is there whole, or not at all)
-        let short = self.contents.remove(&id).is_some_and(|c| c.text.is_some());
+        let short = self.contents.remove(&id).is_some_and(|c| c.frames);
         if begun && !short { self.send_text(now, &link::marked(link::Mark::Cancel, id, true, ""))?; }
         Ok(())
     }
 
-    fn news(&mut self, now: f64, t: Tell) -> Option<RxEvent> {
+    /// Nothing of it was sent.
+    fn withdraw(&mut self, id: u16) {
+        self.st.drop_waiting(id);
+        self.contents.remove(&id);
+    }
+
+    fn news(&mut self, now: f64, t: Tell) -> Vec<RxEvent> {
         let (what, name, id) = match t {
             Tell::Ringing(n) => ("ringing", n, 0),
             // (1: the call was ours)
@@ -366,27 +404,43 @@ impl LinkApp {
             Tell::Received(id) => ("received", self.st.partner().to_string(), id),
             Tell::Lacks { id, missing, of, map } => {
                 if let Some(c) = self.contents.get_mut(&id) { (c.missing, c.of, c.map) = (missing, of, map); }
-                return None;
+                return vec![];
             }
         };
         self.log.push((now, if id <= 1 { what.to_string() } else { format!("{what} {id:04x}") }));
-        let (label, modem) = if what == "delivered" { self.contents.remove(&id).map(|c| (c.label, c.modem)) } else { None }.unwrap_or_default();
-        let text = if what == "received" { self.ear.text(id).unwrap_or_default().to_string() } else { String::new() };
-        if let (Some((link::Mark::Cancel, gone, true)), _) = link::unmark(&text) {
-            self.log.push((now, format!("the partner sends no more of {gone:04x}")));
-            self.st.forget(now, gone);
-            self.ear.forget(gone);
-            if self.incoming == Some(gone) { self.incoming = None; }
-            return Some(RxEvent::LinkNews(LinkNews { what: "cancelled", name, id: gone, ..Default::default() }));
+        let one = |what, id, label: String, text: String, modem: &str| RxEvent::LinkNews(LinkNews { what, name: name.clone(), id, label, text, modem: modem.into() });
+        if what == "delivered" {
+            let Some(c) = self.contents.remove(&id) else { return vec![one(what, id, String::new(), String::new(), "")] };
+            if c.texts.is_empty() { return vec![one(what, id, c.label, String::new(), &c.modem)]; }
+            return c.texts.into_iter().filter(|t| !c.gone.contains(&t.0)).map(|(n, words)| one(what, link::text_id(n), words, String::new(), &c.modem)).collect();
         }
-        let modem = if what != "received" { modem } else if text.is_empty() { self.coming.modem.clone() } else { self.heard_by.into() };
-        if what == "received" && self.incoming == Some(id) { self.incoming = None; }
-        Some(RxEvent::LinkNews(LinkNews { what, name, id, label, text, modem }))
+        if what != "received" { return vec![one(what, id, String::new(), String::new(), "")]; }
+        if self.incoming == Some(id) { self.incoming = None; }
+        let (texts, modem, mut out) = match (self.ear.text(id), self.words.take_if(|w| w.0 == id)) {
+            (Some(text), _) => (link::split_texts(id as u8, text), self.heard_by.to_string(), vec![]),
+            // (the messages have numbers of their own: the line of what was coming is not theirs)
+            (None, Some((_, texts))) => (texts, self.coming.modem.clone(), vec![one("cancelled", id, String::new(), String::new(), "")]),
+            _ => return vec![one(what, id, String::new(), String::new(), &self.coming.modem)],
+        };
+        for (n, words) in texts {
+            if let (Some((link::Mark::Cancel, gone, true)), _) = link::unmark(&words) {
+                self.log.push((now, format!("the partner sends no more of {gone:04x}")));
+                self.st.forget(now, gone);
+                self.ear.forget(gone);
+                if self.incoming == Some(gone) { self.incoming = None; }
+                out.push(one("cancelled", gone, String::new(), String::new(), ""));
+            } else { out.push(one(what, link::text_id(n), String::new(), words, &modem)); }
+        }
+        out
     }
 
     fn view(&self, now: f64, memory: &Locked<RxMemory>) -> LinkView {
-        let item = |id: u16| self.contents.get(&id).map(|c| LinkItem { id, label: c.label.clone(), missing: c.missing, of: c.of, to: self.st.waits_for(id).into(), modem: c.modem.clone(), kind: "", size: [0; 2],
-            cells: if c.map == link::NO_MAP { String::new() } else { (0..link::map_cells(c.of)).map(|i| if c.map[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect() }, first: c.first, packets: c.packets });
+        let item = |id: u16, label: &str, c: &Content| LinkItem { id, label: label.into(), missing: c.missing, of: c.of, to: self.st.waits_for(id).into(), modem: c.modem.clone(), kind: "", size: [0; 2],
+            cells: if c.map == link::NO_MAP || c.frames { String::new() } else { (0..link::map_cells(c.of)).map(|i| if c.map[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect() }, first: c.first, packets: c.packets };
+        // (each message of several that go together)
+        let items = |id: u16| self.contents.get(&id).into_iter().flat_map(move |c| if c.texts.is_empty() { vec![item(id, &c.label, c)] } else {
+            c.texts.iter().filter(|t| !c.gone.contains(&t.0)).map(|(n, words)| LinkItem { id: link::text_id(*n), ..item(id, words, c) }).collect()
+        });
         let state = match self.st.state {
             State::Idle if self.st.ending() => "ending",
             State::Idle => "idle",
@@ -396,7 +450,7 @@ impl LinkApp {
         };
         let soon = self.st.sends_next().is_some_and(|t| t - now <= self.settings.pause_s + 0.05);
         LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), sending: self.sending,
-                   ptt: self.sending || soon, items: self.st.waiting().filter_map(item).collect(),
+                   ptt: self.sending || soon, items: self.st.waiting().flat_map(items).collect(),
                    incoming: self.incoming.map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
                        LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0 }
@@ -405,38 +459,58 @@ impl LinkApp {
     }
 
     /// `bytes`: one object. Contents sent before are asked for first.
-    /// `words`: a text, before pictures and files.
-    fn send(&mut self, now: f64, layout: Layout, codec: u8, bytes: Arc<Vec<u8>>, label: &str, words: bool) -> Result<u16> {
+    /// `texts`: messages, before pictures and files; else empty.
+    fn send(&mut self, now: f64, layout: Layout, codec: u8, bytes: Arc<Vec<u8>>, label: &str, texts: Vec<(u8, String)>) -> Result<u16> {
         let small = link::ladders().iter().flatten().map(|s| s.symbol).min().unwrap_or(1);
         if bytes.is_empty() || bytes.len() > ic::packet::MAX_K * small {
             return Err(invalid(format!("the link takes at most {} at a time", ic::filedata::describe_size(ic::packet::MAX_K * small))));
         }
         let id = ic::packet::make_image_id(&[bytes.as_slice()]);
         if self.contents.contains_key(&id) { return Err(state("this is waiting to be sent already")); }
-        let len = bytes.len();
-        self.contents.insert(id, Content { text: None, layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, first: 0, packets: 0, modem: String::new() });
-        self.log.push((now, format!("to send: {id:04x}, {len} B")));
+        let (len, words) = (bytes.len(), !texts.is_empty());
+        self.log.push((now, format!("to send: {id:04x}, {len} B{}", if words { format!(", {} messages", texts.len()) } else { String::new() })));
+        self.contents.insert(id, Content { texts, gone: vec![], frames: false, layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, first: 0, packets: 0, modem: String::new() });
         let begun = self.sent_ids.contains(&id);
         if words { self.st.send_words(now, id, len, begun); } else { self.st.send(now, id, len, begun); }
         Ok(id)
     }
 
-    /// A text of a few words goes in frames, any other as an object.
-    fn send_text(&mut self, now: f64, text: &str) -> Result<()> {
+    /// The most frames messages go in now.
+    fn most_frames(&self) -> usize {
         let radio = if self.st.state == State::Idle { self.settings.hand || self.settings.lead_in_s > 0.0 } else { self.st.kind() == link::KIND_RADIO };
         // (while the partner's object is on its way only frames go between its bursts: there a text of any number of them)
-        let most = if self.st.partner_open() { link::TEXT_PARTS } else if radio { TEXT_FRAMES_RADIO } else { TEXT_FRAMES_AIR };
-        let l = crate::transmitter::file_layout(1);
-        // (every number is in use: 256 short texts waiting)
-        let free = (0..=255u8).map(|i| self.next_text.wrapping_add(i)).find(|&n| !self.contents.contains_key(&link::text_id(n)));
-        let (Some(_), Some(n)) = (link::text_frames(0, 0, text, most), free) else {
-            let bytes = Arc::new(ic::filedata::wrap(text.as_bytes(), &text_name(clock_ms() / 100), true, false, false));
-            return self.send(now, l, ic::packet::CODEC_FILE, bytes, text, true).map(|_| ());
-        };
+        if self.st.partner_open() { link::TEXT_PARTS } else if radio { TEXT_FRAMES_RADIO } else { TEXT_FRAMES_AIR }
+    }
+
+    /// A message. With those that wait, nothing of them sent yet: together they are one transmission and one receipt.
+    fn send_text(&mut self, now: f64, text: &str) -> Result<()> {
+        let used = |n: u8| self.contents.values().any(|c| c.texts.iter().any(|t| t.0 == n));
+        let Some(n) = (0..=255u8).map(|i| self.next_text.wrapping_add(i)).find(|&n| !used(n)) else { return Err(state("256 messages wait already")) };
+        let new = (n, text.to_string());
+        let short = |texts: &[(u8, String)]| link::text_frames(0, 0, &link::join_texts(texts), self.most_frames()).is_some();
+        let letters = |texts: &[(u8, String)]| texts.iter().map(|t| t.1.chars().count() + 1).sum::<usize>();
+        let waiting = self.contents.iter().find(|(&id, c)| !c.texts.is_empty() && self.st.untouched(id) && self.st.waits_for(id) == self.st.sends_to()).and_then(|(&id, c)| {
+            let all = [&c.texts[..], std::slice::from_ref(&new)].concat();
+            // (numbers in a row; and words that can go between the partner's bursts do not wait for longer ones)
+            let fits = n.wrapping_sub(all[0].0) < 64 && letters(&all) <= TOGETHER_LETTERS && (short(&all) || !self.st.partner_open());
+            fits.then_some((id, all))
+        });
         self.next_text = n.wrapping_add(1);
-        let id = link::text_id(n);
-        self.contents.insert(id, Content { text: Some((n, text.into())), layout: l, codec: ic::packet::CODEC_FILE, bytes: Arc::new(vec![]), label: text.into(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, first: 0, packets: 0, modem: String::new() });
-        self.log.push((now, format!("to send: {id:04x}, a short text")));
+        let Some((id, all)) = waiting else { return self.put_texts(now, vec![new]) };
+        self.withdraw(id);
+        self.put_texts(now, all)
+    }
+
+    /// A few words go in frames, more as an object.
+    fn put_texts(&mut self, now: f64, texts: Vec<(u8, String)>) -> Result<()> {
+        let (l, codec) = (crate::transmitter::file_layout(1), ic::packet::CODEC_FILE);
+        if link::text_frames(0, 0, &link::join_texts(&texts), self.most_frames()).is_none() {
+            let bytes = Arc::new(ic::filedata::wrap(link::texts_object(&texts).as_bytes(), &text_name(clock_ms() / 100), true, false, false));
+            return self.send(now, l, codec, bytes, "", texts).map(|_| ());
+        }
+        let id = link::text_id(texts[0].0);
+        self.log.push((now, format!("to send: {id:04x}, {}", if texts.len() == 1 { "a short text".into() } else { format!("{} short texts", texts.len()) })));
+        self.contents.insert(id, Content { texts, gone: vec![], frames: true, layout: l, codec, bytes: Arc::new(vec![]), label: String::new(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, first: 0, packets: 0, modem: String::new() });
         self.st.send_text(now, id);
         Ok(())
     }
@@ -548,7 +622,7 @@ impl Receiver {
     /// `caption`: words that come with a picture ("": none).
     pub fn link_content(&self, tx: &Transmitter, label: &str, caption: &str) -> Result<LinkView> {
         let (layout, bytes, codec) = tx.one_object(caption)?;
-        self.link(|a, now| a.send(now, layout, codec, bytes, label, false)).map(|v| v.1)
+        self.link(|a, now| a.send(now, layout, codec, bytes, label, vec![])).map(|v| v.1)
     }
 
     /// The sound asked for by [`RxEvent::LinkSend`], into `tx` to be read (Transmitter::read_signal).
@@ -597,13 +671,14 @@ mod tests {
         /// tenths of a second of its next burst that nobody hears
         spoilt: std::ops::Range<usize>,
         played: usize,
+        log: Vec<String>,
     }
 
     /// `hand`: the PTT by hand; else a VOX with its tone.
     fn app(name: &str, hand: bool) -> App {
         let rx = Home::new().receiver();
         rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false }).unwrap();
-        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0 }
+        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, log: vec![] }
     }
 
     /// What the two hear of each other, 0.1 s at a time, until `done` or `most` seconds.
@@ -648,7 +723,7 @@ mod tests {
                         }
                         RxEvent::LinkState(v) => { a.ptt.push(v.ptt); a.seen.extend(v.incoming); }
                         RxEvent::Partial { .. } => { let some = a.rx.av1_picture().is_some(); a.drawn.push((some, a.rx.av1_front())); }
-                        RxEvent::Done { ok: true, .. } => a.texts.extend(a.rx.file_info(&dir, "").message),
+                        RxEvent::LinkLog { line, .. } => a.log.push(line),
                         _ => {}
                     }
                 }
@@ -717,6 +792,33 @@ mod tests {
         assert_eq!(told(&two[1]).iter().filter(|w| **w == "goodbye").count(), 0);
         assert!(two.iter().all(|a| a.ptt.contains(&true) && a.ptt.contains(&false)));
         assert!(!told(&two[0]).contains(&"received") || two[0].texts.len() == 2, "nobody hears itself: {:?}", two[0].texts);
+    }
+
+    /// Messages that wait go together, with one receipt: a few words in frames, more as an object. One taken away in time
+    /// does not go; each keeps a number of its own.
+    #[test]
+    fn messages_that_wait_go_together() {
+        let (mut two, mut r) = ([app("Olha", false), app("Ivan", false)], Rng::new(8));
+        let v = two[0].rx.link_text("раз").and_then(|_| two[0].rx.link_text("два")).and_then(|_| two[0].rx.link_text("ні")).unwrap();
+        assert_eq!(v.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["раз", "два", "ні"]);
+        two[0].rx.link_drop(v.items[2].id).unwrap();
+        two[0].rx.link_text("три").unwrap();
+        two[0].rx.link_call("", 1).unwrap();
+        talk(&mut two, &mut r, 60.0, |a| told(&a[1]).contains(&"ringing"));
+        two[1].rx.link_answer().unwrap();
+        talk(&mut two, &mut r, 60.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
+        assert_eq!(two[1].texts, ["раз", "два", "три"]);
+        let numbers = |a: &App, what| a.news.iter().filter(|n| n.what == what).map(|n| n.id).collect::<Vec<_>>();
+        assert_eq!(numbers(&two[0], "delivered"), numbers(&two[1], "received"));
+        let sent = |a: &App| a.log.iter().filter(|l| l.starts_with("send ")).cloned().collect::<Vec<_>>();
+        assert_eq!(sent(&two[0]).len(), 1, "{:?}", sent(&two[0]));
+        // longer ones: an object, its words with their numbers
+        let long = ["Перше речення, довше за один кадр. ".repeat(3).trim().to_string(), "друге".into(), "Third one, long too, with a few more words in it".into()];
+        for t in &long { two[1].rx.link_text(t).unwrap(); }
+        talk(&mut two, &mut r, 60.0, |a| told(&a[1]).iter().filter(|w| **w == "delivered").count() == 3);
+        assert_eq!(two[0].texts, long);
+        assert_eq!(numbers(&two[1], "delivered"), numbers(&two[0], "received"));
+        assert_eq!(sent(&two[1]).len(), 1, "{:?}", sent(&two[1]));
     }
 
     /// While a picture comes: a text of its receiver goes at the next receipt, not after the picture; its sender sees which

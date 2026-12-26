@@ -751,7 +751,7 @@ val UK: Map<String, String> = mapOf(
         "%s більше не чути. Те, що не дійшло, піде далі при наступному зв'язку з цією станцією.",
     "You ended the link" to "Ви завершили зв'язок",
     "%s ended the link" to "%s завершує зв'язок",
-    "The link is over: nothing was said for 3 minutes" to "Зв'язок завершено: 3 хвилини тиші",
+    "The link is over: nothing was said for 15 minutes" to "Зв'язок завершено: 15 хвилин тиші",
     "The speaker is busy with another transmission" to "Динамік зайнятий іншою передачею",
     "A two-way link is on: this transmission would disturb it. Send from the Link screen." to
         "Триває двосторонній зв'язок: ця передача йому завадить. Надсилайте з екрана «Зв'язок».",

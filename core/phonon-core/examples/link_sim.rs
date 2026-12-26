@@ -45,7 +45,7 @@ const RADIO: [(&str, f64); 7] = [("narrow-bpsk", -2.4), ("narrow-qpsk", 0.6), ("
 /// The modems with their own codes (fec None: ldpc12 up to QPSK, ldpc23 above), or one code for all of them (link::ladders,
 /// without its fsk16).
 fn radio(top: usize, fec: Option<&str>) -> Vec<Step> {
-    if fec == Some("ldpc12") { return link::ladders()[0][1..top + 1].to_vec(); }
+    if fec == Some("ldpc12") { return link::ladders()[0].iter().skip(1).take(top).cloned().collect(); }
     RADIO[..top].iter().map(|&(m, db)| Step::of(m, &TxParams::new(m, None, None, None).expect("a modem").fec, db, -2.9)).collect()
 }
 
@@ -135,6 +135,7 @@ struct Outcome {
     good: bool,
     after_end: bool,
     missed: bool,
+    stayed: bool,
     fault: Option<String>,
 }
 
@@ -200,7 +201,7 @@ impl World {
                     self.session = f.session();
                     (What::Frame(f, way), way_s(way))
                 }
-                Do::Text { id, way } => (What::Text { id, way }, 2.0 * way_s(way)),
+                Do::Text { id, way, .. } => (What::Text { id, way }, 2.0 * way_s(way)),
                 Do::SendText(f, way, id) => {
                     // (two transmissions one right after the other for the model: heard, or not, each for itself)
                     let secs = way_s(way);
@@ -235,6 +236,13 @@ fn kind_of(cfg: &Config) -> u8 {
     cfg.ladders.len() as u8 - 1
 }
 
+/// So long after the last tap a link that is still there may stay: four checks.
+const SEEN_S: f64 = 4.0 * link::CHECK_S;
+
+fn linked(w: &World) -> bool {
+    (0..2).all(|i| w.st[i].state == State::Linked && w.off[i].is_infinite() && w.st[i].waiting().count() == 0)
+}
+
 /// One session. `taps`: (when, who, what); a card is answered after `answer_s` (None: never).
 fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Option<f64>, seed: u64, trace: bool) -> Outcome {
     let link_kind = kind_of(cfg);
@@ -253,6 +261,12 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
         let (t_event, t_own) = (next.map_or(f64::INFINITY, |e| e.0), own.map_or(f64::INFINITY, |o| o.0));
         if t_event.is_infinite() && t_own.is_infinite() {
             w.out.end = now;
+            break;
+        }
+        // (a silent link stays and is checked now and then: enough of that was seen)
+        if t_event.is_infinite() && t_own > taps.iter().fold(0.0, |m, t| f64::max(m, t.0)) + SEEN_S && linked(&w) {
+            w.out.end = now;
+            w.out.stayed = true;
             break;
         }
         let n_air = w.air.len();
@@ -313,7 +327,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let again = w.whole.contains(&id);
                             if heard == 2 { w.whole.insert(id); }
                             let (session, guess) = (w.st[a.from].session(), snr + 1.5 * w.r.normal());
-                            w.st[to].text(now, session, id, 2 - heard, way, guess, again)
+                            w.st[to].text(now, session, id, (2 - heard, 0), way, guess, again)
                         }
                         What::Data { id, first, packets, step } => {
                             let s = cfg.ladders[link_kind as usize][step].clone();
@@ -394,11 +408,11 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
     }
     if w.out.end == 0.0 { w.out.fault = Some("it never ends".into()); }
     for i in 0..2 {
-        if w.st[i].state != State::Idle && w.off[i].is_infinite() { w.out.fault = Some(format!("{i} is left in {:?}", w.st[i].state)); }
+        if w.st[i].state != State::Idle && w.off[i].is_infinite() && !w.out.stayed { w.out.fault = Some(format!("{i} is left in {:?}", w.st[i].state)); }
         let after = w.air.iter().filter(|a| a.from == i && a.start > w.off[1 - i]).count();
         // (a data burst, its asks, an answer; and what its user asks for after that: every call has its tries)
         let calls = taps.iter().filter(|t| t.1 == i && t.0 > w.off[1 - i] && t.2 != Tap::End).count();
-        let asks = TRIES as usize + (cfg.burst_s / cfg.reply_s(cfg.turn_s.max(path.turn_b))) as usize;
+        let asks = (TRIES + link::CHECK_TRIES) as usize + (cfg.burst_s / cfg.reply_s(cfg.turn_s.max(path.turn_b))) as usize;
         if after > asks + 3 + calls * CALL_TRIES as usize { w.out.fault = Some(format!("{i} sent {after} times to a partner that is off")); }
     }
     w.out
@@ -451,6 +465,8 @@ fn random_session(seed: u64, trace: bool) -> Outcome {
     if u(0.0, 1.0) < 0.3 { taps.push((u(5.0, 300.0), u(0.0, 2.0) as usize, Tap::Off)); }
     if u(0.0, 1.0) < 0.3 { taps.push((u(100.0, 600.0), 0, Tap::Call)); }
     let answer = (u(0.0, 1.0) < 0.9).then(|| u(1.0, 25.0));
+    // (and by ultrasound, where a silent link stays, something after a long silence)
+    if seed % 4 == 3 { for who in 0..2 { if u(0.0, 1.0) < 0.5 { taps.push((u(300.0, 2500.0), who, Tap::Send(if u(0.0, 1.0) < 0.4 { 20 } else { u(TEXT_BYTES as f64, 8000.0) as usize }))); } } }
     let mut o = session(&cfg, path, &taps, answer, seed, trace);
     // a good channel, nobody switched off, an answer: everything asked for must arrive
     let sends = taps.iter().filter(|t| matches!(t.2, Tap::Send(_))).count();
@@ -471,6 +487,7 @@ fn stress(n: usize, first: usize) {
     println!("{n} sessions: {} linked, {} objects delivered, {} links lost, {} collisions in {} transmissions, longest {:.0} s",
              out.iter().filter(|o| o.linked_at > 0.0).count(), sum(&|o| o.delivered[0] + o.delivered[1]), sum(&|o| o.lost), sum(&|o| o.collisions),
              sum(&|o| o.transmissions), out.iter().map(|o| o.end).fold(0.0, f64::max));
+    println!("links that stayed through the silence: {}", sum(&|o| o.stayed as usize));
     println!("on a good channel with nobody leaving: {}; two callers at once that never met: {}", sum(&|o| o.good as usize), sum(&|o| o.missed as usize));
     println!("FAULTS: {}", faults.len());
     let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();

@@ -104,7 +104,7 @@ internal fun NavIcon(s: Screen) {
             Screen.Transmit -> { line(12f, 15f, 12f, 3f); line(7f, 8f, 12f, 3f, 17f, 8f); wave() }
             Screen.Receive -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); wave() }
             // two arrows, there and back
-            Screen.Link -> { line(4f, 8.5f, 20f, 8.5f); line(16f, 4.5f, 20f, 8.5f, 16f, 12.5f); line(20f, 16.5f, 4f, 16.5f); line(8f, 12.5f, 4f, 16.5f, 8f, 20.5f) }
+            Screen.Link -> { line(9.5f, 15f, 9.5f, 3f, 5f, 8f); line(14.5f, 3f, 14.5f, 15f, 19f, 10f); wave() }
             Screen.Storage -> {                    // an archive box: the lid, the box, a handle slot
                 // (Keys, its inner tab now, had this place: the author, 2026-12-20)
                 drawRoundRect(c, Offset(3f * u, 4f * u), androidx.compose.ui.geometry.Size(18f * u, 5f * u),

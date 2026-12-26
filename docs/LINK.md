@@ -35,10 +35,10 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-1.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
-  version before would not understand. The count began anew at 1 on 2026-12-26; the experimental builds before it had 1-7.
+  version before would not understand. The count began anew at 1 on 2026-12-26 (the experimental builds before it had 1-7), and goes back to 1 with the first release that has the link.
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
   revisions of one version understand each other.
 
@@ -62,18 +62,20 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
 | 2 ask | 0 | object (2), silent (1): seconds since the asker last heard the partner, at most 255 |
 | 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), step (1), map (13) |
 | 4 goodbye | 0 | - |
-| 5 text | bit 2 more, bits 1-0 part | n (1), letters (18) |
+| 5 text, 6 the last piece of a text | bit 2 more, bits 1-0 part | n (1), letters (18) |
 
 - **Names** and text letters: KOI8-U (P 19.5), padded with 0; a name at most 9 letters, one KOI8-U has not is "?".
 - **kind**: the ladder of the session (5). **step**: the ladder's step the partner may send at.
 - **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
   7, 10 s. Both sides keep the longer of the two.
+- **part**: 0-3, the piece's place in its text. **more** (text): another piece follows in this transmission.
 - **want**: the sender of the frame has an object of its own to send. **last**: and goodbye. **more** (receipt): a short text
   follows in the same transmission.
 - **missing**: how many more packets of `symbol` data bytes the receiver needs, i.e. K less the fountain decoder's rank;
   0 = the object is whole, 0xFFFF = nothing of it was heard. **object**: the content's image_id (P 8); a short text n: 0xFE00 | n.
 - **map**: which parts of the object are here, for people: with K source packets and c = min(K, 104) cells, cell i (bit 7 of the
   first byte first) stands for packets floor(i K / c) .. floor((i + 1) K / c) - 1 and is 1 when all are here. All 0: not told.
+  Of a short text: cell i = its piece i, `missing` counts pieces (at least 1 when the last was not heard), `symbol` = 18.
 - A receiver of another LINK_VERSION reads only the names (an answer's version is at offset 13, a call's in byte 0) and tells its user.
 
 **What a frame goes in** (normative): by radio the short block of fsk16 (P 19.5). Through the air either room-qpsk-x7 (P 20) or the
@@ -86,10 +88,16 @@ second a walk too. A frame that was not answered goes again in the other one, an
 ## 4. Objects
 
 Every object is one fountain object (P 9), its image_id over that object alone:
-- a **short text** (at most 4 x 18 letters of KOI8-U): frames of type 5, part 0, 1, ..., `more` in all but the last, one after another in
-  one transmission. No packets; a receipt with missing = 0 says it came;
-- a longer text, a file: the wrapped file (P 11.1) as layout 3 with one object;
+- a **short text** (at most 4 x 18 letters of KOI8-U): frames of type 5, the last of type 6, part 0, 1, ..., one after another in
+  one transmission. No packets; a receipt with missing = 0 says it came, another one which pieces did: only the rest goes again;
+- a **longer text**: the wrapped file (P 11.1, flag text) as layout 3 with one object; its words begin with the letter 5 and the message's number n in 2 letters, `0x30 + (n >> 6)`, `0x30 + (n & 63)`;
+- a file: the same without that;
 - a picture: P 10.4's object, codec 3 or 4.
+
+**A message's number** n (1 byte) is its name for both sides, in marks too: object 0xFE00 | n. The sender counts them up.
+
+**Several messages** go together, as one short text or one longer one, with one receipt: between two of them stands the letter 5, and the next one's number is one more
+(two such letters in a row: a number left out). The first one's is n of the frames, or stands before the words of the object. What is lost of them is a piece or a packet, and only that goes again.
 
 **Marks**: a text, or a picture's caption, may begin with 4 letters: a control letter 1 (a reply to), 2 (these words instead of), 3
 (take away), 4 (the rest of that object will not come), then three letters `0x30 + d`, d = 6 bits each, the high ones first, of the 18 bits
@@ -131,7 +139,7 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
 
 ## 8. What the partner counts on
 
-1. Nobody transmits unless its user acted (call, answer, send, end), or in reply to the partner.
+1. Nobody transmits unless its user acted (call, answer, send, end), or in reply to the partner. Except, not by radio, the check of a silent link (9).
 2. An exchange is one object and its receipts. Who starts it holds the only timer: it asks when no receipt came; the other side only replies.
 3. A reply begins `pause` seconds after the partner's end, by the longer pause of the two.
 4. **The pause after a call** is at least 9 s (the partner's user taps) + twice the time a receiver takes to tell of a frame (0.7 s, by ultrasound 1.85) + an
@@ -156,6 +164,12 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
 A goodbye, the user's or the partner's, leads from any state to Idle. The partner's is answered by our own, and heard again, answered again. After our
 user's we wait for the partner's: heard, both stop listening; not heard, ours is said twice more, by turns in the two kinds of frame, and the link is over.
 
+**Silence does not end a link** through the air or by ultrasound: after 10 minutes the caller **asks** for object 0, which nobody has; the receipt "nothing" says that the partner
+is there. (The called one asks 30 s later if the caller did not.) With no reply: at once in the other kind of frame, then four times a minute apart, and the link is lost. By radio nothing goes out
+unattended: the link closes after 15 minutes. After 2 minutes in which the partner was not heard an object is asked for before it is sent, and the choice of speed begins anew.
+
+**Messages that wait** (for the link, for the end of a burst) go together, up to 1200 letters; those of which something was sent are not joined by others.
+
 Texts go before pictures and files. Between two bursts of a picture or a file goes a short text (frames, before the next burst or right after a
 receipt) or a longer one, an object: the picture waits until that is whole and goes on from where it was. While the partner's object is coming, only frames go: then a text up to 72 letters does.
 
@@ -170,8 +184,10 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | a burst that tries a step for the first time | two turns: 13-18 s | `short_s` |
 | asks without a reply before "lost" | 8 | `TRIES` |
 | receipts one after another with nothing new before "lost" | 6 | `STALLS` |
-| silence after which a new object begins with a new call | 120 s | `IDLE_S` |
-| silence after which the link closes | 180 s | `CLOSE_S` |
+| nothing heard of the partner: the object is asked for first | 120 s | `IDLE_S` |
+| silence after which the partner is asked whether it is there | 600 s, the called one 630 | `CHECK_S`, `CHECK_LATER_S` |
+| such asks without a reply before "lost" | 6: two at once, then a minute apart | `CHECK_TRIES`, `CHECK_GAP_S` |
+| radio: silence after which the link closes; a new object begins with a new call | 900 s; 60 s before that | `CLOSE_S`, `CLOSING_S` |
 | a goodbye said again to a partner that goes on | 3 times | `GOODBYES` |
 | a goodbye nobody answered said again | 2 times | `GOODBYE_AGAIN` |
 | a short text in frames, at the most | 2 frames, by radio 3, while the partner's object is coming 4 (18 letters each) | `TEXT_FRAMES_*` (phonon-api) |
@@ -184,6 +200,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 |---|---|
 | a call | the next one, by turns in the two kinds of frame (through the air, by ultrasound) |
 | an answer | the called one says it again, 3 times; or the next call comes |
+| a piece of a short text | the receipt says which pieces came; the others go again |
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
 | the first packets of a picture | the next burst begins with them (`first_again`): without its caption and preview nothing shows, and new packets would bring them only with the last one of all |
 | the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
@@ -216,6 +233,6 @@ step that takes at most 2 s more. The thresholds are white noise's, measured (`l
 | `examples/link_sim.rs` | thousands of random sessions without sound: `stress` finds what must never happen |
 | `examples/link_audio.rs` | two stations with real sound through a simulated channel |
 
-Vectors: `link_frame_call`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes),
+Vectors: `link_frame_call`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes), `link_texts_object` (the words of three messages in an object),
 `link_frame_room_symbols` (the receipt's short room block, its tones), `header_coded_link` (P 5.1), `mfsk_message_link` (P 19.3), rebuilt from this text by
 `python/tests/test_spec.py`. A change of 3-8: this file, LINK_VERSION, the vectors (`make_vectors`), DECISIONS J and VERSIONS in one commit.

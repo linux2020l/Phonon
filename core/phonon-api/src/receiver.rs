@@ -1009,7 +1009,7 @@ impl RxApp {
             // a text message's text so far: object 0 whole, or its start received in order
             // (the "partial" events of rx.rs); unchecked until the file's CRC comes
             let first = self.objects.get(&0).or(self.partial.get(&0).map(|p| &p.0));
-            let preview = first.and_then(|o| ic::filedata::preview_text(o));
+            let preview = first.and_then(|o| ic::filedata::preview_text(o)).map(|t| ic::link::texts_shown(&t));
             let info = info.or_else(|| first.and_then(|o| ic::filedata::peek(o)));
             return (FileInfo { complete: Some(false), name: Some(info.as_ref().map_or(String::new(), |i| i.0.clone())),
                                size: Some(info.as_ref().map_or(0, |i| i.1 as usize)),
@@ -1019,7 +1019,7 @@ impl RxApp {
         let (message, cut) = if f.text { ic::filedata::shown_text(&f.data) } else { Default::default() };
         (FileInfo { complete: Some(true), name: Some(f.name.clone()), size: Some(f.data.len()), text: Some(f.text),
                     voice: Some(f.voice), image: Some(f.image), sealed: Some(f.sealed), signature: Some(None),
-                    message: Some(message), message_cut: Some(cut),
+                    message: Some(ic::link::texts_shown(&message)), message_cut: Some(cut),
                     crc_ok: Some(f.crc_ok), saved: Some(self.saved.clone()), save_error: self.save_error.clone(),
                     ..FileInfo::default() },
          f.signature.clone())

@@ -660,7 +660,7 @@ object LinkModel {
                 // (after our own end nothing more; and a call that nobody answered here was no link)
                 "ended", "goodbye" -> if (saidLinked) {
                     saidLinked = false
-                    note(if (e.what == "goodbye") trf("%s ended the link", talk?.name ?: e.name) else tr("The link is over: nothing was said for 3 minutes"))
+                    note(if (e.what == "goodbye") trf("%s ended the link", talk?.name ?: e.name) else tr("The link is over: nothing was said for 15 minutes"))
                 }
             }
         }

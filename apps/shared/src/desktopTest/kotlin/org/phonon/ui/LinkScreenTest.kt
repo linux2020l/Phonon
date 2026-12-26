@@ -95,6 +95,43 @@ class LinkScreenTest : RxRig() {
         items = listOf(LinkItem(6, "antenna.jpg", 30, 120, "Ivan"), LinkItem(7, "file.pdf", 0, 0, "Ivan")),
         incoming = if (ptt) null else LinkItem(9, "", 12, 40))
 
+    /** The talk is at its very end for who is there, also when a line below grows; who reads higher up is left there until they write. */
+    @Test
+    fun theEndOfTheTalk() = runDesktopComposeUiTest(824, 1720) {
+        SettingsStore.update { it.copy(updateAsked = true, updateCheck = false, betaNoticeSeen = "test", linkName = "Olha") }
+        AppNav.screen = Screen.Link
+        lines.clear()
+        for (i in 1L..40L) lines += LinkLine(i, "text", i % 2 == 0L, "line $i.", at(12, 0), i.toInt(), if (i % 2 == 0L) "delivered" else "")
+        LinkModel.open(Talks.with("Ivan"))
+        setContent { CompositionLocalProvider(LocalDensity provides Density(2f)) { PhononMain("test") } }
+        waitForIdle()
+        // (where a line ends, the part of it out of sight too)
+        fun low(text: String) = onNodeWithText(text, substring = true).fetchSemanticsNode().let { it.positionInRoot.y + it.size.height }
+        fun seen(text: String) = onAllNodesWithText(text, substring = true).fetchSemanticsNodes().any { it.boundsInRoot.height > 0 }
+        val end = low("line 40.")
+        fun says(n: Long, mine: Boolean, words: String) { lines += LinkLine(n, "text", mine, words, at(12, 1), n.toInt(), if (mine) "waiting" else ""); waitForIdle() }
+        says(41, false, "came 41")
+        assertEquals(end, low("came 41"), 1f, "at the end: it goes on with what comes")
+        lines[lines.lastIndex] = lines.last().copy(text = "a\n".repeat(20) + "tall 41")
+        waitForIdle()
+        assertEquals(end, low("tall 41"), 1f, "a line that grew, to its end")
+        onAllNodes(isRoot()).onLast().performMouseInput { moveTo(Offset(300f, 500f)); scroll(-1f) }
+        waitForIdle()
+        assertTrue(low("tall 41") > end + 5 || !seen("tall 41"), "a little higher: it is not pulled back")
+        repeat(20) { onAllNodes(isRoot()).onLast().performMouseInput { moveTo(Offset(300f, 500f)); scroll(-3f) }; waitForIdle() }
+        val before = (1..40).filter { seen("line $it.") }
+        assertTrue(before.isNotEmpty() && !seen("tall 41"), "$before")
+        says(42, false, "came 42")
+        assertTrue(!seen("came 42") && (1..40).filter { seen("line $it.") } == before, "who reads higher up stays there")
+        onNodeWithText(tr("Message")).performTextInput("w")
+        waitForIdle()
+        assertEquals(end, low("came 42"), 30f, "who begins to write is at the end")
+        repeat(20) { onAllNodes(isRoot()).onLast().performMouseInput { moveTo(Offset(300f, 500f)); scroll(-3f) }; waitForIdle() }
+        assertTrue(!seen("came 42"))
+        says(43, true, "mine 43")
+        assertTrue(seen("mine 43"), "who sends too")
+    }
+
     /** Run 50 (2026-12-25): the first letter closed the field, and no key sent a message on the PC. */
     @Test
     fun theKeyboard() = runDesktopComposeUiTest(824, 1720) {

@@ -67,6 +67,8 @@ pub struct Ear {
     told: Option<u16>,
     whole: VecDeque<u16>,
     texting: Option<Texting>,
+    /// what is here of one that was not whole: only the rest comes again
+    begun: Option<Texting>,
     /// where the frame heard last ends (seconds of audio)
     framed: f64,
     /// the last short texts, by their objects
@@ -86,20 +88,21 @@ impl Ear {
                 st.quiet(now);
             }
             match e {
-                StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, more, letters }, way, snr_db, .. }) => {
+                StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, last, more, letters }, way, snr_db, .. }) => {
                     // (a text whose last frame was lost, and the next one here already)
                     if self.texting.as_ref().is_some_and(|t| (t.session, t.n) != (*session, *n)) { out.extend(self.text_over(now, st)); }
-                    let t = self.texting.get_or_insert_with(|| Texting { session: *session, n: *n, parts: Default::default(), of: None, way: *way, snr_db: f64::INFINITY, until: 0.0 });
+                    let begun = self.begun.take().filter(|t| (t.session, t.n) == (*session, *n)).map(|t| Texting { snr_db: f64::INFINITY, ..t });
+                    let t = self.texting.get_or_insert_with(|| begun.unwrap_or_else(|| Texting { session: *session, n: *n, parts: Default::default(), of: None, way: *way, snr_db: f64::INFINITY, until: 0.0 }));
                     t.way = *way;
                     t.parts[*part as usize] = Some(letters.clone());
                     t.snr_db = t.snr_db.min(snr_db.unwrap_or(SNR_UNKNOWN_DB));
+                    if *last { t.of = Some(*part as usize + 1); }
                     let block_s = way.block_s(st.kind() == KIND_ULTRA);
                     if *more {
                         // (near the threshold a frame is told up to 2 s late)
                         t.until = now + block_s + 2.0;
                         st.busy(now + block_s);
                     } else {
-                        t.of = Some(*part as usize + 1);
                         out.extend(self.text_over(now, st));
                     }
                 }
@@ -205,6 +208,7 @@ impl Ear {
         let heard = t.parts.iter().flatten().count();
         // (its last frame not heard: at least that one is missing)
         let missing = t.of.map_or(1, |of| of - t.parts[..of].iter().flatten().count());
+        let here = (0..TEXT_PARTS).filter(|&i| t.parts[i].is_some()).fold(0u8, |m, i| m | 0x80 >> i);
         let (id, mut again) = (text_id(t.n), false);
         if missing == 0 {
             let text = crate::mfsk::koi8u_decode(&t.parts[..heard].iter().flatten().flatten().copied().collect::<Vec<u8>>());
@@ -215,7 +219,9 @@ impl Ear {
                 if self.texts.len() > WHOLE_MAX { self.texts.pop_front(); }
             }
         }
-        st.text(now, t.session, id, missing, t.way, t.snr_db, again)
+        let (session, way, snr_db) = (t.session, t.way, t.snr_db);
+        if missing > 0 { self.begun = Some(t); }
+        st.text(now, session, id, (missing, here), way, snr_db, again)
     }
 
     /// The partner sends no more of its object `id`.
@@ -322,6 +328,40 @@ mod tests {
         b.st.answer(b.now);
         assert!(b.st.due() < b.now + 0.6, "{} s", b.st.due() - b.now);
     }
+
+    /// A piece of a text lost on the way comes alone afterwards: the text is whole with it, and told once.
+    #[test]
+    fn the_lost_piece_of_a_text_is_enough() {
+        let (mut ear, memory) = (Ear::default(), Locked::new(RxMemory::default()));
+        let cfg = Config { ladders: ladders(), ways: crate::link::ways(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 30.0, extra: 0.1, margin_db: 2.0 };
+        let mut st = Station::new("Ivan", cfg, 1);
+        let call = Frame::Call { session: 9, kind: KIND_AIR, pause: 0, from: "Olha".into(), to: String::new() };
+        let mut now = 1.0;
+        let mut say = |now: f64, f: &Frame, st: &mut Station| ear.hear(now, &[StreamEvent::Rx(Event::Link { frame: f.clone(), way: Way::Qpsk, snr_db: Some(9.0), start: ((now - 1.4) * SR) as i64 })], &memory, st);
+        say(now, &call, &mut st);
+        st.answer(now);
+        now = st.due();
+        st.tick(now);
+        st.sent(now + 1.4);
+        let pieces = crate::link::text_frames(9, 5, &"раз два ".repeat(6), TEXT_PARTS).unwrap();
+        assert_eq!(pieces.len(), 3);
+        let mut receipt = |st: &mut Station| {
+            let t = st.due();
+            let Do::Send(Frame::Receipt { missing, map, .. }, _) = st.tick(t).remove(0) else { panic!() };
+            st.sent(t + 1.4);
+            (missing, map[0], t + 3.0)
+        };
+        say(now + 4.0, &pieces[0], &mut st);
+        say(now + 6.8, &pieces[2], &mut st);
+        let (missing, map, t) = receipt(&mut st);
+        assert_eq!((missing, map), (1, 0xA0));
+        let again = crate::link::text_frames_lacked(pieces, map);
+        assert_eq!(again.len(), 1);
+        assert_eq!(say(t, &again[0], &mut st), [Do::Tell(Tell::Received(text_id(5)))]);
+        assert_eq!(receipt(&mut st).0, 0);
+        assert_eq!(ear.text(text_id(5)), Some("раз два ".repeat(6).as_str()));
+    }
+
 
     #[test]
     fn a_burst_gets_one_receipt_after_its_end() {
