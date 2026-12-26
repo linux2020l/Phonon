@@ -55,10 +55,9 @@ data class LinkLine(
     val modem: String = "",
     /** a coming picture's size: its place is there before it is */
     val size: List<Int> = listOf(0, 0),
-    /** ours, not delivered yet: the file it is made from, a picture's largest size and its AV1 quality (0: black and white) */
+    /** ours, not delivered yet: the file it is made from, and how a picture is encoded */
     val source: String = "",
-    val box: String = "",
-    val quality: Int = LinkModel.PICTURE_QUALITY,
+    val form: PicForm = PicForm(),
     /** ours: the number the partner knows it by, once it was handed to the core ([id] is only until it is delivered) */
     val air: Int = -1,
     /** the line this one answers ([n]); 0: none */
@@ -107,12 +106,18 @@ class LinkDraft internal constructor(internal val bytes: ByteArray, internal val
     var error by mutableStateOf("")
         internal set
     internal var png = ByteArray(0)
-    /** the size and the quality it was asked in */
-    internal var box = ""
-    internal var quality = 0
-    /** bytes in black and white, if it looks like a document; 0: it does not */
-    var asDocument by mutableStateOf(0L)
+    /** how [png] was encoded */
+    internal var form = PicForm()
+    /** it looks like a document: so many times shorter as 1-bit; null: it does not, or it is 1-bit already */
+    var asDocument by mutableStateOf<Double?>(null)
         internal set
+    /** the sizes this device has no memory for, each with its reason (TxModel.sizeDisabled) */
+    val tooLarge: Map<String, String> by lazy {
+        val (w, h) = Pictures.editedBounds(bytes, org.phonon.app.PicEdit()) ?: return@lazy emptyMap()
+        val budget = Pictures.pixelBudget()
+        CorePictures.sizePresets().sizes.filter { Pictures.sentPixels(w, h, it.limit[0], it.limit[1]) > budget }
+            .associate { it.name to trf("too large for this device's memory (up to %d Mpx)", budget / 1_000_000) }
+    }
 
     private var tx: CoreTransmitter? = CoreTransmitter()
     /** [f] with what holds the encoded picture; null: it is gone. One at a time. */
@@ -154,13 +159,11 @@ object LinkModel {
     private const val REPLY_S = 4.0
     /** The pause before a reply without a radio: nothing has to be switched. */
     private const val PAUSE_AIR_S = 0.5
-    internal const val PICTURE_QUALITY = 50
     /** Bytes of UTF-8 a caption can have (the core's picture::CAPTION_MAX, less link::MARK_LETTERS). */
     const val CAPTION_MAX = 251
-    /** The sizes a picture can go in, at most (CorePictures.sizePresets). */
-    val PICTURE_SIZES = listOf("240p", "480p", "720p")
-    /** AV1's quality; 0: black and white. */
-    val PICTURE_QUALITIES = listOf(30 to "Shorter", PICTURE_QUALITY to "Normal", 70 to "Sharper", 0 to "B/W")
+    /** The sizes a picture can go in, at most, as Transmit offers them (2K, 4K and 8K when Settings ask for them): name, label. */
+    fun pictureSizes(): List<Pair<String, String>> = CorePictures.sizePresets().sizes
+        .filter { SettingsStore.current.bigSizes || it.name == SettingsStore.current.linkForm.size || it.limit[0] !in 2560..7680 }.map { it.name to it.label }
 
     var view by mutableStateOf(LinkView())
         internal set                                     // (a test shows a state of its own)
@@ -299,13 +302,11 @@ object LinkModel {
         draft = LinkDraft(bytes, name).also(::encode)
     }
 
-    fun draftSize(size: String) {
-        SettingsStore.update { it.copy(linkPicture = size) }
-        draft?.let(::encode)
-    }
-
-    fun draftQuality(quality: Int) {
-        SettingsStore.update { it.copy(linkQuality = quality) }
+    /** Its size, codec, quality ... changed: kept for the next one too. */
+    fun draftForm(change: (PicForm) -> PicForm) {
+        val new = change(SettingsStore.current.linkForm)
+        if (new == SettingsStore.current.linkForm) return       // (a slider tells the same step many times)
+        SettingsStore.update { it.copy(linkForm = new) }
         draft?.let(::encode)
     }
 
@@ -343,21 +344,22 @@ object LinkModel {
 
     private fun letGo(d: LinkDraft) { kotlin.concurrent.thread(name = "link-draft-end", isDaemon = true) { d.close() } }
 
-    /** One at a time, the last asked for. */
+    /** One at a time, the last asked for (a slider asks at every step: those passed already are left out). */
     private fun encode(d: LinkDraft) {
         d.length = 0
         d.error = ""
-        val (size, quality) = SettingsStore.current.let { it.linkPicture to it.linkQuality }
+        val form = SettingsStore.current.linkForm
         drafts.submit {
+            if (form != SettingsStore.current.linkForm) return@submit
             var why = ""
             try {
-                val c = d.use { picture(it, d.bytes, size, quality) } ?: return@submit
+                val c = d.use { picture(it, d.bytes, form) } ?: return@submit
                 val png = c.previewPng()
                 val small = png.takeIf { it.isNotEmpty() }?.let { PlatformImages.decode(it) }?.let(::thumbnail)
                 RxModel.post {
-                    if (draft === d && size == SettingsStore.current.linkPicture && quality == SettingsStore.current.linkQuality) {
-                        d.asDocument = c.bilevelBytes ?: 0
-                        d.picture = small; d.png = png; d.box = size; d.quality = quality; d.size = c.sent ?: listOf(0, 0); d.length = c.bytes
+                    if (draft === d && form == SettingsStore.current.linkForm) {
+                        d.asDocument = if (form.bw) null else c.bilevelBytes?.takeIf { it > 0 }?.let { c.bytes.toDouble() / it }
+                        d.picture = small; d.png = png; d.form = form; d.size = c.sent ?: listOf(0, 0); d.length = c.bytes
                     }
                 }
             } catch (e: OutOfMemoryError) {
@@ -366,13 +368,13 @@ object LinkModel {
                 AppLog.error("link: picture", e)
                 why = e.message ?: "$e"
             }
-            if (why.isNotEmpty()) RxModel.post { d.error = why }
+            if (why.isNotEmpty()) RxModel.post { if (form == SettingsStore.current.linkForm) d.error = why }
         }
     }
 
-    private fun picture(tx: CoreTransmitter, bytes: ByteArray, size: String, quality: Int): org.phonon.app.ContentSet {
-        val box = CorePictures.sizePresets().sizes.firstOrNull { it.name == size }?.limit ?: listOf(854, 480)
-        return Pictures.encodePicture(tx, bytes, if (quality > 0) PICTURE_MODE else PICTURE_DOCUMENT, 0, 0, box[0], box[1], if (quality > 0) quality else PICTURE_QUALITY, false, "")
+    private fun picture(tx: CoreTransmitter, bytes: ByteArray, f: PicForm): org.phonon.app.ContentSet {
+        val box = CorePictures.sizePresets().sizes.firstOrNull { it.name == f.size }?.limit ?: listOf(854, 480)
+        return Pictures.encodePicture(tx, bytes, if (f.bw) PICTURE_DOCUMENT else PICTURE_MODE, 0, 0, box[0], box[1], f.quality, f.grey, "", dark = f.dark, clean = f.clean)
     }
 
     /** The sheet's Send. */
@@ -381,7 +383,7 @@ object LinkModel {
         val d = draft?.takeIf { it.length > 0 } ?: return
         draft = null
         error = ""
-        val n = add(t, "picture", caption.trim(), LinkLine(0, "", true, "", 0, picture = d.picture, size = d.size, box = d.box, quality = d.quality, re = answered(t)))
+        val n = add(t, "picture", caption.trim(), LinkLine(0, "", true, "", 0, picture = d.picture, size = d.size, form = d.form, re = answered(t)))
         ready?.let { letGo(it.second) }                  // (an earlier one goes from its file)
         ready = n to d
         val name = d.name.substringBeforeLast('.').ifEmpty { "picture" }
@@ -636,7 +638,7 @@ object LinkModel {
                     var spare = ""
                     changeOurs(t, e.id) {
                         if (it.source != it.file) spare = it.source
-                        it.copy(state = "delivered", missing = 0, modem = e.modem, source = "", box = "", cells = "", packets = 0,
+                        it.copy(state = "delivered", missing = 0, modem = e.modem, source = "", cells = "", packets = 0,
                             // (nothing was asked for once more: it all came at once)
                             map = it.map.ifEmpty { if (it.of > 0) "1".repeat(minOf(it.of, MAP_CELLS)) else "" })
                     }
@@ -786,7 +788,7 @@ object LinkModel {
     private fun fromFile(t: Talk, l: LinkLine, caption: String) {
         try {
             val bytes = File(l.source).readBytes()
-            if (l.kind == "picture") picture(contentTx, bytes, l.box, l.quality)
+            if (l.kind == "picture") picture(contentTx, bytes, l.form)
             else contentTx.encodeFile(bytes, TxModel.airName(l.text, SettingsStore.current.sendFileNames), false, "room-qpsk")
             // (contentTx keeps it until the station has taken it: the next line waits for that)
             ask { r -> take(r, t, l.n) { it.linkContent(contentTx, l.kind, if (l.kind == "picture") caption else "") } }

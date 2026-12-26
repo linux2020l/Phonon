@@ -471,8 +471,8 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   **Added to the link 2026-12-26** (the author's wishes of the day before; to be tried live):
   - **A location**, on a tap (DECISIONS J5): an ordinary text `geo:LAT,LON;u=M`; the partner sees a card with the distance and the bearing and can open a map. The Android app finds
     the place itself (up to 30 s, no library of Google's); the PC only receives. Not tried on a phone yet. Left: repeated while walking, an offline map.
-  - **How strongly a picture is compressed**: Shorter / Normal / Sharper (AV1 quality 30 / 50 / 70) in the sheet before sending, with the bytes and the seconds; kept for the next one.
-  - **B/W** in the same row: the 1-bit codec for documents and schematics, with a caption, without a preview.
+  - **How a picture is encoded** (the author, 2026-12-26: as in Transmit, without WebP): AV1 or 1-bit, the size, AV1's quality by a slider and greyscale, 1-bit's threshold and
+    Clean, in the sheet before sending, with the bytes and the seconds; kept for the next one. A picture that looks like a document offers 1-bit.
 
 ## 2. Release 1.0
 

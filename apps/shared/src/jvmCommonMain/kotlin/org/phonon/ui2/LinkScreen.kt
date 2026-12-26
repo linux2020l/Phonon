@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,11 +83,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.phonon.app.ThumbCache
+import org.phonon.ui.CLEAN_NOTE
+import org.phonon.ui.CODECS
 import org.phonon.ui.ChannelScreen
+import org.phonon.ui.DARK
+import org.phonon.ui.Dropdown
 import org.phonon.ui.FrontLine
+import org.phonon.ui.LabeledSlider
 import org.phonon.ui.Lang
+import org.phonon.ui.LinkDraft
 import org.phonon.ui.LinkLine
 import org.phonon.ui.LinkModel
+import org.phonon.ui.PicForm
+import org.phonon.ui.PicTag
 import org.phonon.ui.PictureViewer
 import org.phonon.ui.Place
 import org.phonon.ui.RxModel
@@ -94,6 +103,7 @@ import org.phonon.ui.RxPacketStrip
 import org.phonon.ui.Settings
 import org.phonon.ui.SettingsStore
 import org.phonon.ui.StorageModel
+import org.phonon.ui.SwitchRow
 import org.phonon.ui.Talk
 import org.phonon.ui.Talks
 import org.phonon.ui.drawPacketStrip
@@ -647,14 +657,14 @@ private fun DraftSheet() {
             .padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)).background(t.raised), contentAlignment = Alignment.Center) {
                 d.picture?.let { Image(it, tr("Picture"), Modifier.matchParentSize(), contentScale = ContentScale.Fit) }
-                if (d.length == 0L && d.error.isEmpty()) Text(tr("preparing"), color = t.muted)
+                if (d.picture == null && d.error.isEmpty()) Text(tr("preparing"), color = t.muted)
+                d.asDocument?.let { times -> PicTag(trf("Looks like a document: 1-bit is %.1f× shorter. Tap to switch", times), Modifier.align(Alignment.TopEnd)) {
+                    LinkModel.draftForm { it.copy(bw = true) } } }
             }
-            Seg2(LinkModel.PICTURE_SIZES.map { it to it }, SettingsStore.current.linkPicture, { LinkModel.draftSize(it) })
-            Seg2(LinkModel.PICTURE_QUALITIES.map { (q, name) -> q to tr(name) }, SettingsStore.current.linkQuality, { LinkModel.draftQuality(it) })
+            DraftForm(d)
             // (one line all the time: nothing jumps)
-            Text(if (d.length > 0) listOf(d.size.joinToString("x"), StorageModel.size(d.length), LinkModel.seconds(d.length)?.let(::about) ?: "",
-                if (d.asDocument > 0) trf("b/w: %s", StorageModel.size(d.asDocument)) else "")
-                .filter { it.isNotEmpty() }.joinToString(" · ") else "", style = monoStyle(12, color = t.muted), maxLines = 1)
+            Text(if (ready) listOf(d.size.joinToString("x"), StorageModel.size(d.length), LinkModel.seconds(d.length)?.let(::about) ?: "")
+                .filter { it.isNotEmpty() }.joinToString(" · ") else if (d.error.isEmpty()) tr("preparing") else "", style = monoStyle(12, color = t.muted), maxLines = 1)
             if (d.error.isNotEmpty()) Notice(d.error, bad = true)
             OutlinedTextField(words, { words = LinkModel.captionOf(it) }, Modifier.fillMaxWidth().sendsOnCtrlEnter { send() },
                 placeholder = { Text(tr("Caption")) }, maxLines = 4)
@@ -665,6 +675,28 @@ private fun DraftSheet() {
         }
     }
 }
+
+/** How a picture is encoded, as in Transmit (the author, 2026-12-26: AV1 or 1-bit, the quality by a slider, no WebP). Not here: strips and
+ *  the preview, for the link brings all of a picture anyway, and the error correction, which the link chooses. Both codecs
+ *  have a slider and a switch in the same places: nothing jumps. */
+@Composable
+private fun DraftForm(d: LinkDraft) {
+    val f = SettingsStore.current.linkForm
+    fun set(change: (PicForm) -> PicForm) = LinkModel.draftForm(change)
+    Seg2(CODECS.filter { it.first != "webp" }.map { (c, name) -> (c == "bw") to tr(name) }, f.bw, { bw -> set { it.copy(bw = bw) } })
+    Dropdown(tr("Size limit"), LinkModel.pictureSizes(), f.size, { size -> set { it.copy(size = size) } }, disabled = d.tooLarge)
+    if (f.bw) {
+        LabeledSlider(tr("Threshold (less = more black)"), f.dark.toFloat(), DARK, shown = { "${it.toInt()} %" }) { v -> set { it.copy(dark = v.toInt()) } }
+        FormSwitch { SwitchRow(tr("Clean"), tr(CLEAN_NOTE), f.clean) { on -> set { it.copy(clean = on) } } }
+    } else {
+        LabeledSlider(tr("Quality"), f.quality.toFloat(), 5f..100f, shown = { "${it.toInt()}" }) { v -> set { it.copy(quality = v.toInt()) } }
+        FormSwitch { SwitchRow(tr("Greyscale"), tr("about a third smaller"), f.grey) { on -> set { it.copy(grey = on) } } }
+    }
+}
+
+/** Room for a note of two lines, as Clean's is on a phone: the other codec's switch is as high. */
+@Composable
+private fun FormSwitch(content: @Composable () -> Unit) = Box(Modifier.fillMaxWidth().heightIn(min = 60.dp), contentAlignment = Alignment.CenterStart) { content() }
 
 /** "about 40 s": the modem can change on the way. */
 private fun about(s: Double): String = trf("about %s", if (s < 90) "${((s + 4) / 5).toInt() * 5} " + tr("s") else "${(s / 60 + 0.5).toInt()} " + tr("min"))

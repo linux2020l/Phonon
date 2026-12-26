@@ -241,7 +241,15 @@ class LinkScreenTest : RxRig() {
         LinkModel.view = linked(false).copy(speed = 400.0)
         LinkModel.attach(f.readBytes(), "p.png")
         until("encoded") { LinkModel.draft!!.length > 0 }
-        shot("13_sheet") { onNodeWithText(tr("Caption")).assertExists() }
+        shot("13_sheet") {
+            onNodeWithText(tr("Caption")).assertExists(); onNodeWithText(tr("Greyscale")).assertExists(); onNodeWithText(tr("Quality")).assertExists()
+            onNodeWithText("WebP").assertDoesNotExist()
+        }
+        LinkModel.draftForm { it.copy(bw = true) }
+        until("encoded as 1-bit") { LinkModel.draft!!.length > 0 }
+        shot("23_sheet_1bit") { onNodeWithText(tr("Threshold (less = more black)")).assertExists(); onNodeWithText(tr("Clean")).assertExists() }
+        shot("24_sheet_pc", 1280, 800)
+        LinkModel.draftForm { it.copy(bw = false) }
         LinkModel.draftAway()
         talk()
         shot("7_pc", 1280, 800) { onNodeWithText(tr("End the link")).assertIsEnabled() }

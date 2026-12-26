@@ -29,10 +29,9 @@ internal data class KeptLine(
     val size: List<Int> = listOf(0, 0),
     /** a file in the talk's folder: its name */
     val file: String = "",
-    /** ours, not delivered yet: what it is made from again, in the talk's folder too; a picture's: at most this size */
+    /** ours, not delivered yet: what it is made from again, in the talk's folder too; a picture: how */
     val source: String = "",
-    val box: String = "",
-    val quality: Int = LinkModel.PICTURE_QUALITY,
+    val form: PicForm = PicForm(),
     val gone: Boolean = false,
     val air: Int = -1,
     val re: Long = 0,
@@ -145,7 +144,7 @@ object Talks {
     private fun line(k: KeptLine, dir: File): LinkLine {
         fun path(name: String) = if (name.isEmpty()) "" else File(dir, File(name).name).path
         return LinkLine(k.n, k.kind, k.mine, k.text, k.at, k.id, k.state, k.why, modem = k.modem, size = k.size, file = path(k.file),
-            source = path(k.source), box = k.box, quality = k.quality, air = k.air, re = k.re, edited = k.edited, mark = k.mark, of = k.of, map = k.map)
+            source = path(k.source), form = k.form, air = k.air, re = k.re, edited = k.edited, mark = k.mark, of = k.of, map = k.map)
     }
 
     fun same(a: String, b: String) = a.trim().lowercase() == b.trim().lowercase()
@@ -179,8 +178,8 @@ object Talks {
 
     /** What of a line is worth keeping: not how far it has got. */
     private fun kept(l: LinkLine) = KeptLine(l.n, l.kind, l.mine, l.text, l.at, if (l.mine) -1 else l.id,
-        when (l.state) { "preparing", "sending" -> "waiting"; "coming" -> "stopped"; else -> l.state }, l.why, l.modem, l.size, File(l.file).name, File(l.source).name, l.box,
-        quality = l.quality, air = l.air, re = l.re, edited = l.edited, mark = l.mark,
+        when (l.state) { "preparing", "sending" -> "waiting"; "coming" -> "stopped"; else -> l.state }, l.why, l.modem, l.size, File(l.file).name, File(l.source).name, l.form,
+        air = l.air, re = l.re, edited = l.edited, mark = l.mark,
         of = if (hasCome(l)) l.of else 0, map = if (hasCome(l)) l.map else "")
 
     private fun hasCome(l: LinkLine) = l.state == "delivered" || l.state == ""

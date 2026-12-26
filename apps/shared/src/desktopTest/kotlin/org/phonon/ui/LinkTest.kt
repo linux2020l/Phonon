@@ -108,7 +108,7 @@ class LinkTest : RxRig() {
 
     @BeforeTest
     fun air() {
-        SettingsStore.update { it.copy(linkName = "Оля", linkPicture = "240p") }
+        SettingsStore.update { it.copy(linkName = "Оля", linkForm = PicForm(size = "240p")) }
         RxModel.recorder = mic
         LinkModel.sink = { Speaker().also { speaker = it } }         // (a new one for each sound, as the app has)
         LinkLog.dir = { File(home, "links") }
@@ -190,14 +190,26 @@ class LinkTest : RxRig() {
         assertTrue("room" in mine().last().modem, mine().last().modem)
 
         // our picture: its sheet says what it costs, another size costs less, then it goes with its caption
-        user { LinkModel.draftSize("480p") }
+        user { LinkModel.draftForm { it.copy(size = "480p") } }
         user { LinkModel.attach(File("../../samples/test_card.png").readBytes(), "card.png") }
         val d = LinkModel.draft!!
         until("encoded") { d.length > 0 }
         val (large, seconds) = d.length to LinkModel.seconds(d.length)!!
-        user { LinkModel.draftSize("240p") }
+        user { LinkModel.draftForm { it.copy(size = "240p") } }
         until("encoded again") { d.length > 0 }
         assertTrue(d.length < large && LinkModel.seconds(d.length)!! < seconds && d.size[1] <= 240, "${d.size} ${d.length} of $large")
+        // grey: smaller, no colour left; a quality dragged up and back: only the last one counts
+        val coloured = d.length
+        user { LinkModel.draftForm { it.copy(grey = true) } }
+        until("encoded in grey") { d.length > 0 }
+        assertTrue(d.length < coloured && org.phonon.app.PlatformImages.decode(d.png)!!.argb.all { p -> listOf(p shr 16 and 255, p shr 8 and 255, p and 255).let { it.max() - it.min() <= 3 } },
+            "${d.length} of $coloured")
+        user { LinkModel.draftForm { it.copy(grey = false) }; for (q in 51..90) LinkModel.draftForm { it.copy(quality = q) } }
+        until("encoded sharper") { d.length > 0 }
+        assertTrue(d.length > coloured && d.form.quality == 90, "${d.length} of $coloured, ${d.form}")
+        user { LinkModel.draftForm { it.copy(quality = 50) } }
+        until("encoded as before") { d.length > 0 }
+        assertEquals(coloured, d.length)
         user { LinkModel.sendDraft(" Тестова картка ") }
         assertEquals(null, LinkModel.draft)
         assertEquals("Тестова картка" to d.size, mine().last().let { it.text to it.size })
@@ -208,11 +220,11 @@ class LinkTest : RxRig() {
         assertTrue(p.rx.av1Png().isNotEmpty())
         // the same in black and white, with a caption too: a few times shorter, only the two colours arrive
         val colour = mine().last().let { d.length }
-        user { LinkModel.draftQuality(0); LinkModel.attach(File("../../samples/test_card.png").readBytes(), "plan.png") }
+        user { LinkModel.draftForm { it.copy(bw = true) }; LinkModel.attach(File("../../samples/test_card.png").readBytes(), "plan.png") }
         val bw = LinkModel.draft!!
         until("encoded in black and white") { bw.length > 0 }
         assertTrue(bw.length < colour, "${bw.length} of $colour")
-        user { LinkModel.sendDraft("План"); LinkModel.draftQuality(LinkModel.PICTURE_QUALITIES[1].first) }
+        user { LinkModel.sendDraft("План"); LinkModel.draftForm { it.copy(bw = false) } }
         talk(p, "our plan", 120.0) { mine().last().let { it.text == "План" && it.state == "delivered" } }
         assertEquals("План", p.rx.pictureCaption())
         val plan = org.phonon.app.PlatformImages.decode(p.rx.av1Png())!!
