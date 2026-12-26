@@ -115,7 +115,20 @@ keyPassword=...
 | installer | `.\gradlew.bat :desktop:packageMsi` (unsigned: SmartScreen asks once, "More info -> Run anyway") |
 | sums for the release page | `Get-FileHash -Algorithm SHA256 <file>` |
 
-Checklist before a release: the RULES 2 checks green; install, update over the previous
+**Without this computer's paths** (they hold the user's name): rustc writes the full path of every source
+file into the libraries. In the shell that builds a release, with a target folder of its own:
+
+```powershell
+$h = $env:USERPROFILE
+$env:RUSTFLAGS = "--remap-path-prefix=$(Resolve-Path ..)=phonon --remap-path-prefix=$h\.cargo=cargo --remap-path-prefix=$h\.rustup=rustup"
+$env:CARGO_TARGET_DIR = "$h\.cargo-target\release-VERSION"
+.\gradlew.bat :app:buildRustLibs --rerun :shared:buildRustDll --rerun assembleRelease :desktop:packageMsi   # (Gradle does not see RUSTFLAGS change: --rerun)
+```
+
+Then unpack the APK (a zip) and the MSI (`msiexec /a FILE /qn TARGETDIR=FOLDER`) and search all files for the
+user's name: nothing may be found.
+
+Checklist before a release: the RULES 2 checks green; no user path in the files (above); install, update over the previous
 release and uninstall, on Windows (another user account is close to a clean PC) and on a
 phone; the release marked pre-release while the version is 0.x.
 
