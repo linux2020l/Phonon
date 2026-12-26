@@ -54,7 +54,7 @@ fn an_analog_picture_of_no_size() {
     let modem = "air-analog";
     std::thread::scope(|s| [(1, 1, 1), (1, 16, 1), (1, 1, 16), (3, 5, 0)].map(|(mode, w, h)| s.spawn(move || {
         let (m, kind) = (ic::analog::modem(), ic::receiver::header_kind(modem));
-        let header = Header { modem: modem.into(), fec: "ldpc12".into(), depth: 1, n_blocks: 1, first_block: 0, image_id: 5,
+        let header = Header { link: None, modem: modem.into(), fec: "ldpc12".into(), depth: 1, n_blocks: 1, first_block: 0, image_id: 5,
                               layout: Layout { mode, width: w, height: h, cols: 1, rows: 1 }, total_blocks: 0,
                               postamble: false, round: 0, rv: 0,
                               carried: ic::header::Carried { codec: if mode == 3 { ic::packet::CODEC_FILE } else { ic::packet::CODEC_WEBP }, ..Default::default() } };

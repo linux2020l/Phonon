@@ -96,13 +96,13 @@ fn ofdm_modulate_block(name: &str, data: &[u8], papr_reduction: bool) -> PyResul
 /// (mode, width, height, cols, rows).
 #[pyfunction]
 #[pyo3(signature = (modem, fec, depth, n_blocks, first_block, image_id, layout, total_blocks,
-                    postamble=false, round=0, rv=0, codec=1, first=0, rest=0))]
+                    postamble=false, round=0, rv=0, codec=1, first=0, rest=0, link=None))]
 #[allow(clippy::too_many_arguments)]
 fn header_encode<'py>(py: Python<'py>, modem: &str, fec: &str, depth: u8, n_blocks: u8,
                       first_block: u16, image_id: u16, layout: (u8, u16, u16, u8, u8), total_blocks: u16,
-                      postamble: bool, round: u8, rv: u8, codec: u8, first: u32, rest: u32) -> PyResult<Bound<'py, PyBytes>> {
+                      postamble: bool, round: u8, rv: u8, codec: u8, first: u32, rest: u32, link: Option<u16>) -> PyResult<Bound<'py, PyBytes>> {
     let (mode, width, height, cols, rows) = layout;
-    let h = ic::header::Header { modem: modem.into(), fec: fec.into(), depth, n_blocks, first_block,
+    let h = ic::header::Header { link, modem: modem.into(), fec: fec.into(), depth, n_blocks, first_block,
                                  image_id, layout: ic::header::Layout { mode, width, height, cols, rows },
                                  total_blocks, postamble, round, rv, carried: ic::header::Carried { codec, first, rest } };
     ic::header::encode(&h).map(|b| PyBytes::new(py, &b)).map_err(PyValueError::new_err)
@@ -139,7 +139,7 @@ fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
 /// {"analog"} for
 /// every modem; for a digital one also "bit_rate" (data bits per second, pilots and
 /// prefix excluded), "fec", "depth", "repair" (the defaults), "header" (the header
-/// kind: "robust", "fast" or "air") and "airtime_s" (one object of `payload` bytes).
+/// kind: "robust", "fast", "air" or "ultra") and "airtime_s" (one object of `payload` bytes).
 #[pyfunction]
 #[pyo3(signature = (name, payload=4000))]
 fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
@@ -175,13 +175,14 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
     d.set_item("fec", p.fec.clone())?;
     d.set_item("depth", p.depth)?;
     d.set_item("repair", p.repair_fraction)?;
-    // the header kind its segments carry (PROTOCOL 5.2): "robust", "fast" or "air"; an
+    // the header kind its segments carry (PROTOCOL 5.2): "robust", "fast", "air" or "ultra"; an
     // M-FSK block carries header C (PROTOCOL 19.3) instead
     d.set_item("header", match p.header_kind() {
         _ if mfsk_rate.is_some() => "C",
         ic::header::Kind::Robust => "robust",
         ic::header::Kind::Fast => "fast",
         ic::header::Kind::Air => "air",
+        ic::header::Kind::Ultra => "ultra",
     })?;
     d.set_item("airtime_s", airtime)?;
     Ok(d)

@@ -211,6 +211,12 @@ object RxModel {
         }
         mapVersion++
     }
+    /** What was received last, one object with a map: its packets, and [LinkLine.map] of them. */
+    internal fun howItCame(): Pair<Int, String>? {
+        val r = mapRows.values.singleOrNull()?.takeIf { it.k > 0 } ?: return null
+        val n = minOf(r.k, LinkModel.MAP_CELLS)
+        return r.k to String(CharArray(n) { c -> if ((c * r.k / n until (c + 1) * r.k / n).all { received(r.obj, it) }) '1' else '2' })
+    }
     private fun clearMap() {
         mapRows.clear(); mapCells.clear(); mapMargin.clear(); sourceTops.clear(); arriving = -1
         partCount.clear(); lateCells.clear()
@@ -869,6 +875,7 @@ object RxModel {
             }
             return LinkModel.event(r, e)
         }
+        if (e is org.phonon.app.RxEvent.Preamble && e.header != null) ofLink = e.link
         // new points come with a block; a new modem's preamble or an SSTV picture drops the old
         if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
             (e is org.phonon.app.RxEvent.Sstv && e.phase == "start")) showConstellation(r)
@@ -890,7 +897,7 @@ object RxModel {
         // (a text message's start too: its text shows as it arrives; a picture's partial gives
         // an empty FileInfo, dropped below)
         // (in a two-way link: into the talk's folder)
-        val talk = LinkModel.folder
+        val talk = LinkModel.folder?.takeIf { ofLink }
         val file = if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Done ||
                        (e is org.phonon.app.RxEvent.Partial && e.obj == 0)) runCatching {
             r.fileInfo((talk ?: receivedDir).path, "").takeIf { !it.isEmpty() }
@@ -1046,12 +1053,16 @@ object RxModel {
         } catch (e: Exception) {
             null
         }
-        val words = if (LinkModel.folder != null) runCatching { r.pictureCaption() }.getOrDefault("") else ""
+        val mine = LinkModel.folder != null && ofLink
+        val words = if (mine) runCatching { r.pictureCaption() }.getOrDefault("") else ""
         // the fronts also without a picture yet (the parts are known before any is drawn)
-        post { if (receiver === r) { if (pic != null) { picture = pic; LinkModel.drawn(pic, words) }; fronts = f } }
+        post { if (receiver === r) { if (pic != null) { picture = pic; if (mine) LinkModel.drawn(pic, words) }; fronts = f } }
     }
 
     private val painter = org.phonon.app.LatestWorker("picture")
+
+    /** What is being received is our partner's in a two-way link (a stranger's goes where it would without a link). */
+    @Volatile private var ofLink = false
 
     /** The waterfall zoomed to an M-FSK hint's band and no header came since (zoomTo). */
     @Volatile private var hinted = false

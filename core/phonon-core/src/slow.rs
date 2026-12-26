@@ -193,6 +193,8 @@ struct Candidate {
 /// Finds and decodes the blocks of one band, the audio (audible, or the ultra band's baseband) in pieces.
 pub struct Detector {
     ultra: bool,
+    /// the two-way link whose blocks are read too (mfsk::unsealed)
+    pub link: Option<u16>,
     shifts: Vec<i32>,
     baseband: Baseband,
     fft: Arc<dyn Fft<f64>>,
@@ -231,6 +233,7 @@ impl Detector {
         let shifts = if ultra { vec![-1, 0, 1] } else { vec![0] };
         let n4 = shape(ultra).0 / DECIM;
         Detector {
+            link: None,
             ultra, baseband: Baseband::new(), fft: FftPlanner::new().plan_fft_forward(n4), z: vec![], z0: 0, spectra: vec![], sp0: 0,
             level: vec![], steps: 0, pairs: vec![vec![]; shifts.len()], pairs0: 0, shifts, waiting: vec![], done_to: 0, hints: vec![], hint_waiting: vec![], hinted_to: 0,
         }
@@ -500,7 +503,7 @@ impl Detector {
         llr.iter_mut().for_each(|v| *v = v.clamp(-50.0, 50.0));
         let (message, iterations) = m.block.code().decode(&llr);
         // the CRC is part of the message
-        let message = message.filter(|v| if m.block == Block::Short { crate::mfsk::parse_record(v).is_some() } else { crate::mfsk::parse_message(v).is_some() })?;
+        let message = message.filter(|v| if m.block == Block::Short { crate::mfsk::parse_record(v).is_some() } else { crate::mfsk::unsealed(v.clone(), self.link).is_some() })?;
         // the SNR in 3 kHz, by the pilots: every cell's power over what the estimate leaves
         let ratio = e.h.iter().zip(&e.error).map(|(h, n)| h.norm_sqr() / n.max(1e-30)).sum::<f64>() / e.h.len() as f64;
         let snr_db = Some(10.0 * (ratio * nc as f64 * 48000.0 / shape(self.ultra).0 as f64 / 3000.0).log10());

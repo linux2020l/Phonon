@@ -132,7 +132,7 @@ const PREVIEW: usize = 16;
 const REST: usize = 17;
 fn code_header(f: &Fields) -> Vec<u8> {
     let bits: Vec<u8> = f.v.iter().zip(BITS).flat_map(|(&v, n)| (0..n).rev().map(move |i| (v >> i) as u8 & 1)).collect();
-    ic::polar::encode(&bits).chunks(8).map(|c| c.iter().fold(0, |a, b| a << 1 | b)).collect()
+    ic::polar::encode(&bits, 0).chunks(8).map(|c| c.iter().fold(0, |a, b| a << 1 | b)).collect()
 }
 fn random_fields(r: &mut Rng) -> Fields {
     let mut f = Fields { v: std::array::from_fn(|i| r.u64() as u32 & ((1 << BITS[i]) - 1)) };

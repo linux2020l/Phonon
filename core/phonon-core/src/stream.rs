@@ -318,6 +318,8 @@ fn look_from(a: i64, b: i64, looked: i64, looked_to: i64, keep: i64) -> i64 {
 }
 
 struct BandReceiver {
+    /// the two-way link whose headers are read too (header::decode_soft)
+    link: Option<u16>,
     analog: Option<AnalogSession>,
     ultra: bool,
     front: FrontEnd,
@@ -363,7 +365,7 @@ impl BandReceiver {
         let front = if ultra { FrontEnd::Down(Box::new(Downconverter::new())) }
                     else { FrontEnd::Dewarp(Box::new(Dewarper::new(AIR_PILOT_HZ))) };
         BandReceiver {
-            analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
+            link: None, analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
             at_end: false, done_image: None, done_last: None, session: None, newer: None, post: None, closing: None, floor: 0, looked: 0, looked_to: 0,
         }
@@ -599,7 +601,7 @@ impl BandReceiver {
     fn read_header(&mut self, s: &Sync) -> (Option<Header>, f64) {
         let local = Sync { start: s.start - self.buf.base, ..s.clone() };
         let mut nv = vec![];
-        let (h, timing) = receiver::read_header(&self.buf.data, &local, self.ultra, &mut nv);
+        let (h, timing) = receiver::read_header(&self.buf.data, &local, self.ultra, self.link, &mut nv);
         self.newer = receiver::newer_version(h.as_ref(), &nv);
         (h, timing)
     }
@@ -649,7 +651,7 @@ impl BandReceiver {
                 }
                 // a picture we have: skipped, but said, or the app shows nothing at all
                 // (live 2026-12-05: the same test card again looked like a failed reception)
-                Self::emit(sh, Event::Repeat { image_id: h.image_id, until: 0 });
+                Self::emit(sh, Event::Repeat { image_id: h.image_id, until: 0, link: h.link.is_some() });
                 continue;
             }
             if h.postamble {
@@ -712,7 +714,7 @@ impl BandReceiver {
         for p in syncmod::find_all_preambles(&x, WEAK_PREAMBLE_SCORE) {
             let p = Sync { start: p.start as i64, score: p.score, freq_offset_hz: p.freq_offset_hz,
                            fast_header: p.fast_header, span: None };
-            if let (Some(h), _) = receiver::read_header(&x, &p, false, &mut vec![]) {
+            if let (Some(h), _) = receiver::read_header(&x, &p, false, self.link, &mut vec![]) {
                 return self.unwarp(s, &h, sh);
             }
         }
@@ -1538,7 +1540,7 @@ impl BandReceiver {
             self.done_last = sess.part.as_ref().map(|p| {
                 let (modem, fec, depth, round) = p.key.clone();
                 (Header { modem, fec, depth, round, n_blocks: 0, first_block: sess.first_block as u16, image_id: sess.image_id,
-                          layout: sess.layout, total_blocks: 0, postamble: false, rv: 0, carried: p.params.carried() }, sess.seg_from)
+                          layout: sess.layout, total_blocks: 0, postamble: false, rv: 0, carried: p.params.carried(), link: None }, sess.seg_from)
             });
             sh.memory.lock().forget(sess.image_id);
         }
@@ -1602,6 +1604,14 @@ impl StreamReceiver {
         StreamReceiver { memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
                          journal, wait: false, mfsk: Default::default(),
                          mfsk_ultra: ultra.then(|| crate::stream_mfsk::MfskListener::new(true)) }
+    }
+
+    /// The session of the two-way link this receiver is in: its headers and blocks are read beside everybody's, and
+    /// [`Header::link`] tells them apart. None: a link's transmissions do not decode here.
+    pub fn set_link(&mut self, link: Option<u16>) {
+        self.bands.iter_mut().for_each(|b| b.link = link);
+        self.mfsk.set_link(link);
+        if let Some(u) = &mut self.mfsk_ultra { u.set_link(link); }
     }
 
     /// Keep the raw audio in this store (the app's files, in the microphone's format)
@@ -1806,7 +1816,7 @@ mod tests {
     fn nothing_is_looked_back_at_twice() {
         let mut x = vec![0.0; 20 * SR as usize];
         for id in 1..=5 {
-            let h = Header { modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 1, n_blocks: 1, first_block: 60_000, image_id: id,
+            let h = Header { link: None, modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 1, n_blocks: 1, first_block: 60_000, image_id: id,
                              layout: Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 }, total_blocks: 0,
                              postamble: false, round: 0, rv: 0,
                              carried: crate::header::Carried { codec: crate::packet::CODEC_FILE, first: 0, rest: 1000 } };

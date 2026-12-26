@@ -110,7 +110,8 @@ impl Ear {
                 }
                 StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) => {
                     let step = st.ladder().iter().find(|s| s.modem == h.modem);
-                    let ours = step.is_some();
+                    // (a stranger's: it goes where it would without a link, and gets no receipt)
+                    let ours = step.is_some() && h.link.is_some();
                     self.latest = Some((h.image_id, ours));
                     // (an M-FSK block's header is told when the block is over, says "the last" in the postamble's place, and
                     // its first ones do not say how many there are)
@@ -146,7 +147,7 @@ impl Ear {
                         if last >= 0 { b.last_block = last; }
                     }
                 }
-                StreamEvent::Rx(Event::Block { block, snr_db, ok, n, .. }) => if let Some(b) = &mut self.hearing {
+                StreamEvent::Rx(Event::Block { block, snr_db, ok, n, .. }) => if let Some(b) = self.hearing.as_mut().filter(|b| self.latest == Some((b.id, true))) {
                     if let Some(s) = b.blocks.step.and_then(|i| st.ladder().get(i)) { b.blocks.snrs.extend(snr_db.map(|v| s.on_frames_scale(v))); }
                     b.blocks.came += ok;
                     b.blocks.of += n;
@@ -158,8 +159,9 @@ impl Ear {
                     if self.hearing.is_none() { self.over(id); }
                 },
                 // whole here, not decoded again: the partner missed the receipt
-                StreamEvent::Rx(Event::Repeat { image_id, until }) => {
+                StreamEvent::Rx(Event::Repeat { image_id, until, link }) => {
                     st.busy(*until as f64 / SR);
+                    if !link { continue; }
                     self.is_whole(*image_id);
                     self.over(*image_id);
                 }
@@ -262,6 +264,7 @@ mod tests {
         fn hear(&mut self, x: &[f64]) -> Vec<Do> {
             let mut out = vec![];
             for c in [x, &[0.0; 96000]].concat().chunks(4800) {
+                self.rx.set_link(self.st.linked_session());
                 self.rx.feed(c);
                 while self.rx.has_jobs() {
                     while self.rx.running() { std::thread::sleep(std::time::Duration::from_millis(1)); }
@@ -287,6 +290,7 @@ mod tests {
     fn talk(h: &mut Hears, x: &[f64], says: &mut Vec<(f64, Frame)>) {
         let mut over = f64::INFINITY;
         for c in [x, &[0.0; 5 * 48000]].concat().chunks(4800) {
+            h.rx.set_link(h.st.linked_session());
             h.rx.feed(c);
             while h.rx.has_jobs() {
                 while h.rx.running() { std::thread::sleep(std::time::Duration::from_millis(1)); }
@@ -300,6 +304,7 @@ mod tests {
                 for d in h.st.tick(h.now) { if let Do::Send(f, _) = d { says.push((h.now, f)); over = h.now + 2.0; } }
             }
         }
+        if over.is_finite() { h.st.sent(h.now); }
     }
 
     /// The ultrasonic robust QPSK's frame looks like the start of an M-FSK block: nobody waits for the end of that.
@@ -334,7 +339,7 @@ mod tests {
             let object = crate::filedata::wrap(&noise, "a.bin", false, false, false);
             let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
             let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
-            p.end_sound = false;
+            (p.end_sound, p.link) = (false, Some(5));
             let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, n, 0).unwrap().collect().unwrap().0;
             let sound = x.iter().rposition(|v| v.abs() > 1e-6).unwrap() as f64 / 48000.0;
             let (t0, mut says) = (b.now, vec![]);
@@ -365,12 +370,62 @@ mod tests {
         let object = crate::filedata::wrap(&noise, "a.bin", false, false, false);
         let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
-        p.end_sound = false;
+        (p.end_sound, p.link) = (false, Some(5));
         let x = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, 18 * s.per_block, 0).unwrap().collect().unwrap().0;
         let mut says = vec![];
         talk(&mut b, &x, &mut says);
         assert!(matches!(says[..], [(_, Frame::Receipt { missing: 0, .. })]), "{says:?}");
         assert_eq!(b.ear.hears(), None);
+    }
+
+    /// Run 58: a stranger's picture amid a link was taken for the partner's and got a receipt from both. It is received, and
+    /// not by the link; a link's burst is read by nobody else.
+    #[test]
+    fn a_stranger_amid_a_link() {
+        let l = ladders();
+        let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+        let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        // an OFDM modem, the robust QPSK, an M-FSK one: the session is in the header's CRC or in the message's
+        let one = |step: usize| {
+            let s = &l[KIND_AIR as usize][step];
+            let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg.clone(), 1), now: 0.0 };
+            b.hear(&[0.0; 48000]);
+            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.st.answer(b.now);
+            b.says();
+            // (the partner has heard the answer: else the link is given up in the 17 s of a slow block)
+            b.hear(&TxStream::frame(Frame::Ask { session: 5, id: 9, silent: 0 }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.says();
+            let object = crate::filedata::wrap(&[step as u8 + 1; 60], "a.bin", false, false, false);
+            let id = make_image_id(&[&object[..]]);
+            let burst = |link: Option<u16>| {
+                let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
+                (p.end_sound, p.link) = (false, link);
+                TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, s.per_block, 0).unwrap().collect().unwrap().0
+            };
+            let headers = |x: &[f64], link: Option<u16>| {
+                let mut rx = StreamReceiver::new(true, false, None);
+                rx.set_link(link);
+                rx.feed(&[0.0; 48000]);
+                [x, &[0.0; 3 * 48000]].concat().chunks(4800).for_each(|c| rx.feed(c));
+                rx.flush();
+                rx.take_events().iter().filter_map(|e| match e { StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => Some(h.link), _ => None }).collect::<Vec<_>>()
+            };
+            for link in [Some(6), None] {
+                let (x, mut says) = (burst(link), vec![]);
+                talk(&mut b, &x, &mut says);
+                assert!(says.is_empty() && b.ear.hears().is_none(), "{} of {link:?}: {says:?}", s.modem);
+                assert_eq!(b.ear.latest, link.is_none().then_some((id, false)), "{}: a stranger's is received, another link's is not", s.modem);
+                // (an M-FSK block of 17 s takes long to look for)
+                assert!(step == 0 || headers(&x, None).is_empty() == link.is_some(), "{}", s.modem);
+            }
+            let (x, mut says) = (burst(Some(5)), vec![]);
+            assert!(step == 0 || headers(&x, Some(5)).iter().all(|l| *l == Some(5)));
+            // (the same object from the partner after the stranger's: ours)
+            talk(&mut b, &x, &mut says);
+            assert!(matches!(says[..], [(_, Frame::Receipt { missing: 0, .. })]), "{}: {says:?}", s.modem);
+        };
+        std::thread::scope(|t| for step in [3, 1, 0] { let one = &one; t.spawn(move || one(step)); });
     }
 
     /// The real receiver's events: a call, a burst with a part of an object, the rest of it, the same once more.
@@ -394,7 +449,7 @@ mod tests {
         let (id, k) = (make_image_id(&[&object[..]]), object.len().div_ceil(s.symbol));
         let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
-        p.end_sound = false;
+        (p.end_sound, p.link) = (false, Some(5));
         let burst = |first: usize, n: usize, round: usize| TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, first, n, round).unwrap().collect().unwrap().0;
         assert_eq!(b.hear(&burst(0, 16, 0)), [Do::Tell(Tell::Linked("A".into()))]);
         assert!(b.st.due() >= b.now - 3.0, "not while it was sending");

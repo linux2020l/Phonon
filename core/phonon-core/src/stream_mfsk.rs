@@ -143,6 +143,9 @@ pub(crate) struct MfskListener {
     /// the slow OFDM's blocks (EXPERIMENT, slow.rs): the same messages by another signal
     slow: crate::slow::Detector,
     ultra: bool,
+    link: Option<u16>,
+    /// the link the last block belonged to
+    by: Option<u16>,
     fed: i64,
     session: Option<Session>,
     /// the last picture (or short text: its block) received complete: a repeat of it is
@@ -202,8 +205,13 @@ fn short_packets(text: &str, image_id: u16) -> (BlockHeader, Vec<Packet>) {
 }
 
 impl MfskListener {
+    /// The two-way link whose blocks are read too, beside everybody's.
+    pub fn set_link(&mut self, link: Option<u16>) {
+        (self.link, self.slow.link) = (link, link);
+    }
+
     pub fn new(ultra: bool) -> MfskListener {
-        MfskListener { live: mfsk::Live::new(), slow: crate::slow::Detector::new(ultra), ultra, fed: 0, session: None, done_image: None, tail: None,
+        MfskListener { live: mfsk::Live::new(), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
                        done_record: Vec::new(), hint_until: 0, repair: None }
     }
 
@@ -321,8 +329,9 @@ impl MfskListener {
             out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
                                        header: None, newer: Some(what), fast_header: None });
         };
+        let mut link = None;
         let (h, pkts) = match f.block {
-            Block::Long | Block::Room | Block::Slow => match mfsk::parse_message(&f.message) {
+            Block::Long | Block::Room | Block::Slow => match mfsk::unsealed(f.message.clone(), self.link).and_then(|(m, l)| { link = l; mfsk::parse_message(&m) }) {
                 None => return, // the CRC-32 failed: a false start that decoded by chance
                 Some(Message::Newer(v)) => return newer(format!("M-FSK header format {v}"), out),
                 Some(Message::Block(h, pkt)) => (h, vec![pkt]),
@@ -347,6 +356,11 @@ impl MfskListener {
         };
         let (image_id, codec) = (pkts[0].image_id, pkts[0].codec);
         let len = mfsk::block_samples(f.sf, f.block) as i64;
+        // (the same content from another sender: another transmission, not the first one's tail)
+        if link != self.by {
+            if self.session.is_some() { self.finish(out); }
+            (self.by, self.tail) = (link, None);
+        }
         let same = self.session.as_ref().is_some_and(|s| s.image_id == image_id && s.sf == f.sf
                                                           && s.round == h.round && s.block == f.block);
         if !same && self.session.is_some() {
@@ -367,7 +381,7 @@ impl MfskListener {
                 }
             }
             if known && self.done_image == Some((image_id, f.block)) {
-                out.emit(Event::Repeat { image_id, until: f.start + if h.last { len } else { 2 * len } });
+                out.emit(Event::Repeat { image_id, until: f.start + if h.last { len } else { 2 * len }, link: link.is_some() });
                 return;
             }
             self.start(&sync, f.sf, f.block, h.round, image_id, out);
@@ -392,6 +406,7 @@ impl MfskListener {
             image_id, layout: sess.layout.unwrap_or_default(),
             total_blocks: sess.desc.total_blocks().unwrap_or(0), postamble: h.last, round: h.round, rv: 0,
             carried: Default::default(), // (its packets say it)
+            link,
         };
         out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
                                    header: Some(header), newer: None, fast_header: None });

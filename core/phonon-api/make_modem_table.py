@@ -29,7 +29,7 @@ DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'r
            'ultra-1024qam', 'ultra-4096qam',
            'fsk16', 'fsk64', 'fsk256', 'ultra-fsk16', 'ultra-fsk64', 'ultra-fsk256',
            'room-fsk64', 'room-fsk256', 'ultra-room-fsk64',
-           'ultra-room-bpsk', 'ultra-room-qpsk', 'ultra-room-16qam',
+           'ultra-room-bpsk', 'ultra-room-qpsk', 'ultra-room-16qam', 'ultra-room-64qam',
            'room-qpsk-x23', 'room-qpsk-x11', 'room-qpsk-x6', 'room-qpsk-x3', 'ultra-qpsk-x21', 'ultra-qpsk-x11', 'ultra-qpsk-x5', 'ultra-qpsk-x3']
 ANALOG = ['air-analog']
 DESCRIPTIONS = {
@@ -51,9 +51,10 @@ DESCRIPTIONS = {
     'room-fsk64': '64-FSK hopping over 4 groups of 16 tones (room), 31.25 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync',
     'room-fsk256': '256-FSK hopping over 4 groups of 64 tones (room), 7.8 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync',
     'ultra-room-fsk64': '64-FSK hopping over 4 groups of 16 tones (ultra, room), 31.25 baud, tones 17500-19500 Hz, constant envelope; the echo gathered (RAKE), Costas sync',
-    'ultra-room-bpsk': 'OFDM BPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms',
-    'ultra-room-qpsk': 'OFDM QPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms',
-    'ultra-room-16qam': 'OFDM 16QAM (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms',
+    'ultra-room-bpsk': 'OFDM BPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
+    'ultra-room-qpsk': 'OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
+    'ultra-room-16qam': 'OFDM 16QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
+    'ultra-room-64qam': 'OFDM 64QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
     'narrow-bpsk': 'OFDM BPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
     'narrow-qpsk': 'OFDM QPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
     'narrow-16qam': 'OFDM 16QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
@@ -122,6 +123,7 @@ HINTS = {
     'ultra-room-bpsk': "EXPERIMENTAL: ultra-bpsk for a long echo (through several rooms: ~7 dB more robust), the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet",
     'ultra-room-qpsk': "EXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet",
     'ultra-room-16qam': "EXPERIMENTAL: ultra-16qam for a room's echo at 2-3 m, the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet",
+    'ultra-room-64qam': "EXPERIMENTAL: the fastest near ultrasound in a room at 2-3 m; hold the phone still (simulated on measured rooms); not tested live yet",
     'ultra-bpsk': 'EXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram',
     'ultra-qpsk': "EXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed",
     'ultra-16qam': 'EXPERIMENTAL: near ultrasound, close range, hold the phone still',

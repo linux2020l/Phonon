@@ -412,7 +412,8 @@ sealed interface RxEvent {
                                       val blip: String = "", val header: String? = null,
                                       /** the header repeated at the transmission's END */ val postamble: Boolean = false,
                                       /** the Hz its modem occupies [lo, hi] (the waterfall's Auto zoom); null: no header */
-                                      val band: List<Double>? = null) : RxEvent
+                                      val band: List<Double>? = null,
+                                      /** our partner's in a two-way link; false: anybody's */ val link: Boolean = false) : RxEvent
     /** a new picture or file: its number of objects, file or picture, its size [w, h] */
     @Serializable data class Layout(val n: Int = 0, val file: Boolean = false, val size: List<Int> = emptyList()) : RxEvent
     /** a packet decoded; margin: how easily its codeword decoded, 0 easily, 1 with some
@@ -546,6 +547,8 @@ data class LinkView(
     val sending: Boolean = false,
     /** the PTT must be down: on air, or about to be */
     val ptt: Boolean = false,
+    /** "ringing": seconds until the call is over here */
+    @SerialName("left_s") val leftS: Int = 0,
     /** ours, not delivered yet, the one on its way first */
     val items: List<LinkItem> = emptyList(),
     /** the partner's, while it comes */

@@ -255,7 +255,7 @@ fun RingingCard(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(trf("%s calls", v.partner), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text(wayWords(v.kind), style = monoStyle(12, color = t.muted))
+            Text(wayWords(v.kind) + if (v.leftS > 0) " · ${v.leftS} " + tr("s") else "", style = monoStyle(12, color = t.muted))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn2(tr("Answer"), { LinkModel.answer() }, Modifier.weight(1f), BtnKind.Primary)
@@ -470,11 +470,13 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
             val size = photoSize(l.size[0], l.size[1], w, h)
             Column(Modifier.width(size.width).clip(shape).background(if (l.mine) t.accentSoft else t.surface).then(taps)) {
                 if (to != null) Box(Modifier.padding(8.dp)) { Quote(to, onQuote) }
-                Photo(l, here, size)
+                var how by remember { mutableStateOf(false) }
+                Photo(l, here, size) { how = !how }
+                if (how) Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) { HowItCame(l) }
                 if (l.state == "coming" || l.state == "sending") Box(Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp)) { Packets(l) }
                 if (l.text.isNotEmpty()) Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Words(l.text, wide)
-                    Foot(l, here)
+                    Foot(l, here) { how = !how }
                 }
             }
         } else Column(Modifier.widthIn(min = 96.dp, max = 320.dp).clip(shape).background(if (l.mine) t.accentSoft else t.surface)
@@ -485,8 +487,10 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
                 "picture" -> Head(Ico.Img, l.text.ifEmpty { tr("Picture") })
                 else -> Head(Ico.File, l.text.ifEmpty { tr("A message or a file is coming") })
             }
+            var how by remember { mutableStateOf(false) }
             if (l.state == "coming" || l.state == "sending" && l.of > 0) Packets(l)
-            Foot(l, here)
+            else if (how) HowItCame(l)
+            Foot(l, here) { how = !how }
         }
     }
 }
@@ -527,12 +531,28 @@ private fun SentStrip(l: LinkLine) {
     }
 }
 
+/** How it came, after a tap on its time and modem: green, what came at once; orange, what was lost and made up for later. */
+@Composable
+private fun HowItCame(l: LinkLine) {
+    val t = tok()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(11.dp)) {
+            drawPacketStrip(0f, size.width, l.map.length, 0) { c, _ -> if (l.map[c] == '1') t.ok else t.air }
+        }
+        Text(trf("Packets: %d", l.of) + " · " + if ('2' in l.map) tr("orange: by a repeat") else tr("all at once"), fontSize = 12.sp, color = t.muted)
+    }
+}
+
+/** A tap shows how the message came, if that is known. */
+private fun Modifier.showsHow(l: LinkLine, onHow: () -> Unit) =
+    if (l.map.isEmpty() || l.state !in setOf("", "delivered")) this else clickable(onClickLabel = tr("How it came"), onClick = onHow)
+
 /** When, with what modem, how far; what waits can be taken back. */
 @Composable
-private fun Foot(l: LinkLine, here: Boolean) {
+private fun Foot(l: LinkLine, here: Boolean, onHow: () -> Unit) {
     val t = tok()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(footWords(l, here), Modifier.weight(1f, fill = false), style = monoStyle(11, color = when (l.state) { "failed" -> t.bad; "delivered" -> t.ok; else -> t.muted }))
+        Text(footWords(l, here), Modifier.weight(1f, fill = false).showsHow(l, onHow), style = monoStyle(11, color = when (l.state) { "failed" -> t.bad; "delivered" -> t.ok; else -> t.muted }))
         TakeBack(l, t.muted)
     }
 }
@@ -558,7 +578,7 @@ private val PHOTO_MIN_H = 100.dp
 /** A picture edge to edge; one that comes: its place, then the preview, then its exact rows down to the line. What the
  *  foot says lies on its corner, or under the caption if there is one. */
 @Composable
-private fun Photo(l: LinkLine, here: Boolean, size: DpSize) {
+private fun Photo(l: LinkLine, here: Boolean, size: DpSize, onHow: () -> Unit) {
     // (one of an earlier link is read from its file, off the UI thread)
     val kept by produceState<ImageBitmap?>(null, l.file, l.picture == null) {
         value = if (l.picture != null || l.file.isEmpty()) null
@@ -569,7 +589,7 @@ private fun Photo(l: LinkLine, here: Boolean, size: DpSize) {
         if (p != null) Image(p, l.text.ifEmpty { tr("Picture") }, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         else Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) { Head(Ico.Img, if (l.state == "coming") tr("A picture is coming") else tr("Picture")) }
         if (l.state == "coming" && p != null) FrontLine(Modifier.matchParentSize())
-        if (l.text.isEmpty()) Row(Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x99000000))
+        if (l.text.isEmpty()) Row(Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x99000000)).showsHow(l, onHow)
             .padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(footWords(l, here), style = monoStyle(11, color = if (l.state == "failed") Color(0xFFFF9A8F) else Color.White))
             TakeBack(l, Color.White)

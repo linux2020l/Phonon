@@ -53,9 +53,12 @@ fn hear(rx: &mut StreamReceiver, x: &[f64]) -> Vec<StreamEvent> {
     rx.take_events()
 }
 
-fn params(s: &Step) -> TxParams {
+/// The session of the benches' bursts.
+const SESSION: u16 = 77;
+
+fn params(s: &Step, session: u16) -> TxParams {
     let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
-    p.end_sound = false;
+    (p.end_sound, p.link) = (false, Some(session));
     p
 }
 
@@ -67,13 +70,13 @@ fn frame_in(f: &Frame, way: Way, ultra: bool) -> Vec<f64> {
     TxStream::frame(f.to_bytes(), way, &TxParams::new(if ultra { "ultra-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0
 }
 
-fn burst(bytes: &[u8], s: &Step, first: usize, packets: usize, round: usize) -> TxStream {
-    TxStream::burst(&[bytes], &FILE, CODEC_FILE, &params(s), first, packets, round).unwrap()
+fn burst(bytes: &[u8], s: &Step, session: u16, first: usize, packets: usize, round: usize) -> TxStream {
+    TxStream::burst(&[bytes], &FILE, CODEC_FILE, &params(s, session), first, packets, round).unwrap()
 }
 
 /// The mean power of the data blocks.
 fn block_power(s: &Step) -> f64 {
-    let (x, on) = burst(&file(3000, 1), s, 0, s.whole(s.per_block * 2), 0).collect().unwrap();
+    let (x, on) = burst(&file(3000, 1), s, SESSION, 0, s.whole(s.per_block * 2), 0).collect().unwrap();
     let (e, n) = on.iter().fold((0.0, 0), |(e, n), b| (e + x[b.start..b.end].iter().map(|v| v * v).sum::<f64>(), n + b.end - b.start));
     e / n as f64
 }
@@ -95,10 +98,11 @@ fn levels() {
     let told = on_all_cores(all.len() * true_db.len(), |i| {
         let (s, snr) = (&all[i / true_db.len()], true_db[i % true_db.len()]);
         let mut x = vec![0.0; SR * 2];
-        x.extend(burst(&file(30000, 1), s, 0, s.per_block * ((6.0 / s.block_s) as usize).max(3), 0).collect().unwrap().0);
+        x.extend(burst(&file(30000, 1), s, SESSION, 0, s.per_block * ((6.0 / s.block_s) as usize).max(3), 0).collect().unwrap().0);
         x.resize(x.len() + 4 * SR, 0.0);
         let y = Channel::run(ChannelParams { snr_db: snr.is_finite().then_some(snr), signal_power: block_power(s), clock_ppm: 30.0, seed: 1, ..Default::default() }, &x);
         let mut rx = StreamReceiver::new(true, s.modem.starts_with("ultra"), None);
+        rx.set_link(Some(SESSION));
         let mut v: Vec<f64> = y.chunks(STEP).flat_map(|c| hear(&mut rx, c)).filter_map(|e| match e { StreamEvent::Rx(Event::Block { snr_db, .. }) => snr_db, _ => None }).collect();
         v.sort_by(|a, b| a.total_cmp(b));
         v.get(v.len() / 2).copied().unwrap_or(f64::NAN)
@@ -129,11 +133,12 @@ fn latency() {
         let rows = on_all_cores(l.len() * 6, |i| {
             let (s, seed) = (&l[i / 6], i as u64 % 6);
             let data = file(s.symbol * s.per_block * 4, seed);
-            let (mut x, _) = burst(&data, s, 0, s.per_block * if s.least > 1 { 3 } else { 2 }, 0).collect().unwrap();
+            let (mut x, _) = burst(&data, s, SESSION, 0, s.per_block * if s.least > 1 { 3 } else { 2 }, 0).collect().unwrap();
             let end = x.len();
             x.resize(end + 12 * SR, 0.0);
             let y = Channel::run(ChannelParams { snr_db: Some(s.need_db + s.level_db + 4.0), signal_power: block_power(s), clock_ppm: 30.0, seed: 100 + seed, ..Default::default() }, &x);
             let mut rx = StreamReceiver::new(true, kind == 2, None);
+            rx.set_link(Some(SESSION));
             let (mut packet, mut block, mut done, mut n) = (0.0, 0.0, 0.0, 0);
             for (j, piece) in y.chunks(STEP / 2).enumerate() {
                 let t = ((j + 1) * STEP / 2) as f64 / SR as f64;
@@ -295,7 +300,7 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
                             let st = &l[step as usize];
                             let next = side.next.entry((id, st.symbol)).or_insert(0);
                             if fresh { *next = 0; }
-                            let x = burst(&side.objects[&id], st, *next, packets, side.bursts).collect().unwrap().0;
+                            let x = burst(&side.objects[&id], st, side.st.session(), *next, packets, side.bursts).collect().unwrap().0;
                             *next += packets;
                             side.bursts += 1;
                             // the clock error of the partner's sound card
@@ -321,6 +326,7 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
             if !own { x.iter_mut().for_each(|v| *v += sigma * r.normal()); }
             let t = now + 0.1;
             let side = &mut s[i];
+            side.rx.set_link(side.st.linked_session());
             let ev = hear(&mut side.rx, &x);
             for e in &ev {
                 match e {

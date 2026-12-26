@@ -448,6 +448,20 @@ pub fn build_message(h: &BlockHeader, codec: u8, image_id: u16, obj: u8, obj_len
     crate::packet::build_packet_after(&h.to_bytes(), codec, image_id, obj, obj_len, esi, data)
 }
 
+/// The message of the two-way link's `session` (header::link_mask); with the same session again: the message itself.
+pub fn sealed(mut msg: Vec<u8>, session: u16) -> Vec<u8> {
+    let at = msg.len() - crate::packet::CRC_SIZE;
+    msg[at..].iter_mut().zip(crate::header::link_mask(session).to_be_bytes()).for_each(|(b, m)| *b ^= m);
+    msg
+}
+
+/// A block's message as it was built, and the session of the link it came by: read as anybody's, then as `link`'s.
+pub fn unsealed(msg: Vec<u8>, link: Option<u16>) -> Option<(Vec<u8>, Option<u16>)> {
+    if parse_message(&msg).is_some() { return Some((msg, None)); }
+    let own = sealed(msg, link?);
+    parse_message(&own).is_some().then_some((own, link))
+}
+
 /// What a decoded block's message holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {

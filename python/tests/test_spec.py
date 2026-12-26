@@ -305,12 +305,13 @@ def test_image_id_from_spec():
         assert b"".join(r["objects"][i] for i in range(len(objects))) == content
 
 
-def polar_info(fields):
-    """EXPERIMENT (polar.rs): 152 bits with their CRC-24 (0xB2B117, from ones), and how good each of the 256 places is."""
+def polar_info(fields, link=None):
+    """EXPERIMENT (polar.rs): 152 bits with their CRC-24 (0xB2B117, from ones; in a two-way link + 0x5A0000 + its session, by XOR), and how good each of the 256 places is."""
     crc = 0xFFFFFF
     for b in fields:
         top = (crc >> 23) ^ b
         crc = (crc << 1) & 0xFFFFFF ^ (0xB2B117 if top else 0)
+    crc ^= 0 if link is None else 0x5A0000 | link
     info = fields + [(crc >> i) & 1 for i in range(23, -1, -1)]
     # Bhattacharyya's bound of place i: its bits from the top, 0 = the worse half, 1 = the better one
     bound = []
@@ -368,14 +369,15 @@ def test_header_from_spec():
         total = rng.choice([0, rng.randrange(at + n_blocks, 65536)])
         post, rnd = rng.random() < 0.5, rng.randrange(8)
         first, rest = (rng.randrange(1 << 13), rng.randrange(1 << 23)) if mode in (2, 5) else (0, rng.randrange(1 << 28))
+        link = rng.choice([None, rng.randrange(65536)])
         coded = core.header_encode(modem, fec, DEPTHS[depth], n_blocks, at, image_id, (mode, width, height, cols, rows),
-                                   total, post, rnd, rv, codec, first, rest)
+                                   total, post, rnd, rv, codec, first, rest, link)
         fields = [(TABLES["header_version"], 3), (post, 1), (number[modem], 7), (["ldpc", "ldpc23", "ldpc12"].index(fec), 2), (rv, 2), (depth, 4),
                   (n_blocks, 8), (at, 16), (total, 16), (image_id, 16), (kind, 4), (max(width, 1) - 1, 13),
                   (max(height, 1) - 1, 13), (cols, 4), (rows, 4), (rnd, 3),
                   (first if mode in (2, 5) else rest >> 23, 13), (rest & 0x7FFFFF, 23)]
         assert sum(n for _, n in fields) == 152
-        info, bound = polar_info([int(v) >> i & 1 for v, n in fields for i in range(n - 1, -1, -1)])
+        info, bound = polar_info([int(v) >> i & 1 for v, n in fields for i in range(n - 1, -1, -1)], link)
         u = [0] * 256
         for place, bit in zip(sorted(sorted(range(256), key=lambda i: bound[i])[:176]), info):
             u[place] = bit
@@ -407,7 +409,7 @@ def test_fsk_from_spec(header):
 
 PROF = {"narrow": (400, 2600, 1920, 384, None), "room": (800, 8000, 7680, 2160, (6925, 7075)),
         "wide-room": (300, 20000, 7680, 2160, (6925, 7075)), "air": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None),
-        "ultra-room": (400, 3400, 3840, 1536, None)}
+        "ultra-room": (400, 3400, 7680, 2160, None)}
 BPC = {"bpsk": 1, "qpsk": 2, "16qam": 4, "64qam": 6, "256qam": 8, "1024qam": 10, "4096qam": 12}
 SCALE = {"qpsk": 2, "16qam": 10, "64qam": 42, "256qam": 170, "1024qam": 682, "4096qam": 2730}
 
@@ -502,7 +504,7 @@ def _join(bodies, cp):
     ("narrow", "bpsk"), ("narrow", "qpsk"), ("narrow", "16qam"), ("narrow", "64qam"), ("room", "bpsk"), ("room", "qpsk"),
     ("wide-room", "qpsk"), ("wide-room", "16qam"), ("wide-room", "64qam"), ("air", "bpsk"), ("air", "16qam"), ("air", "1024qam"),
     ("air", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam"),
-    ("ultra-room", "bpsk"), ("ultra-room", "qpsk")])
+    ("ultra-room", "bpsk"), ("ultra-room", "qpsk"), ("ultra-room", "64qam")])
 def test_ofdm_block_from_spec(profile, mod):
     rng = random.Random(5)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))

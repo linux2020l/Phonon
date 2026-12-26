@@ -34,10 +34,6 @@
    "wide-room-16qam  (45.8 kbit/s, ~5 s/4 kB)"
   ],
   [
-   "ultra-4096qam",
-   "ultra-4096qam  (19.3 kbit/s, ~5 s/4 kB)"
-  ],
-  [
    "narrow-4096qam",
    "narrow-4096qam  (18.8 kbit/s, ~5 s/4 kB)"
   ],
@@ -46,8 +42,8 @@
    "narrow-1024qam  (15.6 kbit/s, ~6 s/4 kB)"
   ],
   [
-   "ultra-1024qam",
-   "ultra-1024qam  (16.1 kbit/s, ~6 s/4 kB)"
+   "ultra-4096qam",
+   "ultra-4096qam  (19.3 kbit/s, ~6 s/4 kB)"
   ],
   [
    "air-qpsk",
@@ -58,28 +54,32 @@
    "wide-room-qpsk  (25.4 kbit/s, ~7 s/4 kB)"
   ],
   [
+   "ultra-1024qam",
+   "ultra-1024qam  (16.1 kbit/s, ~7 s/4 kB)"
+  ],
+  [
    "narrow-256qam",
    "narrow-256qam  (12.5 kbit/s, ~7 s/4 kB)"
   ],
   [
    "ultra-256qam",
-   "ultra-256qam  (12.9 kbit/s, ~7 s/4 kB)"
+   "ultra-256qam  (12.9 kbit/s, ~8 s/4 kB)"
   ],
   [
    "narrow-64qam",
    "narrow-64qam  (9.4 kbit/s, ~9 s/4 kB)"
   ],
   [
+   "ultra-room-64qam",
+   "ultra-room-64qam  (10.5 kbit/s, ~9 s/4 kB)"
+  ],
+  [
    "ultra-64qam",
-   "ultra-64qam  (9.6 kbit/s, ~9 s/4 kB)"
+   "ultra-64qam  (9.6 kbit/s, ~10 s/4 kB)"
   ],
   [
    "air-bpsk",
    "air-bpsk  (13.0 kbit/s, ~10 s/4 kB)"
-  ],
-  [
-   "ultra-16qam",
-   "ultra-16qam  (6.4 kbit/s, ~12 s/4 kB)"
   ],
   [
    "room-qpsk",
@@ -87,7 +87,11 @@
   ],
   [
    "ultra-room-16qam",
-   "ultra-room-16qam  (6.4 kbit/s, ~13 s/4 kB)"
+   "ultra-room-16qam  (7.0 kbit/s, ~13 s/4 kB)"
+  ],
+  [
+   "ultra-16qam",
+   "ultra-16qam  (6.4 kbit/s, ~13 s/4 kB)"
   ],
   [
    "narrow-16qam",
@@ -98,24 +102,24 @@
    "room-bpsk  (4.6 kbit/s, ~22 s/4 kB)"
   ],
   [
-   "ultra-qpsk",
-   "ultra-qpsk  (3.2 kbit/s, ~32 s/4 kB)"
+   "ultra-room-qpsk",
+   "ultra-room-qpsk  (3.5 kbit/s, ~30 s/4 kB)"
   ],
   [
-   "ultra-room-qpsk",
-   "ultra-room-qpsk  (3.2 kbit/s, ~32 s/4 kB)"
+   "ultra-qpsk",
+   "ultra-qpsk  (3.2 kbit/s, ~31 s/4 kB)"
   ],
   [
    "narrow-qpsk",
    "narrow-qpsk  (2.8 kbit/s, ~33 s/4 kB)"
   ],
   [
-   "ultra-bpsk",
-   "ultra-bpsk  (1.6 kbit/s, ~62 s/4 kB)"
+   "ultra-room-bpsk",
+   "ultra-room-bpsk  (1.8 kbit/s, ~56 s/4 kB)"
   ],
   [
-   "ultra-room-bpsk",
-   "ultra-room-bpsk  (1.6 kbit/s, ~63 s/4 kB)"
+   "ultra-bpsk",
+   "ultra-bpsk  (1.6 kbit/s, ~60 s/4 kB)"
   ],
   [
    "narrow-bpsk",
@@ -360,32 +364,32 @@
   "ultra-1024qam": {
    "analog": false,
    "description": "OFDM 1024QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
-   "info": "OFDM 1024QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~27 dB at 19 kHz (not tested live)"
+   "info": "OFDM 1024QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~27 dB at 19 kHz (not tested live)"
   },
   "ultra-16qam": {
    "analog": false,
    "description": "OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
-   "info": "OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, close range, hold the phone still"
+   "info": "OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, close range, hold the phone still"
   },
   "ultra-256qam": {
    "analog": false,
    "description": "OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
-   "info": "OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~30 dB at 19 kHz (not tested live)"
+   "info": "OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~30 dB at 19 kHz (not tested live)"
   },
   "ultra-4096qam": {
    "analog": false,
    "description": "OFDM 4096QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
-   "info": "OFDM 4096QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~33 dB at 19 kHz (not tested live)"
+   "info": "OFDM 4096QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~33 dB at 19 kHz (not tested live)"
   },
   "ultra-64qam": {
    "analog": false,
    "description": "OFDM 64QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
-   "info": "OFDM 64QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, very close range (not tested live)"
+   "info": "OFDM 64QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, very close range (not tested live)"
   },
   "ultra-bpsk": {
    "analog": false,
    "description": "OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
-   "info": "OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram"
+   "info": "OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram"
   },
   "ultra-fsk16": {
    "analog": false,
@@ -405,7 +409,7 @@
   "ultra-qpsk": {
    "analog": false,
    "description": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
-   "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
+   "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
   },
   "ultra-qpsk-x11": {
    "analog": false,
@@ -429,13 +433,18 @@
   },
   "ultra-room-16qam": {
    "analog": false,
-   "description": "OFDM 16QAM (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
-   "info": "OFDM 16QAM (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: ultra-16qam for a room's echo at 2-3 m, the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet"
+   "description": "OFDM 16QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
+   "info": "OFDM 16QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-16qam for a room's echo at 2-3 m, the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet"
+  },
+  "ultra-room-64qam": {
+   "analog": false,
+   "description": "OFDM 64QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
+   "info": "OFDM 64QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: the fastest near ultrasound in a room at 2-3 m; hold the phone still (simulated on measured rooms); not tested live yet"
   },
   "ultra-room-bpsk": {
    "analog": false,
-   "description": "OFDM BPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
-   "info": "OFDM BPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: ultra-bpsk for a long echo (through several rooms: ~7 dB more robust), the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet"
+   "description": "OFDM BPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
+   "info": "OFDM BPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-bpsk for a long echo (through several rooms: ~7 dB more robust), the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet"
   },
   "ultra-room-fsk64": {
    "analog": false,
@@ -444,8 +453,8 @@
   },
   "ultra-room-qpsk": {
    "analog": false,
-   "description": "OFDM QPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
-   "info": "OFDM QPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
+   "description": "OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
+   "info": "OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
   },
   "wide-room-16qam": {
    "analog": false,

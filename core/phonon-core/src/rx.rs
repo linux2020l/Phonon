@@ -347,8 +347,9 @@ pub enum Event {
     AnalogProgress { obj: u8, data: Vec<u8> },
     /// a picture this band received complete is heard again (a beacon, "send again", the
     /// same picture once more): skipped, nothing new in it; once per segment header heard
-    /// (`until`: where it ends, samples of the audio fed; 0: the Preamble before it says it)
-    Repeat { image_id: u16, until: i64 },
+    /// (`until`: where it ends, samples of the audio fed; 0: the Preamble before it says it; `link`: of the two-way link
+    /// this receiver is in)
+    Repeat { image_id: u16, until: i64, link: bool },
     /// an M-FSK block's start seen in its first two Costas arrays, before the block can
     /// decode (mfsk::Hint; no transmission open): its modem, where it starts and ends
     /// (samples of the audio fed), the tuning offset, the score. A hint, never data: if no

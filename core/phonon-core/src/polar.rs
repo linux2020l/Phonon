@@ -63,11 +63,11 @@ fn tables() -> &'static Tables {
     })
 }
 
-/// FIELD_BITS bits (0 / 1) -> N bits on air.
-pub fn encode(fields: &[u8]) -> Vec<u8> {
+/// FIELD_BITS bits (0 / 1) -> N bits on air. `mask`: added (XOR) to the CRC; 0 for all but a two-way link (header::link_mask).
+pub fn encode(fields: &[u8], mask: u32) -> Vec<u8> {
     assert_eq!(fields.len(), FIELD_BITS);
     let t = tables();
-    let crc = crc24(fields);
+    let crc = crc24(fields) ^ mask;
     let mut x = [0u8; N];
     let all = fields.iter().copied().chain((0..CRC_BITS).rev().map(|i| (crc >> i) as u8 & 1));
     t.info.iter().zip(all).for_each(|(&i, b)| x[i] = b);
@@ -124,8 +124,8 @@ impl Paths {
     }
 }
 
-/// N LLRs in the order on air (positive: a 0) -> the FIELD_BITS bits whose CRC is right, or None.
-pub fn decode(llr: &[f64]) -> Option<Vec<u8>> {
+/// N LLRs in the order on air (positive: a 0) -> the FIELD_BITS bits whose CRC is right with one of `masks`, and which one; or None.
+pub fn decode(llr: &[f64], masks: &[u32]) -> Option<(Vec<u8>, usize)> {
     if llr.len() != N || llr.iter().any(|v| !v.is_finite()) || llr.iter().all(|v| *v == 0.0) {
         return None;
     }
@@ -137,7 +137,8 @@ pub fn decode(llr: &[f64]) -> Option<Vec<u8>> {
     p.u.iter().find_map(|u| {
         let bits: Vec<u8> = t.info.iter().map(|&i| u[i]).collect();
         let (fields, crc) = bits.split_at(FIELD_BITS);
-        (crc.iter().fold(0, |a, &b| a << 1 | b as u32) == crc24(fields)).then(|| fields.to_vec())
+        let sent = crc.iter().fold(0, |a, &b| a << 1 | b as u32) ^ crc24(fields);
+        masks.iter().position(|&m| m == sent).map(|m| (fields.to_vec(), m))
     })
 }
 
@@ -160,8 +161,8 @@ mod tests {
             let s = 10f64.powf(-db / 20.0) / 2f64.sqrt();
             let good = (0..400).filter(|_| {
                 let f = fields(&mut r);
-                let llr: Vec<f64> = encode(&f).iter().map(|&b| 2.0 * (1.0 - 2.0 * b as f64 + s * r.normal()) / (s * s)).collect();
-                let got = decode(&llr);
+                let llr: Vec<f64> = encode(&f, 0).iter().map(|&b| 2.0 * (1.0 - 2.0 * b as f64 + s * r.normal()) / (s * s)).collect();
+                let got = decode(&llr, &[0]).map(|d| d.0);
                 assert!(got.is_none() || got.as_ref() == Some(&f), "a wrong header");
                 got.is_some()
             }).count();
@@ -173,19 +174,19 @@ mod tests {
     #[test]
     fn noise_and_nothing_are_no_header() {
         let mut r = Rng::new(10);
-        assert_eq!(decode(&[0.0; N]), None);
-        assert_eq!(decode(&[f64::NAN; N]), None);
-        assert_eq!(decode(&[1.0; 100]), None);
+        assert_eq!(decode(&[0.0; N], &[0, 0x5A_0001]), None);
+        assert_eq!(decode(&[f64::NAN; N], &[0, 0x5A_0001]), None);
+        assert_eq!(decode(&[1.0; 100], &[0, 0x5A_0001]), None);
         for _ in 0..3000 {
             let llr: Vec<f64> = (0..N).map(|_| 4.0 * r.normal()).collect();
-            assert_eq!(decode(&llr), None);
+            assert_eq!(decode(&llr, &[0]).map(|d| d.0), None);
         }
     }
 
     /// All ones (a bit stuck) or all zeros on air: the CRC starts from ones, so the empty word is refused.
     #[test]
     fn the_empty_word_is_refused() {
-        assert_eq!(decode(&[5.0; N]), None);
-        assert_eq!(decode(&[-5.0; N]), None);
+        assert_eq!(decode(&[5.0; N], &[0, 0x5A_0001]), None);
+        assert_eq!(decode(&[-5.0; N], &[0, 0x5A_0001]), None);
     }
 }

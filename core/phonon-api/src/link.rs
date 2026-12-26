@@ -95,6 +95,8 @@ pub struct LinkView {
     pub items: Vec<LinkItem>,
     /// the partner's, while it comes
     pub incoming: Option<LinkItem>,
+    /// "ringing": whole seconds until the call is over here; else 0
+    pub left_s: u32,
 }
 
 /// What a station's user is told once.
@@ -184,10 +186,10 @@ fn snr_words(v: &[f64]) -> String {
 }
 
 /// `ultra`: the band of the frames (data have it in their modem).
-fn sound(o: &Order, s: &LinkSettings, ultra: bool) -> Result<TxStream> {
+fn sound(o: &Order, s: &LinkSettings, ultra: bool, session: u16) -> Result<TxStream> {
     let frames = if ultra { "ultra-fsk16" } else { "fsk16" };
     let set = |mut p: TxParams| {
-        (p.lead_in_s, p.fm_emphasis_comp, p.end_sound) = (s.lead_in_s, s.fm_comp, false);
+        (p.lead_in_s, p.fm_emphasis_comp, p.end_sound, p.link) = (s.lead_in_s, s.fm_comp, false, Some(session));
         p
     };
     let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, None, None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
@@ -203,7 +205,7 @@ fn sound(o: &Order, s: &LinkSettings, ultra: bool) -> Result<TxStream> {
 impl LinkApp {
     fn config(settings: &LinkSettings) -> Result<Config> {
         if link::name_on_air(&settings.name).is_empty() { return Err(invalid("a name is needed: the partner sees who calls")); }
-        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() }, false)?;
+        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() }, false, 0)?;
         Ok(Config { ladders: link::ladders(), ways: link::ways(), turn_s: settings.pause_s.max(settings.lead_in_s), lead_s: settings.lead_in_s, frame_s: bye.total_samples() as f64 / FS, decode_s: DECODE_S,
                            burst_s: BURST_S, extra: 0.1, margin_db: 2.0 })
     }
@@ -216,6 +218,11 @@ impl LinkApp {
     /// Its sound is in the ultrasonic band.
     fn ultra(&self) -> bool {
         self.st.kind() == link::KIND_ULTRA
+    }
+
+    /// The session whose data the receiver is to read.
+    pub(crate) fn session(&self) -> Option<u16> {
+        self.st.linked_session()
     }
 
     /// The receiver must not hear now: it is our own sound.
@@ -377,7 +384,8 @@ impl LinkApp {
                    incoming: self.incoming.map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
                        LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0 }
-                   }) }
+                   }),
+                   left_s: self.st.rings_until().map_or(0, |t| (t - now).max(0.0).ceil() as u32) }
     }
 
     /// `bytes`: one object. Contents sent before are asked for first.
@@ -526,13 +534,13 @@ impl Receiver {
 
     /// The sound asked for by [`RxEvent::LinkSend`], into `tx` to be read (Transmitter::read_signal).
     pub fn link_take(&self, tx: &Transmitter, speaker: &str, level: f64) -> Result<SignalInfo> {
-        let (order, mut settings, ultra) = self.link(|l, _| {
-            Ok((l.order.take().ok_or_else(|| state("the link has nothing to send"))?, l.settings.clone(), l.ultra()))
+        let (order, mut settings, ultra, session) = self.link(|l, _| {
+            Ok((l.order.take().ok_or_else(|| state("the link has nothing to send"))?, l.settings.clone(), l.ultra(), l.st.session()))
         })?.0;
         // (what a radio needs: a call by radio answered by a station set up so, and one through the air by the same)
         if ultra { (settings.lead_in_s, settings.fm_comp) = (0.0, false); }
         // (planned without the receiver's lock)
-        Ok(tx.play(sound(&order, &settings, ultra)?, speaker, level))
+        Ok(tx.play(sound(&order, &settings, ultra, session)?, speaker, level))
     }
 
     /// That sound is over, or could not be played. `behind_s`: the sound recorded and not fed yet (our own is in it).
@@ -743,7 +751,7 @@ mod tests {
         // every frame and every modem of the ladder, as it is played
         let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false };
         for way in link::ways()[link::KIND_ULTRA as usize] {
-            let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, true).unwrap().collect().unwrap().0;
+            let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, true, 0).unwrap().collect().unwrap().0;
             assert!(audible_db(&x) < -30.0, "{}: {:.1} dB", way.modem(true), audible_db(&x));
         }
         assert!(link::ladders()[link::KIND_ULTRA as usize].iter().all(|s| s.modem.starts_with("ultra-")));

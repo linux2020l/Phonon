@@ -223,6 +223,11 @@
   "len": 1173,
   "sha256": "35b39c24c6bd2292e55c15634aa037103c707fb8b06cdb901e1d361c319e0730"
  },
+ "header_coded_link": {
+  "head": "ada14d0a790d2fcb703cfcced86f1618",
+  "len": 32,
+  "sha256": "4f6335982cda902e91ce579be19e76d8982bfbf49870d9dba9b16a1d1bf70d19"
+ },
  "header_fsk4": {
   "head": [
    0.0,
@@ -252,16 +257,17 @@
   "narrow-qpsk": "robust",
   "room-bpsk": "air",
   "room-qpsk": "air",
-  "ultra-1024qam": "fast",
-  "ultra-16qam": "fast",
-  "ultra-256qam": "fast",
-  "ultra-4096qam": "fast",
-  "ultra-64qam": "fast",
-  "ultra-bpsk": "robust",
-  "ultra-qpsk": "robust",
-  "ultra-room-16qam": "fast",
-  "ultra-room-bpsk": "robust",
-  "ultra-room-qpsk": "robust",
+  "ultra-1024qam": "ultra",
+  "ultra-16qam": "ultra",
+  "ultra-256qam": "ultra",
+  "ultra-4096qam": "ultra",
+  "ultra-64qam": "ultra",
+  "ultra-bpsk": "ultra",
+  "ultra-qpsk": "ultra",
+  "ultra-room-16qam": "ultra",
+  "ultra-room-64qam": "ultra",
+  "ultra-room-bpsk": "ultra",
+  "ultra-room-qpsk": "ultra",
   "wide-room-16qam": "air",
   "wide-room-64qam": "air",
   "wide-room-qpsk": "air"
@@ -270,6 +276,21 @@
   "head": "6fc1a252f2a50983ae8a6adb6c24f56b",
   "len": 32,
   "sha256": "2fde1c29ffc84ea17f96abd9916781f0fd8435383be6964ba247aa699804e091"
+ },
+ "header_ultra": {
+  "head": [
+   -0.000073356,
+   -0.000711931,
+   -0.002054628,
+   -0.003997737
+  ],
+  "len": 29520,
+  "sha256": "c9bf86ce424514db45d6fbabd5a3e593bf5c1bc89a7a876915c126207f299688"
+ },
+ "header_ultra_block": {
+  "head": "3db09e9337e97e1a80563d30b608d0e5",
+  "len": 135,
+  "sha256": "655e742ab3c1dff1ed27e6047af9c357c83e467afadde569ba8006c73ddb6ace"
  },
  "image_id": {
   "head": "d8c8",
@@ -468,13 +489,13 @@
  },
  "ofdm_ultra_room_qpsk": {
   "head": [
-   -0.000141957,
-   -0.001065824,
-   -0.002026675,
-   -0.001707941
+   -0.000070943,
+   -0.000499559,
+   -0.000917861,
+   -0.000787926
   ],
-  "len": 64512,
-  "sha256": "868d8c77c49e01a186d4aff356444e95e40ee5f563790f64b6bbb01724305db1"
+  "len": 59040,
+  "sha256": "26b88c175975e245c16577442be2a946299e475b1c425cae4fe55719a0f6bec9"
  },
  "ofdm_wide_room_16qam": {
   "head": [

@@ -164,11 +164,12 @@ pub fn profile(name: &str) -> Option<Profile> {
         "ultra" => Profile { name: "ultra", band_hz: (400.0, 3400.0), cp: 768, backoff: 192,
                              time_smooth: 4, timing_per_symbol: false, notch_hz: None, long_time_smooth: Some(16),
                              early_backoff: Some(384), ..base },
-        // ultra for a room's long echo (DECISIONS B24, DESIGN E80): twice ultra's symbol and
-        // prefix, so the same airtime; carriers 12.5 Hz apart (a moving phone: bpsk -3 dB)
-        "ultra-room" => Profile { name: "ultra-room", band_hz: (400.0, 3400.0), cp: 1536, backoff: 192,
-                                  fft_size: 3840, time_smooth: 4, timing_per_symbol: false, notch_hz: None,
-                                  long_time_smooth: Some(16), early_backoff: Some(768), ..base },
+        // ultra for a room's long echo (DECISIONS B24, DESIGN E80): four times ultra's symbol, wide-room's prefix; until
+        // 2026-12-26 80 ms + 32 ms. EXPERIMENT (run 58; simulated): 16QAM in an echo of 0.4 s 1 % -> 97 % of the codewords,
+        // 9 % faster, the same in a hand; QPSK in a hand and a strong echo together 94 -> 78 %
+        "ultra-room" => Profile { name: "ultra-room", band_hz: (400.0, 3400.0), cp: 2160, backoff: 192,
+                                  fft_size: 7680, time_smooth: 2, timing_per_symbol: false, notch_hz: None,
+                                  long_time_smooth: Some(8), early_backoff: Some(1080), ..base },
         _ => return None,
     })
 }
@@ -640,9 +641,9 @@ mod tests {
 
     #[test]
     fn carrier_counts() {
-        // PROTOCOL 6.3: narrow 88, air 1564, ultra 120. EXPERIMENT: room 1128 (800 .. 8000 Hz every 6.25 = 1153, less the
+        // PROTOCOL 6.3: narrow 88, air 1564, ultra 120. EXPERIMENT: ultra-room 480, room 1128 (800 .. 8000 Hz every 6.25 = 1153, less the
         // 25 of the notch), wide-room 3128 (300 .. 20000 = 3153, less 25)
-        for (name, n) in [("narrow", 88), ("room", 1128), ("wide-room", 3128), ("air", 1564), ("ultra", 120), ("ultra-room", 240)] {
+        for (name, n) in [("narrow", 88), ("room", 1128), ("wide-room", 3128), ("air", 1564), ("ultra", 120), ("ultra-room", 480)] {
             assert_eq!(profile(name).unwrap().carriers().len(), n, "{name}");
         }
     }

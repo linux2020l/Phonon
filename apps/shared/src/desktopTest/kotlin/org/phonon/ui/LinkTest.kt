@@ -439,6 +439,7 @@ class LinkTest : RxRig() {
         val v = Talks.find("Ivan")!!
         assertEquals(LinkModel.AIR, v.way)
         assertEquals(listOf("delivered", "delivered", "delivered"), v.lines.filter { it.mine }.map { it.state })
+        assertTrue(v.lines.filter { it.kind == "picture" && it.state in setOf("", "delivered") }.all { it.of > 0 && it.map.length == minOf(it.of, 104) }, "how it came is kept: ${v.lines}")
         assertTrue(v.lines.filter { it.kind == "picture" }.all { File(it.file).isFile })
         user { LinkModel.remove(v) }
         Talks.written()

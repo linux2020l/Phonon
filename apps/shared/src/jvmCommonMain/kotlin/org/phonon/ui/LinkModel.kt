@@ -68,7 +68,19 @@ data class LinkLine(
     val cells: String = "",
     val first: Int = 0,
     val packets: Int = 0,
+    /** ours, on its way: its packets sent so far (the first time: what is sent for lost ones is numbered after all of them) */
+    val upTo: Int = 0,
+    /** how it came, for each part of it: '1' at once, '2' lost on the way and made up for later; "": not known */
+    val map: String = "",
 ) {
+    /** The partner has told what it has ([cells]): what was sent and is not there is lost. */
+    internal fun told(cells: String, of: Int): LinkLine {
+        val upTo = maxOf(upTo, first + packets)
+        if (cells.isEmpty() || of != this.of && this.of > 0) return copy(upTo = upTo, map = "")
+        val n = cells.length
+        return copy(upTo = upTo, map = String(CharArray(n) { c -> if (map.getOrNull(c) == '2' || cells[c] == '0' && (c + 1) * of / n <= upTo) '2' else '1' }))
+    }
+
     val hidden: Boolean get() = kind == "edit" || kind == "delete"
     /** the number both sides know it by; -1: none yet */
     val key: Int get() = if (mine) air else id
@@ -122,6 +134,8 @@ object LinkModel {
     const val AIR = 1
     const val ULTRA = 2
     const val NAME_MAX = 9
+    /** Parts of a packet map at most (phonon-core link.rs map_cells). */
+    const val MAP_CELLS = 104
     /** Seconds of our sound that a goodbye waits for. */
     private const val CUT_S = 3.0
     /** After our goodbye we listen so long yet: a partner that did not hear it asks, and is told again. */
@@ -506,7 +520,8 @@ object LinkModel {
             v.items.forEachIndexed { i, item ->
                 val t = Talks.find(item.to) ?: return@forEachIndexed
                 val sends = i == 0 && v.state == "linked" && t === talk
-                changeOurs(t, item.id) { it.copy(state = if (sends) "sending" else "waiting", missing = item.missing, of = item.of, modem = item.modem, cells = item.cells, first = item.first, packets = item.packets) }
+                changeOurs(t, item.id) { (if (item.cells != it.cells || item.of != it.of) it.told(item.cells, item.of) else it.copy(upTo = maxOf(it.upTo, it.first + it.packets)))
+                    .copy(state = if (sends) "sending" else "waiting", missing = item.missing, of = item.of, modem = item.modem, cells = item.cells, first = item.first, packets = item.packets) }
             }
             coming(v)
             Notices.changed()
@@ -572,7 +587,9 @@ object LinkModel {
                     var spare = ""
                     changeOurs(t, e.id) {
                         if (it.source != it.file) spare = it.source
-                        it.copy(state = "delivered", missing = 0, modem = e.modem, source = "", box = "", cells = "", packets = 0)
+                        it.copy(state = "delivered", missing = 0, modem = e.modem, source = "", box = "", cells = "", packets = 0,
+                            // (nothing was asked for once more: it all came at once)
+                            map = it.map.ifEmpty { if (it.of > 0) "1".repeat(minOf(it.of, MAP_CELLS)) else "" })
                     }
                     if (spare.isNotEmpty()) File(spare).delete()
                 }
@@ -641,6 +658,7 @@ object LinkModel {
         val t = talk ?: Talks.with(e.name.ifEmpty { "?" }).also { talk = it }
         val n = theirs(t, e.id).let { if (it >= 0) t.lines[it].n else add(t, kind, text, LinkLine(0, "", false, "", 0, e.id)) }
         change(t, n) { it.copy(kind = kind, text = text, state = "", missing = 0, modem = e.modem) }
+        if (kind != "text" || e.text.isEmpty()) RxModel.howItCame()?.let { (of, map) -> change(t, n) { it.copy(of = of, map = map) } }
         return n
     }
 

@@ -49,7 +49,7 @@ fn signal(x: &[f64]) -> Value {
 /// image 0xBEEF, a 320x240 picture in 2 x 3 tiles, 30 blocks in all, postamble, round 2,
 /// redundancy version 2.
 pub fn vector_header() -> Header {
-    Header { modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 24, n_blocks: 7,
+    Header { link: None, modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 24, n_blocks: 7,
              first_block: 14, image_id: 0xBEEF,
              layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
              total_blocks: 30, postamble: true, round: 2, rv: 2,
@@ -110,9 +110,14 @@ pub fn vectors() -> Value {
     put("fsk4_block", signal(&signals::fsk_modulate_blocks(&[m[..64].to_vec()], &signals::FskParams::data())));
     put("header_fsk4", signal(&header::modulate(&h, Kind::Robust).unwrap()));
     // the air header: its block (copies + zeros), and that block as air BPSK (unturned)
-    let air_block = header::air_block(&coded);
+    let air_block = header::repeated_block(&coded, Kind::Air);
     put("header_air_block", bytes(&air_block));
     put("header_air", signal(&bare_ofdm("air", "bpsk").unturned().modulate_block(&air_block)));
+    let ultra_block = header::repeated_block(&coded, Kind::Ultra);
+    put("header_ultra_block", bytes(&ultra_block));
+    put("header_ultra", signal(&bare_ofdm("ultra-room", "bpsk").unturned().modulate_block(&ultra_block)));
+    // the same header in the two-way link of session 0x1234 (header::link_mask)
+    put("header_coded_link", bytes(&header::encode(&Header { link: Some(0x1234), ..vector_header() }).unwrap()));
     put("preamble_robust", signal(&signals::preamble(false)));
     put("preamble_fast", signal(&signals::preamble(true)));
     put("wrapped_file", bytes(&filedata::wrap(&b"hello, world\n".repeat(20), "hello.txt", true, false, false)));
@@ -239,6 +244,7 @@ pub fn vectors() -> Value {
     let kinds: Map<String, Value> = names.into_iter().map(|n| {
         let k = match receiver::header_kind(&n) {
             Kind::Air => "air",
+            Kind::Ultra => "ultra",
             Kind::Fast => "fast",
             Kind::Robust => "robust",
         };

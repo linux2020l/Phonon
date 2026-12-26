@@ -119,7 +119,7 @@ pub enum RxEvent {
     /// (postamble: the header repeated at the END of a transmission, after its "done");
     /// band: the Hz the header's modem occupies, for the waterfall's zoom (None: no header)
     Preamble { t: f64, score: f64, df: f64, blip: &'static str, header: Option<String>, postamble: bool,
-               band: Option<[f64; 2]> },
+               band: Option<[f64; 2]>, /** of the two-way link this receiver is in */ link: bool },
     /// a new picture or file: its number of objects, file or picture, its size
     Layout { n: usize, file: bool, size: [u16; 2] },
     /// a packet decoded; margin: 0 decoded easily, 1 with some margin, 2 at the edge
@@ -385,6 +385,7 @@ impl Receiver {
             // (our own transmission of the link: silence in its place, the time goes on)
             let own = r.link.as_ref().is_some_and(|l| l.deaf(r.now())).then(|| vec![0.0; x.len()]);
             let x = own.as_deref().unwrap_or(x);
+            r.rx.set_link(r.link.as_ref().and_then(|l| l.session()));
             r.rx.feed(x);
             r.gather();
             if r.sstv_on {
@@ -852,10 +853,10 @@ impl RxApp {
                             None => newer.map(|n| format!("NEWER protocol ({n}): update the app")),
                             Some(h) => Some(format!("{}, {}, depth {}, {}", h.modem, h.fec, h.depth, ic::tx::segment_label(h))),
                         };
-                        let postamble = header.as_ref().is_some_and(|h| h.postamble);
+                        let (postamble, link) = header.as_ref().map_or((false, false), |h| (h.postamble, h.link.is_some()));
                         let band = header.as_ref().and_then(|h| ic::receiver::on_air_band_hz(&h.modem)).map(|(lo, hi)| [lo, hi]);
                         let blip = match fast_header { Some(true) => "fast", Some(false) => "robust", None => "?" };
-                        RxEvent::Preamble { t: start as f64 / FS, score, df: freq_offset_hz, blip, header: text, postamble, band }
+                        RxEvent::Preamble { t: start as f64 / FS, score, df: freq_offset_hz, blip, header: text, postamble, band, link }
                     }
                     Event::Layout(l) => {
                         self.layout = Some(l);
@@ -1217,7 +1218,7 @@ mod tests {
         let parts: Vec<&[u8]> = w.chunks(size).collect();
         let right = ic::packet::make_image_id(&parts);
         for id in [right, right ^ 1] {
-            let h = ic::header::Header { modem: modem.into(), fec: "ldpc23".into(), depth: 1, n_blocks: 2, first_block: 0, image_id: id,
+            let h = ic::header::Header { link: None, modem: modem.into(), fec: "ldpc23".into(), depth: 1, n_blocks: 2, first_block: 0, image_id: id,
                                          layout, total_blocks: 2, postamble: false, round: 0, rv: 0,
                                          carried: ic::header::Carried::of(&layout, ic::packet::CODEC_FILE, &parts).unwrap() };
             let kind = ic::receiver::header_kind(modem);

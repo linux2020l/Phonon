@@ -1,5 +1,5 @@
 //! Segment header (EXPERIMENT, the next format; PROTOCOL 5 describes the old one): 152 bits of fields and a CRC-24 in a
-//! polar code of 256 bits (polar.rs), sent in one of three kinds (robust 4-FSK with hopping, fast narrow BPSK, air: air
+//! polar code of 256 bits (polar.rs), sent in one of four kinds (robust 4-FSK with hopping, fast narrow BPSK, ultra: ultra-room BPSK, air: air
 //! BPSK with 36 copies). This file: the fields, encode / decode with the receiver limits, the modem and FEC id tables,
 //! and the TRANSMITTER of the kinds.
 //!
@@ -28,7 +28,7 @@ pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// Modem ids (on air: append only; None = retired, PROTOCOL 5.1 / 16).
-pub const MODEM_IDS: [Option<&str>; 48] = [
+pub const MODEM_IDS: [Option<&str>; 49] = [
     Some("fsk4"),
     Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
     None, None, None, // acoustic-* (retired)
@@ -53,6 +53,7 @@ pub const MODEM_IDS: [Option<&str>; 48] = [
     Some("ultra-room-bpsk"), Some("ultra-room-qpsk"), Some("ultra-room-16qam"),
     // EXPERIMENT: room's symbol in air's band (2026-12-24)
     Some("wide-room-qpsk"), Some("wide-room-16qam"), Some("wide-room-64qam"),
+    Some("ultra-room-64qam"), // 2026-12-26
 ];
 /// FEC ids (on air: append only; None = retired). 0 was packet Reed-Solomon, removed
 /// 2026-12-10 (DECISIONS D1, DESIGN E38: LDPC never worse at the same rate). 1-3: the
@@ -167,6 +168,8 @@ pub struct Header {
     /// transmission itself; a repeat may send 1..3 (other bits of the same code)
     pub rv: u8,
     pub carried: Carried,
+    /// the session of the two-way link it belongs to: told by the CRC alone ([`link_mask`])
+    pub link: Option<u16>,
 }
 
 /// "Send more" round `more` in the header's 3 bits: 0 the transmission itself, then 1..7 again and again.
@@ -242,7 +245,14 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
 /// The coded bytes of any fields that fit their bits, also of a header [`encode`] refuses: what anybody can send (the
 /// receiver's tests). Our own transmitters call `encode`.
 pub fn pack(h: &Header) -> Result<Vec<u8>, String> {
-    Ok(to_bytes(&polar::encode(&fields(h)?)))
+    Ok(to_bytes(&polar::encode(&fields(h)?, h.link.map_or(0, link_mask))))
+}
+
+/// What the two-way link adds (XOR) to the CRC of its headers and of its M-FSK messages (run 58: a stranger's picture was taken
+/// for the partner's and got a receipt from both). It costs no bit; who does not know the session reads neither. No encryption:
+/// 65536 sessions are soon tried. (Bits 16-23 keep it from 0, nobody's.)
+pub fn link_mask(session: u16) -> u32 {
+    0x5A_0000 | session as u32
 }
 
 fn to_bytes(bits: &[u8]) -> Vec<u8> {
@@ -309,9 +319,11 @@ pub enum Newer {
 /// The highest layout mode this receiver knows (0..=5, PROTOCOL 10).
 const MAX_LAYOUT: u8 = 5;
 
-/// The header of soft bits in the order on air (positive: a 0): CRC and field checks.
-pub fn decode_soft(llr: &[f64], newer: &mut Vec<Newer>) -> Option<Header> {
-    let bits = polar::decode(llr)?;
+/// The header of soft bits in the order on air (positive: a 0): CRC and field checks. `link`: the two-way link whose headers
+/// are read too.
+pub fn decode_soft(llr: &[f64], link: Option<u16>, newer: &mut Vec<Newer>) -> Option<Header> {
+    let masks = [0, link.map_or(0, link_mask)];
+    let (bits, mask) = polar::decode(llr, &masks)?;
     let mut at = 0;
     let mut get = |n: usize| { at += n; bits[at - n..at].iter().fold(0u32, |a, &b| a << 1 | b as u32) };
     let (version, postamble, modem_id, fec_id, rv, depth) = (get(3) as u8, get(1) == 1, get(7) as usize, get(2) as usize, get(2) as u8, get(4));
@@ -353,13 +365,13 @@ pub fn decode_soft(llr: &[f64], newer: &mut Vec<Newer>) -> Option<Header> {
     }
     let carried = if has_first(&layout) { Carried { codec, first, rest } } else { Carried { codec, first: 0, rest: rest | first.checked_mul(1 << 23)? } };
     Some(Header { modem, fec: fec.to_string(), depth: DEPTHS[depth as usize], n_blocks,
-                  first_block, image_id, layout, total_blocks: total, postamble, round, rv, carried })
+                  first_block, image_id, layout, total_blocks: total, postamble, round, rv, carried, link: link.filter(|_| mask == 1) })
 }
 
 /// The header of the bytes [`pack`] gave (tests; from the air: [`decode_soft`]).
 pub fn decode(coded: &[u8], newer: &mut Vec<Newer>) -> Option<Header> {
     let llr: Vec<f64> = coded.iter().flat_map(|b| (0..8).rev().map(move |i| 1.0 - 2.0 * (b >> i & 1) as f64)).collect();
-    decode_soft(&llr, newer)
+    decode_soft(&llr, None, newer)
 }
 
 /// The header's kind on air (the preamble's blip says which follows).
@@ -371,18 +383,20 @@ pub enum Kind {
     Fast,
     /// air-bpsk, 8 symbols, the 32 bytes 36 times (0.8 s)
     Air,
+    /// ultra-room-bpsk, 3 symbols, the 32 bytes as often as they fit (0.62 s): every ultrasonic OFDM modem. Run 58: the fast
+    /// one, with its prefix of 8 ms, was lost in a room's echo 5 times of 6 where the data after it would have decoded; the
+    /// robust one takes 2 s and dies in a longer echo sooner
+    Ultra,
 }
 
 pub const AIR_HEADER_SYMBOLS: usize = 8;
+pub const ULTRA_HEADER_SYMBOLS: usize = 3;
 
-fn air_modem() -> OfdmModem {
-    OfdmModem::by_name("air-bpsk").expect("air-bpsk").unturned()
-}
-
-/// (modem, block bytes) of the air kind; the frame goes as many times as it fits.
-fn air() -> (OfdmModem, usize) {
-    let m = air_modem();
-    let n_bytes = AIR_HEADER_SYMBOLS * m.row_bits[0] / 8;
+/// (modem, block bytes) of the air and the ultra kind; the frame goes as many times as it fits.
+fn repeated(kind: Kind) -> (OfdmModem, usize) {
+    let (name, symbols) = if kind == Kind::Ultra { ("ultra-room-bpsk", ULTRA_HEADER_SYMBOLS) } else { ("air-bpsk", AIR_HEADER_SYMBOLS) };
+    let m = OfdmModem::by_name(name).expect("a modem").unturned();
+    let n_bytes = symbols * m.row_bits[0] / 8;
     (m, n_bytes)
 }
 
@@ -391,16 +405,16 @@ pub fn modulate_coded(coded: &[u8], kind: Kind) -> Vec<f64> {
     match kind {
         Kind::Robust => fsk_modulate(coded, &FskParams::header()),
         Kind::Fast => OfdmModem::by_name("narrow-bpsk").expect("narrow-bpsk").unturned().modulate_block(coded),
-        Kind::Air => {
-            let (m, _) = air();
-            m.modulate_block(&air_block(coded))
+        Kind::Air | Kind::Ultra => {
+            let (m, _) = repeated(kind);
+            m.modulate_block(&repeated_block(coded, kind))
         }
     }
 }
 
-/// The air kind's block: the frame repeated, zero-padded.
-pub fn air_block(coded: &[u8]) -> Vec<u8> {
-    let (_, n_bytes) = air();
+/// The air or the ultra kind's block: the frame repeated, zero-padded.
+pub fn repeated_block(coded: &[u8], kind: Kind) -> Vec<u8> {
+    let (_, n_bytes) = repeated(kind);
     let mut block = coded.repeat(n_bytes / coded.len());
     block.resize(n_bytes, 0);
     block
@@ -415,8 +429,8 @@ pub fn n_samples_of(kind: Kind, coded: usize) -> usize {
     match kind {
         Kind::Robust => FskParams::header().samples_for_bytes(coded),
         Kind::Fast => OfdmModem::by_name("narrow-bpsk").unwrap().unturned().samples_for_bytes(coded),
-        Kind::Air => {
-            let (m, n_bytes) = air();
+        Kind::Air | Kind::Ultra => {
+            let (m, n_bytes) = repeated(kind);
             m.samples_for_bytes(n_bytes)
         }
     }
@@ -431,7 +445,7 @@ mod tests {
     use super::*;
 
     fn sample() -> Header {
-        Header { modem: "narrow-qpsk".into(), fec: "ldpc23".into(), depth: 24,
+        Header { link: None, modem: "narrow-qpsk".into(), fec: "ldpc23".into(), depth: 24,
                  n_blocks: 7, first_block: 14, image_id: 0xBEEF,
                  layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
                  total_blocks: 30, postamble: true, round: 2, rv: 3, carried: Carried { codec: CODEC_WEBP, first: 900, rest: 70_000 } }
@@ -504,7 +518,7 @@ mod tests {
     /// Every field at its ends comes back, 12 wrong bits of the 256 do not matter.
     #[test]
     fn round_trip_with_errors() {
-        let file = Header { modem: "ultra-room-16qam".into(), fec: "ldpc12".into(), depth: 64, n_blocks: 255, first_block: 65_000, image_id: 0,
+        let file = Header { link: None, modem: "ultra-room-16qam".into(), fec: "ldpc12".into(), depth: 64, n_blocks: 255, first_block: 65_000, image_id: 0,
                             layout: Layout { mode: 3, width: 255, height: 0, cols: 1, rows: 1 }, total_blocks: 65_535, postamble: false,
                             round: 7, rv: 0, carried: Carried { codec: CODEC_FILE, first: 0, rest: u32::MAX } };
         let picture = with(&|h| { h.layout = Layout { mode: 5, width: 8192, height: 4096, cols: 15, rows: 15 };
@@ -522,7 +536,7 @@ mod tests {
     fn changed(h: &Header, at: usize, n: usize, v: u32) -> Vec<u8> {
         let mut f = fields(h).unwrap();
         (0..n).for_each(|i| f[at + i] = (v >> (n - 1 - i)) as u8 & 1);
-        to_bytes(&polar::encode(&f))
+        to_bytes(&polar::encode(&f, 0))
     }
 
     /// The fourth FEC value (no code has it) and retired modems: garbage, refused, and nothing newer.
@@ -572,7 +586,7 @@ mod tests {
         let object = crate::picture::join_preview("Кіт", &[1; 40], &[2; 300]).unwrap();
         let carried = Carried::of(&l, CODEC_AV1, &[&object]).unwrap();
         assert_eq!((carried.first, carried.rest), (0, 349));
-        let h = Header { modem: "room-qpsk".into(), fec: "ldpc12".into(), depth: 8, n_blocks: 1, first_block: 0, image_id: 7, layout: l, total_blocks: 1, postamble: false, round: 0, rv: 0, carried };
+        let h = Header { link: None, modem: "room-qpsk".into(), fec: "ldpc12".into(), depth: 8, n_blocks: 1, first_block: 0, image_id: 7, layout: l, total_blocks: 1, postamble: false, round: 0, rv: 0, carried };
         let back = decode(&encode(&h).unwrap(), &mut vec![]).unwrap();
         assert_eq!((&back, crate::receiver::n_objects(&back.layout)), (&h, 1));
         let known = |n: usize| (0..object.len()).map(|i| i < n).collect::<Vec<_>>();
@@ -605,7 +619,7 @@ mod tests {
     #[test]
     fn air_kind_sizes() {
         // 1564 carriers, 1173 data per symbol: 8 x 1173 / 8 = 1173 bytes, 36 copies of a header
-        let (_, n) = air();
+        let (_, n) = repeated(Kind::Air);
         assert_eq!((n, n / CODED_SIZE), (1173, 36));
     }
 
@@ -666,8 +680,8 @@ fn coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, n_coded
             let d = m.demodulate_block(samples, start, n_coded, freq_offset_hz, None, None).ok()?;
             Some(Coded { data: d.data, quality: d.quality, timing_offset: d.timing_offset, llr: d.llr })
         }
-        Kind::Air => {
-            let (mut m, n_bytes) = air();
+        Kind::Air | Kind::Ultra => {
+            let (mut m, n_bytes) = repeated(kind);
             let copies = n_bytes / n_coded;
             if early {
                 m = m.other_window()?;
@@ -694,17 +708,17 @@ fn coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, n_coded
     }
 }
 
-/// The header that should start at `start`: (header or None, timing offset).
-pub fn demodulate(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind,
+/// The header that should start at `start`: (header or None, timing offset). `link`: [`decode_soft`].
+pub fn demodulate(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, link: Option<u16>,
                   newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
     match demodulate_coded(samples, start, freq_offset_hz, kind, CODED_SIZE) {
         None => (None, 0.0),
         Some(c) => {
-            let h = decode_soft(&c.llr, newer);
-            if h.is_none() && kind == Kind::Air {
+            let h = decode_soft(&c.llr, link, newer);
+            if h.is_none() && matches!(kind, Kind::Air | Kind::Ultra) {
                 // a room whose first arrivals come well before the strongest (DECISIONS B23)
                 if let Some(e) = coded(samples, start, freq_offset_hz, kind, CODED_SIZE, true) {
-                    if let Some(h) = decode_soft(&e.llr, newer) {
+                    if let Some(h) = decode_soft(&e.llr, link, newer) {
                         return (Some(h), e.timing_offset);
                     }
                 }
@@ -720,15 +734,15 @@ mod rx_tests {
 
     #[test]
     fn every_kind_round_trip() {
-        let h = Header { modem: "air-1024qam".into(), fec: "ldpc23".into(), depth: 24,
+        let h = Header { link: None, modem: "air-1024qam".into(), fec: "ldpc23".into(), depth: 24,
                          n_blocks: 3, first_block: 0, image_id: 77,
                          layout: Layout { mode: 1, width: 1920, height: 1080, cols: 1, rows: 1 },
                          total_blocks: 3, postamble: false, round: 0, rv: 0, carried: Carried { codec: CODEC_WEBP, first: 0, rest: 123_456 } };
-        for kind in [Kind::Robust, Kind::Fast, Kind::Air] {
+        for kind in [Kind::Robust, Kind::Fast, Kind::Air, Kind::Ultra] {
             let mut x = vec![0.0; 500];
             x.extend(modulate(&h, kind).unwrap());
             x.extend(vec![0.0; 2000]);
-            let (got, _) = demodulate(&x, 500, 0.0, kind, &mut vec![]);
+            let (got, _) = demodulate(&x, 500, 0.0, kind, None, &mut vec![]);
             assert_eq!(got.as_ref(), Some(&h), "{kind:?}");
             assert_eq!(n_samples(kind), modulate(&h, kind).unwrap().len());
         }

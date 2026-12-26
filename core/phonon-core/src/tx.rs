@@ -51,7 +51,7 @@ fn more_robust_base(base: &str) -> &str {
         "ultra-4096qam" => "ultra-1024qam", "ultra-1024qam" => "ultra-256qam",
         "ultra-256qam" => "ultra-64qam", "ultra-64qam" => "ultra-16qam", "ultra-16qam" => "ultra-qpsk",
         "ultra-qpsk" => "ultra-bpsk", "ultra-bpsk" => "ultra-bpsk",
-        "ultra-room-16qam" => "ultra-room-qpsk", "ultra-room-qpsk" => "ultra-room-bpsk",
+        "ultra-room-64qam" => "ultra-room-16qam", "ultra-room-16qam" => "ultra-room-qpsk", "ultra-room-qpsk" => "ultra-room-bpsk",
         "ultra-room-bpsk" => "ultra-room-bpsk",
         other => other,
     }
@@ -122,6 +122,8 @@ pub struct TxParams {
     /// D5): 0 = the transmission itself (the default); 1..3 = a repeat that sends other
     /// bits of the same 5G NR codes (incremental redundancy). The regular codes: 0 only.
     pub rv: u8,
+    /// the session of the two-way link this belongs to: only its two receivers read it (header::link_mask)
+    pub link: Option<u16>,
 }
 
 impl TxParams {
@@ -144,7 +146,7 @@ impl TxParams {
             modem: modem.to_string(), fec, depth: 4, auto_depth: !matches!(depth, Some(d) if d > 0), repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             auto_repair: repair.is_none(),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
-            end_sound: true, papr_db: None, rv: 0,
+            end_sound: true, papr_db: None, rv: 0, link: None,
         };
         p.depth = match depth {
             _ if mfsk => 1,
@@ -271,7 +273,7 @@ impl TxParams {
         // one is 2.97 s, a quarter of a short message's airtime; DECISIONS C4)
         // (a channel narrower than the fast header takes the robust one here too)
         Some(match self.header_kind() {
-            Kind::Air => Kind::Air,
+            k @ (Kind::Air | Kind::Ultra) => k,
             Kind::Robust if crate::receiver::too_narrow_for_fast(&self.modem) => Kind::Robust,
             _ => Kind::Fast,
         })
@@ -707,8 +709,9 @@ impl PartPlan {
     pub fn mfsk_message(&self, b: usize, codec: u8, image_id: u16, h: &mfsk::BlockHeader) -> Vec<u8> {
         let (i, esi) = self.order[b];
         let sym = fountain::encode_symbol(&self.sources[i], image_id, esi as u16);
-        mfsk::build_message(h, codec, image_id, self.objs[i] as u8, self.sizes[i] as u32, esi as u32, &sym)
-            .expect("checked sizes")
+        let m = mfsk::build_message(h, codec, image_id, self.objs[i] as u8, self.sizes[i] as u32, esi as u32, &sym)
+            .expect("checked sizes");
+        match self.params.link { Some(session) => mfsk::sealed(m, session), None => m }
     }
 
     /// Block b coded and interleaved: its depth codewords (fountain symbol, packet, FEC).

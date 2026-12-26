@@ -73,6 +73,9 @@ pub fn header_kind(modem: &str) -> Kind {
     if ["air-", "room-", "wide-room-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
         return Kind::Air;
     }
+    if is_ultra(base) && !crate::mfsk::is_mfsk(base) && !crate::slow::is_slow(base) {
+        return Kind::Ultra;
+    }
     if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") && !too_narrow_for_fast(base) {
         Kind::Fast
     } else {
@@ -110,10 +113,16 @@ pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
     Some((lo + shift, hi + shift))
 }
 
+/// Is the offset taken off already, by the band's own Doppler tone? The preamble's estimate is only worse then: a room's
+/// echo turns it by up to 5 Hz (DESIGN E32).
+fn own_pilot(kind: Kind) -> bool {
+    matches!(kind, Kind::Air | Kind::Ultra)
+}
+
 /// The frequency offset the data blocks are read with: the preamble's, or 0 after an air
 /// header (PROTOCOL 5.2: air and room read with offset 0).
 pub fn data_freq_offset(modem: &str, preamble_hz: f64) -> f64 {
-    if header_kind(modem) == Kind::Air { 0.0 } else { preamble_hz }
+    if own_pilot(header_kind(modem)) { 0.0 } else { preamble_hz }
 }
 
 /// Samples from a segment's start to its first block: preamble + gap + header + gap (3.2).
@@ -184,8 +193,8 @@ pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
     })
 }
 
-/// The header after preamble `s` (PROTOCOL 5): (header or None, timing offset).
-pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
+/// The header after preamble `s` (PROTOCOL 5): (header or None, timing offset). `link`: header::decode_soft.
+pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, link: Option<u16>, newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
     let _p = crate::profile::span(crate::profile::Stage::Header);
     let at = s.start + round_i(sync::preamble_seconds() * SR) + (GAP_S * SR) as i64;
     let mut kinds = match s.fast_header {
@@ -193,12 +202,12 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, newer: &mut Vec<Newer
         _ => vec![Kind::Robust, Kind::Fast, Kind::Air],
     };
     if ultra {
-        kinds.retain(|&k| k != Kind::Air); // the ultra modems never use the air kind
+        kinds = vec![Kind::Ultra]; // the ultrasonic modems have one kind, their own
     }
     if at >= 0 {
         for &kind in &kinds {
-            let df = if kind == Kind::Air { 0.0 } else { s.freq_offset_hz };
-            let (h, timing) = header::demodulate(samples, at as usize, df, kind, newer);
+            let df = if own_pilot(kind) { 0.0 } else { s.freq_offset_hz };
+            let (h, timing) = header::demodulate(samples, at as usize, df, kind, link, newer);
             if let Some(h) = h {
                 let fast = kind != Kind::Robust;
                 if (header_kind(&h.modem) == kind || (h.postamble && fast)) && is_ultra(&h.modem) == ultra {
@@ -213,7 +222,7 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, newer: &mut Vec<Newer
             if at + shift < 0 {
                 continue;
             }
-            let (h, timing) = header::demodulate(samples, (at + shift) as usize, s.freq_offset_hz, Kind::Robust, newer);
+            let (h, timing) = header::demodulate(samples, (at + shift) as usize, s.freq_offset_hz, Kind::Robust, link, newer);
             if let Some(h) = h {
                 if header_kind(&h.modem) == Kind::Robust && is_ultra(&h.modem) == ultra {
                     return (Some(h), timing + shift as f64);
@@ -440,7 +449,7 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
     let (mut syncs, mut headers, mut newer) = (vec![], vec![], vec![]);
     for s in found {
         let mut nv: Vec<Newer> = vec![];
-        let h = read_header(samples, &s, ultra, &mut nv);
+        let h = read_header(samples, &s, ultra, None, &mut nv);
         if weak_unconfirmed(s.score, &h.0) && nv.is_empty() {
             continue; // a weak preamble without a header (nor a newer one): as if never found
         }

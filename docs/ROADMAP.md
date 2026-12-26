@@ -443,8 +443,24 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - Fault found on the way: the receiver took the frame of ultra-qpsk-x7 for the start of an M-FSK block, and each reply waited 5 s for nothing.
   - room-fsk64's need was an estimate (-11 dB): measured, 1 of 4 codewords at -13 and 4 of 4 at -12; the ladder has -12 now.
 
-  **Dense QAM for a room, and movement** (the author, 2026-12-26; not begun, a design first). wide-room has qpsk, 16qam, 64qam; to
-  try 256qam. If wide-room is as good as air at every density, air-* goes and its tab is joined with "close range".
+  **After run 58, 2026-12-26 (LINK_VERSION 5)**. Run 58: through the air 7 pictures and 3 texts, 2256 of 2256 codewords. By ultrasound
+  ultra-room-qpsk without a loss, but of the bursts of ultra-room-16qam and ultra-64qam 5 of 6 not heard at all: their fast header (8 ms
+  of prefix) died in the echo, and with the header supplied 24 of 26 blocks decode.
+  - ultra-room has wide-room's symbol, 160 ms + 45 ms (was 80 + 32). Simulated: 16qam in an echo of 0.4 s 1 % -> 97 % of the codewords, 9 %
+    faster, the same in a hand; the price: qpsk in a hand and a strong echo together 94 -> 61-78 %. Thresholds in white noise as before
+    (bpsk 0.2 dB worse).
+  - Every ultrasonic OFDM modem has a header of its own (`Kind::Ultra`: 3 symbols of ultra-room-bpsk, 0.62 s), read without the preamble's
+    frequency offset. In white noise from -3 dB (bpsk data need -1; the robust header of 2 s read from below -8), in echoes of 0.4-0.6 s
+    7-8 of 8 (robust: 8, 8, 1; fast: 0).
+  - ultra-room-64qam (modem id 48, 585 bytes/s, 12.1 dB) in the link in ultra-64qam's place. It passes 2-3 m, no echo of 0.4 s.
+  - A stranger's picture amid the link was taken for the partner's and got a receipt from both. The session is now in the CRC of a link's headers and
+    M-FSK messages (`header::link_mask`, no bits): the link takes only its own, a stranger's goes to Receive, nobody else reads the link's. No encryption.
+  - The sender remembers a step that brought nothing: 4 good bursts, or a partner heard 4 dB better, before it is tried again, by a short burst.
+  - The packet map stays with a message and is shown by a tap on its time and modem; the call's card counts the seconds left.
+  - **To do (the author): ultra-room-256qam and denser**, together with the dense QAM below; ultra-256qam stays the link's last step until then.
+
+  **Dense QAM for a room, and movement** (the author, 2026-12-26; not begun, a design first). wide-room has qpsk, 16qam, 64qam, ultra-room
+  the same; to try 256qam and denser in both. If wide-room is as good as air at every density, air-* goes and its tab is joined with "close range".
   - Peaks: the clipping of the transmitter sets the best SNR a block can show, and 256qam needs more than that: clip less, play softer.
   - Movement: an even speed stretches the whole sound, and the receiver could measure that within a block and take it back (no change
     on air): first. Paths that move differently cannot be put right so: denser pilots or a shorter symbol, both cost speed.

@@ -215,7 +215,7 @@ impl TxStream {
                     modem: pp.modem.clone(), fec: pp.fec.clone(),
                     depth: pp.depth as u8, n_blocks: n as u8, first_block: (block_index + first) as u16,
                     image_id, layout: *l, total_blocks: total_blocks as u16, postamble: false,
-                    round: crate::header::round_of(more), rv: pp.rv, carried,
+                    round: crate::header::round_of(more), rv: pp.rv, carried, link: pp.link,
                 };
                 let kind = pp.header_kind();
                 let sl = sync_piece_len(&mut sync_len, &h, kind, gap)?;

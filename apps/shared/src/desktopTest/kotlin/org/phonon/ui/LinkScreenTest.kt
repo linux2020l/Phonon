@@ -170,7 +170,7 @@ class LinkScreenTest : RxRig() {
         shot("1_no_name") { onNodeWithText(tr("Call")).assertIsNotEnabled() }
         SettingsStore.update { quiet.copy(linkName = "Оля", linkWay = LinkModel.RADIO) }
         shot("2_idle") { onNodeWithText(tr("Call")).assertIsEnabled() }
-        LinkModel.view = LinkView("ringing", "Ivan", LinkModel.RADIO)
+        LinkModel.view = LinkView("ringing", "Ivan", LinkModel.RADIO, leftS = 24)
         shot("3_ringing", screen = Screen.Receive) { onNodeWithText(tr("Answer")).assertIsEnabled() }
         LinkModel.view = LinkView("calling", "Ivan", LinkModel.RADIO, "fsk16", sending = true, ptt = true)
         shot("4_calling") { onNodeWithText(tr("Stop calling")).assertIsEnabled() }
@@ -210,9 +210,18 @@ class LinkScreenTest : RxRig() {
         lines.clear()
         lines += listOf(
             LinkLine(21, "picture", false, "", at(14, 6), 11, picture = cats, modem = "wide-room-qpsk", size = listOf(640, 480), file = f.path),
-            LinkLine(22, "picture", true, "Антена на даху, вид зі сходу", at(14, 7), 12, "delivered", picture = cats, modem = "wide-room-16qam", size = listOf(320, 240), file = f.path),
+            LinkLine(22, "picture", true, "Антена на даху, вид зі сходу", at(14, 7), 12, "delivered", picture = cats, modem = "wide-room-16qam", size = listOf(320, 240), file = f.path,
+                of = 120, map = "1".repeat(40) + "2".repeat(9) + "1".repeat(55)),
             LinkLine(23, "picture", true, "", at(14, 8), 13, "waiting", picture = cats, size = listOf(240, 427)))
         shot("11_pictures") { onNodeWithText("Антена на даху, вид зі сходу").assertExists() }
+        // a tap on the time and modem of what has come: how it came
+        shot("19_how_it_came") {
+            val how = trf("Packets: %d", 120) + " · " + tr("orange: by a repeat")
+            onNodeWithText(how, useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("wide-room-16qam", substring = true, useUnmergedTree = true).performClick()
+            waitForIdle()
+            onNodeWithText(how, useUnmergedTree = true).assertExists()
+        }
         shot("12_pictures_pc", 1280, 800)
         LinkModel.view = linked(false).copy(speed = 400.0)
         LinkModel.attach(f.readBytes(), "p.png")
