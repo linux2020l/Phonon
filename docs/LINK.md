@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began anew at 1 on 2026-12-26 (the experimental builds before it had 1-7), and goes back to 1 with the first release that has the link.
@@ -199,6 +199,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | what is lost | what happens |
 |---|---|
 | a call | the next one, by turns in the two kinds of frame (through the air, by ultrasound) |
+| the partner is heard only in the slow kind of frame | our exchanges begin in it too, every third in the first; a receipt in the first kind after which its data simply go on was heard: the first kind from then on (run 62) |
 | an answer | the called one says it again, 3 times; or the next call comes |
 | a piece of a short text | the receipt says which pieces came; the others go again |
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |

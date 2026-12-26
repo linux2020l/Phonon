@@ -112,6 +112,10 @@ class LinkScreenTest : RxRig() {
         fun says(n: Long, mine: Boolean, words: String) { lines += LinkLine(n, "text", mine, words, at(12, 1), n.toInt(), if (mine) "waiting" else ""); waitForIdle() }
         says(41, false, "came 41")
         assertEquals(end, low("came 41"), 1f, "at the end: it goes on with what comes")
+        // (run 62: a long text amid a picture takes the place of its own short "coming" line: as many lines as before)
+        lines[lines.lastIndex] = LinkLine(141, "text", false, "b\n".repeat(20) + "whole 41", at(12, 1), 41, "")
+        waitForIdle()
+        assertEquals(end, low("whole 41"), 1f, "a longer line in the place of another")
         lines[lines.lastIndex] = lines.last().copy(text = "a\n".repeat(20) + "tall 41")
         waitForIdle()
         assertEquals(end, low("tall 41"), 1f, "a line that grew, to its end")

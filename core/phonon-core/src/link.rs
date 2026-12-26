@@ -50,7 +50,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 2;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 0;
+pub const LINK_REVISION: u8 = 1;
 
 /// "LINK-1.1", beside TX and RX.
 pub fn version() -> String {
@@ -1314,8 +1314,14 @@ impl Station {
         }
         if !matches!(self.state, State::Linked | State::Sending) { return vec![]; }
         // (sent again though we said that it is whole: that was not heard. Else as at the start of any exchange)
-        if self.told.take().is_some_and(|t| t.0 == id) && self.heard.get(&id) == Some(&0) { self.turn_way(); }
-        else { self.first_way(); }
+        let told = self.told.take();
+        if told.is_some_and(|t| t.0 == id) && self.heard.get(&id) == Some(&0) { self.turn_way(); }
+        else {
+            // (it goes on without a question: our receipt was heard, and in the first kind that says it passes again. Run 62: after one
+            // call in the slow kind the receipts of a whole session came in it by turns, 6 s each)
+            if told.is_some() && self.way == self.ways()[0] { self.hopped = false; }
+            self.first_way();
+        }
         self.arrived(now, id, lack, blocks)
     }
 
@@ -2606,6 +2612,22 @@ mod tests {
             s.timer = t + s.silence_s();
         }
         (a, b, t)
+    }
+
+    /// The partner was heard in the slow kind; its data go on after a receipt of ours in the first: that one is enough from then on.
+    #[test]
+    fn a_receipt_heard_in_the_first_kind_ends_the_slow_one() {
+        let (_, mut b, mut t) = linked_by(KIND_AIR);
+        b.frame(t, &Frame::Ask { session: b.session, id: 7, silent: 0 }, Way::Hop, 5.0, &nothing);
+        let mut ways = vec![];
+        for missing in [60, 50, 40, 30, 20, 10] {
+            let Do::Send(_, way) = b.tick(b.due()).remove(0) else { panic!() };
+            ways.push(way);
+            b.sent(t + 5.0);
+            t += 20.0;
+            b.data(t, 7, lack(missing), &heard(Some(1), &[8.0], 0.9));
+        }
+        assert_eq!(ways, [Way::Hop, Way::Hop, Way::Hop, Way::Qpsk, Way::Qpsk, Way::Qpsk]);
     }
 
     /// Silence does not end a link: now and then the caller asks whether the partner is there, and its "nothing" is enough.

@@ -427,8 +427,9 @@ private fun FollowTheEnd(t: Talk, lines: List<LinkLine>, list: LazyListState) {
     LaunchedEffect(t, list, ours, typed) { if (follows) toEnd(list) }
     LaunchedEffect(t, list) {
         // (what is in the list has changed, or its place on the screen; not that it was scrolled a little)
-        var was: Pair<List<Int>, Map<Any, Int>>? = null
-        snapshotFlow { list.layoutInfo.run { listOf(totalItemsCount, viewportSize.height) to visibleItemsInfo.associate { it.key to it.size } } }.collect { now ->
+        // (the last line's number too: a long text takes the place of its "coming" line, and the count stays, run 62)
+        var was: Pair<List<Any?>, Map<Any, Int>>? = null
+        snapshotFlow { list.layoutInfo.run { listOf(totalItemsCount, viewportSize.height, t.lines.lastOrNull { !it.hidden }?.n) to visibleItemsInfo.associate { it.key to it.size } } }.collect { now ->
             val old = was
             was = now
             val changed = old == null || old.first != now.first || now.second.any { (line, size) -> old.second[line].let { it != null && it != size } }
