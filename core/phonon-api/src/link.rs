@@ -466,7 +466,7 @@ impl LinkApp {
 
     /// `bytes`: one object. Contents sent before are asked for first.
     /// `texts`: messages, before pictures and files; else empty.
-    fn send(&mut self, now: f64, layout: Layout, codec: u8, bytes: Arc<Vec<u8>>, label: &str, texts: Vec<(u8, String)>) -> Result<u16> {
+    fn send(&mut self, now: f64, layout: Layout, codec: u8, bytes: Arc<Vec<u8>>, label: &str, texts: Vec<(u8, String)>, begun: bool) -> Result<u16> {
         let small = link::ladders().iter().flatten().map(|s| s.symbol).min().unwrap_or(1);
         if bytes.is_empty() || bytes.len() > ic::packet::MAX_K * small {
             return Err(invalid(format!("the link takes at most {} at a time", ic::filedata::describe_size(ic::packet::MAX_K * small))));
@@ -476,7 +476,7 @@ impl LinkApp {
         let (len, words) = (bytes.len(), !texts.is_empty());
         self.log.push((now, format!("to send: {id:04x}, {len} B{}", if words { format!(", {} messages", texts.len()) } else { String::new() })));
         self.contents.insert(id, Content { texts, gone: vec![], frames: false, layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, first: 0, packets: 0, modem: String::new() });
-        let begun = self.sent_ids.contains(&id);
+        let begun = begun || self.sent_ids.contains(&id);
         if words { self.st.send_words(now, id, len, begun); } else { self.st.send(now, id, len, begun); }
         Ok(id)
     }
@@ -512,7 +512,7 @@ impl LinkApp {
         let (l, codec) = (crate::transmitter::file_layout(1), ic::packet::CODEC_FILE);
         if link::text_frames(0, 0, &link::join_texts(&texts), self.most_frames()).is_none() {
             let bytes = Arc::new(ic::filedata::wrap(link::texts_object(&texts).as_bytes(), &text_name(clock_ms() / 100), true, false, false));
-            return self.send(now, l, codec, bytes, "", texts).map(|_| ());
+            return self.send(now, l, codec, bytes, "", texts, false).map(|_| ());
         }
         let id = link::text_id(texts[0].0);
         self.log.push((now, format!("to send: {id:04x}, {}", if texts.len() == 1 { "a short text".into() } else { format!("{} short texts", texts.len()) })));
@@ -625,10 +625,11 @@ impl Receiver {
 
     /// The picture or file `tx` holds (Transmitter::set_picture_av1, set_picture_bilevel, encode_file), as one object whatever
     /// its strips; a preview goes in front of its picture (picture::is_joined).
-    /// `caption`: words that come with a picture ("": none).
-    pub fn link_content(&self, tx: &Transmitter, label: &str, caption: &str) -> Result<LinkView> {
+    /// `caption`: words that come with a picture ("": none). `begun`: some of it was sent in an earlier run of the app: the partner
+    /// is asked first what it has (of this run's own the station knows it).
+    pub fn link_content(&self, tx: &Transmitter, label: &str, caption: &str, begun: bool) -> Result<LinkView> {
         let (layout, bytes, codec) = tx.one_object(caption)?;
-        self.link(|a, now| a.send(now, layout, codec, bytes, label, vec![])).map(|v| v.1)
+        self.link(|a, now| a.send(now, layout, codec, bytes, label, vec![], begun)).map(|v| v.1)
     }
 
     /// The sound asked for by [`RxEvent::LinkSend`], into `tx` to be read (Transmitter::read_signal).
@@ -773,9 +774,9 @@ mod tests {
         // (some noise: the bytes of several blocks)
         let rgb: Vec<u8> = (0..320 * 240 * 3).map(|i| ((i / 960 + i % 960 / 3) as f64 * 0.4 + 60.0 + 12.0 * r.normal()) as u8).collect();
         two[0].tx.set_picture_av1(&rgb, 320, 240, 40.0, 4, true).unwrap();
-        let v = two[0].rx.link_content(&two[0].tx, "photo", "Оце кіт").unwrap();
+        let v = two[0].rx.link_content(&two[0].tx, "photo", "Оце кіт", false).unwrap();
         assert_eq!((v.items.len(), v.items[0].label.as_str()), (1, "photo"));
-        assert!(two[0].rx.link_content(&two[0].tx, "photo", "Оце кіт").is_err(), "waiting already");
+        assert!(two[0].rx.link_content(&two[0].tx, "photo", "Оце кіт", false).is_err(), "waiting already");
         talk(&mut two, &mut r, 90.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 2);
         assert_eq!((told(&two[0]).last(), told(&two[1]).last()), (Some(&"delivered"), Some(&"received")));
         let p = two[1].rx.av1_picture().unwrap();
@@ -788,9 +789,15 @@ mod tests {
         assert!(d.iter().all(|d| d.0) && matches!(d[0].1, Some(1..240)) && d.last().unwrap().1.is_none(), "{d:?}");
         assert!(two[1].seen.iter().any(|i| i.kind == "picture" && i.size == [320, 240] && i.modem.contains("room")), "{:?}", two[1].seen);
         // sent once more: asked for first, and it is there: no data
-        two[0].rx.link_content(&two[0].tx, "again", "Оце кіт").unwrap();
+        two[0].rx.link_content(&two[0].tx, "again", "Оце кіт", false).unwrap();
         let s = talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
         assert!(s < 10.0, "{s} s");
+        // ... and by a station that was started again and has only its app's word for it (run 63: a photo's beginning went twice)
+        two[0].rx.link(|a, _| { a.sent_ids.clear(); Ok(()) }).unwrap();
+        let bursts = two[0].rx.link(|a, _| Ok(a.bursts)).unwrap().0;
+        two[0].rx.link_content(&two[0].tx, "after a restart", "Оце кіт", true).unwrap();
+        talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 4);
+        assert_eq!(two[0].rx.link(|a, _| Ok(a.bursts)).unwrap().0, bursts, "no data went");
         two[1].rx.link_end().unwrap();
         // (the one who ended it hears that the other knows: both are done in seconds)
         let s = talk(&mut two, &mut r, 20.0, |a| told(&a[0]).contains(&"goodbye") && a.iter().all(|a| a.rx.link_view().unwrap().state == "idle"));
@@ -839,7 +846,7 @@ mod tests {
         talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"linked") && told(&a[1]).contains(&"linked"));
         let bytes: Vec<u8> = (0..60_000).map(|_| (r.uniform() * 256.0) as u8).collect();
         two[0].tx.encode_file(&bytes, "big.bin", false, "room-qpsk", false).unwrap();
-        let id = two[0].rx.link_content(&two[0].tx, "big", "").unwrap().items[0].id;
+        let id = two[0].rx.link_content(&two[0].tx, "big", "", false).unwrap().items[0].id;
         talk(&mut two, &mut r, 30.0, |a| a[1].rx.link_view().unwrap().incoming.is_some());
         two[1].rx.link_text("чую").unwrap();
         talk(&mut two, &mut r, 120.0, |a| told(&a[1]).contains(&"delivered"));
@@ -874,11 +881,11 @@ mod tests {
         let rgb: Vec<u8> = (0..640 * 480 * 3).map(|i| ((i / 1920 + i % 1920 / 3) as f64 * 0.2 + 60.0 + 12.0 * r.normal()) as u8).collect();
         two[0].tx.set_picture_av1(&rgb, 640, 480, 60.0, 8, true).unwrap();
         two[0].spoilt = 14..26;
-        let id = two[0].rx.link_content(&two[0].tx, "photo", "Підпис").unwrap().items[0].id;
+        let id = two[0].rx.link_content(&two[0].tx, "photo", "Підпис", false).unwrap().items[0].id;
         talk(&mut two, &mut r, 30.0, |a| a[0].playing && a[0].played > 30 && a[0].spoilt.is_empty());
         let small: Vec<u8> = rgb[..160 * 120 * 3].to_vec();
         two[0].tx.set_picture_av1(&small, 160, 120, 30.0, 1, true).unwrap();
-        two[0].rx.link_content(&two[0].tx, "second", "").unwrap();
+        two[0].rx.link_content(&two[0].tx, "second", "", false).unwrap();
         let long = "Довгий текст. ".repeat(12);
         two[0].rx.link_text(&long).unwrap();
         talk(&mut two, &mut r, 90.0, |a| told(&a[0]).contains(&"delivered"));
@@ -909,7 +916,7 @@ mod tests {
         assert_eq!((&two[1].texts, two[0].news.last().unwrap().modem.as_str()), (&vec!["Тихо".to_string()], "ultra-qpsk-x7"));
         let bytes: Vec<u8> = (0..3000).map(|_| (r.uniform() * 256.0) as u8).collect();
         two[1].tx.encode_file(&bytes, "a.bin", false, "room-qpsk", false).unwrap();
-        two[1].rx.link_content(&two[1].tx, "a.bin", "").unwrap();
+        two[1].rx.link_content(&two[1].tx, "a.bin", "", false).unwrap();
         talk(&mut two, &mut r, 120.0, |a| told(&a[1]).contains(&"delivered"));
         assert!(told(&two[0]).contains(&"received"), "{:?} {:?}", told(&two[0]), told(&two[1]));
         assert!(two[1].news.last().unwrap().modem.starts_with("ultra-"), "{}", two[1].news.last().unwrap().modem);
@@ -939,12 +946,12 @@ mod tests {
     #[test]
     fn what_the_link_refuses() {
         let a = app("a", false);
-        assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x", "").is_err());
+        assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x", "", false).is_err());
         assert!(Home::new().receiver().link_view().is_err(), "not open");
         assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false }).is_err());
         a.tx.encode_file(&(0..1_200_000u32).map(|i| (i * 2654435761u32.wrapping_mul(i) >> 13) as u8).collect::<Vec<_>>(), "big.bin", false, "room-qpsk", false).unwrap();
-        assert!(a.rx.link_content(&a.tx, "big", "words").is_err());
-        assert!(a.rx.link_content(&a.tx, "big", "").unwrap_err().message().contains("at most"));
+        assert!(a.rx.link_content(&a.tx, "big", "words", false).is_err());
+        assert!(a.rx.link_content(&a.tx, "big", "", false).unwrap_err().message().contains("at most"));
         // (one not begun can be dropped)
         let id = a.rx.link_text("no").unwrap().items[0].id;
         // (other settings between two links: what waits stays; not during one)

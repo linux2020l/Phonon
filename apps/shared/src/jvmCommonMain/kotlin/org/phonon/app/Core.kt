@@ -355,8 +355,9 @@ class CoreReceiver(private val listener: RxListener) {
     fun linkDrop(id: Int): LinkView = link("link_drop", id)
     fun linkText(text: String): LinkView = link("link_text", text)
 
-    /** The picture or file [tx] holds, as one object; [caption]: words that come with a picture. */
-    fun linkContent(tx: CoreTransmitter, label: String, caption: String = ""): LinkView = link("link_content", tx.handle, label, caption)
+    /** The picture or file [tx] holds, as one object; [caption]: words that come with a picture; [begun]: some of it may be at
+     *  the partner's since an earlier run of the app: it is asked first. */
+    fun linkContent(tx: CoreTransmitter, label: String, caption: String = "", begun: Boolean = false): LinkView = link("link_content", tx.handle, label, caption, begun)
 
     fun linkView(): LinkView = link("link_view")
 

@@ -50,7 +50,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 2;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 2;
+pub const LINK_REVISION: u8 = 3;
 
 /// "LINK-1.1", beside TX and RX.
 pub fn version() -> String {
@@ -816,8 +816,8 @@ pub struct Station {
     /// the partner's objects of this session: packets missing; and the one heard last
     heard: BTreeMap<u16, usize>,
     last: Option<u16>,
-    /// the SNR of its last blocks (SNRS at most)
-    snrs: VecDeque<f64>,
+    /// the SNR of its last blocks (SNRS at most), and the most that the modem of each lets be told
+    snrs: VecDeque<(f64, f64)>,
     /// the step the partner told us to send at, and the one we tell it
     send_step: u8,
     tell_step: u8,
@@ -1368,16 +1368,21 @@ impl Station {
         let ladder = &self.cfg.ladders[self.kind as usize];
         // (a few words went at a sturdier step than the one told, as loud as its modem can tell: nothing is new of the channel)
         if whole && b.step.is_some_and(|at| at < self.tell_step as usize && now_db > ladder[at].ceiling_db() - CEILING_DB) { return; }
-        self.snrs.extend(&b.snrs);
+        // A block at the ceiling of its modem said "at least this". When a denser modem has told more, it no longer speaks against the
+        // steps above that ceiling (run 63: the 7 blocks of a QPSK picture at 30.5 dB kept 256QAM, 31.1, away for a whole picture)
+        let most = b.step.map_or(f64::INFINITY, |at| ladder[at].ceiling_db());
+        self.snrs.retain(|&(db, of)| of >= most || db <= of - CEILING_DB || db >= now_db);
+        self.snrs.extend(b.snrs.iter().map(|&db| (db, most)));
         while self.snrs.len() > SNRS { self.snrs.pop_front(); }
         // (and at once when the channel is clearly better than it was then: run 55 sent two pictures at a third of the speed
         // because of a burst lost at 7 dB, with 24 there again)
         self.failed = self.failed.and_then(|f| (f.left > 1 && now_db < f.at_db + BETTER_DB).then_some(Failed { left: f.left - 1, ..f }));
-        let mut step = step_by_yield(ladder, self.snrs.iter().copied(), self.cfg.margin_db / 2.0) as usize;
+        let mut step = step_by_yield(ladder, self.snrs.iter().map(|s| s.0), self.cfg.margin_db / 2.0) as usize;
         if let Some(at) = b.step {
             if 2 * b.came < b.of {
                 let left = if self.trial == Some(at) { u32::MAX } else if b.snrs.len() == 1 { 1 } else { FAILED_BURSTS };
-                if at > 0 { self.failed = Some(Failed { step: at, left, at_db: now_db }); }
+                // (movement spoils the SNR of the burst it breaks, not that of a frame beside it: what a frame said then is no news later)
+                if at > 0 { self.failed = Some(Failed { step: at, left, at_db: now_db.max(self.frame_db) }); }
                 self.came = self.came.filter(|&c| c < at);
             } else { self.came = self.came.max(Some(at)); }
             // (of a wider band nothing is known until something came in it: its slowest modem first)
@@ -2198,6 +2203,40 @@ mod tests {
         // ... but words heard weakly do
         for _ in 0..12 { b.choose(&heard(Some(2), &[8.0], 1.0), None); }
         assert!(b.tell_step < 4, "{}", b.tell_step);
+    }
+
+    /// Run 63, the phone beside the speaker: what a slow modem could not tell does not hold a denser step back, what it could does.
+    #[test]
+    fn a_ceiling_does_not_speak_against_more() {
+        let l = ladders()[KIND_AIR as usize].clone();
+        let told = |bursts: &[(usize, &[f64])]| {
+            let mut b = Station::new("B", Config { ladders: vec![l.clone()], ..cfg() }, 1);
+            for (step, snrs) in bursts { b.choose(&heard(Some(*step), snrs, 1.0), None); }
+            b.tell_step
+        };
+        let first = [26.4, 30.5, 30.5, 30.5, 30.5, 30.5, 30.5];
+        assert_eq!(told(&[(4, &first)]), 6);
+        assert_eq!(told(&[(4, &first), (6, &[29.7, 32.0, 35.3])]), 6, "one of three would be lost at 256QAM");
+        assert_eq!(told(&[(4, &first), (6, &[29.7, 32.0, 35.3]), (6, &[36.8, 38.6, 38.6, 39.2])]), 7, "it was 6");
+        // blocks under their modem's ceiling told the channel itself, and stay; so do those at the ceiling when the denser one hears less
+        // (ten blocks at 20 dB and two at 38 bring the most by wide-room-qpsk; not slower than what has just come whole: 64QAM)
+        assert_eq!(told(&[(4, &[20.0; 10]), (6, &[38.6, 38.6])]), 6);
+        assert_eq!(told(&[(4, &first), (5, &[24.0; 3])]), 6);
+    }
+
+    /// Run 63, a walk: eight blocks of BPSK broken at -0.7 dB while the frames said 6.7, then M-FSK alone. The link stayed at the slowest
+    /// step for good; and the one that movement broke must not come again at once because M-FSK is heard louder.
+    #[test]
+    fn from_the_slowest_step_the_link_climbs() {
+        let l = ladders()[KIND_AIR as usize].clone();
+        let mut b = Station::new("B", Config { ladders: vec![l], ..cfg() }, 1);
+        b.frame_db = 6.7;
+        b.choose(&heard(Some(2), &[-0.7; 8], 0.0), None);
+        assert_eq!(b.tell_step, 0);
+        let mut told = vec![];
+        for _ in 0..8 { let at = b.tell_step as usize; b.choose(&heard(Some(at), &[7.0; 2], 1.0), None); told.push(b.tell_step); }
+        println!("{told:?}");
+        assert!(told[..2].contains(&1) && !told[..2].contains(&2) && *told.last().unwrap() >= 2, "{told:?}");
     }
 
     /// The tap has TAP_S, whatever the kind of frame the call came in; ... and the caller waits as long.

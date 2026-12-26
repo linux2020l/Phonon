@@ -396,6 +396,33 @@ mod tests {
         }
     }
 
+    /// A burst of M-FSK too short to say what it is a part of: its station learns how it was heard all the same. Nothing did, and a photo
+    /// stayed at the slowest step for good (run 63).
+    #[test]
+    fn every_burst_tells_how_it_was_heard() {
+        let l = ladders();
+        for (kind, blocks) in [(KIND_AIR, 1), (KIND_AIR, 2), (crate::link::KIND_ULTRA, 1), (crate::link::KIND_RADIO, 1)] {
+            let s = l[kind as usize][0].clone();
+            assert!(crate::mfsk::is_mfsk(&s.modem));
+            let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+            let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
+            let call = Frame::Call { session: 5, kind, pause: 0, from: "A".into(), to: "b".into() };
+            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Fsk, snr_db: Some(9.0), start: 0 })], &b.rx.memory.clone(), &mut b.st);
+            b.st.answer(0.0);
+            b.says();
+            b.hear(&[0.0; 48000]);
+            let object = crate::filedata::wrap(&(0..200 * s.symbol).map(|i| (i * i % 251) as u8).collect::<Vec<_>>(), "a.bin", false, false, false);
+            let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+            let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
+            (p.end_sound, p.link) = (false, Some(5));
+            let n = blocks * s.per_block;
+            b.hear(&TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], 0, n, 0).unwrap().collect().unwrap().0);
+            b.hear(&[0.0; 6 * 48000]);
+            let h = b.ear.heard.take().unwrap_or_else(|| panic!("{} {}: {:?}", s.modem, blocks, b.st.state));
+            assert_eq!((h.blocks.step, h.blocks.came, h.blocks.of, h.blocks.snrs.len()), (Some(0), blocks, blocks, blocks), "{}: {h:?}", s.modem);
+        }
+    }
+
     /// Run 51: the receiver has the picture whole two blocks before the burst's end, and a header in the middle of the
     /// burst comes after that: the object must not begin again (it stayed "coming" for good).
     #[test]

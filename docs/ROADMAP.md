@@ -494,6 +494,17 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     at its end for who is there, and goes there when they write; the tab's icon, an arrow up and one down over the wave.
   - The way back could have gone at 64QAM. Tried: the next step after 8 clean blocks instead of 12 (`link_audio session 2 SNR 2 41900 8`). Median at 10 / 14 / 18 dB 278 / 165 / 118 s against 271 / 154 / 118:
     no gain, left as it was. What is open there: ldpc23 at the top, and how the SNR of a phone's 16QAM is told.
+  **After run 63, 2026-12-26 (LINK-2.1 by ultrasound, LINK-2.2 through the air)**: everything but the photo of a walk arrived at the first try, 256QAM through the air at 35.5 kB in 15 s; the beacon, the time to the end, the chat closed
+  after the goodbyes, a link broken amid a photo and called again. Mended by LINK-2.3: 256QAM came only with the fifth photo; an app started again sent the beginning of a photo once more; after a walk the link stayed at room-fsk64 for good.
+  - **A walk stays the link's weak place** (run 47, 63): no OFDM comes through, room-fsk64 carries 6 B/s: words arrive, a photo waits until the person stands. With the work on Doppler.
+  - From others' protocols (notes/related-projects.md 9): by radio the partner tells how long a VOX tone it heard (ARDOP); a step that failed is tried again after a time, not after bursts (Mercury): simulate.
+  - **Keys and encryption of a chat: design first, after the plain chat works well** (the author, 2026-12-26). The author's: the chat says which it is in both cases, not encrypted (everybody in
+    range can read it) and encrypted (by radio with the warning that it is not allowed everywhere); by a key rather than a password. Proposed, not agreed: a key as the base, a password only as a second way
+    to make the first acquaintance (a PAKE, so that a short one cannot be guessed from a recording), the state as a lock at the top of the chat, "checked" or "not checked".
+  - **A group's chat, postponed, no date** (the author, 2026-12-26: first the chat of two works well, then keys, then this). For it: all hear everybody, and the fountain code mends different
+    losses of several receivers by the same packets, so a picture goes out once. To design: receipts by turns (a slot each, in the order of the group's list; about 2 s a member through the air), the speed by
+    the weakest or the rest sent to it alone, two members who do not hear each other, who is in and who has left, one key of the group. Perhaps 3-5 members. For the format with keys (2026-12-27): leave
+    room for a sender's number in every frame and burst, so that the format is not changed again for this.
 
   **Dense QAM for a room, 2026-12-26** (the author: 256qam and denser; DECISIONS B34; simulated, **to be tried live**): wide-room-256qam (5352 bytes/s in the
   link, 24.3 dB) and -1024qam (6244, 28 dB), ultra-room-256qam (780, 16.6 dB) and -1024qam (976, 19.7 dB). The link's ladders end with the 256qam ones

@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.3** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began anew at 1 on 2026-12-26 (the experimental builds before it had 1-7), and goes back to 1 with the first release that has the link.
@@ -210,18 +210,21 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
 | an ask or its reply | the ask again in the other kind of frame, 8 at the most |
-| the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest |
+| the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest, also after its app was started again |
 | the goodbye, or its answer | the goodbye again, twice; a partner that goes on is told again |
 
 ## 11. The choice of speed
 
 The one who hears chooses: every receipt names the step for the next burst.
 1. From the SNRs of the last 12 blocks: the step that would have brought the most through them (its speed x the share of the blocks over its threshold and 1 dB).
+   A block within 3 dB of the most its modem lets be told says only "at least this": it is forgotten once a burst of a denser modem has told more.
 2. Of a wider band only its slowest modem, until something came in that band.
 3. Never slower than a burst that has just come whole.
 4. After 12 blocks in a row without a loss the next step is tried, though its threshold is up to 3 dB away: once a session (again when the partner comes 4 dB louder), and only when the
    rest gains by it what a try for nothing costs.
 5. A step that lost more than half of a burst is not told for 4 bursts (of one block: for one), or until the partner comes 4 dB louder.
+   Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
+   amount), and M-FSK heard well beside it says nothing against that.
 
 The sender goes slower than told by a step for every burst that brought nothing, remembers such a step as in 5, and sends a few words (one block) at the sturdiest
 step that takes at most 2 s more. The thresholds are white noise's, measured (`link.rs`, `RADIO`, `AIR`, `ULTRA`): an echo or movement can need more, and 5 is for that.

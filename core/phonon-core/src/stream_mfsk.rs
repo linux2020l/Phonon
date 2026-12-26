@@ -422,8 +422,11 @@ impl MfskListener {
                 s.add_mfsk_packet(pkt, f.iterations, h.block_no as i64);
             }
             // no points: the block's symbol map in their place (the apps' view of the last block)
-            s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: f.snr_db, modem, fec: fec.into(),
-                                         view: crate::ofdm_rx::Constellation { symbols: f.map.clone(), points: f.points.clone(), bpc: if f.points.is_empty() { 0 } else { 2 } } });
+            let block = Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: f.snr_db, modem, fec: fec.into(),
+                                       view: crate::ofdm_rx::Constellation { symbols: f.map.clone(), points: f.points.clone(), bpc: if f.points.is_empty() { 0 } else { 2 } } };
+            // (a burst of the link may be over before its blocks have said what the content is: its station needs their SNR now. Held with
+            // the packets it never came, and a photo stayed at the slowest modem for good, run 63)
+            if link.is_some() { out.emit(block) } else { s.events.push(block) }
             std::mem::take(&mut s.events)
         };
         if sess.layout.is_none() {

@@ -809,7 +809,7 @@ object LinkModel {
             made != null -> {
                 ready = null
                 val s = onAir(t, l)
-                ask { r -> take(r, t, l.n) { made.use { tx -> it.linkContent(tx, "picture", s) } ?: it.linkView() }; letGo(made) }
+                ask { r -> take(r, t, l.n) { made.use { tx -> it.linkContent(tx, "picture", s, l.modem.isNotEmpty()) } ?: it.linkView() }; letGo(made) }
             }
             else -> onAir(t, l).let { s -> if (!Jobs.submit("link-prepare") { fromFile(t, l, s) }) failed(t, l.n, tr("Busy, try again")) }
         }
@@ -829,7 +829,7 @@ object LinkModel {
             if (l.kind == "picture") picture(contentTx, bytes, l.form)
             else contentTx.encodeFile(bytes, TxModel.airName(l.text, SettingsStore.current.sendFileNames), false, "room-qpsk")
             // (contentTx keeps it until the station has taken it: the next line waits for that)
-            ask { r -> take(r, t, l.n) { it.linkContent(contentTx, l.kind, if (l.kind == "picture") caption else "") } }
+            ask { r -> take(r, t, l.n) { it.linkContent(contentTx, l.kind, if (l.kind == "picture") caption else "", l.modem.isNotEmpty()) } }
         } catch (e: OutOfMemoryError) {
             failed(t, l.n, tr("not enough memory"))
         } catch (e: Exception) {

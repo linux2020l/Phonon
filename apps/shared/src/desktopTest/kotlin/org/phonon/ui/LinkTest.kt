@@ -455,6 +455,7 @@ class LinkTest : RxRig() {
         assertTrue(u !== t && u.lines.all { it.mine && it.state == "waiting" && it.id < 0 && it.picture == null }, "${u.lines.toList()}")
         val source = File(u.lines[1].source)
         assertTrue(source.isFile)
+        val bytes = source.readBytes()
 
         val p = Partner("Ivan")
         user { LinkModel.open(u) }
@@ -476,6 +477,26 @@ class LinkTest : RxRig() {
         assertEquals(listOf("delivered", "delivered", "delivered"), v.lines.filter { it.mine }.map { it.state })
         assertTrue(v.lines.filter { it.kind == "picture" && it.state in setOf("", "delivered") }.all { it.of > 0 && it.map.length == minOf(it.of, 104) }, "how it came is kept: ${v.lines}")
         assertTrue(v.lines.filter { it.kind == "picture" }.all { File(it.file).isFile })
+
+        // An app closed amid a picture (its line has the modem it was going by), started and linked again: the partner is asked what it
+        // has, here all of it, and none of its data go once more (run 63: 11 s of a photo went twice)
+        stopListening()
+        LinkLog.next()
+        val before = File(home, "links").listFiles()!!.toSet()
+        val spare = File(v.dir, "again.png").apply { writeBytes(bytes) }
+        user {
+            LinkModel.open(v)
+            Talks.add(v, v.lines.first { it.kind == "picture" }.copy(n = v.lines.maxOf { it.n } + 1000, state = "waiting", source = spare.path, id = -1))
+            LinkModel.call(v.name)
+        }
+        until("listening") { RxModel.listening }
+        talk(p, "the second call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "it is there already") { v.lines.count { it.kind == "picture" && it.state == "delivered" } == 2 }
+        val lines = (File(home, "links").listFiles()!!.toSet() - before).single().readLines()
+        assertTrue(lines.any { "say ask" in it } && lines.none { " packets of " in it }, lines.joinToString("\n"))
+        user { LinkModel.end() }
+        talk(p, "the second goodbye") { LinkModel.view.state == "idle" && !LinkModel.sending }
         user { LinkModel.remove(v) }
         Talks.written()
         assertTrue(Talks.all.isEmpty() && !v.dir.exists())
