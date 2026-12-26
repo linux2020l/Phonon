@@ -468,9 +468,10 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - The notes say who called and who ended; deleting asks first; a swipe to the left answers.
   - Clipped at the PC's microphone, the phone near and loud: the phone's receipts and short texts (up to 15000 samples of one), all received, and an SNR 2-3 dB lower; the pictures were
     just under the limit (0.83-0.94). The phone's own recording is far from it.
-  - Density against code, measured (ultra-room, SNR at 10 % lost, white noise / an echo of 0.4 s): 16qam with rate 1/2 390 bytes/s at 7.9 / 12.6 dB, qpsk with 7/8 351 at
-    7.4 / 14.6; 64qam 1/2 585 at 12.8 / 29, 16qam 7/8 702 at 14.5 / never; 256qam 1/2 780 at 17.6, 64qam 2/3 795 at 16.4. The denser with the stronger code wins up to 64QAM; 256QAM pays
-    only with nothing denser in reach. Open: ldpc23 for the top steps of a ladder (its packets have another size).
+  - Density against code, measured (ultra-room, bytes/s, SNR at 10 % lost in white noise / with an echo of 0.4 s): qpsk 7/8 351, 7.4 / 14.6; 16qam 1/2 390, 7.9 / 12.6; 16qam 2/3 530,
+    10.4 / 18.4; 64qam 1/2 585, 12.8 / 29; 16qam 7/8 702, 14.5 / never; 64qam 2/3 795, 16.4 / never; 256qam 1/2 780, 17.6 / never. At about one speed: against the weak code (7/8) the
+    denser modulation with the strong one wins in an echo (16qam 1/2 over qpsk 7/8); against the middle code (2/3) it does not (64qam 2/3 needs 1.2 dB less than 256qam 1/2, 16qam 2/3
+    2.4 dB and in the echo 11 dB less than 64qam 1/2 for a tenth of the speed). Open: ldpc23 in the link's ladders (its packets have another size, and packets of one size only add up).
   - Wish: a longer caption (125 Cyrillic letters now; its length is one byte on air): with the next change of the format.
   - Open: the single blocks lost in runs 56 and 57 have no gap in the sound.
 
