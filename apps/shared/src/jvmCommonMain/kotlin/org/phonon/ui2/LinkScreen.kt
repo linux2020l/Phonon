@@ -146,7 +146,7 @@ fun LinkScreen(wide: Boolean) {
     val open = LinkModel.open
     if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.width(400.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Ptt(); NowCard(); TalkList(); Setup(); ChannelRow()
+            Ptt(); NowCard(); SignalCard(); TalkList(); Setup(); ChannelRow()
         }
         if (open != null) Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) { OpenTalk(open, true) }
         else Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) { Sub(tr("Choose a talk on the left, or call somebody.")) }
@@ -161,6 +161,7 @@ private fun ColumnScope.OpenTalk(t: Talk, wide: Boolean) {
     // (a talk of its own: the scroll, the typed words)
     key(t) {
         TalkHead(t, wide)
+        if (!wide) SignalLine()
         if (LinkModel.error.isNotEmpty() && !wide) Notice(LinkModel.error, bad = true)
         Talk(t, Modifier.weight(1f), wide)
         Write(t)

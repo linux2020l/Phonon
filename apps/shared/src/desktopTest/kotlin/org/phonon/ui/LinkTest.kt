@@ -174,6 +174,7 @@ class LinkTest : RxRig() {
         // (the talk opens by itself a moment after the state: only then is there a field to type in)
         talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
         assertEquals(Screen.Link to "Ivan", AppNav.screen to LinkModel.open?.name)
+        until("the note") { lines().any { it.kind == "note" } }       // (written right after the talk opens, on the UI thread)
         assertEquals(trf("%s called you: linked", "Ivan"), lines().last { it.kind == "note" }.text)
 
         user { LinkModel.sendText(" Привіт! ") }

@@ -474,6 +474,10 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     2.4 dB and in the echo 11 dB less than 64qam 1/2 for a tenth of the speed). Open: ldpc23 in the link's ladders (its packets have another size, and packets of one size only add up).
   - Wish: a longer caption (125 Cyrillic letters now; its length is one byte on air): with the next change of the format.
   - Open: the single blocks lost in runs 56 and 57 have no gap in the sound.
+  - **LINK-1.1** (the author asked whether the look back works in a link too): it did not since the session went into the headers' CRC (0b153a9). A burst of 46 s without its first
+    header: 40 of 136 packets by ultra-room-16qam, none by wide-room-qpsk; now all, and the receipt waits for them. (`link_ear`: a_lost_header_costs_nothing.)
+  - What the receiver hears is seen beside a talk: a card on the PC (level, SNR, waterfall, points), on the phone a line above the talk and a sheet by a tap. An overloaded
+    microphone is told in red, on Receive too. With a link the waterfall is worked out only while it is seen.
 
   **Dense QAM for a room, 2026-12-26** (the author: 256qam and denser; DECISIONS B34; simulated, **to be tried live**): wide-room-256qam (5352 bytes/s in the
   link, 24.3 dB) and -1024qam (6244, 28 dB), ultra-room-256qam (780, 16.6 dB) and -1024qam (976, 19.7 dB). The link's ladders end with the 256qam ones

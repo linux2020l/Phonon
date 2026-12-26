@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -76,6 +77,13 @@ internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boo
                 fontSize = 11.sp, color = androidx.compose.ui.graphics.Color.White, maxLines = 1)
         }
     }
+}
+
+/** The points alone, beside a waterfall (the link's screen): asked for while they are seen. */
+@Composable
+internal fun PointsPanel(modifier: Modifier, colours: String) {
+    androidx.compose.runtime.DisposableEffect(Unit) { RxModel.pointsSeen++; RxModel.refreshConstellation(); onDispose { RxModel.pointsSeen-- } }
+    Constellation(RxModel.constellation, modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, LocalSignal.current.scopeLine, RoundedCornerShape(10.dp)), colours)
 }
 
 /** The ideal grid, the block before (pale) and the newest one (bright). */

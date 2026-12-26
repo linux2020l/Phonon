@@ -105,6 +105,7 @@ data class Settings(
     val linkHand: Boolean = true,              // the radio's PTT is pressed by hand, else by its VOX (a tone first)
     val linkPauseS: Int = 2,                   // a radio: from the partner's end to our first block
     val linkForm: PicForm = PicForm(),         // how a picture is encoded: the last choice
+    val linkSignal: Boolean = true,            // the PC's card with what the receiver hears: unfolded
     // the update check (UpdateCheck, DECISIONS I9): on by default, but nothing goes to the
     // network before the user answered the first-start question (updateAsked)
     val updateCheck: Boolean = true,

@@ -127,6 +127,21 @@ object RxModel {
     var statusLine by mutableStateOf("")
     var levelDb by mutableStateOf<Double?>(null)
     var status by mutableStateOf<org.phonon.app.RxStatusView?>(null)
+    /** The microphone's input was overloaded in the last [LOUD_NS]. Not while the link sends: that is our own speaker. */
+    var tooLoud by mutableStateOf(false)
+        private set
+    private var loudNs = 0L
+    private const val LOUD_NS = 3_000_000_000L
+    internal fun loud(block: ByteArray, now: Long = System.nanoTime()) {
+        if (!LinkModel.view.sending && org.phonon.app.overloaded(block)) { loudNs = now; tooLoud = true }
+        else if (tooLoud && now - loudNs > LOUD_NS) tooLoud = false
+    }
+    /** The SNR of the link's frame heard last; null once a block of data came after it ([status] has that one's). */
+    private var frameDb by mutableStateOf<Double?>(null)
+    /** Of what was heard last. */
+    fun heardDb(): Double? = frameDb ?: status?.snrDb
+    /** Panels that show the points beside the Receive screen's own one (PointsPanel): they are asked for while there is one. */
+    @Volatile internal var pointsSeen = 0
     var picture by mutableStateOf<ImageBitmap?>(null)
     /** The partly shown parts of [picture], drawn with it: where their exact rows end (the
      *  creeping line over the picture). */
@@ -512,6 +527,8 @@ object RxModel {
                 // (after the line: who sees that listening is over finds why beside it)
                 listening = false
                 stopping = false
+                tooLoud = false
+                frameDb = null
                 UiHooks.listeningChanged(false)
             }
         }
@@ -521,7 +538,9 @@ object RxModel {
         recorder.start(src, dev, { block ->
             writeWav(block)                 // first: saved even if decoding fails or lags
             levelDb = peakDb(block)
-            if (SettingsStore.current.waterfall) waterfall.push(block, SettingsStore.current)
+            loud(block)
+            // (with a link the phone listens for long: drawn only while somebody sees it)
+            if (SettingsStore.current.waterfall && (waterfall.seen > 0 || !LinkModel.active)) waterfall.push(block, SettingsStore.current)
             recordedS += block.size / 2.0 / SAMPLE_RATE
             try { queue.put(block) } catch (e: java.io.IOException) { waitingLost(e) }
         }) { reason ->
@@ -884,11 +903,12 @@ object RxModel {
         if (e is org.phonon.app.RxEvent.OfLink) {
             if (e is org.phonon.app.RxEvent.Link) {
                 receivedSomething(whole = false)
-                post(r) { addLog(String.format(Locale.US, "%s  %s  SNR %.0f dB", clock(), e.text, e.snrDb ?: Double.NaN)) }
+                post(r) { frameDb = e.snrDb; addLog(String.format(Locale.US, "%s  %s  SNR %.0f dB", clock(), e.text, e.snrDb ?: Double.NaN)) }
             }
             return LinkModel.event(r, e)
         }
         if (e is org.phonon.app.RxEvent.Preamble && e.header != null) ofLink = e.link
+        if (e is org.phonon.app.RxEvent.Block) post(r) { frameDb = null }
         // new points come with a block; a new modem's preamble or an SSTV picture drops the old
         if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
             (e is org.phonon.app.RxEvent.Sstv && e.phase == "start")) showConstellation(r)
@@ -1191,7 +1211,7 @@ object RxModel {
     /** Never on the UI thread; asks the core only while the panel shows the constellation. */
     private fun showConstellation(r: CoreReceiver) {
         val s = SettingsStore.current
-        if (!s.waterfall || !s.constellation) return
+        if (!s.waterfall || !s.constellation && pointsSeen == 0) return
         val c = r.constellation()
         post { if (receiver === r) constellation = withNewest(constellation, c) }
     }

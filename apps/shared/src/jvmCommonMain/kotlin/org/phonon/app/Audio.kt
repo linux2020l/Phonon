@@ -138,6 +138,13 @@ expect class Recorder() : PcmSource {
     override fun stop()
 }
 
+/** The sound was louder than the microphone's input takes: samples at the end of the scale (a loud peak alone has one or two). */
+fun overloaded(b: ByteArray): Boolean {
+    var n = 0
+    for (i in 0 until b.size - 1 step 2) if (abs(((b[i].toInt() and 0xFF) or (b[i + 1].toInt() shl 8)).toShort().toInt()) >= 32700) n++
+    return n >= 3
+}
+
 /** Peak of a 16-bit little-endian block, dBFS. */
 fun peakDb(b: ByteArray, frameBytes: Int = 2): Double {
     var peak = 0

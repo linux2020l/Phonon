@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-1.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-1.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections. The count began anew at 1 on 2026-12-26; the experimental builds before it had 1-7.
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
@@ -179,6 +179,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | a call | the next one, by turns in the two kinds of frame (through the air, by ultrasound) |
 | an answer | the called one says it again, 3 times; or the next call comes |
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
+| the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
 | an ask or its reply | the ask again in the other kind of frame, 8 at the most |

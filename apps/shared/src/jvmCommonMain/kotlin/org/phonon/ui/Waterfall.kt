@@ -104,6 +104,10 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         }
     }
 
+    /** How many panels show it now. */
+    @Volatile var seen = 0
+        internal set
+
     /** The band Auto zooms to, Hz [lo, hi]; null = none (full). Written by RxModel. */
     @Volatile var autoBand: DoubleArray? = null
 
@@ -347,6 +351,7 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
     // (m.version is read only inside the two Canvas blocks below, while drawing: a new row
     // redraws them and nothing else; C2)
     androidx.compose.runtime.SideEffect { UiCounters.waterfall++ }
+    androidx.compose.runtime.DisposableEffect(m) { m.seen++; onDispose { m.seen-- } }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(sig.scope).padding(if (compact) 6.dp else 8.dp)) {
         val view = m.view                         // (a change of band: the title and the axis again)
         val ax = remember(view.lo, view.hi) { Axis.of(view.lo, view.hi) }

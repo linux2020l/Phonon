@@ -49,9 +49,9 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 1;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 0;
+pub const LINK_REVISION: u8 = 1;
 
-/// "LINK-1.0", beside TX and RX.
+/// "LINK-1.1", beside TX and RX.
 pub fn version() -> String {
     format!("LINK-{LINK_VERSION}.{LINK_REVISION}")
 }

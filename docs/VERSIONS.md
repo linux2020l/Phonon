@@ -16,10 +16,10 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 | protocol (on-air format) | header **1 of the new count** (since TX-29 / RX-59; v8 until 0.6.0) | `header.VERSION`, sent in every header |
 | transmitter | **TX-29** | `TX_VERSION` |
 | receiver | **RX-59** | `RX_VERSION` |
-| two-way link | **LINK-1.0** | `LINK_VERSION`.`LINK_REVISION` in `link.rs`; [LINK.md](LINK.md) 2 |
+| two-way link | **LINK-1.1** | `LINK_VERSION`.`LINK_REVISION` in `link.rs`; [LINK.md](LINK.md) 2 |
 | baselines | **none yet for the new format** (it reads no recording of the old one: live runs 47-58 are to be cut into a new set). For v0.6.0 and older, RX-58 / TX-28, 2026-12-24: `out/regress/live_rx58.json` (290 recordings, 419 transmissions complete), `sim_rx58.json` (240 complete; `sim ... 60 2`), `margin_rx58.json` (3305 OFDM, 222 M-FSK), `db_rx58_narrow.json`, `_air`, `_room`, `_ultra` (thresholds in dB of every OFDM modem, "hand" for air and ultra; fsk4: `db_rx56.json`). Before: `live_rx55.json`, `sim_rx55.json`, `margin_tx28.json`, `db_tx28.json`, `db_rx55.json`, `db_rx51.json`; `margin_rx55.json` (TX-27), `live_rx54.json`, `sim_rx52.json`, `margin_rx52.json`; `live_rx52.json` (RX-52 and RX-53; 3 transmissions of one recording have 8-16 packets less), the same names with `rx51` (`live_rx51b.json`: equal in complete and codewords), `live_rx51.json` (the old corpus alone, equal to the codeword), `sim_rx35.json` (other cases: not comparable). A change of the transmitter needs new `sim_`, `margin_` and `db_` files | `stream_regress`, `margin` |
 
-Both apps show it as **Phonon v0.6.0 · TX-29 · RX-59 · LINK-1.0 · Rust core**. Full name of a setup:
+Both apps show it as **Phonon v0.6.0 · TX-29 · RX-59 · LINK-1.1 · Rust core**. Full name of a setup:
 **Phonon TX-28 / RX-58 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
@@ -164,3 +164,4 @@ The first number: what both sides must have alike ([LINK.md](LINK.md) 3-8). The 
 |---|---|---|---|
 | (experimental 0-6) | exp/two-way, 2026-12-25 .. 26 | the frames, the ladders, the session in the CRC; ultrasound; marks; locations | runs 50-59 |
 | LINK-1.0 | the LINK.md commit, 2026-12-26 | the tap after a call has 9 s (4.6 before); a burst that came whole is not followed by a slower step; the next step tried when a long rest gains by it; a few words at a sturdier step | `link_sim stress 3000`: 0 faults; `link_audio session`: a text of 200 letters in fades 10 s at the most (19), 40 kB as before; not live yet |
+| LINK-1.1 | 2026-12-26 | a burst whose first header was lost is decoded from the kept sound: the reader of it did not know the session and took the headers for broken ones | a burst of 46 s, its first header cut away: ultra-room-16qam 136 of 136 packets (40 before), wide-room-qpsk all (none before), as a one-way transmission |

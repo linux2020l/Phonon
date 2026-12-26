@@ -49,6 +49,8 @@ val UK: Map<String, String> = mapOf(
     "Press Listen and put the device next to the radio's speaker." to "Натисніть «Слухати» і покладіть пристрій біля динаміка радіостанції.",
     "No permission to record: allow the microphone in the system settings." to "Немає дозволу на запис: дозвольте мікрофон у системних налаштуваннях.",
     "Level" to "Рівень",
+    "Too loud" to "Гучно!",
+    "Signal" to "Сигнал",
     "SPECTRUM · %s–%s kHz · newest on top" to "СПЕКТР · %s–%s кГц · нове зверху",
     "auto zoom" to "авто-зум",
     "Packets" to "Пакети",

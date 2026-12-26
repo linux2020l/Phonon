@@ -130,6 +130,62 @@ class LinkScreenTest : RxRig() {
         onNodeWithText("three").assertExists()
     }
 
+    /** What the receiver hears: a card on the PC, a line and a sheet on the phone; a loud microphone in red; the waterfall
+     *  is worked out only while it is seen. */
+    @Test
+    fun theSignal() {
+        SettingsStore.update { it.copy(updateAsked = true, updateCheck = false, betaNoticeSeen = "test", language = "uk", linkName = "Оля") }
+        talk()
+        LinkModel.view = linked(false).copy(kind = LinkModel.AIR)
+        LinkModel.open(Talks.with("Ivan"))
+        val noise = java.util.Random(1)
+        fun pcm(peak: Int, n: Int = 4800) = ByteArray(2 * n).also { b -> for (i in 0 until n) { val v = (peak * noise.nextGaussian() / 3).toInt().coerceIn(-32768, 32767); b[2 * i] = v.toByte(); b[2 * i + 1] = (v shr 8).toByte() } }
+        try {
+            RxModel.listening = true
+            RxModel.levelDb = -18.0
+            RxModel.status = org.phonon.app.RxStatusView(snrDb = 17.4, needDb = 11.0)
+            RxModel.constellation = listOf(org.phonon.app.ConstellationView("wide-room-16qam", 4, 17.4,
+                List(800) { ((noise.nextInt(4) * 2 - 3) * 333 + noise.nextGaussian() * 60).toInt() }))
+            repeat(80) { RxModel.waterfall.push(pcm(3000), SettingsStore.current) }
+            assertEquals(0, RxModel.waterfall.seen)
+            shot("30_signal_pc", 1280, 900) {
+                assertEquals(1, RxModel.waterfall.seen)
+                onNodeWithText("17.4 dB").assertExists()
+                onNodeWithText(tr("Signal")).performClick()
+                waitForIdle()
+                assertEquals(false to 0, SettingsStore.current.linkSignal to RxModel.waterfall.seen, "folded: nobody sees it")
+                onNodeWithText(tr("Signal")).performClick()
+                waitForIdle()
+            }
+            shot("31_signal_line") {
+                onNodeWithText("SNR 17.4 dB").assertExists()
+                assertEquals(0 to 0, RxModel.waterfall.seen to RxModel.pointsSeen, "a phone shows it only when asked")
+            }
+            // (a peak alone is no overload)
+            RxModel.loud(pcm(3000).also { it[0] = -1; it[1] = 127 }, 0)
+            assertEquals(false, RxModel.tooLoud)
+            RxModel.loud(pcm(90000), 1_000_000_000L)
+            RxModel.loud(pcm(3000), 3_000_000_000L)
+            assertEquals(true, RxModel.tooLoud, "it stays long enough to be seen")
+            shot("32_signal_sheet") {
+                onNodeWithText(tr("Too loud")).performClick()
+                waitForIdle()
+                assertEquals(1 to 1, RxModel.waterfall.seen to RxModel.pointsSeen)
+            }
+            assertEquals(0 to 0, RxModel.waterfall.seen to RxModel.pointsSeen)
+            RxModel.loud(pcm(3000), 5_000_000_000L)
+            assertEquals(false, RxModel.tooLoud)
+            LinkModel.view = LinkModel.view.copy(sending = true)
+            RxModel.loud(pcm(90000), 6_000_000_000L)
+            assertEquals(false, RxModel.tooLoud, "our own speaker")
+        } finally {
+            RxModel.listening = false
+            RxModel.levelDb = null
+            RxModel.status = null
+            RxModel.constellation = emptyList()
+        }
+    }
+
     /** Deleting asks first; a swipe to the left answers, a short one does not. */
     @Test
     fun theQuestionBeforeDeletingAndTheSwipe() {

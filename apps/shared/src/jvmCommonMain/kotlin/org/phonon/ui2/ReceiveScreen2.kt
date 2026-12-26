@@ -180,21 +180,23 @@ internal fun mfskLine(st: RxStatusView?): String? {
 
 /** The two meters, one line each (the author): name, the bar (.bar with its zones), the value. */
 @Composable
-private fun Meters(st: RxStatusView?, level: Double?) {
+internal fun Meters(st: RxStatusView?, level: Double?) {
     val t = tok()
+    val loud = RxModel.tooLoud
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // input level -60 ... 0 dBFS: hot from -12 (amber zone), clipping from -3 (red zone)
-        Meter(tr("Level"), level?.let { String.format(Locale.US, "%.0f dBFS", it) } ?: "—") { w ->
+        Meter(tr("Level"), if (loud) tr("Too loud") else level?.let { String.format(Locale.US, "%.0f dBFS", it) } ?: "—", loud) { w ->
             zone(-12.0, -3.0, t.warn.copy(alpha = 0.25f), w); zone(-3.0, 0.0, t.bad.copy(alpha = 0.35f), w)
             if (level != null) {
                 val f = ((level + 60) / 60).coerceIn(0.0, 1.0).toFloat()
-                drawRect(when { level > -3 -> t.bad; level < -50 -> t.faint; else -> t.ok }.copy(alpha = 0.85f),
+                drawRect(when { loud || level > -3 -> t.bad; level < -50 -> t.faint; else -> t.ok }.copy(alpha = 0.85f),
                     size = Size(size.width * f, size.height))
             }
         }
         // SNR 0 ... 40 dB: grey up to what the modem needs, then the margin green (amber if < 3 dB)
-        val snr = st?.snrDb
-        val need = st?.needDb
+        // (a frame of the two-way link heard last: its own, and no need to compare with)
+        val snr = RxModel.heardDb()
+        val need = st?.needDb?.takeIf { snr == st.snrDb }
         Meter(tr("SNR"), snr?.let { String.format(Locale.US, "%.1f dB", it) } ?: "—") { _ ->
             fun x(db: Double) = (size.width * (db / 40).coerceIn(0.0, 1.0)).toFloat()
             if (snr != null) {
@@ -217,13 +219,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.zone(from: Double, 
 }
 
 @Composable
-private fun Meter(name: String, value: String, draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Float) -> Unit) {
+private fun Meter(name: String, value: String, bad: Boolean = false, draw: androidx.compose.ui.graphics.drawscope.DrawScope.(Float) -> Unit) {
     val t = tok()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(name, fontSize = 12.sp, color = t.muted, modifier = Modifier.width(40.dp))
         val shape = RoundedCornerShape(6.dp)
         Canvas(Modifier.weight(1f).height(12.dp).clip(shape).background(t.raised).border(1.dp, t.line, shape)) { draw(size.width) }
-        Text(value, style = monoStyle(13, FontWeight.Medium), textAlign = TextAlign.End, modifier = Modifier.width(80.dp))
+        Text(value, style = if (bad) monoStyle(13, FontWeight.Medium, t.bad) else monoStyle(13, FontWeight.Medium), textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(80.dp))
     }
 }
 

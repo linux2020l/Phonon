@@ -383,6 +383,8 @@ pub struct RxState {
     pub(crate) n_tags: u32,
     /// the first tag of the transmission going on
     pub(crate) tx_from: u32,
+    /// the sound before the first header heard is being decoded (stream.rs, the look back): more packets come of it
+    pub(crate) looking: bool,
     /// how many objects the header's layout has; None: not known yet (M-FSK's first blocks)
     pub(crate) expect: Option<usize>,
     /// a short M-FSK text: its image_id is its record's CRC-16, not the CRC of its bytes
@@ -645,6 +647,11 @@ impl RxMemory {
         let got = o.decoder.symbols();
         let map = crate::link::packet_map(o.decoder.k(), |i| got.contains_key(&(i as u16)));
         Some(crate::link::Lack { missing: o.decoder.k() - o.decoder.rank(), symbol: o.symbol_size, map })
+    }
+
+    /// More packets of `image_id` may come from the sound already heard (RxState::looking).
+    pub fn looking(&self, image_id: u16) -> bool {
+        self.states.iter().any(|(id, st)| *id == image_id && st.lock().looking)
     }
 
     /// Packets missing of the content `image_id` (one object) and all of them. None: nothing of it is kept.

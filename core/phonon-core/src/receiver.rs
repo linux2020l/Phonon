@@ -423,10 +423,11 @@ pub fn receive_band(samples: &[f64], listening: bool, memory: Option<&mut RxMemo
 /// with this layout (the same content cut otherwise is another transmission) are decoded,
 /// straight into `st` (its fountain decoders), without RxMemory, which would reset the
 /// state's counters at every window.
+/// `link`: the two-way link the transmission is of (its headers are read with it, header::decode_soft).
 pub fn receive_band_into(samples: &[f64], listening: bool, st: SharedState, image_id: u16, layout: Layout,
-                         ultra: bool) -> Outcome {
+                         ultra: bool, link: Option<u16>) -> Outcome {
     let mut events = Vec::new();
-    let result = receive_band_inner(samples, listening, Target::State { st, image_id, layout }, ultra, &mut events);
+    let result = receive_band_inner(samples, listening, Target::State { st, image_id, layout, link }, ultra, &mut events);
     Outcome { result, events }
 }
 
@@ -435,7 +436,7 @@ enum Target<'a> {
     /// a state from the memory of unfinished pictures (or a fresh one)
     Memory(Option<&'a mut RxMemory>),
     /// this state, for this picture only
-    State { st: SharedState, image_id: u16, layout: Layout },
+    State { st: SharedState, image_id: u16, layout: Layout, link: Option<u16> },
     /// a fresh state that keeps the demodulated bytes, moved here at the end (measurements)
     Measure(&'a mut RawBlocks),
 }
@@ -446,10 +447,11 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
         .filter(|s| search_keeps(s.score, s.fast_header))
         .map(|s| Sync { start: s.start as i64, score: s.score, freq_offset_hz: s.freq_offset_hz,
                         fast_header: s.fast_header, span: None });
+    let link = match &target { Target::State { link, .. } => *link, _ => None };
     let (mut syncs, mut headers, mut newer) = (vec![], vec![], vec![]);
     for s in found {
         let mut nv: Vec<Newer> = vec![];
-        let h = read_header(samples, &s, ultra, None, &mut nv);
+        let h = read_header(samples, &s, ultra, link, &mut nv);
         if weak_unconfirmed(s.score, &h.0) && nv.is_empty() {
             continue; // a weak preamble without a header (nor a newer one): as if never found
         }

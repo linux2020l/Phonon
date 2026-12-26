@@ -168,6 +168,8 @@ struct Session {
     /// the frequency offset of the last preamble whose header decoded (RX-33: a segment
     /// after a preamble without a header uses it, not that preamble's own estimate)
     header_fo: f64,
+    /// the two-way link it is of: whoever reads its headers again needs it (their CRC has it)
+    link: Option<u16>,
 }
 
 fn key_of(h: &Header) -> (String, String, u8, u8) {
@@ -790,7 +792,7 @@ impl BandReceiver {
         tests::LOOKED.with(|n| n.set(n.get() + raw.len() as i64));
         self.looked = self.looked.max(2 * b - LOOK_AGAIN * self.keep) + b - a;
         self.looked_to = b;
-        let (image_id, layout) = (sess.image_id, sess.layout);
+        let (image_id, layout, link) = (sess.image_id, sess.layout, sess.link);
         let has_pilot = crate::rx_status::has_pilot(&h.modem);
         // a fresh state, not a copy of the picture's: the live pass adds to that one
         // meanwhile; the two are joined packet by packet when this ends (merge_from)
@@ -798,10 +800,11 @@ impl BandReceiver {
             let _p = crate::profile::span(crate::profile::Stage::Post);
             let audio = Self::band_audio(raw, ultra, has_pilot);
             let st = Locked::new(RxState { listening: false, ..Default::default() });
-            receiver::receive_band_into(&audio, false, st.clone(), image_id, layout, ultra);
+            receiver::receive_band_into(&audio, false, st.clone(), image_id, layout, ultra, link);
             st.into_value()
         });
         sess.back = run.ok(); // (no thread to be had: no look back)
+        sess.st.lock().looking = sess.back.is_some();
     }
 
     fn back_poll(&mut self, wait: bool, sh: &mut Shared) {
@@ -816,8 +819,10 @@ impl BandReceiver {
         if !wait && !run.is_finished() {
             return;
         }
+        let other = sess.back.take().unwrap().join();
+        sess.st.lock().looking = false;
         // (a panic on the thread: nothing to add)
-        if let Ok(other) = sess.back.take().unwrap().join() {
+        if let Ok(other) = other {
             let st = sess.st.clone();
             st.lock().merge_from(&other, sess.image_id);
             Self::drain(sh, &st);
@@ -844,7 +849,7 @@ impl BandReceiver {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
             rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
-            back: None, header_fo: s.freq_offset_hz,
+            back: None, header_fo: s.freq_offset_hz, link: h.link,
         });
         if !self.start_part(s, h, timing) {
             // a modem or FEC the core lacks: report the transmission as not received
@@ -1434,7 +1439,7 @@ impl BandReceiver {
             // the thread gets the raw audio and a copy of the state: nothing it touches
             // is shared (RxState is plain data, Send)
             let state = job.st.lock().clone();
-            let (ultra, listening, image_id, layout) = (self.ultra, sh.listening, job.sess.image_id, job.sess.layout);
+            let (ultra, listening, image_id, layout, link) = (self.ultra, sh.listening, job.sess.image_id, job.sess.layout, job.sess.link);
             let has_pilot = job.sess.part.as_ref().is_none_or(|p| crate::rx_status::has_pilot(&p.params.modem));
             let cancel = job.cancel.clone();
             let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
@@ -1442,7 +1447,7 @@ impl BandReceiver {
                 crate::cancel::install(cancel);
                 let audio = Self::band_audio(raw, ultra, has_pilot);
                 let st = Locked::new(state);
-                let out = receiver::receive_band_into(&audio, listening, st.clone(), image_id, layout, ultra);
+                let out = receiver::receive_band_into(&audio, listening, st.clone(), image_id, layout, ultra, link);
                 let state = st.into_value();
                 (state, out.events)
             });

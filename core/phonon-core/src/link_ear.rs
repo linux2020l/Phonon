@@ -180,7 +180,10 @@ impl Ear {
             return out;
         };
         let lack = if self.whole.contains(&b.id) { Some(Lack::of(0, 0)) } else {
-            match memory.lock().lack(b.id) {
+            // (its first header was lost, and what came before the next one is being decoded: else the partner sends that again)
+            let memory = memory.lock();
+            if memory.looking(b.id) && !self.closed { return out; }
+            match memory.lack(b.id) {
                 // all its packets are there and the object is not told yet: it comes with the end of the transmission; and
                 // if it does not come then, what was put together is not what was sent
                 Some(l) if l.missing == 0 && !self.closed => return out,
@@ -376,6 +379,50 @@ mod tests {
         talk(&mut b, &x, &mut says);
         assert!(matches!(says[..], [(_, Frame::Receipt { missing: 0, .. })]), "{says:?}");
         assert_eq!(b.ear.hears(), None);
+    }
+
+    /// A burst whose first header was lost: what came before the next one (or before the postamble) is decoded from the kept
+    /// sound, as of any transmission, and the receipt waits for that. (The headers read there were taken for broken ones, for
+    /// their CRC has the session: of 136 packets 40 were left, or none.)
+    #[test]
+    fn a_lost_header_costs_nothing() {
+        let l = ladders();
+        let one = |modem: &str, blocks: usize, lost: usize| {
+            let s = l[KIND_AIR as usize].iter().find(|s| s.modem == modem).unwrap();
+            let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+            let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
+            b.hear(&[0.0; 48000]);
+            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.st.answer(b.now);
+            b.says();
+            // (the partner has heard the answer: else it is said again amid the burst)
+            b.hear(&TxStream::frame(Frame::Ask { session: 5, id: 9, silent: 0 }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.says();
+            let n = blocks * s.per_block;
+            let mut r = crate::channel::Rng::new(3);
+            let noise: Vec<u8> = (0..(n - s.per_block) * s.symbol - 60).map(|_| r.next_u64() as u8).collect();
+            let object = crate::filedata::wrap(&noise, "a.bin", false, false, false);
+            let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+            let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
+            (p.end_sound, p.link) = (false, Some(5));
+            let (mut x, at) = TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, 0, n, 0).unwrap().collect().unwrap();
+            // (a segment's sync lies before its first block)
+            let mut heads: Vec<(usize, usize)> = vec![(0, at[0].start)];
+            heads.extend(at.windows(2).filter(|w| w[0].segment != w[1].segment).map(|w| (w[0].end, w[1].start)));
+            assert!(heads.len() >= lost, "{} segments", heads.len());
+            for (from, to) in &heads[..lost] { x[*from..*to].fill(0.0); }
+            let mut says = vec![];
+            talk(&mut b, &x, &mut says);
+            assert!(matches!(says[..], [(_, Frame::Receipt { missing: 0, .. })]), "{} without {lost} of {} headers: {says:?}", s.modem, heads.len());
+            heads.len()
+        };
+        // the first of two; the only one there is, so the postamble says what it was
+        std::thread::scope(|t| {
+            let one = &one;
+            let two = t.spawn(move || one("room-bpsk", 24, 1));
+            let only = t.spawn(move || one("wide-room-qpsk", 6, 1));
+            assert_eq!((two.join().unwrap() >= 2, only.join().unwrap()), (true, 1));
+        });
     }
 
     /// Run 58: a stranger's picture amid a link was taken for the partner's and got a receipt from both. It is received, and
