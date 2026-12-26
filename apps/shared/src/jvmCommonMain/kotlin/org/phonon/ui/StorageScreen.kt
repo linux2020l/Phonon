@@ -235,7 +235,7 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
 @Composable
 private fun TalkEntry(t: Talk) {
     val bytes by produceState(-1L, t.dir, t.lines.size) { value = withContext(Dispatchers.IO) { Talks.bytes(t) } }
-    val words = listOf(trf("messages: %d", t.lines.count { it.kind != "note" }), trf("pictures: %d", t.lines.count { it.kind == "picture" }),
+    val words = listOf(trf("messages: %d", t.lines.count { !it.note }), trf("pictures: %d", t.lines.count { it.kind == "picture" }),
         if (bytes >= 0) StorageModel.size(bytes) else "").filter { it.isNotEmpty() }.joinToString(" · ")
     org.phonon.ui2.TalkRow(t, false, words) {
         org.phonon.ui2.LinkNav.channel = false

@@ -99,13 +99,16 @@ pub struct LinkView {
     pub incoming: Option<LinkItem>,
     /// "ringing": whole seconds until the call is over here; else 0
     pub left_s: u32,
+    /// "linked" and silent: whole seconds until the link ends if the partner is not heard (link::Station::closes_at); else 0
+    pub closes_s: u32,
 }
 
 /// What a station's user is told once.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkNews {
     /// "ringing", "linked", "no_answer", "other_version", "delivered", "received", "cancelled" (`id` of the partner's will not come), "lost", "ended" (nothing was said for long),
-    /// "goodbye" (the partner's user has ended it)
+    /// "goodbye" (the partner's user has ended it), "parted" (ours has, and the partner's goodbye was heard after ours),
+    /// "beacon" (the partner is there: a silent link was checked)
     pub what: &'static str,
     /// the partner
     pub name: String,
@@ -400,6 +403,8 @@ impl LinkApp {
             Tell::Lost => ("lost", self.st.partner().to_string(), 0),
             Tell::Ended => ("ended", self.st.partner().to_string(), 0),
             Tell::Goodbye => ("goodbye", self.st.partner().to_string(), 0),
+            Tell::Parted => ("parted", self.st.partner().to_string(), 0),
+            Tell::Beacon => ("beacon", self.st.partner().to_string(), 0),
             Tell::Delivered(id) => ("delivered", self.st.partner().to_string(), id),
             Tell::Received(id) => ("received", self.st.partner().to_string(), id),
             Tell::Lacks { id, missing, of, map } => {
@@ -455,7 +460,8 @@ impl LinkApp {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
                        LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0 }
                    }),
-                   left_s: self.st.rings_until().map_or(0, |t| (t - now).max(0.0).ceil() as u32) }
+                   left_s: self.st.rings_until().map_or(0, |t| (t - now).max(0.0).ceil() as u32),
+                   closes_s: self.st.closes_at().filter(|t| t.is_finite()).map_or(0, |t| (t - now).max(0.0).ceil() as u32) }
     }
 
     /// `bytes`: one object. Contents sent before are asked for first.

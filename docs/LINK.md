@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began anew at 1 on 2026-12-26 (the experimental builds before it had 1-7), and goes back to 1 with the first release that has the link.
@@ -167,6 +167,8 @@ user's we wait for the partner's: heard, both stop listening; not heard, ours is
 **Silence does not end a link** through the air or by ultrasound: after 10 minutes the caller **asks** for object 0, which nobody has; the receipt "nothing" says that the partner
 is there. (The called one asks 30 s later if the caller did not.) With no reply: at once in the other kind of frame, then four times a minute apart, and the link is lost. By radio nothing goes out
 unattended: the link closes after 15 minutes. After 2 minutes in which the partner was not heard an object is asked for before it is sent, and the choice of speed begins anew.
+Both users see it: a line of the chat, "Beacon: NAME is there" with the time of the last one (a new line only after other messages), and beside "Listening" how long it is until the link ends if the
+partner is not heard (`Station::closes_at`, about 15 minutes; by radio only that). After an exchange of goodbyes the chat closes on both sides.
 
 **Messages that wait** (for the link, for the end of a burst) go together, up to 1200 letters; those of which something was sent are not joined by others.
 

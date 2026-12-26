@@ -136,6 +136,31 @@ class LinkScreenTest : RxRig() {
         assertTrue(seen("mine 43"), "who sends too")
     }
 
+    /** A silent link: one line says when the partner was there last, a new one only after a message; the time to its end above. */
+    @Test
+    fun theBeacon() = shot("12_beacon") {
+        fun beacons() = lines.filter { it.kind == "beacon" }
+        talk()
+        LinkModel.open(Talks.with("Ivan"))
+        LinkModel.view = LinkView("linked", "Ivan", LinkModel.AIR, "room-qpsk", closesS = 872)
+        LinkModel.beacon(Talks.with("Ivan"))
+        val first = beacons().single()
+        Thread.sleep(5)
+        LinkModel.beacon(Talks.with("Ivan"))
+        assertTrue(beacons().single().let { it.n == first.n && it.at > first.at }, "the same line, a later time")
+        lines += LinkLine(first.n + 1000, "text", false, "Я тут", at(14, 30))
+        LinkModel.beacon(Talks.with("Ivan"))
+        assertEquals(listOf("beacon", "text", "beacon"), lines.takeLast(3).map { it.kind })
+        waitForIdle()
+        onAllNodesWithText(trf("Beacon: %s is there", "Ivan"), substring = true).onLast().assertExists()
+        onNodeWithText(trf("closes in %s", "14:32"), substring = true).assertExists()
+        LinkModel.view = LinkModel.view.copy(closesS = 0, sending = true)
+        waitForIdle()
+        onNodeWithText(trf("closes in %s", ""), substring = true).assertDoesNotExist()
+        LinkModel.view = LinkModel.view.copy(closesS = 872, sending = false)
+        waitForIdle()
+    }
+
     /** Run 50 (2026-12-25): the first letter closed the field, and no key sent a message on the PC. */
     @Test
     fun theKeyboard() = runDesktopComposeUiTest(824, 1720) {
@@ -192,19 +217,19 @@ class LinkScreenTest : RxRig() {
             RxModel.constellation = listOf(org.phonon.app.ConstellationView("wide-room-16qam", 4, 17.4,
                 List(800) { ((noise.nextInt(4) * 2 - 3) * 333 + noise.nextGaussian() * 60).toInt() }))
             repeat(80) { RxModel.waterfall.push(pcm(3000), SettingsStore.current) }
-            assertEquals(0, RxModel.waterfall.seen)
+            assertEquals(0, RxModel.pointsSeen)
             shot("30_signal_pc", 1280, 900) {
-                assertEquals(1, RxModel.waterfall.seen)
+                assertEquals(1, RxModel.pointsSeen)
                 onNodeWithText("17.4 dB").assertExists()
                 onNodeWithText(tr("Signal")).performClick()
                 waitForIdle()
-                assertEquals(false to 0, SettingsStore.current.linkSignal to RxModel.waterfall.seen, "folded: nobody sees it")
+                assertEquals(false to 0, SettingsStore.current.linkSignal to RxModel.pointsSeen, "folded: nobody sees it")
                 onNodeWithText(tr("Signal")).performClick()
                 waitForIdle()
             }
             shot("31_signal_line") {
                 onNodeWithText("SNR 17.4 dB").assertExists()
-                assertEquals(0 to 0, RxModel.waterfall.seen to RxModel.pointsSeen, "a phone shows it only when asked")
+                assertEquals(0, RxModel.pointsSeen, "a phone shows it only when asked")
             }
             // (a peak alone is no overload)
             RxModel.loud(pcm(3000).also { it[0] = -1; it[1] = 127 }, 0)
@@ -215,9 +240,9 @@ class LinkScreenTest : RxRig() {
             shot("32_signal_sheet") {
                 onNodeWithText(tr("Too loud")).performClick()
                 waitForIdle()
-                assertEquals(1 to 1, RxModel.waterfall.seen to RxModel.pointsSeen)
+                assertEquals(1, RxModel.pointsSeen)
             }
-            assertEquals(0 to 0, RxModel.waterfall.seen to RxModel.pointsSeen)
+            assertEquals(0, RxModel.pointsSeen)
             RxModel.loud(pcm(3000), 5_000_000_000L)
             assertEquals(false, RxModel.tooLoud)
             LinkModel.view = LinkModel.view.copy(sending = true)

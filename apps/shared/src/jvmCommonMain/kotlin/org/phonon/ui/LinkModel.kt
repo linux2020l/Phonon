@@ -32,7 +32,7 @@ import kotlin.math.ceil
  *  partner's, or a note. */
 data class LinkLine(
     val n: Long,
-    /** "text", "picture", "file", "note"; not shown, on their way to the partner: "edit" ([text] instead of our message [mark]),
+    /** "text", "picture", "file"; "note", "beacon" (what happened: [note]); not shown, on their way to the partner: "edit" ([text] instead of our message [mark]),
      *  "delete" (that message away) */
     val kind: String,
     val mine: Boolean,
@@ -81,6 +81,8 @@ data class LinkLine(
         return copy(upTo = upTo, map = String(CharArray(n) { c -> if (map.getOrNull(c) == '2' || cells[c] == '0' && (c + 1) * of / n <= upTo) '2' else '1' }))
     }
 
+    /** The app's own words, nobody's message. */
+    val note: Boolean get() = kind == "note" || kind == "beacon"
     val hidden: Boolean get() = kind == "edit" || kind == "delete"
     /** the number both sides know it by; -1: none yet */
     val key: Int get() = if (mine) air else id
@@ -558,6 +560,8 @@ object LinkModel {
 
     /** The talk's last line about the link says that there is one (UI thread). */
     private var saidLinked = false
+    /** The partner has said goodbye: with the end of our own the talk's screen closes. (UI thread) */
+    private var leaves = false
 
     /** The core's word about the link, from RxModel.event. */
     internal fun event(r: CoreReceiver, e: RxEvent.OfLink) {
@@ -579,6 +583,7 @@ object LinkModel {
         if (!busy && old) rx?.let { r -> old = false; ask { open(r) } }
         RxModel.post {
             view = v
+            if (leaves && v.state == "idle") part()
             if (v.state == "linked" && v.partner.isNotBlank() && talk?.let { Talks.same(it.name, v.partner) } != true) talk = Talks.with(v.partner)
             v.items.forEachIndexed { i, item ->
                 val t = Talks.find(item.to) ?: return@forEachIndexed
@@ -632,6 +637,7 @@ object LinkModel {
                     Talks.way(t, view.kind)
                     note(trf(if (e.id == 1) "You called %s: linked" else "%s called you: linked", t.name))
                     saidLinked = true
+                    leaves = false
                     next()
                 }
                 "no_answer", "other_version" -> {
@@ -656,14 +662,30 @@ object LinkModel {
                     }
                     if (spare.isNotEmpty()) File(spare).delete()
                 }
+                "beacon" -> talk?.let(::beacon)
+                "parted" -> part()
                 "lost" -> { saidLinked = false; note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name)) }
                 // (after our own end nothing more; and a call that nobody answered here was no link)
                 "ended", "goodbye" -> if (saidLinked) {
                     saidLinked = false
+                    leaves = e.what == "goodbye"
                     note(if (e.what == "goodbye") trf("%s ended the link", talk?.name ?: e.name) else tr("The link is over: nothing was said for 15 minutes"))
                 }
             }
         }
+    }
+
+    /** Both have said goodbye: back to the list of talks (the author, 2026-12-26), unless another one is looked at. What is typed stays. */
+    private fun part() {
+        leaves = false
+        if (open === talk) open = null
+    }
+
+    /** The partner is there. One line says when last: a new one only after other messages. */
+    internal fun beacon(t: Talk) {
+        val l = t.lines.lastOrNull { !it.hidden }
+        if (l?.kind == "beacon") change(t, l.n) { it.copy(at = System.currentTimeMillis()) }
+        else add(t, "beacon", trf("Beacon: %s is there", t.name), LinkLine(0, "", false, "", 0))
     }
 
     /** The partner's object is whole. A file is opened and saved already (RxModel, into [folder]). */

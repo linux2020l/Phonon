@@ -540,8 +540,8 @@ object RxModel {
             writeWav(block)                 // first: saved even if decoding fails or lags
             levelDb = meter.db(block)
             loud(block)
-            // (with a link the phone listens for long: drawn only while somebody sees it)
-            if (SettingsStore.current.waterfall && (waterfall.seen > 0 || !LinkModel.active)) waterfall.push(block, SettingsStore.current)
+            // (also while nobody sees it: opened again, it must have the last seconds without a gap; this whole thread is 2 % of a phone's core)
+            if (SettingsStore.current.waterfall) waterfall.push(block, SettingsStore.current)
             recordedS += block.size / 2.0 / SAMPLE_RATE
             try { queue.put(block) } catch (e: java.io.IOException) { waitingLost(e) }
         }) { reason ->

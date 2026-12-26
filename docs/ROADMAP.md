@@ -477,7 +477,7 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - **LINK-1.1** (the author asked whether the look back works in a link too): it did not since the session went into the headers' CRC (0b153a9). A burst of 46 s without its first
     header: 40 of 136 packets by ultra-room-16qam, none by wide-room-qpsk; now all, and the receipt waits for them. (`link_ear`: a_lost_header_costs_nothing.)
   - What the receiver hears is seen beside a talk: a card on the PC (level, SNR, waterfall, points), on the phone a line above the talk and a sheet by a tap. An overloaded
-    microphone is told in red, on Receive too. With a link the waterfall is worked out only while it is seen.
+    microphone is told in red, on Receive too. The waterfall goes on while nobody sees it (run 63: paused, it had a gap when opened again).
 
   **After run 60, 2026-12-26 (LINK-1.2)**. Run 60, LINK-1.1: 13 of 13 messages. Through the air 2528 of 2528 codewords, up to wide-room-64qam (257 kB in 108 s); by ultrasound 5 of 456
   lost from the PC, none from the phone, ultra-room-256qam for the first time live, 188 of 188.

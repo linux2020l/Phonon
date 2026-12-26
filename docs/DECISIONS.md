@@ -2229,6 +2229,8 @@ lost. By radio nothing is sent without a user: the link closes after 15 minutes.
 **Why**: run 61, "where did the link go?" after 3 minutes. An ask needs no new frame, and six exchanges an hour of 2 x 2 s are under half a minute of sound.
 **Rejected**: 15 minutes for all (the first idea; the link would still vanish), a check on every start of a message only (the user would not see that the partner is gone).
 **Price**: the microphone listens as long as the link is there: the phone's battery.
+**Seen by the user** (the author, 2026-12-26, LINK-2.2): the check is a "beacon" in the chat, one line whose time moves on, a new one only after other messages; above, the time to the link's end; the chat
+closes when both have said goodbye (without the partner's it stays, with the words why).
 
 ## Superseded
 

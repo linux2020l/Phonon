@@ -549,6 +549,8 @@ data class LinkView(
     val ptt: Boolean = false,
     /** "ringing": seconds until the call is over here */
     @SerialName("left_s") val leftS: Int = 0,
+    /** "linked" and silent: seconds until the link ends if the partner is not heard; else 0 */
+    @SerialName("closes_s") val closesS: Int = 0,
     /** ours, not delivered yet, the one on its way first */
     val items: List<LinkItem> = emptyList(),
     /** the partner's, while it comes */

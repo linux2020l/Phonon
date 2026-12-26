@@ -368,7 +368,7 @@ private fun liveWords(): String {
         v.sending -> tr("Sending") + " · " + LinkModel.onAir
         i != null && i.of > 0 && i.missing > 0 -> trf("Receiving: %d %%", 100 * (i.of - i.missing) / i.of) + " · " + i.modem + snr()
         i != null -> tr("Receiving") + " · " + i.modem + snr()
-        else -> tr("Listening")
+        else -> tr("Listening") + if (v.closesS > 0) " · " + trf("closes in %s", "%d:%02d".format(v.closesS / 60, v.closesS % 60)) else ""
     }
 }
 
@@ -484,7 +484,7 @@ private fun Talk(t: Talk, modifier: Modifier, wide: Boolean) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Said(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean, wide: Boolean, w: Dp, h: Dp, onOpen: () -> Unit) {
-    if (l.kind == "note") return Line(l, null, {}, here, false, w, h, Modifier, onOpen)
+    if (l.note) return Line(l, null, {}, here, false, w, h, Modifier, onOpen)
     var menu by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val opens = l.file.isNotEmpty() && l.kind == "picture"
@@ -554,7 +554,7 @@ private fun Quote(l: LinkLine, onClick: () -> Unit) {
 @Composable
 private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean, wide: Boolean, w: Dp, h: Dp, taps: Modifier, onOpen: () -> Unit) {
     val t = tok()
-    if (l.kind == "note") {
+    if (l.note) {
         Text("${l.time}  ${l.text}", Modifier.fillMaxWidth().padding(horizontal = 8.dp), fontSize = 13.sp, color = t.muted)
         return
     }
@@ -817,7 +817,8 @@ private fun stateWords(l: LinkLine, here: Boolean): String = when (l.state) {
     "sending" -> if (l.of > 0) trf("arrived %d %%", 100 * (l.of - l.missing) / l.of) else tr("sending")
     "delivered" -> tr("delivered")
     "coming" -> if (l.of > 0) "${100 * (l.of - l.missing) / l.of} %" else tr("coming")
-    "stopped" -> tr("not whole: goes on at the next link")
+    // (a text goes between two parts of it)
+    "stopped" -> if (here && LinkModel.linked) tr("not whole: goes on in a moment") else tr("not whole: goes on at the next link")
     "failed" -> tr("not sent") + if (l.why.isNotEmpty() && l.why != tr("not sent")) ": ${l.why}" else ""
     else -> ""
 }

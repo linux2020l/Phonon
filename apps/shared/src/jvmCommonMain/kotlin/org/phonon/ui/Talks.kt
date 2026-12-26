@@ -58,9 +58,9 @@ class Talk internal constructor(name: String, val dir: File) {
     var answers by mutableStateOf<LinkLine?>(null)
     var edits by mutableStateOf<LinkLine?>(null)
     /** the last line that says something; for the list of talks */
-    val last: LinkLine? get() = lines.lastOrNull { it.kind != "note" && !it.hidden } ?: lines.lastOrNull { !it.hidden }
+    val last: LinkLine? get() = lines.lastOrNull { !it.note && !it.hidden } ?: lines.lastOrNull { !it.hidden }
     /** The message with number [key], ours or the partner's: the numbers come round again, the last one is meant. */
-    internal fun named(key: Int, mine: Boolean) = if (key < 0) null else lines.lastOrNull { it.mine == mine && it.key == key && !it.hidden && it.kind != "note" }
+    internal fun named(key: Int, mine: Boolean) = if (key < 0) null else lines.lastOrNull { it.mine == mine && it.key == key && !it.hidden && !it.note }
     val at: Long get() = lines.lastOrNull()?.at ?: 0
 }
 

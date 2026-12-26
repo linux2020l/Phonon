@@ -265,6 +265,7 @@ class LinkTest : RxRig() {
         user { LinkModel.end() }
         talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("goodbye") == 1 && !LinkModel.sending }
         assertEquals(listOf(tr("You ended the link")), lines().filter { it.kind == "note" }.drop(1).map { it.text })
+        until("the talk's screen closed") { LinkModel.open == null }
         // (the partner's goodbye says that it knows: nothing more to listen for)
         assertEquals("idle", p.view.state)
         val more = talk(p, "the listening over") { !RxModel.listening }
@@ -398,11 +399,16 @@ class LinkTest : RxRig() {
         talk(p, "the call") { p.view.state == "ringing" }
         p.rx.linkAnswer()
         talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
+        val rows = RxModel.waterfall.version
         p.rx.linkEnd()
         // (our confirmation of the link, their goodbye, and ours that says we have heard it)
         val t = talk(p, "goodbye") { LinkModel.view.state == "idle" && !RxModel.listening }
         assertTrue(t < 11.0, "$t s")
+        // (here a block is 0.1 s: at most 10 changes a second)
+        val moved = RxModel.waterfall.version - rows
+        assertTrue(moved > 8 * t, "no screen here, the waterfall goes on all the same: $moved in $t s")
         talk(p, "they know that we know") { p.view.state == "idle" }
+        until("the talk's screen closed") { LinkModel.open == null }
         assertEquals(listOf(trf("You called %s: linked", "Ivan"), trf("%s ended the link", "Ivan")), Talks.with("Ivan").lines.filter { it.kind == "note" }.map { it.text })
         p.rx.close()
         val q = Partner("Ivan")

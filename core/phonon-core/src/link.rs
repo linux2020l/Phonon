@@ -50,7 +50,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 2;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 1;
+pub const LINK_REVISION: u8 = 2;
 
 /// "LINK-1.1", beside TX and RX.
 pub fn version() -> String {
@@ -699,6 +699,10 @@ pub enum Tell {
     Ended,
     /// the partner's user has ended it (its goodbye was heard)
     Goodbye,
+    /// our user has ended it, and the partner's goodbye was heard after ours
+    Parted,
+    /// a silent link was checked ([`CHECK_S`]): the partner asked, or answered our ask
+    Beacon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1125,6 +1129,7 @@ impl Station {
                 }
             }
             Frame::Ask { id, .. } => {
+                if id == CHECK_ID { out.push(Do::Tell(Tell::Beacon)); }
                 let lack = have(id);
                 if let Some(l) = lack {
                     self.heard.insert(id, l.missing);
@@ -1133,6 +1138,7 @@ impl Station {
                 self.owe(now, id, lack);
             }
             Frame::Receipt { id, missing, symbol, step, want, last, more, map, .. } => {
+                if id == CHECK_ID { out.push(Do::Tell(Tell::Beacon)); }
                 // (its text comes now: not over it)
                 if more { self.busy(now + self.cfg.frame_s + way.longer_s()); }
                 out.extend(self.receipt(now, id, Lack { missing: missing as usize, symbol: symbol as usize, map }, step, want));
@@ -1160,6 +1166,16 @@ impl Station {
     /// How long a link may be silent until something is done about it.
     fn silence_s(&self) -> f64 {
         if self.kind == KIND_RADIO { CLOSE_S } else if self.caller { CHECK_S } else { CHECK_S + CHECK_LATER_S }
+    }
+
+    /// When a silent link ends if the partner is not heard before that (about: the checks' frames are not all of one length); None: it
+    /// is not silent.
+    pub fn closes_at(&self) -> Option<f64> {
+        if self.state != State::Linked || !self.sure || self.on_air || self.reply.is_some() || self.next().is_some() || self.partner_open() { return None; }
+        if self.kind == KIND_RADIO { return Some(self.timer); }
+        // (the checks still to come, by turns in the two kinds of frame, each with the wait after it: Station::sent)
+        let check = |n: u32| self.cfg.frame_s + if n % 2 == 0 { self.ways()[1].longer_s() } else { 0.0 } + if n < 2 { self.wait_of(0.5) } else { CHECK_GAP_S };
+        Some(self.timer + (self.tries + 1..=CHECK_TRIES).map(check).sum::<f64>())
     }
 
     /// The partner's goodbye: ours says that it was heard, and the partner can stop listening.
@@ -1192,6 +1208,7 @@ impl Station {
         }
         if over {
             (self.goodbyes, self.reply, self.timer) = (0, None, f64::INFINITY);
+            out.push(Do::Tell(Tell::Parted));
             return out;
         }
         if self.reply.is_none() {
@@ -1553,9 +1570,15 @@ impl Station {
     /// heard (chance alone let two stations miss each other ten times running). The same for every try: longer with each,
     /// a caller one try ahead waited just as long as the called, and their short texts met six times (link_sim texts).
     fn wait(&mut self) -> f64 {
+        let random = self.rng.uniform();
+        self.wait_of(random)
+    }
+
+    /// ... with that `random` part of it, 0 to 1.
+    fn wait_of(&self, random: f64) -> f64 {
         let frame_s = self.cfg.frame_s + self.longer_s();
         let second = if self.caller { 0.0 } else { frame_s + 2.0 * self.decode_s() };
-        self.reply_s() + second + self.rng.uniform() * frame_s
+        self.reply_s() + second + random * frame_s
     }
 
     /// When our next object may start: at once, or after the partner had time to begin.
@@ -2356,7 +2379,7 @@ mod tests {
         assert!(matches!(bye, Frame::Bye { .. }));
         a.sent(t + 14.0);
         assert_eq!((a.state, a.due(), a.ending()), (State::Idle, f64::INFINITY, false));
-        assert_eq!(b.frame(t + 14.5, &bye, Way::Fsk, 12.0, &nothing), []);
+        assert_eq!(b.frame(t + 14.5, &bye, Way::Fsk, 12.0, &nothing), [Do::Tell(Tell::Parted)]);
         assert_eq!((b.state, b.due(), b.ending()), (State::Idle, f64::INFINITY, false));
         // while it is still being heard: after it, with its receipt
         let (mut a, mut b, t) = linked();
@@ -2401,7 +2424,7 @@ mod tests {
         assert_eq!(b.frame(t + 9.5, &again, other, 9.0, &nothing), [], "told once");
         assert_eq!(b.tick(b.due()), [Do::Send(reply.clone(), other)]);
         b.sent(t + 11.0);
-        assert_eq!(a.frame(t + 11.5, &reply, other, 9.0, &nothing), []);
+        assert_eq!(a.frame(t + 11.5, &reply, other, 9.0, &nothing), [Do::Tell(Tell::Parted)]);
         assert!(!a.ending() && a.due().is_infinite() && a.linked_session().is_none());
         // nobody there
         let (mut a, _, t) = linked();
@@ -2640,11 +2663,11 @@ mod tests {
             let Do::Send(ask, way) = a.tick(t).remove(0) else { panic!() };
             assert!(matches!(ask, Frame::Ask { id: CHECK_ID, .. }) && way == Way::Qpsk);
             a.sent(t + 1.4);
-            assert_eq!(b.frame(t + 2.0, &ask, way, 10.0, &nothing), []);
+            assert_eq!(b.frame(t + 2.0, &ask, way, 10.0, &nothing), [Do::Tell(Tell::Beacon)]);
             let Do::Send(r, way) = b.tick(b.due()).remove(0) else { panic!() };
             assert!(matches!(r, Frame::Receipt { missing: NOTHING, .. }));
             b.sent(t + 4.0);
-            assert_eq!(a.frame(t + 4.5, &r, way, 10.0, &nothing), []);
+            assert_eq!(a.frame(t + 4.5, &r, way, 10.0, &nothing), [Do::Tell(Tell::Beacon)]);
             t += 4.5;
         }
         assert_eq!((a.state, b.state), (State::Linked, State::Linked));
@@ -2660,7 +2683,10 @@ mod tests {
         for (kind, checks, end) in [(KIND_AIR, CHECK_TRIES, Tell::Lost), (KIND_ULTRA, CHECK_TRIES, Tell::Lost), (KIND_RADIO, 0, Tell::Ended)] {
             let (mut a, _, t) = linked_by(kind);
             let (mut sent, mut now, mut told) = (vec![], t, vec![]);
+            // (what the user sees: when it will end, from the first to the last)
+            let mut says = vec![a.closes_at().expect("silent")];
             while a.due().is_finite() {
+                says.extend(a.closes_at());
                 now = a.due();
                 for d in a.tick(now) {
                     match d {
@@ -2671,6 +2697,7 @@ mod tests {
                 }
             }
             assert_eq!((sent.len(), told, a.state), (checks as usize, vec![end], State::Idle));
+            assert!(says.iter().all(|s| (s - now).abs() < 20.0) && a.closes_at().is_none(), "{says:?} {now}");
             if kind == KIND_RADIO { assert!((CLOSE_S..CLOSE_S + 1.0).contains(&(now - t))); continue; }
             assert!(sent.windows(2).all(|w| w[0] != w[1]), "by turns in both kinds: {sent:?}");
             assert!((CHECK_S + 120.0..CHECK_S + 400.0).contains(&(now - t)), "{}", now - t);
