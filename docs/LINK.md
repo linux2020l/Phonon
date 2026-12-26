@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.3** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.4** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began anew at 1 on 2026-12-26 (the experimental builds before it had 1-7), and goes back to 1 with the first release that has the link.
@@ -226,8 +226,10 @@ The one who hears chooses: every receipt names the step for the next burst.
    Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
    amount), and M-FSK heard well beside it says nothing against that.
 
-The sender goes slower than told by a step for every burst that brought nothing, remembers such a step as in 5, and sends a few words (one block) at the sturdiest
-step that takes at most 2 s more. The thresholds are white noise's, measured (`link.rs`, `RADIO`, `AIR`, `ULTRA`): an echo or movement can need more, and 5 is for that.
+The sender goes slower than told by a step for every burst that brought nothing, remembers such a step as in 5 unless the receipt names a slower one (then the partner heard that burst and
+decides when the step comes again), and sends a few words (one block) at the sturdiest
+step that takes at most 2 s more. After a faster step brought nothing, the bursts at each of the two slowest steps (air, ultrasound) last at most 15, 30, 45 s, one after
+another: a walk often ends soon. The thresholds are white noise's, measured (`link.rs`, `RADIO`, `AIR`, `ULTRA`): an echo or movement can need more, and 5 is for that.
 
 ## 12. Code, vectors, simulators
 

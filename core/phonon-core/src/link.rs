@@ -50,7 +50,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 2;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 3;
+pub const LINK_REVISION: u8 = 4;
 
 /// "LINK-1.1", beside TX and RX.
 pub fn version() -> String {
@@ -113,6 +113,9 @@ const FAILED_BURSTS: u32 = 4;
 const HOPS: u32 = 2;
 /// ... or until the blocks are heard so much better than then.
 const BETTER_DB: f64 = 4.0;
+/// Seconds of the first burst at the two slowest steps after a faster one was lost; the next ones are longer by as much each, up to
+/// `burst_s`: whoever walked soon stands (run 63: 43 s of room-qpsk-x3 went on at 16 dB), and who walks on pays for few more receipts.
+const FELL_BURST_S: f64 = 15.0;
 
 /// A step that lost most of a burst.
 #[derive(Debug, Clone, Copy)]
@@ -835,6 +838,8 @@ pub struct Station {
     lost: Option<Failed>,
     /// the SNR of the partner's last frame
     frame_db: f64,
+    /// a step over the two slowest brought nothing, and none has since: which of those two goes now and its bursts in a row
+    fell: Option<(usize, u32)>,
     /// the fastest step of ours the partner has got something at, this session
     proved: Option<usize>,
 }
@@ -843,7 +848,7 @@ impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
         Station { name: name.into(), state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, hopped: false, hops: 0, told: None, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, farewell: None, queue: VecDeque::new(), out: None,
-                  heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, proved: None }
+                  heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None }
     }
 
     /// Other settings, between two links; objects waiting stay.
@@ -1159,7 +1164,7 @@ impl Station {
     /// Nothing is known of the channel, from here to the partner and back.
     fn fresh(&mut self) {
         self.snrs.clear();
-        (self.failed, self.lost, self.proved) = (None, None, None);
+        (self.failed, self.lost, self.proved, self.fell) = (None, None, None, None);
         (self.came, self.clean, self.trial) = (None, (0, 0), None);
     }
 
@@ -1703,8 +1708,12 @@ impl Station {
             o.symbol = Some(symbol);
             if o.step.is_some() && self.stalls == 0 { self.proved = self.proved.max(o.step); }
         }
+        if o.step.is_some_and(|s| s > 1) { self.fell = (self.stalls > 0).then_some((0, 0)); }
         let (step, bytes) = (o.step, o.bytes);
-        self.remember(step.filter(|_| self.stalls > 0));
+        // (a partner that names a slower step than the burst's has heard it go, and knows best when to try that step again. With a memory
+        // of our own beside it room-bpsk waited 54 s more than the partner had asked for, run 63)
+        let knows = self.stalls > 0 && step.is_some_and(|s| (self.send_step as usize) < s);
+        if !knows { self.remember(step.filter(|_| self.stalls > 0)); }
         let of = left.map(|m| (m, bytes.div_ceil(symbol).max(m)));
         if self.stalls > STALLS { return self.give_up(Tell::Lost); }
         self.timer = self.after(now);
@@ -1763,6 +1772,10 @@ impl Station {
         // all takes little longer: with 2 for the 3 below 20 kB took 28 s for 22 where the first choice was right (link_audio)
         let new = self.proved.is_none_or(|p| step > p) && s.is_long(wanted, short);
         let burst_s = if new { short.min(self.cfg.burst_s) } else { self.cfg.burst_s };
+        let burst_s = match self.fell.as_mut().filter(|_| step <= 1 && ladder[0].symbol == ladder[1].symbol) {
+            Some(f) => { *f = (step, if f.0 == step { f.1 + 1 } else { 1 }); burst_s.min(FELL_BURST_S * f.1 as f64) }
+            None => burst_s,
+        };
         let most = (((burst_s - s.head_s) / s.block_s).floor() as usize).max(1);
         (o.burst, o.step) = (false, Some(step));
         (self.on_air, self.said) = (true, false);
@@ -2155,6 +2168,34 @@ mod tests {
         };
         assert_eq!(steps(&|_| 12.0), [1, 2, 1, 1, 1, 1, 2, 1, 1]);
         assert_eq!(steps(&|i| if i < 3 { 12.0 } else { 12.0 + BETTER_DB }), [1, 2, 1, 1, 2, 1, 1, 1, 1]);
+    }
+
+    /// Run 63, the walk is over: the partner heard the burst that was lost and says itself when that step may come again; until then the
+    /// bursts are short at first.
+    #[test]
+    fn a_partner_that_heard_the_loss_decides() {
+        let (mut a, _, t) = linked();
+        a.cfg.ladders[0][2].symbol = 120;
+        a.cfg.ladders[0][1].block_s = 2.0;
+        a.cfg.burst_s = 45.0;
+        a.proved = Some(1);
+        a.send_step = 2;
+        a.send(t, 7, 120 * 900, false);
+        let (mut now, mut left, mut said) = (t, 900, vec![]);
+        for told in [1, 1, 1, 1, 2, 2] {
+            now = a.due().max(now);
+            let Do::Data { packets, step, .. } = a.tick(now)[0] else { panic!() };
+            said.push((step, packets / 8));
+            if said.len() > 1 { left -= packets; }
+            now += 45.0;
+            a.sent(now);
+            let r = Frame::Receipt { session: a.session, id: 7, missing: if said.len() > 1 { left as u16 } else { NOTHING }, symbol: 120, step: told, want: false, last: false, more: false, map: NO_MAP };
+            a.frame(now + 2.0, &r, Way::Fsk, 8.0, &nothing);
+        }
+        // (one that stalls goes a step under the one told; the blocks of 2 s fill 15, 30, 45 s less the head's 3)
+        println!("{said:?}");
+        assert_eq!(said[..5], [(2, 1), (0, 1), (1, 6), (1, 13), (1, 21)]);
+        assert_eq!(said[5].0, 2, "as soon as it is told");
     }
 
     /// Run 59: 17.9 dB told of a 64QAM burst without a loss, 1.6 short of its threshold and margin, and 16QAM came next. What
