@@ -35,10 +35,10 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.4** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-1.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
-  version before would not understand. The count began anew at 1 on 2026-12-26 (the experimental builds before it had 1-7), and goes back to 1 with the first release that has the link.
+  version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7 and do not link with it.
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
   revisions of one version understand each other.
 

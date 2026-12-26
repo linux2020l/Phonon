@@ -45,12 +45,12 @@ pub const FRAME_BYTES: usize = crate::mfsk::RECORD_BYTES;
 pub const FRAME_FORMAT: u8 = 1;
 /// What both apps must have alike for a link (docs/LINK.md 3-8): the frames, the ladders (a step is told by its number), the
 /// contents, the pause after a call. One more with every change of these, 1-7. It goes in the call and the answer: a
-/// partner with another one is told so, instead of a link that breaks somewhere later (run 52). The count began anew on
-/// 2026-12-26 (the author); the experimental builds before that had 0-7.
-pub const LINK_VERSION: u8 = 2;
+/// partner with another one is told so, instead of a link that breaks somewhere later (run 52). The count began anew with
+/// v0.7.0 (the author), the first release with the link; the experimental builds before it had 0-7.
+pub const LINK_VERSION: u8 = 1;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 4;
+pub const LINK_REVISION: u8 = 0;
 
 /// "LINK-1.1", beside TX and RX.
 pub fn version() -> String {

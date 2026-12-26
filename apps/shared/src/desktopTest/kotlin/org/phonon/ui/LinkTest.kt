@@ -183,6 +183,7 @@ class LinkTest : RxRig() {
         p.rx.linkText("Здоров, Олю")
         talk(p, "their message") { theirs().isNotEmpty() }
         assertEquals(listOf("text" to "Здоров, Олю"), theirs().map { it.kind to it.text })
+        until("how theirs came") { theirs().last().modem.isNotEmpty() }       // (written a moment after the words)
         assertEquals(listOf("room-qpsk-x7", "room-qpsk-x7"), lines().filter { it.kind == "text" }.map { it.modem })
         // (too long for frames: a file of its own)
         val long = "Довге повідомлення. ".repeat(12).trim()
@@ -236,6 +237,7 @@ class LinkTest : RxRig() {
         talk(p, "their file") { theirs().size == 2 && theirs().last().state == "" }
         assertEquals("file", theirs().last().kind)
         assertTrue(theirs().last().text.endsWith("a.bin"), theirs().last().text)
+        until("their file saved") { theirs().last().file.isNotEmpty() }       // (on a thread of its own)
         assertEquals(700L to "ivan", File(theirs().last().file).let { it.length() to it.parentFile.name })
 
         // their picture: its place first, then the rows that are here over the preview; one line all the time
@@ -266,9 +268,10 @@ class LinkTest : RxRig() {
         talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("goodbye") == 1 && !LinkModel.sending }
         assertEquals(listOf(tr("You ended the link")), lines().filter { it.kind == "note" }.drop(1).map { it.text })
         until("the talk's screen closed") { LinkModel.open == null }
-        // (the partner's goodbye says that it knows: nothing more to listen for)
-        assertEquals("idle", p.view.state)
-        val more = talk(p, "the listening over") { !RxModel.listening }
+        // (the partner's goodbye says that it knows: nothing more to listen for. We may have read it before the
+        // partner's last 0.1 s was played: it is given that time)
+        val rest = talk(p, "the partner's end", 2.0) { p.view.state == "idle" }
+        val more = rest + talk(p, "the listening over") { !RxModel.listening }
         assertTrue(more < 2.0, "$more s after the goodbyes")
         assertEquals(4 to 3, p.count("received") to p.count("delivered"))
         val log = log()

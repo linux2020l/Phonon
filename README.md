@@ -28,7 +28,9 @@ and the radio makes reception much more reliable and the whole thing easier to u
   </tr>
 </table>
 
-> **Beta (v0.6.0): expect bugs.** This is a test version.
+> **Beta (v0.7.0, a pre-release): expect bugs.** This is a test version.
+> - v0.7.0 has a **new on-air format**: it does not receive v0.6.0 and older, nor they it. Update
+>   both sides, or stay on v0.6.0 on both.
 > - The interface is **not optimised yet**: on a weaker phone or PC some screens can be slow
 >   or stutter.
 > - The protocol is specified but **not frozen**: the on-air format may still change, and a
@@ -56,6 +58,10 @@ and the radio makes reception much more reliable and the whole thing easier to u
   modems for close range, and near-ultrasound modems that are almost silent.
 - **More than pictures.** Any file, text, voice messages (Opus), signatures with a callsign
   (Ed25519, allowed on amateur bands) and optional encryption (not for amateur bands).
+- **Two-way link (experimental, v0.7.0).** Two phones or PCs call each other and chat through sound
+  or near-ultrasound: texts, pictures, files; receipts, lost pieces sent again, and the speed
+  chosen by what the partner hears ([LINK.md](docs/LINK.md)). Not encrypted, no proof of who the
+  partner is, not tried by radio yet.
 - **Classic SSTV built in.** 40 modes to send; received automatically when no Phonon signal
   is found, the mode read from the VIS code or, when that was missed, from the line sync
   pulses. Beside MMSSTV on a WebSDR (HARDWARE_TESTS run 21) it never picked a wrong mode
