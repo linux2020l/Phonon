@@ -120,7 +120,8 @@ Events go up as they happen; pictures and files are decoded to pixels above the 
 **Receive** (one listening session):
 
 ```
-"recorder" (platform)  reads only, offers blocks
+"recorder" (platform)  reads only, offers blocks; the system's buffer holds 1 s on both
+  -> SoundClock counts what the system dropped before that (less sound than time)
   -> ChunkPump  bounded (2 s), a dropped block is counted, never silent
   -> "decoder"  RxQueue joins blocks to >= 100 ms -> Core.rxFeed -> core stream.rs
                    core threads: phonon-second (segment second pass)

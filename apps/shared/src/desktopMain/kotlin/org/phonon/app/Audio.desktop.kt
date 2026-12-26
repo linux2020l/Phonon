@@ -90,6 +90,8 @@ actual class Player actual constructor() : PcmSink {
 /** An input that records an output (the core's WASAPI loopback); "" = Windows' default output, followed. */
 class Loopback(val output: String)
 
+private const val NO_SOUND_NS = 2_000_000_000L
+
 actual class Recorder actual constructor() : PcmSource {
     // the session running (a new object per start; null = stopped): an old thread sees
     // that it is no longer the current one and ends
@@ -120,31 +122,31 @@ actual class Recorder actual constructor() : PcmSource {
         input = device?.label ?: SYSTEM_DEFAULT
         // the line is opened on the thread: a busy or vanished device throws there, not
         // into the button's click
-        thread(name = "recorder", isDaemon = true) {
+        thread(name = "recorder", isDaemon = true, priority = Thread.MAX_PRIORITY) {
             var line: javax.sound.sampled.TargetDataLine? = null
             try {
                 val l = (device?.ref as? Mixer.Info)?.let { AudioSystem.getTargetDataLine(MONO, it) }
                     ?: AudioSystem.getTargetDataLine(MONO)
                 line = l
-                // 100 ms (UI rework C1): Java Sound hands a line's sound over in quarters of
-                // its buffer, so the 1 s used before came in 250 ms bursts (6 blocks at once:
-                // the waterfall and meters jumped 4x a second); 100 ms gave none in 10 s and
-                // lost nothing in 30 s (UiAuditBench). The pump keeps this thread free to read.
-                l.open(MONO, SAMPLE_RATE * 2 / 10)
+                // 1 s, as on the phone: with the 100 ms of UI rework C1 the system dropped 25 ms
+                // whenever this thread came late (run 59: 2.3 s in 14 min, 190-350 ms of 25 s
+                // with a playback starting now and then; with 1 s none). C1 made it short because a
+                // blocking read of a long line gives a quarter of it at once (the waterfall jumped
+                // 4x a second): so only what is there already is read, every few ms.
+                l.open(MONO, SAMPLE_RATE * 2)
                 l.start()
                 val block = ByteArray(recorderBlockBytes())     // mono 16-bit, recorderBlockMs long
-                var empty = 0
+                var last = System.nanoTime()
                 while (session === me) {
                     var got = 0
                     while (got < block.size && session === me) {
-                        // read blocks until the block is full; less only when the line stopped
-                        // or went away (a USB device unplugged): 1 s of nothing = lost
-                        val n = l.read(block, got, block.size - got)
-                        if (n <= 0) {
-                            if (++empty > 100) error("the input gives no sound (unplugged?)")
-                            Thread.sleep(10)
-                        } else empty = 0
-                        got += maxOf(0, n)
+                        // (whole samples of 2 bytes)
+                        val there = minOf(l.available(), block.size - got) and 1.inv()
+                        val n = if (there > 0) l.read(block, got, there) else 0
+                        if (n > 0) { got += n; last = System.nanoTime(); continue }
+                        // nothing for so long: the line stopped or went away (a USB device unplugged)
+                        if (System.nanoTime() - last > NO_SOUND_NS) error("the input gives no sound (unplugged?)")
+                        Thread.sleep(5)
                     }
                     if (got == block.size) {
                         level = peakDb(block)

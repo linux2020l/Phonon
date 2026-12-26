@@ -16,9 +16,10 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 | protocol (on-air format) | header **1 of the new count** (since TX-29 / RX-59; v8 until 0.6.0) | `header.VERSION`, sent in every header |
 | transmitter | **TX-29** | `TX_VERSION` |
 | receiver | **RX-59** | `RX_VERSION` |
+| two-way link | **LINK-1.0** | `LINK_VERSION`.`LINK_REVISION` in `link.rs`; [LINK.md](LINK.md) 2 |
 | baselines | **none yet for the new format** (it reads no recording of the old one: live runs 47-58 are to be cut into a new set). For v0.6.0 and older, RX-58 / TX-28, 2026-12-24: `out/regress/live_rx58.json` (290 recordings, 419 transmissions complete), `sim_rx58.json` (240 complete; `sim ... 60 2`), `margin_rx58.json` (3305 OFDM, 222 M-FSK), `db_rx58_narrow.json`, `_air`, `_room`, `_ultra` (thresholds in dB of every OFDM modem, "hand" for air and ultra; fsk4: `db_rx56.json`). Before: `live_rx55.json`, `sim_rx55.json`, `margin_tx28.json`, `db_tx28.json`, `db_rx55.json`, `db_rx51.json`; `margin_rx55.json` (TX-27), `live_rx54.json`, `sim_rx52.json`, `margin_rx52.json`; `live_rx52.json` (RX-52 and RX-53; 3 transmissions of one recording have 8-16 packets less), the same names with `rx51` (`live_rx51b.json`: equal in complete and codewords), `live_rx51.json` (the old corpus alone, equal to the codeword), `sim_rx35.json` (other cases: not comparable). A change of the transmitter needs new `sim_`, `margin_` and `db_` files | `stream_regress`, `margin` |
 
-Both apps show it as **Phonon v0.6.0 · TX-29 · RX-59 · Rust core**. Full name of a setup:
+Both apps show it as **Phonon v0.6.0 · TX-29 · RX-59 · LINK-1.0 · Rust core**. Full name of a setup:
 **Phonon TX-28 / RX-58 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
@@ -154,3 +155,12 @@ Results of RX-1 .. RX-10 are `live_regress.py` runs of the Python receiver; from
 | RX-57 | the foreign-tone commit | a steady tone near 7 kHz is no longer taken for the air pilot while a modem without a pilot (narrow, room, fsk4) is received: the band is read without the motion correction (PROTOCOL 14, DECISIONS B28, DESIGN E84) | live vs `live_rx55.json`: 514 the same, 0 different, codewords equal; margin 2786 = 2786 and 222 = 222; simulations 324 the same, 0 different, complete 239 = 239; a tone 10 - 20 dB under the signal: narrow-qpsk, narrow-64qam, room-16qam, fsk4 0 of 4 transmissions -> 4 of 4; cargo tests `a_foreign_tone_near_the_pilot`, `a_foreign_tone_no_longer_stretches` |
 | RX-58 | the cell-by-cell channel commit | the channel of every OFDM cell from the pilots around it (a Wiener filter), how alike it is over time and frequency read from the block itself (DECISIONS B29, DESIGN E87) | live vs `live_rx55.json`: complete 412 -> 419, codewords lost in the first pass 4534 -> 1834, 429 the same, 85 different, the SNR reads +0.29 dB (nothing decoded depends on it); simulations complete 239 -> 240; margin 2771 -> 3305 and 222 = 222; `margin db`: 82 cases, no loss (still 0.0-0.2 dB better, 0.45 for air-1024qam-lo64 against RX-51; an echo up to 2.3; a hand 6.6 for air-16qam); live run 44's moving air-64qam received; cargo tests `wiener::tests`, `a_phone_in_a_hand` |
 | RX-59 | branch exp/two-way, 2026-12-24 .. 26 | reads the format of TX-29 alone; the ultrasonic tone as the likeliest curve (B35), a block timed by an echo tried where its prefixes repeat (C15), the slow OFDM's detector (B32), the frames of the two-way link and their SNR (J2) | no live baseline (another format); `margin quick` after each step: no modem lost sensitivity; run 55's two lost bursts 0 / 144 and 110 / 176 -> 120 and 176 codewords |
+
+## The two-way link
+
+The first number: what both sides must have alike ([LINK.md](LINK.md) 3-8). The second: how our station behaves (9-11).
+
+| version | commit | what | checked |
+|---|---|---|---|
+| (experimental 0-6) | exp/two-way, 2026-12-25 .. 26 | the frames, the ladders, the session in the CRC; ultrasound; marks; locations | runs 50-59 |
+| LINK-1.0 | the LINK.md commit, 2026-12-26 | the tap after a call has 9 s (4.6 before); a burst that came whole is not followed by a slower step; the next step tried when a long rest gains by it; a few words at a sturdier step | `link_sim stress 3000`: 0 faults; `link_audio session`: a text of 200 letters in fades 10 s at the most (19), 40 kB as before; not live yet |

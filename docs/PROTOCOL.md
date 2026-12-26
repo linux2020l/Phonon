@@ -212,7 +212,7 @@ Packed without gaps, in this order, each most significant bit first:
 | 13 | height - 1 | pixels; a file, raw: 0 |
 | 4 | cols | layouts 1 and 2: tiles in a row, 0 reads as 1; layouts 4 and 5: the stream's objects (10.1, 10.2; 0 in layout 5: 10.4) |
 | 4 | rows | layouts 1 and 2: rows of tiles, 0 reads as 1; layouts 4 and 5: the strips |
-| 3 | round | 0 = the transmission itself; "send more" round r (9): ((r - 1) mod 7) + 1; a repeat of a transmission (beacon, "send again") keeps its round and may change rv. In the two-way link: 21.5 |
+| 3 | round | 0 = the transmission itself; "send more" round r (9): ((r - 1) mod 7) + 1; a repeat of a transmission (beacon, "send again") keeps its round and may change rv. In the two-way link: LINK.md 7 |
 | 13 | first | layouts 2 and 5 (not 10.4): the bytes of object 0, the preview. All others: the upper bits of `rest` (together below 2^32) |
 | 23 | rest | the bytes of all other objects together. A layout without a preview: `first x 2^23 + rest` |
 
@@ -228,7 +228,7 @@ transmitter whose objects are cut otherwise cannot say so and refuses.
 on air**.
 - CRC-24: polynomial 0xB2B117 (5G's CRC24C), register started from 0xFFFFFF, bits in the order above, no
   final XOR; sent most significant bit first. A header of a two-way link's session s has `0x5A0000 | s`
-  added to it by XOR (21.4).
+  added to it by XOR (LINK.md 6).
 - Places: u[0..256] holds the 176 bits in ascending places, all other u are 0. The places are the 176 with the
   smallest Bhattacharyya bound z_i, a tie to the lower place: z starts at 0.5, and for the bits of i from the
   highest (weight 128) to the lowest, 0: z = 2 z - z^2, 1: z = z^2.
@@ -766,7 +766,7 @@ mid-grey.
 
 ### 10.4 A picture in one object (`picture::join_preview`, codecs 3 and 4, layout 5 with cols = 0)
 
-What the two-way link sends (21), whose bursts carry one object each; any transmitter may. The one object:
+What the two-way link sends (LINK.md), whose bursts carry one object each; any transmitter may. The one object:
 
 | offset | size | field |
 |---|---|---|
@@ -1114,7 +1114,7 @@ All computed by running the reference code (the Rust core), never typed in:
   --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
   checked by `cargo test -p phonon-core --test vectors`):
   a whole packet, the image_id of two objects (8), header (with postamble bit, round and rv 2), the same in a two-way
-  link's session (21.4), the six LDPC codewords (5G NR and regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
+  link's session (LINK.md 6), the six LDPC codewords (5G NR and regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, wide-room 16QAM, air 16QAM / 1024QAM, ultra and ultra-room QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
   signal, the air and the ultra header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
@@ -1220,7 +1220,7 @@ Overhead: 5 of 113 symbol bytes (4.4 %) against a segment's packet of the same c
 preamble or segment header. A receiver that **begins in the middle** has the picture's
 layout after the blocks with parts 0, 1, 2 (at most 4 blocks without losses).
 
-**In a two-way link** of session s the CRC-32 is sent with `0x005A0000 | s` added by XOR (21.4).
+**In a two-way link** of session s the CRC-32 is sent with `0x005A0000 | s` added by XOR (LINK.md 6).
 
 **Receiver validation**: the codeword decodes, the CRC-32 matches (else the block is
 dropped), format = 0 (else "a newer format: update", 16.2); the layout as 5.1 / 16.3, by the same rules as a
@@ -1331,7 +1331,7 @@ tones, Gray labels, modulation and frame rule of 19.2, with three differences:
 
 | offset | size | field | notes |
 |---|---|---|---|
-| 0 | 1 | format, charset, length | bits 7-6 `format` = 0 (1: a frame of the two-way link, 21.1); bit 5 `charset`: 0 UTF-8, 1 KOI8-U; bits 4-0 the text's length L in bytes, 0..21 |
+| 0 | 1 | format, charset, length | bits 7-6 `format` = 0 (1: a frame of the two-way link, LINK.md 3); bit 5 `charset`: 0 UTF-8, 1 KOI8-U; bits 4-0 the text's length L in bytes, 0..21 |
 | 1 | L | text | in its charset |
 | 1 + L | 21 - L | padding | zeros (sent 0; covered by the CRC, otherwise ignored on receive) |
 | 22 | 2 | CRC | CRC-16/CCITT-FALSE (1: start 0xFFFF) of bytes 0..22, big-endian |
@@ -1466,7 +1466,7 @@ receiver does with them are 19.3 / 19.4's.
 | ultra-qpsk-x5 | 113 | 22 | 3.96 s | 5.2 | 215 |
 | ultra-qpsk-x3 | 114 | 11 | 1.98 s | 2.6 | 216 |
 
-Two more carry the two-way link's frames (21.1), 24 message bytes in one short192 codeword of 576 bits (7.2), and
+Two more carry the two-way link's frames (LINK.md 3), 24 message bytes in one short192 codeword of 576 bits (7.2), and
 nothing else: **room-qpsk-x7** (q 105, S = 4, 1.36 s) and **ultra-qpsk-x7** (q 115, S = 8, 1.44 s), 6.7 copies.
 
 **The signal** (normative):
@@ -1490,110 +1490,6 @@ one-packet text in one block, the end sound on the audible ones); a text never g
 Vectors: `room_qpsk_x3_block`, `ultra_qpsk_x3_block` (the baseband, no shift), `room_qpsk_x7_block` (no PAPR
 reduction), rebuilt from this text by `python/tests/test_spec.py`.
 
-## 21. The two-way link (`link.rs`, `link_ear.rs`, experimental)
+## 21. The two-way link
 
-Two stations on one channel take turns: a call, an answer, then objects (texts, pictures, files), each sent in bursts
-until the receiver says it is whole. The data are ordinary segments (3) and blocks (19, 20) of the modems above; this
-section adds the frames that steer them. `LINK_VERSION` = 6: what both sides must have alike (the frames, the ladders of
-21.3, the contents), 1-7 and round again. No encryption and no identity yet: a name is what its sender typed.
-
-### 21.1 Frames
-
-A frame is a 24-byte record of 19.5 with format 1, in one block of its own. All integers big-endian.
-
-| offset | size | field |
-|---|---|---|
-| 0 | 1 | bits 7-6 format = 1; bits 5-3 type; bits 2-0 by the type |
-| 1 | 2 | session: a random number the caller chooses |
-| 3 | 19 | by the type, the rest 0 |
-| 22 | 2 | CRC-16/CCITT-FALSE of bytes 0..22 |
-
-| type | bits 2-0 | bytes 3 .. 21 |
-|---|---|---|
-| 0 call | LINK_VERSION | `pause << 4 \| kind` (1), the caller's name (9), whom it calls (9; empty: anybody) |
-| 1 answer | bit 2 want | `pause << 4 \| step` (1), the answerer's name (9), LINK_VERSION (1, at offset 13) |
-| 2 ask | 0 | object (2), silent (1): seconds since the asker last heard the partner, at most 255 |
-| 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), step (1), map (13) |
-| 4 goodbye | 0 | - |
-| 5 text | bit 2 more, bits 1-0 part | n (1), letters (18) |
-
-- **Names** and text letters: KOI8-U (19.5), padded with 0; a name at most 9 letters, one KOI8-U has not is "?".
-- **kind**: the ladder of the session (21.3). **step**: the ladder's step the partner may send at.
-- **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
-  7, 10 s. Both sides keep the longer of the two.
-- **want**: the sender of the frame has an object of its own to send. **last**: and goodbye. **more** (receipt): a short text
-  follows in the same transmission.
-- **missing**: how many more packets of `symbol` data bytes the receiver needs, i.e. K less the fountain decoder's rank;
-  0 = the object is whole, 0xFFFF = nothing of it was heard. **object**: the content's image_id (8); a short text n: 0xFE00 | n.
-- **map**: which parts of the object are here, for people: with K source packets and c = min(K, 104) cells, cell i (bit 7 of the
-  first byte first) stands for packets floor(i K / c) .. floor((i + 1) K / c) - 1 and is 1 when all are here. All 0: not told.
-- A receiver of another LINK_VERSION reads only the names (an answer's version is at offset 13, a call's in byte 0) and tells its user.
-
-**What a frame goes in** (normative): by radio the short block of fsk16 (19.5). Through the air either room-qpsk-x7 (20) or the
-**short room block**; by ultrasound ultra-qpsk-x7 or the short room block moved up (19.6). The short room block is
-19.7's room block of SF 6 with one short192 codeword instead of ldpc12: N = 576 / 4 = 144 data symbols, the interleaver over 576 as
-19.5, and Costas arrays of its own, in frame order (2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4),
-(5, 0, 4, 2, 1, 3, 6): 172 symbols, 5.504 s. A receiver hears both; the first is four times as short and passes an echo, the
-second a walk too. A frame that was not answered goes again in the other one, and a reply goes in the one its frame came in.
-
-### 21.2 Objects
-
-Every object is one fountain object (9), its image_id over that object alone:
-- a **short text** (at most 4 x 18 letters of KOI8-U): frames of type 5, part 0, 1, ..., `more` in all but the last, one after another in
-  one transmission. No packets; a receipt with missing = 0 says it came;
-- a longer text, a file: the wrapped file (11.1) as layout 3 with one object;
-- a picture: 10.4's object, codec 3 or 4.
-
-**Marks**: a text, or a picture's caption, may begin with 4 letters: a control letter 1 (a reply to), 2 (these words instead of), 3
-(take away), 4 (the rest of that object will not come), then three letters `0x30 + d`, d = 6 bits each, the high ones first, of the 18 bits
-`own (1) | 0 (1) | object (16)`: the message it speaks of, `own` = 1 the writer's own. After 3 and 4 no words follow.
-
-**A place** is a text of the form of RFC 5870, `geo:LAT,LON;u=METRES` (degrees with 5 decimals, u = the radius of doubt): a receiver that knows
-no such texts shows the words.
-
-### 21.3 Ladders
-
-`kind` of the call: 0 radio, 1 air, 2 ultrasound. A step is its place in the list, from 0; all with ldpc12, rv 0.
-
-| step | radio | air | ultrasound |
-|---|---|---|---|
-| 0 | fsk16 | room-fsk64 | ultra-room-fsk64 |
-| 1 | narrow-bpsk | room-qpsk-x3 | ultra-qpsk-x3 |
-| 2 | narrow-qpsk | room-bpsk | ultra-room-bpsk |
-| 3 | narrow-16qam | room-qpsk | ultra-room-qpsk |
-| 4 | narrow-64qam | wide-room-qpsk | ultra-room-16qam |
-| 5 | narrow-256qam | wide-room-16qam | ultra-room-64qam |
-| 6 | - | wide-room-64qam | ultra-room-256qam |
-| 7 | - | wide-room-256qam | - |
-
-The sender may go slower than it was told (its bursts that brought nothing), never needs to say so: the headers do. Packets of one
-size only add up (108 bytes at the M-FSK and x3 steps, 120 at the others): a receipt counts packets of `symbol` bytes.
-
-### 21.4 Whose data (normative)
-
-Every segment header of a link's data has `0x5A0000 | session` added by XOR to its CRC-24 (5.1), and every M-FSK or slow OFDM block's message the same number
-to its CRC-32 (19.3). A station in session s reads both kinds: with the mask, its partner's data; without, anybody's
-transmission, which is no part of the talk. A receiver outside the session reads neither the header nor the packets of it. This is no
-secret (65536 sessions are soon tried): it keeps two pairs, and a stranger's picture, apart.
-
-### 21.5 A burst
-
-A burst is an ordinary transmission of packets esi = first .. first + n - 1 of one object: source symbols, then repair symbols, never
-the same twice in a session unless nothing of the object came. Its header's `round` (19.3's too) counts the object's bursts: two in a row differ in it. n = whole blocks of the
-step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room, wide-room).
-
-### 21.6 Behaviour (reference)
-
-The rules a station follows are the module comment of `link.rs`; what an implementation must share with it:
-1. Nobody transmits unless its user acted, or in reply. The one who starts an exchange (an object) holds the only timer: it asks (type 2) when no receipt
-   came, the other side only replies. A reply begins `pause` seconds after the partner's end.
-2. A call is repeated up to 8 times, with at least 7 s of listening after each. The caller confirms an answer by its data or by an answer of its own.
-3. The receiver of a burst answers with a receipt that chooses the next step, by the SNR of the last 12 blocks: the step that would have brought the
-   most through them; never the one that has just lost most of a burst. The step a frame of SNR x allows needs a table of
-   thresholds (`link.rs` `ladders`), which is the receiver's own affair.
-4. 8 asks without an answer: the link is lost. 120 s of silence: a new object begins with a new call; 180 s: the link is closed.
-5. After a goodbye both stop listening for the partner; one that goes on is told again, 3 times at most.
-
-Vectors: `link_frame_call`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes),
-`link_frame_room_symbols` (the receipt's short room block, its tones), `header_coded_link` (5.1), `mfsk_message_link` (19.3), rebuilt from this text by
-`python/tests/test_spec.py`.
+Its own specification with its own version: [LINK.md](LINK.md). It sends ordinary segments (3) and blocks (19, 20), and frames of its own in blocks of 19.5-19.7 and 20.

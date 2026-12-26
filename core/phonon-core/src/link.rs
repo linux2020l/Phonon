@@ -1,4 +1,4 @@
-//! The two-way link (PROTOCOL 21, experimental; ROADMAP 1 "Half-duplex link").
+//! The two-way link (docs/LINK.md, experimental; ROADMAP 1 "Half-duplex link").
 //!
 //! Two stations on one channel take turns: call -> answer -> data -> receipt "N missing" -> only those again. The
 //! data are ordinary transmissions; the frames of the link itself ([`Frame`]) go in M-FSK short blocks (24 bytes,
@@ -42,17 +42,27 @@ use crate::mfsk::Block;
 pub const FRAME_BYTES: usize = crate::mfsk::RECORD_BYTES;
 /// The short block's record format of the link's frames (byte 0 bits 7-6; 0 = a text).
 pub const FRAME_FORMAT: u8 = 1;
-/// What both apps must have alike for a link: the frames, the ladders (a step is told by its number), the contents. One more
-/// with every change of these, 1-7 and round again (0: the builds before 2026-12-26). It goes in the call and the answer: a
-/// partner with another one is told so, instead of a link that breaks somewhere later (run 52).
-pub const LINK_VERSION: u8 = 6;
+/// What both apps must have alike for a link (docs/LINK.md 3-8): the frames, the ladders (a step is told by its number), the
+/// contents, the pause after a call. One more with every change of these, 1-7. It goes in the call and the answer: a
+/// partner with another one is told so, instead of a link that breaks somewhere later (run 52). The count began anew on
+/// 2026-12-26 (the author); the experimental builds before that had 0-7.
+pub const LINK_VERSION: u8 = 1;
+/// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
+/// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
+pub const LINK_REVISION: u8 = 0;
+
+/// "LINK-1.0", beside TX and RX.
+pub fn version() -> String {
+    format!("LINK-{LINK_VERSION}.{LINK_REVISION}")
+}
 /// Letters of a name: two names, the type and the session fill the record's 22 bytes.
 pub const NAME_MAX: usize = 9;
 /// Unanswered calls before the station gives up: about a minute, the partner's user has to see the card and tap.
 pub const CALL_TRIES: u32 = 8;
-/// The pause after a call, for the answer (its decoding, the frame, ours; and the turn), at the least: the partner
-/// counts on it.
-pub const LISTEN_S: f64 = 7.0;
+/// What the partner's user has for the tap after a call: the caller's pause is this, both decodings, a frame as long as the
+/// call was, and the turn. The partner counts on it. (Run 59: 4.6 s were left of a pause of 7, the tap came after 4.4, and
+/// the answer waited for the next call, 14 s, in the slow kind of frame.)
+pub const TAP_S: f64 = 9.0;
 /// ... with every call this much longer, up to a turn of CALL_TURN_S: the partner may be slower on its PTT than we are, and
 /// we learn it only from its answer (with a pause of 1 s against 7 our next call met its answer time after time).
 const CALL_LONGER_S: f64 = 1.5;
@@ -69,7 +79,8 @@ pub const GOODBYES: u32 = 3;
 /// Answers nobody confirmed before the one who was called gives up.
 pub const ANSWER_TRIES: u32 = 3;
 /// A card "NAME is calling" stays this long after the last call heard.
-pub const RING_S: f64 = 30.0;
+/// (longer than from one call to the next at the most, 35 s)
+pub const RING_S: f64 = 40.0;
 /// After this long with nothing said a new object begins with a new call ...
 pub const IDLE_S: f64 = 120.0;
 /// ... and this much later the link closes by itself, silently. Two limits, for the two sides close at slightly
@@ -98,6 +109,16 @@ struct Failed {
 }
 /// Blocks whose SNR chooses the partner's step.
 pub const SNRS: usize = 12;
+/// After so many blocks in a row without a loss at a step the next one is told, though the SNR is up to TRIAL_DB short of
+/// it: the thresholds are of white noise, and the SNR told of a burst scatters by more (run 59: 17.9 of a 64QAM burst, 22.5
+/// of the 16QAM one after it). Only when the rest would gain by it at least what a try for nothing costs, and only one such
+/// try a session unless the SNR rises: without these two 40 kB took 113 s for 95 where 256QAM was 1 dB too far (link_audio).
+const CLEAN_BLOCKS: usize = SNRS;
+const TRIAL_DB: f64 = 3.0;
+/// A few words in one block go at a sturdier step than the one told when that takes at most this much longer.
+const SURE_S: f64 = 2.0;
+/// An SNR so near the most that a modem lets be told says "at least this" of the channel.
+const CEILING_DB: f64 = 3.0;
 /// The pauses a station can tell of (seconds, [`Config::turn_s`]): 4 bits on air, the last for all that is longer.
 pub const PAUSES_S: [f64; 9] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0];
 /// Receipt: nothing of this object was heard.
@@ -417,9 +438,19 @@ impl Step {
         channel_db(told_db, self.best_db, SEEN_OVER_DB) + self.band_db - self.level_db
     }
 
+    /// The most its blocks can tell on the frames' scale.
+    fn ceiling_db(&self) -> f64 {
+        self.on_frames_scale(self.best_db)
+    }
+
     /// Of `packets` ([`Step::whole`]).
     pub fn seconds(&self, packets: usize) -> f64 {
         self.head_s + self.block_s * packets as f64 / self.per_block as f64
+    }
+
+    /// So many packets take so long that a step not tried yet is tried by a burst of `short_s` first.
+    fn is_long(&self, packets: usize, short_s: f64) -> bool {
+        self.seconds(packets) > 3.0 * short_s
     }
 
     /// Content bytes a second while its blocks sound.
@@ -693,6 +724,12 @@ pub struct Station {
     /// the fastest step that lost most of a burst and for how many bursts more it is not told again: noise is not all that
     /// breaks a modem, and the SNR says nothing of the rest
     failed: Option<Failed>,
+    /// the fastest step at which a burst of the partner came, this session
+    came: Option<usize>,
+    /// blocks in a row without a loss, and their step
+    clean: (usize, usize),
+    /// the step told as a try, its SNR too low
+    trial: Option<usize>,
     /// the same of our own bursts: the partner got nothing of one. It heard none of it, so the step it tells is an old one
     /// (run 58: 16QAM sent again after every loss of it, four times); `at_db`: of the frames, as `frame_db`
     lost: Option<Failed>,
@@ -706,7 +743,7 @@ impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
         Station { name: name.into(), state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, hopped: false, hops: 0, told: None, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, queue: VecDeque::new(), out: None,
-                  heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, lost: None, frame_db: 0.0, proved: None }
+                  heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, proved: None }
     }
 
     /// Other settings, between two links; objects waiting stay.
@@ -837,7 +874,7 @@ impl Station {
         self.state = State::Linked;
         // still in the pause after the call: at once; else after the next call, and if none comes anyway
         let period = self.listen_s() + self.call_turn.max(CALL_TURN_S) + 4.0 * self.cfg.frame_s + self.ways()[1].longer_s();
-        let at_once = now + self.cfg.frame_s + 2.0 * self.decode_s() < self.call_at + self.pause();
+        let at_once = now < self.call_at + TAP_S + self.call_turn;
         self.timer = if at_once { now } else { (self.call_at + period + 1.0).max(now) };
     }
 
@@ -1044,6 +1081,11 @@ impl Station {
         if self.hopped { self.ways()[1].longer_s() } else { self.way.longer_s() }
     }
 
+    /// This session was called by us.
+    pub fn caller(&self) -> bool {
+        self.caller
+    }
+
     /// How long after our end its reply may still come.
     fn reply_s(&self) -> f64 {
         self.cfg.reply_s(self.turn) + 2.0 * late_s(self.kind) + self.longer_s()
@@ -1077,9 +1119,9 @@ impl Station {
         self.listen_s() + self.call_turn
     }
 
-    /// What our user has for a tap: the call is told so much later there, and the answer here.
+    /// Without the turn: the tap, the call's decoding there and the answer's here, and the answer, in the call's kind of frame.
     fn listen_s(&self) -> f64 {
-        LISTEN_S + 2.0 * late_s(self.kind)
+        TAP_S + self.cfg.frame_s + self.longer_s() + 2.0 * self.decode_s()
     }
 
     /// The end of the partner's short text: `missing` of its frames were not heard; `again`: the same text was whole here
@@ -1124,33 +1166,55 @@ impl Station {
         self.heard_end = now - self.decode_s();
         let before = self.heard.insert(id, missing);
         self.last = Some(id);
-        self.choose(blocks);
+        self.choose(blocks, lack);
         self.owe(now, id, lack);
         if missing == 0 && before != Some(0) { out.push(Do::Tell(Tell::Received(id))); }
         out
     }
 
-    /// The step the partner is told to send at, after a burst of it.
-    fn choose(&mut self, b: &Blocks) {
+    /// The step the partner is told to send at, after a burst of it that left `lack`.
+    fn choose(&mut self, b: &Blocks, lack: Option<Lack>) {
         if b.snrs.is_empty() { return; }
+        let mut now_db = b.snrs.clone();
+        now_db.sort_by(f64::total_cmp);
+        let now_db = now_db[now_db.len() / 2];
+        let whole = b.of > 0 && b.came == b.of;
+        let ladder = &self.cfg.ladders[self.kind as usize];
+        // (a few words went at a sturdier step than the one told, as loud as its modem can tell: nothing is new of the channel)
+        if whole && b.step.is_some_and(|at| at < self.tell_step as usize && now_db > ladder[at].ceiling_db() - CEILING_DB) { return; }
         self.snrs.extend(&b.snrs);
         while self.snrs.len() > SNRS { self.snrs.pop_front(); }
         // (and at once when the channel is clearly better than it was then: run 55 sent two pictures at a third of the speed
         // because of a burst lost at 7 dB, with 24 there again)
-        let mut now_db = b.snrs.clone();
-        now_db.sort_by(f64::total_cmp);
-        let now_db = now_db[now_db.len() / 2];
         self.failed = self.failed.and_then(|f| (f.left > 1 && now_db < f.at_db + BETTER_DB).then_some(Failed { left: f.left - 1, ..f }));
-        let ladder = &self.cfg.ladders[self.kind as usize];
         let mut step = step_by_yield(ladder, self.snrs.iter().copied(), self.cfg.margin_db / 2.0) as usize;
         if let Some(at) = b.step {
-            // (of a wider band nothing is known yet: its slowest modem first)
+            if 2 * b.came < b.of {
+                let left = if self.trial == Some(at) { u32::MAX } else if b.snrs.len() == 1 { 1 } else { FAILED_BURSTS };
+                if at > 0 { self.failed = Some(Failed { step: at, left, at_db: now_db }); }
+                self.came = self.came.filter(|&c| c < at);
+            } else { self.came = self.came.max(Some(at)); }
+            // (of a wider band nothing is known until something came in it: its slowest modem first)
             let from = at.max(1).min(ladder.len() - 1);
-            if let Some(wider) = (from..ladder.len()).find(|&i| ladder[i].band_db > ladder[from].band_db + 2.0) { step = step.min(wider); }
-            if at > 0 && 2 * b.came < b.of { self.failed = Some(Failed { step: at, left: if b.snrs.len() == 1 { 1 } else { FAILED_BURSTS }, at_db: now_db }); }
+            let wider = (from..ladder.len()).find(|&i| ladder[i].band_db > ladder[from].band_db + 2.0);
+            if let Some(wider) = wider.filter(|&w| self.came.is_none_or(|c| c < w)) { step = step.min(wider); }
+            // a step that has just come without a loss is not too fast, whatever its SNR; and after enough of it the next one
+            self.clean = if !whole { (0, 0) } else if self.clean.1 == at { (self.clean.0 + b.snrs.len(), at) } else { (b.snrs.len(), at) };
+            if whole {
+                step = step.max(at);
+                let near = |i: usize| now_db >= needs(ladder, i, self.cfg.margin_db / 2.0, 0.0) - TRIAL_DB;
+                let pays = |i: usize| lack.is_some_and(|l| l.symbol == ladder[i].symbol && ladder[i].is_long(l.missing, self.short_s())
+                    && ladder[at].seconds(l.missing) - ladder[i].seconds(l.missing) > self.short_s() + self.reply_s());
+                if step == at && self.clean.0 >= CLEAN_BLOCKS && at + 1 < ladder.len() && near(at + 1) && pays(at + 1) { (step, self.trial) = (at + 1, Some(at + 1)); }
+            }
         }
         if let Some(f) = self.failed { step = step.min(f.step - 1); }
         self.tell_step = step as u8;
+    }
+
+    /// Seconds of the burst that tries a step: two turns.
+    fn short_s(&self) -> f64 {
+        2.0 * (self.reply_s() + self.turn)
     }
 
     /// Our transmission has ended.
@@ -1259,6 +1323,7 @@ impl Station {
         (self.said, self.hopped, self.hops, self.told) = (false, false, 0, None);
         self.first_way();
         (self.send_step, self.tell_step, self.failed, self.lost, self.proved) = (0, 0, None, None, None);
+        (self.came, self.clean, self.trial) = (None, (0, 0), None);
     }
 
     /// Objects waiting are kept for the next link with the same partner; the one on its way goes back to the front.
@@ -1420,7 +1485,7 @@ impl Station {
     /// The next packets of our object: those missing and a few more, whole blocks, at most burst_s of them.
     fn burst(&mut self) -> Vec<Do> {
         let ladder = &self.cfg.ladders[self.kind as usize];
-        let reply_s = self.reply_s();
+        let short = self.short_s();
         let o = self.out.as_mut().expect("Sending has an object");
         if o.text {
             (o.burst, self.on_air, self.said) = (false, true, true);
@@ -1452,6 +1517,13 @@ impl Station {
             Some(m) if rest.seconds(packets(rest, m)) <= ANEW * anew.seconds(packets(anew, o.bytes.div_ceil(anew.symbol))) => go_on,
             _ => top,
         };
+        // a few words, one block: at the sturdiest step that takes little longer. Such a block is lost now and then whatever its
+        // SNR (runs 56, 57, 59: 4 of them), and one loss costs more than the seconds of ten
+        let lacks = |s: &Step| packets(s, o.missing.unwrap_or(o.bytes.div_ceil(s.symbol).max(1)));
+        let (chosen, n) = (&ladder[step], lacks(&ladder[step]));
+        let step = if n > chosen.per_block { step } else {
+            (0..step).find(|&i| ladder[i].symbol == chosen.symbol && ladder[i].seconds(lacks(&ladder[i])) <= chosen.seconds(n) + SURE_S).unwrap_or(step)
+        };
         let s = &ladder[step];
         let fresh = o.missing.is_none();
         if o.symbol.is_some_and(|old| old != s.symbol) { (o.missing, self.stalls) = (None, 0); }
@@ -1460,8 +1532,7 @@ impl Station {
         // a step not tried yet in this session is tried by a short burst, two turns long: a wrong one costs little, and one
         // too slow does not hold the channel for all of burst_s (run 51: 45 s of room-bpsk, the choice of one frame). Not when it
         // all takes little longer: with 2 for the 3 below 20 kB took 28 s for 22 where the first choice was right (link_audio)
-        let short = 2.0 * (reply_s + self.turn);
-        let new = self.proved.is_none_or(|p| step > p) && s.seconds(wanted) > 3.0 * short;
+        let new = self.proved.is_none_or(|p| step > p) && s.is_long(wanted, short);
         let burst_s = if new { short.min(self.cfg.burst_s) } else { self.cfg.burst_s };
         let most = (((burst_s - s.head_s) / s.block_s).floor() as usize).max(1);
         (o.burst, o.step) = (false, Some(step));
@@ -1691,12 +1762,13 @@ mod tests {
         let Do::Send(call, _) = a.tick(0.0).remove(0) else { panic!() };
         assert_eq!(b.frame(1.4, &call, Way::Fsk, 5.0, &nothing), [Do::Tell(Tell::Ringing("Оля".into()))]);
         a.sent(1.4);
-        assert_eq!(b.tick(7.0), []);
+        let late = 1.4 + TAP_S + 0.5 + 0.1;
+        assert_eq!(b.tick(late), []);
         // the tap comes late in the pause after the call: the answer waits for the next call
-        b.answer(7.0);
-        assert_eq!(b.tick(7.0), []);
+        b.answer(late);
+        assert_eq!(b.tick(late), []);
         let t = a.due();
-        let least = 1.4 + LISTEN_S + CALL_LONGER_S; // (and up to three frames more, by chance)
+        let least = 1.4 + TAP_S + 1.4 + 2.0 * 0.5 + CALL_LONGER_S; // (and up to three frames more, by chance)
         assert!((least..least + 3.0 * 1.4).contains(&t), "{t}");
         assert_eq!(a.tick(t), [Do::Send(call.clone(), Way::Fsk)]);
         a.sent(t + 1.4);
@@ -1773,7 +1845,7 @@ mod tests {
             let mut b = Station::new("B", Config { ladders: vec![l.clone()], ..cfg() }, 1);
             let mut at = from;
             for next in way {
-                b.choose(&heard(Some(at), &[l[at].on_frames_scale(l[at].best_db - 0.2); 12], 1.0));
+                b.choose(&heard(Some(at), &[l[at].on_frames_scale(l[at].best_db - 0.2); 12], 1.0), None);
                 assert_eq!(b.tell_step, next, "kind {kind} from {at}");
                 at = next as usize;
             }
@@ -1787,15 +1859,15 @@ mod tests {
     #[test]
     fn a_step_that_lost_its_burst_is_not_told_again_soon() {
         let mut b = Station::new("B", cfg(), 1);
-        b.choose(&heard(Some(1), &[12.0; 4], 1.0));
+        b.choose(&heard(Some(1), &[12.0; 4], 1.0), None);
         assert_eq!(b.tell_step, 2);
-        b.choose(&heard(Some(2), &[12.0; 4], 0.3));
+        b.choose(&heard(Some(2), &[12.0; 4], 0.3), None);
         assert_eq!(b.tell_step, 1);
-        let told: Vec<u8> = (0..FAILED_BURSTS).map(|_| { b.choose(&heard(Some(1), &[12.0; 4], 1.0)); b.tell_step }).collect();
+        let told: Vec<u8> = (0..FAILED_BURSTS).map(|_| { b.choose(&heard(Some(1), &[12.0; 4], 1.0), None); b.tell_step }).collect();
         assert_eq!(told, [1, 1, 1, 2]);
         // ... or until it is heard clearly better than when it failed (run 55: lost at 7 dB, avoided at 24)
-        b.choose(&heard(Some(2), &[12.0; 4], 0.3));
-        b.choose(&heard(Some(1), &[12.0 + BETTER_DB; 4], 1.0));
+        b.choose(&heard(Some(2), &[12.0; 4], 0.3), None);
+        b.choose(&heard(Some(1), &[12.0 + BETTER_DB; 4], 1.0), None);
         assert_eq!(b.tell_step, 2);
     }
 
@@ -1823,6 +1895,73 @@ mod tests {
         };
         assert_eq!(steps(&|_| 12.0), [1, 2, 1, 1, 1, 1, 2, 1, 1]);
         assert_eq!(steps(&|i| if i < 3 { 12.0 } else { 12.0 + BETTER_DB }), [1, 2, 1, 1, 2, 1, 1, 1, 1]);
+    }
+
+    /// Run 59: 17.9 dB told of a 64QAM burst without a loss, 1.6 short of its threshold and margin, and 16QAM came next. What
+    /// comes whole is not taken back, and after enough of it, near the next step's threshold, that one is told for a long rest.
+    #[test]
+    fn a_step_that_comes_whole_stays_and_leads_on() {
+        let after = |db: f64, bursts: usize, left: usize| {
+            let mut b = Station::new("B", Config { ladders: ladders(), ways: ways(), ..cfg() }, 1);
+            b.open(1, false, KIND_ULTRA, 0.5);
+            for _ in 0..bursts { b.choose(&heard(Some(5), &[db; 6], 1.0), lack(left)); }
+            b.tell_step
+        };
+        assert_eq!((after(17.9, 1, 900), after(17.9, 9, 900)), (5, 5), "256QAM is 5.6 dB away");
+        assert_eq!((after(22.0, 1, 900), after(22.0, 2, 900)), (5, 6), "after twelve blocks");
+        assert_eq!((after(22.0, 9, 40), after(22.0, 9, 280)), (5, 5), "the rest gains less than the try can cost");
+        // a try for nothing is not repeated, unless the partner comes louder
+        let mut b = Station::new("B", Config { ladders: ladders(), ways: ways(), ..cfg() }, 1);
+        b.open(1, false, KIND_ULTRA, 0.5);
+        let mut told = |step: usize, db: f64, came: f64| { b.choose(&heard(Some(step), &[db; 12], came), lack(900)); b.tell_step };
+        assert_eq!((told(5, 22.0, 1.0), told(6, 22.0, 0.1)), (6, 5));
+        assert!((0..20).all(|_| told(5, 22.0, 1.0) == 5));
+        assert_eq!(told(5, 22.0 + BETTER_DB, 1.0), 6);
+        // a loss begins the count anew
+        let mut b = Station::new("B", Config { ladders: ladders(), ways: ways(), ..cfg() }, 1);
+        b.open(1, false, KIND_ULTRA, 0.5);
+        for came in [1.0, 0.8, 1.0] { b.choose(&heard(Some(5), &[22.0; 6], came), lack(900)); }
+        assert_eq!(b.tell_step, 5);
+    }
+
+    /// A few words go at the sturdiest step that costs little; that burst takes the partner's advice for pictures not down.
+    #[test]
+    fn a_few_words_go_sturdier() {
+        for (kind, told, sent) in [(KIND_ULTRA, 5, 3), (KIND_ULTRA, 6, 3), (KIND_AIR, 6, 2), (KIND_AIR, 7, 2), (KIND_ULTRA, 1, 1), (KIND_RADIO, 5, 3)] {
+            let (mut a, _, t) = linked();
+            (a.kind, a.cfg.ladders, a.cfg.ways, a.send_step) = (kind, ladders(), ways(), told);
+            a.send(t, 1, 200, false);
+            let Do::Data { step, .. } = a.tick(a.due())[0] else { panic!() };
+            assert_eq!(step, sent, "kind {kind} told {told}");
+        }
+        let l = ladders()[KIND_AIR as usize].clone();
+        let mut b = Station::new("B", Config { ladders: vec![l.clone()], ..cfg() }, 1);
+        b.choose(&heard(Some(6), &[30.0; 12], 1.0), None);
+        let was = b.tell_step;
+        for _ in 0..20 { b.choose(&heard(Some(2), &[l[2].ceiling_db() - 1.0], 1.0), None); }
+        assert_eq!((was >= 6, b.tell_step), (true, was));
+        // ... but words heard weakly do
+        for _ in 0..12 { b.choose(&heard(Some(2), &[8.0], 1.0), None); }
+        assert!(b.tell_step < 4, "{}", b.tell_step);
+    }
+
+    /// The tap has TAP_S, whatever the kind of frame the call came in; ... and the caller waits as long.
+    #[test]
+    fn the_tap_has_its_time() {
+        for (kind, way) in [(KIND_RADIO, Way::Fsk), (KIND_AIR, Way::Qpsk), (KIND_ULTRA, Way::Qpsk), (KIND_ULTRA, Way::Hop)] {
+            let cfg = Config { ladders: ladders(), ways: ways(), decode_s: 0.7, ..cfg() };
+            let (mut a, mut b) = (Station::new("a", cfg.clone(), 1), Station::new("b", cfg, 2));
+            a.call(0.0, "", kind);
+            let Do::Send(call, _) = a.tick(0.0).remove(0) else { panic!() };
+            a.set_way(way);
+            a.sent(10.0);
+            let told = 10.0 + b.cfg.decode_s + late_s(kind);
+            b.frame(told, &call, way, 15.0, &nothing);
+            b.answer(told + TAP_S);
+            assert_eq!((b.due(), b.way), (told + TAP_S, way), "at once");
+            let heard = told + TAP_S + 1.4 + way.longer_s() + a.decode_s();
+            assert!(a.due() > heard, "kind {kind}: the next call at {}, the answer is heard at {heard}", a.due());
+        }
     }
 
     /// A long object: a step is tried by a short burst, and then goes on for as long as a burst may last.
@@ -1914,7 +2053,7 @@ mod tests {
     fn a_few_packets_take_a_shallow_block() {
         let (mut a, _, t) = linked();
         a.send(t, 1, 100, false);
-        assert_eq!(a.tick(a.due()), [Do::Data { id: 1, packets: 1, step: 1, fresh: true }]);
+        assert_eq!(a.tick(a.due()), [Do::Data { id: 1, packets: 1, step: 0, fresh: true }], "4.5 s at the slow step, 3.75 at the one told");
         let (mut a, _, t) = linked();
         a.send(t, 2, 300, false); // 3 packets and one more
         assert_eq!(a.tick(a.due()), [Do::Data { id: 2, packets: 4, step: 1, fresh: true }]);

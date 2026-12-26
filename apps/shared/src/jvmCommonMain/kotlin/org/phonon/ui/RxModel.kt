@@ -444,6 +444,7 @@ object RxModel {
             }
             var heard = 0.0
             var failedAt = -1.0         // (in seconds heard) the receiver's last error, still in the status line
+            var lostSaid = 0.0          // ms of sound that never came (ChunkPump), said in the logs so far
             var lagShown = 0            // whole seconds shown in the status line, 0 = none
             var inputSeen = ""          // the recorder's input last put in the status line
             while (decoding || queue.isNotEmpty()) {
@@ -476,6 +477,12 @@ object RxModel {
                     org.phonon.app.AppLog.error("receiver", e)
                     post { statusLine = trf("Receiver error: %s", e.message) }
                 }
+                val gone = recorder.lostMs
+                if (gone > lostSaid) {
+                    org.phonon.app.AppLog.event("listen: %.0f ms of sound lost at about %.0f s".format(java.util.Locale.US, gone - lostSaid, heard))
+                    LinkModel.soundLost(gone - lostSaid)
+                }
+                lostSaid = gone
                 if (decoding) checkIdle(heard)
                 // decoding slower than real time: say so (shown from 3 s behind, gone below 1 s)
                 val lag = queue.lagSeconds().toInt()

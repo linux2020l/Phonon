@@ -7,6 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
@@ -68,6 +73,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -83,6 +90,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.phonon.app.ThumbCache
+import org.phonon.ui.AppTextButton
 import org.phonon.ui.CLEAN_NOTE
 import org.phonon.ui.CODECS
 import org.phonon.ui.ChannelScreen
@@ -112,6 +120,7 @@ import org.phonon.ui.UiHooks
 import org.phonon.ui.tr
 import org.phonon.ui.trf
 import java.io.File
+import kotlin.math.roundToInt
 
 /** The Link tab's place outside the composition (it stays when the user comes back). */
 object LinkNav {
@@ -421,6 +430,7 @@ private fun Talk(t: Talk, modifier: Modifier, wide: Boolean) {
 private fun Said(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean, wide: Boolean, w: Dp, h: Dp, onOpen: () -> Unit) {
     if (l.kind == "note") return Line(l, null, {}, here, false, w, h, Modifier, onOpen)
     var menu by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     val opens = l.file.isNotEmpty() && l.kind == "picture"
     val taps = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -431,19 +441,35 @@ private fun Said(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
         }
     }.combinedClickable(onLongClickLabel = tr("What to do with the message"), onLongClick = { menu = true },
         onClickLabel = if (opens) tr("Open") else null, onClick = { if (opens) onOpen() else if (!wide) menu = true })
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (l.mine) Alignment.TopEnd else Alignment.TopStart) {
-        Line(l, to, onQuote, here, wide, w, h, taps, onOpen)
-        Box(Modifier.align(if (l.mine) Alignment.BottomEnd else Alignment.BottomStart)) { LineMenu(l, menu) { menu = false } }
+    // a swipe to the left answers it, as in Telegram (on a PC the mouse selects words there: the menu)
+    var pulled by remember { mutableFloatStateOf(0f) }
+    val far = with(LocalDensity.current) { SWIPE.toPx() }
+    val swipe = if (wide || !canAnswer(l)) Modifier else Modifier.draggable(rememberDraggableState { pulled = (pulled + it).coerceIn(-far * 1.3f, 0f) }, Orientation.Horizontal,
+        onDragStopped = { if (pulled <= -far) LinkModel.answerTo(l); pulled = 0f })
+    Box(Modifier.fillMaxWidth().then(swipe), contentAlignment = if (l.mine) Alignment.TopEnd else Alignment.TopStart) {
+        if (pulled < 0) Icon2(Ico.Reply, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(24.dp).alpha(minOf(1f, -pulled / far)), color = if (pulled <= -far) tok().accent else tok().muted)
+        Box(Modifier.offset { IntOffset(pulled.roundToInt(), 0) }) { Line(l, to, onQuote, here, wide, w, h, taps, onOpen) }
+        Box(Modifier.align(if (l.mine) Alignment.BottomEnd else Alignment.BottomStart)) { LineMenu(l, menu, { deleting = true }) { menu = false } }
     }
+    if (deleting) AlertDialog({ deleting = false }, title = { Text(tr("Delete the message?")) },
+        text = { LinkModel.open?.let { Text(trf(if (l.mine && l.state == "delivered") "It goes away here and at %s." else "It goes away here, at %s it stays.", it.name)) } },
+        confirmButton = { AppTextButton(onClick = { deleting = false; LinkModel.delete(l) }) { Text(tr("Delete")) } },
+        dismissButton = { AppTextButton(onClick = { deleting = false }) { Text(tr("Cancel")) } })
 }
 
+/** So far a message is pulled to be answered. */
+private val SWIPE = 56.dp
+
+/** There is something to answer: not a part of a message. */
+private fun canAnswer(l: LinkLine) = l.state != "coming" && l.state != "stopped"
+
 @Composable
-private fun LineMenu(l: LinkLine, open: Boolean, away: () -> Unit) {
+private fun LineMenu(l: LinkLine, open: Boolean, onDelete: () -> Unit, away: () -> Unit) {
     val clip = LocalClipboardManager.current
     DropdownMenu(open, away) {
         @Composable fun item(words: String, ico: Ico, f: () -> Unit) = DropdownMenuItem({ Text(words) }, { away(); f() }, leadingIcon = { Icon2(ico) })
         val goes = l.mine && (l.state == "waiting" || l.state == "sending")
-        if (l.state != "coming" && l.state != "stopped") item(tr("Reply"), Ico.Reply) { LinkModel.answerTo(l) }
+        if (canAnswer(l)) item(tr("Reply"), Ico.Reply) { LinkModel.answerTo(l) }
         if (l.text.isNotEmpty() && l.kind != "file") item(tr("Copy"), Ico.Copy) {
             // (another program can hold the clipboard: no reason to fall)
             runCatching { clip.setText(AnnotatedString(l.text)) }.onFailure { LinkModel.trouble(tr("Not copied: the clipboard is busy")) }
@@ -452,8 +478,8 @@ private fun LineMenu(l: LinkLine, open: Boolean, away: () -> Unit) {
         when {
             l.state == "coming" -> {}
             goes -> item(if (l.state == "sending") tr("Stop sending") else tr("Do not send"), Ico.Close) { LinkModel.drop(l) }
-            l.mine && l.state == "delivered" -> item(tr("Delete for both"), Ico.Trash) { LinkModel.delete(l) }
-            else -> item(tr("Delete here"), Ico.Trash) { LinkModel.delete(l) }
+            l.mine && l.state == "delivered" -> item(tr("Delete for both"), Ico.Trash, onDelete)
+            else -> item(tr("Delete here"), Ico.Trash, onDelete)
         }
     }
 }

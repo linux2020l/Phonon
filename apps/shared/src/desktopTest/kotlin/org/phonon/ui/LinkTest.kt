@@ -174,6 +174,7 @@ class LinkTest : RxRig() {
         // (the talk opens by itself a moment after the state: only then is there a field to type in)
         talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
         assertEquals(Screen.Link to "Ivan", AppNav.screen to LinkModel.open?.name)
+        assertEquals(trf("%s called you: linked", "Ivan"), lines().last { it.kind == "note" }.text)
 
         user { LinkModel.sendText(" Привіт! ") }
         talk(p, "our message") { mine().lastOrNull()?.state == "delivered" }
@@ -262,6 +263,7 @@ class LinkTest : RxRig() {
         // (ended at once: the receipt they wait for goes with the goodbye)
         user { LinkModel.end() }
         talk(p, "goodbye") { LinkModel.view.state == "idle" && p.count("goodbye") == 1 && !LinkModel.sending }
+        assertEquals(listOf(tr("You ended the link")), lines().filter { it.kind == "note" }.drop(1).map { it.text })
         // (we listen a little longer: a partner that did not hear it asks)
         assertTrue(RxModel.listening)
         val more = talk(p, "the listening over") { !RxModel.listening }
@@ -398,6 +400,7 @@ class LinkTest : RxRig() {
         p.rx.linkEnd()
         val t = talk(p, "goodbye") { LinkModel.view.state == "idle" && !RxModel.listening }
         assertTrue(t < 8.0, "$t s")
+        assertEquals(listOf(trf("You called %s: linked", "Ivan"), trf("%s ended the link", "Ivan")), Talks.with("Ivan").lines.filter { it.kind == "note" }.map { it.text })
         p.rx.close()
         val q = Partner("Ivan")
         user { LinkModel.call("Ivan") }

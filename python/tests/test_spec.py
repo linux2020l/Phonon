@@ -856,7 +856,7 @@ def test_slow_ofdm_from_spec():
 
 
 def test_link_from_spec():
-    """PROTOCOL 21: a frame of each type, the marks of a session, the receipt in both of the air's blocks."""
+    """LINK.md: a frame of each type, the marks of a session, the receipt in both of the air's blocks."""
     stored, session = _stored(), (0x1234).to_bytes(2, "big")
     two = lambda v: v.to_bytes(2, "big")
 
@@ -866,8 +866,8 @@ def test_link_from_spec():
         assert len(r) == 24 and _sha(r) == stored[f"link_frame_{name}"]["sha256"], name
         return r
     text = lambda s, n: s.encode("koi8_u").ljust(n, bytes(1))
-    frame("call", 0, 6, bytes([1 << 4 | 1]) + text("Оля", 9) + text("Петро", 9))
-    frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([6]))
+    frame("call", 0, 1, bytes([1 << 4 | 1]) + text("Оля", 9) + text("Петро", 9))
+    frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([1]))
     frame("ask", 2, 0, two(0xBEEF) + bytes([12]))
     cells = "".join(str(int(all(not 120 <= p < 150 for p in range(c * 200 // 104, (c + 1) * 200 // 104)))) for c in range(104))
     receipt = frame("receipt", 3, 4 | 1, two(0xBEEF) + two(37) + bytes([120, 5]) + int(cells, 2).to_bytes(13, "big"))

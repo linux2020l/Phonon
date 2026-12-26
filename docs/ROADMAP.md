@@ -459,6 +459,21 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   - The packet map stays with a message and is shown by a tap on its time and modem; the call's card counts the seconds left.
   - **To do (the author): ultra-room-256qam and denser**, together with the dense QAM below; done, see below.
 
+  **After run 59, 2026-12-26 (LINK-1.0)**. Run 59, ultrasound in another room: 18 of 18 messages, 1024 of 1044 codewords, a picture of 59 kB in 147 s; run 58's
+  fault is gone.
+  - **The PC lost sound of its microphone**: 25 ms at a time, 1-2.4 s a session (one block of a picture was lost so). The input buffer was 100 ms; now 1 s as on the phone,
+    read as it comes: 0 ms in 60 s, the old way beside it 79. What the system drops is counted by the clock and stands in the logs (`SoundClock`).
+  - The tap after a call has 9 s (was 4.6), DECISIONS J2. A burst that came whole is not followed by a slower step; the next step is tried when a long rest gains by it; a
+    few words go at a sturdier step (J3): simulated with sound, the longest wait of a text of 200 letters 19 -> 10 s, the usual one 9 -> 10.
+  - The notes say who called and who ended; deleting asks first; a swipe to the left answers.
+  - Clipped at the PC's microphone, the phone near and loud: the phone's receipts and short texts (up to 15000 samples of one), all received, and an SNR 2-3 dB lower; the pictures were
+    just under the limit (0.83-0.94). The phone's own recording is far from it.
+  - Density against code, measured (ultra-room, SNR at 10 % lost, white noise / an echo of 0.4 s): 16qam with rate 1/2 390 bytes/s at 7.9 / 12.6 dB, qpsk with 7/8 351 at
+    7.4 / 14.6; 64qam 1/2 585 at 12.8 / 29, 16qam 7/8 702 at 14.5 / never; 256qam 1/2 780 at 17.6, 64qam 2/3 795 at 16.4. The denser with the stronger code wins up to 64QAM; 256QAM pays
+    only with nothing denser in reach. Open: ldpc23 for the top steps of a ladder (its packets have another size).
+  - Wish: a longer caption (125 Cyrillic letters now; its length is one byte on air): with the next change of the format.
+  - Open: the single blocks lost in runs 56 and 57 have no gap in the sound.
+
   **Dense QAM for a room, 2026-12-26** (the author: 256qam and denser; DECISIONS B34; simulated, **to be tried live**): wide-room-256qam (5352 bytes/s in the
   link, 24.3 dB) and -1024qam (6244, 28 dB), ultra-room-256qam (780, 16.6 dB) and -1024qam (976, 19.7 dB). The link's ladders end with the 256qam ones
   (LINK_VERSION 6); 1024qam is a one-way modem until it has passed live. About 1 m, both lying still: from across a room and in an echo of 0.4 s nothing over 64qam

@@ -1,0 +1,213 @@
+# The two-way link
+
+Two people exchange texts, pictures and files over one channel, taking turns. A device tells the other what it did not get, and only
+that goes again; the modem is chosen by how well the partner is heard. Experimental: tried through the air and by ultrasound, not yet by radio.
+
+This file is the link's own specification, as PROTOCOL.md is that of a one-way transmission. "P 19.5" = section 19.5 of
+[PROTOCOL.md](PROTOCOL.md). Why it is so: [DECISIONS.md](DECISIONS.md) J1-J5. How it was tried: ROADMAP 1, "Half-duplex link". Its versions: [VERSIONS.md](VERSIONS.md).
+
+| | what | who needs it |
+|---|---|---|
+| 1 | a session, step by step | everybody |
+| 2 | version | everybody |
+| 3-8 | what goes on air, and the pauses the partner counts on | **normative**: both sides must have it alike |
+| 9-11 | states, times, losses, the choice of speed | how our station behaves; another may do it otherwise |
+| 12 | code, vectors, simulators | who changes it |
+
+## 1. A session, step by step
+
+By ultrasound, a picture of 40 kB, nothing lost (seconds of `link_audio session 2 18 0 40000 1 trace`; the tap after 4 s):
+
+| time | who | what | in |
+|---|---|---|---|
+| 0 | A | **call**: "A calls B, by ultrasound, session 22581" | frame, 2 s |
+| 3 | B | shows the card "A is calling"; the user taps Answer | |
+| 7 | B | **answer**: "B is here; send at step 5" (how well B hears A) | frame, 2 s |
+| 11 | A | **burst** 1: 52 packets at step 5. Short: that step has not been tried yet | ultra-room-64qam, 13 s |
+| 26 | B | **receipt**: "282 packets missing, go on at step 5" | frame |
+| 29 | A | burst 2: 204 packets, 45 s at the most | |
+| 76 | B | receipt: "78 missing" | frame |
+| 80 | A | burst 3: 88 packets, a tenth more than asked for | |
+| 102 | B | receipt: "0 missing" | frame |
+| 105 | A | the message is marked "delivered" | |
+
+The data are ordinary one-way transmissions. The link adds the frames, and the rule who speaks when.
+
+## 2. Version
+
+**LINK-1.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+- **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
+  are told so. One more with every change of those sections. The count began anew at 1 on 2026-12-26; the experimental builds before it had 1-7.
+- **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
+  revisions of one version understand each other.
+
+The app shows it beside TX and RX, and every log of a session begins with it. No encryption and no identity yet: a name is what its sender typed.
+
+## 3. Frames
+
+A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. All integers big-endian.
+
+| offset | size | field |
+|---|---|---|
+| 0 | 1 | bits 7-6 format = 1; bits 5-3 type; bits 2-0 by the type |
+| 1 | 2 | session: a random number the caller chooses |
+| 3 | 19 | by the type, the rest 0 |
+| 22 | 2 | CRC-16/CCITT-FALSE of bytes 0..22 |
+
+| type | bits 2-0 | bytes 3 .. 21 |
+|---|---|---|
+| 0 call | LINK_VERSION | `pause << 4 \| kind` (1), the caller's name (9), whom it calls (9; empty: anybody) |
+| 1 answer | bit 2 want | `pause << 4 \| step` (1), the answerer's name (9), LINK_VERSION (1, at offset 13) |
+| 2 ask | 0 | object (2), silent (1): seconds since the asker last heard the partner, at most 255 |
+| 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), step (1), map (13) |
+| 4 goodbye | 0 | - |
+| 5 text | bit 2 more, bits 1-0 part | n (1), letters (18) |
+
+- **Names** and text letters: KOI8-U (P 19.5), padded with 0; a name at most 9 letters, one KOI8-U has not is "?".
+- **kind**: the ladder of the session (5). **step**: the ladder's step the partner may send at.
+- **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
+  7, 10 s. Both sides keep the longer of the two.
+- **want**: the sender of the frame has an object of its own to send. **last**: and goodbye. **more** (receipt): a short text
+  follows in the same transmission.
+- **missing**: how many more packets of `symbol` data bytes the receiver needs, i.e. K less the fountain decoder's rank;
+  0 = the object is whole, 0xFFFF = nothing of it was heard. **object**: the content's image_id (P 8); a short text n: 0xFE00 | n.
+- **map**: which parts of the object are here, for people: with K source packets and c = min(K, 104) cells, cell i (bit 7 of the
+  first byte first) stands for packets floor(i K / c) .. floor((i + 1) K / c) - 1 and is 1 when all are here. All 0: not told.
+- A receiver of another LINK_VERSION reads only the names (an answer's version is at offset 13, a call's in byte 0) and tells its user.
+
+**What a frame goes in** (normative): by radio the short block of fsk16 (P 19.5). Through the air either room-qpsk-x7 (P 20) or the
+**short room block**; by ultrasound ultra-qpsk-x7 or the short room block moved up (P 19.6). The short room block is
+P 19.7's room block of SF 6 with one short192 codeword instead of ldpc12: N = 576 / 4 = 144 data symbols, the interleaver over 576 as
+P 19.5, and Costas arrays of its own, in frame order (2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4),
+(5, 0, 4, 2, 1, 3, 6): 172 symbols, 5.504 s. A receiver hears both; the first is four times as short and passes an echo, the
+second a walk too. A frame that was not answered goes again in the other one, and a reply goes in the one its frame came in.
+
+## 4. Objects
+
+Every object is one fountain object (P 9), its image_id over that object alone:
+- a **short text** (at most 4 x 18 letters of KOI8-U): frames of type 5, part 0, 1, ..., `more` in all but the last, one after another in
+  one transmission. No packets; a receipt with missing = 0 says it came;
+- a longer text, a file: the wrapped file (P 11.1) as layout 3 with one object;
+- a picture: P 10.4's object, codec 3 or 4.
+
+**Marks**: a text, or a picture's caption, may begin with 4 letters: a control letter 1 (a reply to), 2 (these words instead of), 3
+(take away), 4 (the rest of that object will not come), then three letters `0x30 + d`, d = 6 bits each, the high ones first, of the 18 bits
+`own (1) | 0 (1) | object (16)`: the message it speaks of, `own` = 1 the writer's own. After 3 and 4 no words follow.
+
+**A place** is a text of the form of RFC 5870, `geo:LAT,LON;u=METRES` (degrees with 5 decimals, u = the radius of doubt): a receiver that knows
+no such texts shows the words.
+
+## 5. Ladders
+
+`kind` of the call: 0 radio, 1 air, 2 ultrasound. A step is its place in the list, from 0; all with ldpc12, rv 0.
+
+| step | radio | air | ultrasound |
+|---|---|---|---|
+| 0 | fsk16 | room-fsk64 | ultra-room-fsk64 |
+| 1 | narrow-bpsk | room-qpsk-x3 | ultra-qpsk-x3 |
+| 2 | narrow-qpsk | room-bpsk | ultra-room-bpsk |
+| 3 | narrow-16qam | room-qpsk | ultra-room-qpsk |
+| 4 | narrow-64qam | wide-room-qpsk | ultra-room-16qam |
+| 5 | narrow-256qam | wide-room-16qam | ultra-room-64qam |
+| 6 | - | wide-room-64qam | ultra-room-256qam |
+| 7 | - | wide-room-256qam | - |
+
+The sender may go slower than it was told (its bursts that brought nothing; one block of a few words, when a sturdier step takes at most 2 s more), never needs to say so: the headers do. Packets of one
+size only add up (108 bytes at the M-FSK and x3 steps, 120 at the others): a receipt counts packets of `symbol` bytes.
+
+## 6. Whose data
+
+Every segment header of a link's data has `0x5A0000 | session` added by XOR to its CRC-24 (P 5.1), and every M-FSK or slow OFDM block's message the same number
+to its CRC-32 (P 19.3). A station in session s reads both kinds: with the mask, its partner's data; without, anybody's
+transmission, which is no part of the talk. A receiver outside the session reads neither the header nor the packets of it. This is no
+secret (65536 sessions are soon tried): it keeps two pairs, and a stranger's picture, apart.
+
+## 7. A burst
+
+A burst is an ordinary transmission of packets esi = first .. first + n - 1 of one object: source symbols, then repair symbols, never
+the same twice in a session unless nothing of the object came. Its header's `round` (P 19.3's too) counts the object's bursts: two in a row differ in it. n = whole blocks of the
+step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room, wide-room).
+
+## 8. What the partner counts on
+
+1. Nobody transmits unless its user acted (call, answer, send, end), or in reply to the partner.
+2. An exchange is one object and its receipts. Who starts it holds the only timer: it asks when no receipt came; the other side only replies.
+3. A reply begins `pause` seconds after the partner's end, by the longer pause of the two.
+4. **The pause after a call** is at least 9 s (the partner's user taps) + twice the time a receiver takes to tell of a frame (0.7 s, by ultrasound 1.85) + an
+   ordinary frame in the kind the call went in (1.4 s; the short room block 5.5) + the caller's `pause`. An answer tapped within 9 s + that `pause` begins at
+   once, in the call's kind of frame; a later one after the next call.
+5. The caller confirms an answer by its data or by an answer of its own. Until then the called one does not count the link as made.
+6. After a goodbye both stop listening for the partner.
+
+## 9. States and times
+
+```
+            our user calls               the answer is heard
+   Idle ---------------------> Calling -----------------------> Linked <------------+
+    |                             | 8 calls: "does not answer"    |                 |
+    |  a call is heard            v                               | an object       | whole at the partner's
+    +---------> Ringing         Idle                              v                 |
+                   |  our user answers: Linked                 Sending -------------+
+                   |  40 s without a call: Idle                   | 8 asks, or 6 receipts with nothing new: lost
+                   v                                              v
+```
+
+A goodbye, the user's or the partner's, leads from any state to Idle.
+
+| time or count | value | in `link.rs` |
+|---|---|---|
+| calls before "does not answer" | 8 | `CALL_TRIES` |
+| for the tap after a call | 9 s | `TAP_S` |
+| the pause between calls grows by | 1.5 s a call, up to 6 s | `CALL_LONGER_S`, `CALL_TURN_S` |
+| the card of a call stays | 40 s after the last one heard | `RING_S` |
+| answers that nobody confirmed, then given up | 3 | `ANSWER_TRIES` |
+| a burst, at the most | 45 s | `BURST_S` (phonon-api) |
+| a burst that tries a step for the first time | two turns: 13-18 s | `short_s` |
+| asks without a reply before "lost" | 8 | `TRIES` |
+| receipts one after another with nothing new before "lost" | 6 | `STALLS` |
+| silence after which a new object begins with a new call | 120 s | `IDLE_S` |
+| silence after which the link closes | 180 s | `CLOSE_S` |
+| a goodbye said again to a partner that goes on | 3 times | `GOODBYES` |
+| a short text in frames, at the most | 2 frames, by radio 3 (18 letters each) | `TEXT_FRAMES_*` (phonon-api) |
+
+When both start at once, both hear nothing and both ask: the caller sooner, the called one a frame later, with a random part.
+
+## 10. When something is lost
+
+| what is lost | what happens |
+|---|---|
+| a call | the next one, by turns in the two kinds of frame (through the air, by ultrasound) |
+| an answer | the called one says it again, 3 times; or the next call comes |
+| a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
+| a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower |
+| a receipt | the sender asks, the receipt is said again; no data go twice |
+| an ask or its reply | the ask again in the other kind of frame, 8 at the most |
+| the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest |
+| the goodbye | a partner that goes on is told again |
+
+## 11. The choice of speed
+
+The one who hears chooses: every receipt names the step for the next burst.
+1. From the SNRs of the last 12 blocks: the step that would have brought the most through them (its speed x the share of the blocks over its threshold and 1 dB).
+2. Of a wider band only its slowest modem, until something came in that band.
+3. Never slower than a burst that has just come whole.
+4. After 12 blocks in a row without a loss the next step is tried, though its threshold is up to 3 dB away: once a session (again when the partner comes 4 dB louder), and only when the
+   rest gains by it what a try for nothing costs.
+5. A step that lost more than half of a burst is not told for 4 bursts (of one block: for one), or until the partner comes 4 dB louder.
+
+The sender goes slower than told by a step for every burst that brought nothing, remembers such a step as in 5, and sends a few words (one block) at the sturdiest
+step that takes at most 2 s more. The thresholds are white noise's, measured (`link.rs`, `RADIO`, `AIR`, `ULTRA`): an echo or movement can need more, and 5 is for that.
+
+## 12. Code, vectors, simulators
+
+| | |
+|---|---|
+| `core/phonon-core/src/link.rs` | the frames, the ladders, the station: no sound and no clock in it |
+| `core/phonon-core/src/link_ear.rs` | what the receiver's events mean for the station |
+| `core/phonon-api/src/link.rs` | contents, sounds, the log; what the apps call |
+| `examples/link_sim.rs` | thousands of random sessions without sound: `stress` finds what must never happen |
+| `examples/link_audio.rs` | two stations with real sound through a simulated channel |
+
+Vectors: `link_frame_call`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes),
+`link_frame_room_symbols` (the receipt's short room block, its tones), `header_coded_link` (P 5.1), `mfsk_message_link` (P 19.3), rebuilt from this text by
+`python/tests/test_spec.py`. A change of 3-8: this file, LINK_VERSION, the vectors (`make_vectors`), DECISIONS J and VERSIONS in one commit.

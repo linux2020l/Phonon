@@ -215,7 +215,7 @@ object LinkModel {
     /** Say goodbye, or stop calling. A burst that would sound for long yet is cut (what is left of it goes on at the
      *  next link); a frame is let out. */
     fun end() {
-        if (linked) note(tr("The link is over"))
+        if (linked) { note(tr("You ended the link")); saidLinked = false }
         ask {
             show(it.linkEnd())
             player?.takeIf { p -> sending && data && soundS - p.framesPlayed / SAMPLE_RATE.toDouble() > CUT_S }?.stop()
@@ -547,6 +547,14 @@ object LinkModel {
     @Volatile private var stopAt = Double.POSITIVE_INFINITY
     @Volatile private var ending = false                 // our goodbye is not said yet
 
+    /** The microphone's sound did not all come (the recorder's thread was late): in the session's log, beside the losses it makes. */
+    internal fun soundLost(ms: Double) {
+        if (view.state != "idle") LinkLog.line(fed, String.format(java.util.Locale.US, "%.0f ms of the microphone's sound are lost", ms))
+    }
+
+    /** The talk's last line about the link says that there is one (UI thread). */
+    private var saidLinked = false
+
     /** The core's word about the link, from RxModel.event. */
     internal fun event(r: CoreReceiver, e: RxEvent.OfLink) {
         when (e) {
@@ -619,7 +627,8 @@ object LinkModel {
                     talk = t
                     open = t
                     Talks.way(t, view.kind)
-                    note(trf("Linked with %s", t.name))
+                    note(trf(if (e.id == 1) "You called %s: linked" else "%s called you: linked", t.name))
+                    saidLinked = true
                     next()
                 }
                 "no_answer", "other_version" -> {
@@ -644,8 +653,12 @@ object LinkModel {
                     }
                     if (spare.isNotEmpty()) File(spare).delete()
                 }
-                "lost" -> note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name))
-                "ended", "goodbye" -> note(tr("The link is over"))
+                "lost" -> { saidLinked = false; note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name)) }
+                // (after our own end nothing more; and a call that nobody answered here was no link)
+                "ended", "goodbye" -> if (saidLinked) {
+                    saidLinked = false
+                    note(if (e.what == "goodbye") trf("%s ended the link", talk?.name ?: e.name) else tr("The link is over: nothing was said for 3 minutes"))
+                }
             }
         }
     }

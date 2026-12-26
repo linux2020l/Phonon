@@ -106,7 +106,7 @@ class UiAuditBench {
         }
     }
 
-    /** After C1: the real Recorder (100 ms line, the pump) with Receive's work on each block
+    /** The real Recorder (a 1 s line read as it comes, the pump) with Receive's work on each block
      *  (WAV, peak, the waterfall at FFT 8192), 60 s: how evenly blocks come, and any loss. */
     @Test
     fun recorderAfter() {

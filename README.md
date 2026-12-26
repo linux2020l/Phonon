@@ -178,6 +178,7 @@ samples/   synthetic test pictures
 ## Documentation
 
 - [PROTOCOL.md](docs/PROTOCOL.md): the specification, bit by bit, with test vectors.
+- [LINK.md](docs/LINK.md): the two-way link (experimental): a session step by step, its frames and times.
 - [DECISIONS.md](docs/DECISIONS.md): why it is built this way, and what was rejected.
 - [DESIGN.md](docs/DESIGN.md): the research log with every measurement.
 - [ROADMAP.md](docs/ROADMAP.md): what comes next.

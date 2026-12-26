@@ -2168,25 +2168,30 @@ hole, and a pause makes none shorter. Ordinary focus (`GAIN`): notifications sti
 ## J. The two-way link (2026-12-25, experimental)
 
 ### J1. A layer above the one-way modems (2026-12-25, the author)
-**Decision**: two stations take turns: call, answer, data, a receipt "N missing", only those again (PROTOCOL 21). The data are ordinary transmissions; `link.rs` steers them, with no sound and no clock
+**Decision**: two stations take turns: call, answer, data, a receipt "N missing", only those again ([LINK.md](LINK.md)). The data are ordinary transmissions; `link.rs` steers them, with no sound and no clock
 in it. One receiver, one format. A device never sends by itself: a call and an answer need a tap.
 **Why**: one way, the sender must guess the modem and the repair. In simulated channels 10 kB one modem step too fast arrived in 0-76 % of the cases; the link always arrives, and nobody chooses.
 It is not faster than a lucky guess. A1 stays for everything else: one transmission for many listeners.
 **The receipt counts what the fountain decoder lacks** (K less its rank), not packets: 8 repair packets for 5 missing leave an object open in 9 % of the cases.
 **Rejected**: ARQ of single packets (a receipt costs ~5 s through a radio, so bursts of 30-60 s); full duplex (one channel); a station that starts when it likes (two starts at once are the one thing that
 broke sessions in simulation).
-**Evidence**: `examples/link_sim.rs` (300,000 random sessions), `examples/link_audio.rs` (with sound), HARDWARE_TESTS runs 50-58 through the air and by ultrasound. **Not tried**: radios.
+**Evidence**: `examples/link_sim.rs` (300,000 random sessions), `examples/link_audio.rs` (with sound), HARDWARE_TESTS runs 50-59 through the air and by ultrasound. **Not tried**: radios.
 
 ### J2. Frames in blocks of their own, two kinds through the air (2026-12-25 / 26)
 **Decision**: call, answer, question, receipt, goodbye and a short text are records of 24 bytes in one short block: fsk16's by radio; through the air room-qpsk-x7 (ultra-qpsk-x7), and one that was not
 answered goes in a hopping short block of room-fsk64.
 **Why**: live (run 53) the data passed and fsk16's receipts did not, 26 dB over the quiet: the echo is longer than its symbol. room-qpsk-x7, as long as fsk16's block, was then heard 22 times of 22 (run 55); the
 hopping one, four times as long, passes a walk too. Radio keeps fsk16: no echo there, and it needs 3.5 dB less.
+**The tap has 9 s** after a call, whatever its kind of frame (before: 4.6 s; run 59's tap came after 4.4, and the answer waited 14 s for the next call, in the slow kind). Price: with nobody
+there the calls come 5 s further apart.
 **A version** in the call and the answer: two builds that differ say so at once (run 52: an old build on one side, a broken picture and no reason told).
 
 ### J3. Who hears chooses the speed (2026-12-25 / 26)
 **Decision**: the receiver tells the next step in every receipt, from the SNRs of the last 12 blocks: the one that would have brought the most through them. One code (ldpc12) for a whole ladder, so packets add up.
 A step that lost most of a burst is not told again for 4 bursts or until the blocks come 4 dB better; the sender remembers the same of its own (run 58: 16QAM sent again after each loss, four times).
+**What came whole is not taken back** (run 59: 56 of 56 codewords of 64QAM, 1.6 dB short of its threshold and margin, and 16QAM was told). After 12 blocks without a loss the next step is told though
+the SNR is up to 3 dB short, once a session and only when the rest gains by it what a try for nothing costs (~20 s by ultrasound; without this rule 40 kB took 113 s for 95 just below 256QAM's threshold). The thresholds are of white noise, the readings scatter by more than the margin.
+**A few words go sturdier** than told when it costs at most 2 s (ultra-room-qpsk for 64qam: 5.2 s for 3.5, 10 dB in hand): of the bursts of one block in runs 56-59 four were lost, and a loss costs ~9 s.
 **Why an SNR is corrected**: a block's reading ends at the noise the transmitter makes by cutting peaks (room-qpsk 10.8 dB at best). Taken as it came, the link could never climb (run 51: 238 s for 90 kB, then 70).
 **Price**: ldpc12 everywhere is a quarter slower than each modem's own code on a steady channel, and better in the worst 10 % of a fading one.
 
@@ -2200,6 +2205,11 @@ A step that lost most of a burst is not told again for 4 bursts or until the blo
 **Decision**: `geo:LAT,LON;u=METRES` (RFC 5870) as an ordinary short text, shown as a card with the distance, the bearing and "open the map". Sent only on a tap, after a sheet that shows it and says that everybody in range
 can read it. The phone's own receiver, up to 30 s, no library of Google's; the PC only receives.
 **Why a text**: it fits two frames, needs no new kind on air, and an older app shows the numbers. **Rejected**: 7 bytes in a frame of its own (one frame shorter, a kind more); sending again and again while walking.
+
+### J6. The link has a specification and a version of its own (2026-12-26, the author)
+**Decision**: docs/LINK.md beside PROTOCOL.md; LINK-1.0, the first number on air (who differs is told so), the second for our station's behaviour. The count began anew at 1.
+**Why**: the two change apart: a one-way transmission has no session, and a new wait or choice of speed changes nothing on air. The logs of a live test now say by which rules it went.
+**Rejected**: one version for both (every change of the link would seem to make recordings unreadable); a whole byte for it (3 bits are 7 versions, and any change of the frames can widen them).
 
 ## Superseded
 

@@ -43,4 +43,24 @@ class ChunkPumpTest {
         assertEquals(1, errors.get())
         p.close()
     }
+
+    /** Run 59: 25 ms at a time went from the sound card's buffer without a word. Blocks that only wait are no loss, nor is
+     *  the difference of two clocks. */
+    @Test
+    fun whatTheSystemDropsIsSeenByTheClock() {
+        fun lost(ppm: Double = 0.0, late: (Int) -> Double = { 0.0 }, dropped: (Int) -> Double = { 0.0 }): Double {
+            val c = SoundClock()
+            var gone = 0.0
+            for (i in 0 until 5000) {                           // 200 s of blocks of 40 ms
+                gone += dropped(i)
+                c.block(i * 40.0 * (1 + ppm * 1e-6) + gone + late(i), 40.0)
+            }
+            return c.lostMs
+        }
+        assertEquals(0.0, lost(ppm = 100.0))
+        assertEquals(0.0, lost(ppm = -100.0, late = { (it * 7919 % 90).toDouble() }))
+        assertEquals(75.0, lost(late = { (it * 7919 % 30).toDouble() }, dropped = { if (it in setOf(700, 2000, 3333)) 25.0 else 0.0 }), 3.0)
+        // a computer that stood still for 6 s with a buffer that held it all
+        assertEquals(0.0, lost(late = { i -> if (i in 1000 until 1150) (1150 - i) * 40.0 else 0.0 }), 1.0)
+    }
 }

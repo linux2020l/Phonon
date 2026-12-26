@@ -340,7 +340,8 @@ impl LinkApp {
     fn news(&mut self, now: f64, t: Tell) -> Option<RxEvent> {
         let (what, name, id) = match t {
             Tell::Ringing(n) => ("ringing", n, 0),
-            Tell::Linked(n) => ("linked", n, 0),
+            // (1: the call was ours)
+            Tell::Linked(n) => ("linked", n, self.st.caller() as u16),
             Tell::NoAnswer => ("no_answer", self.st.partner().to_string(), 0),
             Tell::OtherVersion(n) => ("other_version", n, 0),
             Tell::Lost => ("lost", self.st.partner().to_string(), 0),
@@ -353,7 +354,7 @@ impl LinkApp {
                 return None;
             }
         };
-        self.log.push((now, if id == 0 { what.to_string() } else { format!("{what} {id:04x}") }));
+        self.log.push((now, if id <= 1 { what.to_string() } else { format!("{what} {id:04x}") }));
         let (label, modem) = if what == "delivered" { self.contents.remove(&id).map(|c| (c.label, c.modem)) } else { None }.unwrap_or_default();
         let text = if what == "received" { self.ear.text(id).unwrap_or_default().to_string() } else { String::new() };
         if let (Some((link::Mark::Cancel, gone, true)), _) = link::unmark(&text) {

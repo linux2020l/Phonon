@@ -24,6 +24,7 @@ settings: everything it needs is in the segment headers.
 | doc | read it when |
 |---|---|
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | changing anything on air; bit by bit, normative vs transmitter policy vs receiver behaviour, test vectors, known gaps |
+| [docs/LINK.md](docs/LINK.md) | changing the two-way link: its frames, times, choice of speed; its own version LINK-x.y |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | before changing what a decision covers: why, what was rejected, cost, evidence |
 | [docs/RULES.md](docs/RULES.md) | before changing the core, the apps or the tools: never-list, change checklist with times, how work is done, UI rules |
 | [docs/COMMANDS.md](docs/COMMANDS.md) | to run anything: setup, tests, regressions, apps, CLI, simulator, hardware, experiments |

@@ -242,7 +242,7 @@ pub fn vectors() -> Value {
     put("mfsk_message_link", bytes(&mfsk::sealed(msg.clone(), 0x1234)));
     put("room_qpsk_x3_block", signal(&slow::modulate_block_plain(&msg, 104).unwrap()));
     put("ultra_qpsk_x3_block", signal(&slow::modulate_block_plain(&msg, 114).unwrap()));
-    // the two-way link (PROTOCOL 21): a frame of each type in session 0x1234, the receipt in both blocks of the air
+    // the two-way link (LINK.md): a frame of each type in session 0x1234, the receipt in both blocks of the air
     let s = 0x1234;
     let mut map = |f: Frame, name: &str| { let r = f.to_bytes(); put(&format!("link_frame_{name}"), bytes(&r)); r };
     map(Frame::Call { session: s, kind: link::KIND_AIR, pause: 1, from: "Оля".into(), to: "Петро".into() }, "call");

@@ -47,11 +47,11 @@ pub(crate) fn text(modem: &str, field: &str) -> &'static str {
     row(modem).and_then(|r| r[field].as_str()).unwrap_or("")
 }
 
-/// "Phonon v0.3.1 · TX-9 · RX-19 · Rust core"
+/// "Phonon v0.6.0 · TX-29 · RX-59 · LINK-1.0 · Rust core"
 pub fn about() -> String {
     let t = table();
-    format!("Phonon v{} · {} · {} · Rust core", t["app_version"].as_str().unwrap_or("?"),
-            t["tx_version"].as_str().unwrap_or("?"), t["rx_version"].as_str().unwrap_or("?"))
+    format!("Phonon v{} · {} · {} · {} · Rust core", t["app_version"].as_str().unwrap_or("?"),
+            t["tx_version"].as_str().unwrap_or("?"), t["rx_version"].as_str().unwrap_or("?"), ic::link::version())
 }
 
 /// "sstv-<key>" -> the SSTV mode.

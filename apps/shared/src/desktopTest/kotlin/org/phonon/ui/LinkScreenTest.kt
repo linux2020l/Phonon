@@ -3,6 +3,7 @@ package org.phonon.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -34,6 +36,7 @@ import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The Link screen in its states, phone and PC; the pictures are for the eye (build/reports/link). */
 @OptIn(ExperimentalTestApi::class)
@@ -80,7 +83,7 @@ class LinkScreenTest : RxRig() {
         val card = PlatformImages.imageBitmap(PlatformImages.decode(File("../../samples/test_card.png").readBytes())!!)
         lines.clear()
         lines += listOf(
-            LinkLine(1, "note", false, trf("Linked with %s", "Ivan"), at(14, 2)),
+            LinkLine(1, "note", false, trf("You called %s: linked", "Ivan"), at(14, 2)),
             LinkLine(2, "text", true, "Привіт! Чуєш мене?", at(14, 2), 5, "delivered"),
             LinkLine(3, "text", false, "Так, чую добре. Надішли, будь ласка, фото антени.", at(14, 3)),
             LinkLine(4, "picture", true, "", at(14, 4), 6, "sending", missing = 30, of = 120, picture = card, modem = "wide-room-16qam", size = listOf(320, 240)),
@@ -125,6 +128,53 @@ class LinkScreenTest : RxRig() {
         LinkModel.open(Talks.with("Ivan"))
         waitForIdle()
         onNodeWithText("three").assertExists()
+    }
+
+    /** Deleting asks first; a swipe to the left answers, a short one does not. */
+    @Test
+    fun theQuestionBeforeDeletingAndTheSwipe() {
+        SettingsStore.update { it.copy(updateAsked = true, updateCheck = false, betaNoticeSeen = "test", language = "uk", linkName = "Оля") }
+        talk()
+        LinkModel.view = linked(false).copy(incoming = null)
+        LinkModel.open(Talks.with("Ivan"))
+        lines += LinkLine(7, "text", false, "Добре чую", at(14, 5), 10)
+        shot("25_delete") {
+            onNodeWithText("Добре чую").performClick()
+            waitForIdle()
+            onNodeWithText(tr("Delete here")).performClick()
+            waitForIdle()
+            onNodeWithText(tr("Delete the message?")).assertExists()
+            onNodeWithText(tr("Cancel")).performClick()
+            waitForIdle()
+            onNodeWithText("Добре чую").performClick()
+            waitForIdle()
+            onNodeWithText(tr("Delete here")).performClick()
+            waitForIdle()
+        }
+        assertTrue(lines.any { it.n == 7L }, "deleted without a yes")
+        shot("26_swipe") {
+            onNodeWithText("Добре чую").performTouchInput { down(center); moveBy(Offset(-60f, 0f)); up() }
+            waitForIdle()
+            assertEquals(null, LinkModel.open!!.answers)
+            onNodeWithText("Добре чую").performTouchInput { down(center); repeat(10) { moveBy(Offset(-20f, 0f)) }; up() }
+            waitForIdle()
+            assertEquals(7L, LinkModel.open!!.answers?.n)
+            LinkModel.justWrite()
+            waitForIdle()
+            // (a finger that is still down: what it looks like)
+            onNodeWithText("Добре чую").performTouchInput { down(center); repeat(8) { moveBy(Offset(-20f, 0f)) } }
+            waitForIdle()
+        }
+        LinkModel.justWrite()
+        shot("27_deleted") {
+            onNodeWithText("Добре чую").performClick()
+            waitForIdle()
+            onNodeWithText(tr("Delete here")).performClick()
+            waitForIdle()
+            onNodeWithText(tr("Delete")).performClick()
+            waitForIdle()
+        }
+        assertTrue(lines.none { it.n == 7L })
     }
 
     /** A message's menu: a tap on the phone, the right button on the PC; the bar over the field says what is typed. */
