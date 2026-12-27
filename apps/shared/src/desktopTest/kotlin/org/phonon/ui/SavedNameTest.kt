@@ -54,8 +54,9 @@ class SavedNameTest {
 
     @Test
     fun eachPictureIsSavedUnderItsOwnModem() {
-        // (files only: in a folder just made, the first picture brings the service folder .meta with it)
-        fun files() = RxModel.receivedDir.listFiles().orEmpty().filter { it.isFile }.map { it.name }.toSet()
+        // (files only: in a folder just made, the first picture brings the service folder .meta with it; and not the
+        // hidden ".NAME.part", which is renamed between two looks at the folder: Files.kt)
+        fun files() = RxModel.receivedDir.listFiles().orEmpty().filter { it.isFile && !it.name.startsWith(".") }.map { it.name }.toSet()
         val before = files()
         fun new() = files() - before
         hear(picture("air-16qam", 40), picture("air-qpsk", 60)) { new().size >= 2 }
