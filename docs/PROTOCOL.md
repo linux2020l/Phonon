@@ -1481,10 +1481,10 @@ receiver does with them are 19.3 / 19.4's.
 
 | modem | code q | symbols S | block | copies of a bit | id (apps) |
 |---|---|---|---|---|---|
-| room-qpsk-x23 | 101 | 48 | 16.32 s | 22.6 | 209 |
-| room-qpsk-x11 | 102 | 24 | 8.16 s | 11.3 | 210 |
-| room-qpsk-x6 | 103 | 12 | 4.08 s | 5.6 | 211 |
-| room-qpsk-x3 | 104 | 6 | 2.04 s | 2.8 | 212 |
+| room-qpsk-x23 | 101 | 96 | 17.28 s | 22.6 | 209 |
+| room-qpsk-x11 | 102 | 48 | 8.64 s | 11.3 | 210 |
+| room-qpsk-x6 | 103 | 24 | 4.32 s | 5.6 | 211 |
+| room-qpsk-x3 | 104 | 12 | 2.16 s | 2.8 | 212 |
 | ultra-qpsk-x21 | 111 | 90 | 16.20 s | 21.2 | 213 |
 | ultra-qpsk-x11 | 112 | 45 | 8.10 s | 10.6 | 214 |
 | ultra-qpsk-x5 | 113 | 22 | 3.96 s | 5.2 | 215 |
@@ -1494,9 +1494,8 @@ Two more carry the two-way link's frames (LINK.md 3), 24 message bytes in one sh
 nothing else: **room-qpsk-x7** (q 105, S = 8, 1.44 s) and **ultra-qpsk-x7** (q 115, S = 8, 1.44 s), 6.7 copies.
 
 **The signal** (normative):
-- Band 500-2500 Hz. The audible modems: fft 15360 (3.125 Hz), prefix 960 (20 ms), 640 carriers (bins 160..799), a symbol of
-  340 ms. The ultrasonic ones and both frames, room-qpsk-x7 too (since TX-32): fft 7680 (6.25 Hz), prefix 960, 320 carriers
-  (bins 80..399), 180 ms. The ultrasonic ones are then shifted up as 13 (17.5-19.5 kHz on air), with the 17.2 kHz tone of 14
+- Band 500-2500 Hz: fft 7680 (6.25 Hz), prefix 960 (20 ms), 320 carriers (bins 80..399), a symbol of 180 ms (the audible
+  ones had fft 15360 until TX-33, DECISIONS B39). The ultrasonic ones are then shifted up as 13 (17.5-19.5 kHz on air), with the 17.2 kHz tone of 14
   at amplitude 0.19.
 - Symbols as 6.3 (inverse real FFT, prefix, joining); the level (target PAPR 4 dB) is transmitter policy.
 - **Pilots**: carrier j (0 .. n-1) of symbol s (0 .. S-1) is a pilot when `(s + j) mod 4 == 0`; its value is real,

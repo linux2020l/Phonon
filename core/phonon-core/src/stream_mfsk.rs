@@ -143,7 +143,7 @@ struct Repair {
 pub(crate) struct MfskListener {
     live: mfsk::Live,
     /// the slow OFDM's blocks (EXPERIMENT, slow.rs): the same messages by another signal
-    slow: Vec<crate::slow::Detector>,
+    slow: crate::slow::Detector,
     ultra: bool,
     link: Option<u16>,
     /// the link the last block belonged to
@@ -209,12 +209,11 @@ fn short_packets(text: &str, image_id: u16) -> (BlockHeader, Vec<Packet>) {
 impl MfskListener {
     /// The two-way link whose blocks are read too, beside everybody's.
     pub fn set_link(&mut self, link: Option<u16>) {
-        self.link = link;
-        self.slow.iter_mut().for_each(|d| d.link = link);
+        (self.link, self.slow.link) = (link, link);
     }
 
     pub fn new(ultra: bool) -> MfskListener {
-        MfskListener { live: mfsk::Live::new(), slow: crate::slow::Detector::all(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
+        MfskListener { live: mfsk::Live::new(), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
                        done_record: Vec::new(), hint_until: 0, repair: None }
     }
 
@@ -225,15 +224,13 @@ impl MfskListener {
 
     pub fn feed(&mut self, x: &[f64], out: &mut Out) {
         let mut found = self.live.feed(x);
-        found.extend(self.slow.iter_mut().flat_map(|d| d.feed(x)));
+        found.extend(self.slow.feed(x));
         found.sort_by_key(|f| f.start); // (the three modes' detectors one after another)
         self.fed += x.len() as i64;
         for f in found {
             self.block(f, out);
         }
-        let mut hints = self.live.take_hints();
-        hints.extend(self.slow.iter_mut().flat_map(|d| d.take_hints()));
-        for h in hints {
+        for h in self.live.take_hints().into_iter().chain(self.slow.take_hints()) {
             self.hint(h, out);
         }
         for r in self.live.take_rows() {
@@ -264,9 +261,7 @@ impl MfskListener {
 
     /// The end of the audio: the last blocks, then the open transmission's "done".
     pub fn flush(&mut self, out: &mut Out) {
-        let mut found = self.live.flush();
-        found.extend(self.slow.iter_mut().flat_map(|d| d.flush()));
-        for f in found {
+        for f in self.live.flush().into_iter().chain(self.slow.flush()) {
             self.block(f, out);
         }
         if self.session.is_some() {

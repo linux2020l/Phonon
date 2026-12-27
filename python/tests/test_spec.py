@@ -867,9 +867,9 @@ def _long_message():
     return body + zlib.crc32(body).to_bytes(4, "big")
 
 
-def slow_block(message, q, n_sym, short=False):
-    """PROTOCOL 20: one block, no PAPR reduction, an ultrasonic one before its shift. short: the symbols of 180 ms."""
-    fft, cp = (7680 if short else 15360), 960
+def slow_block(message, q, n_sym):
+    """PROTOCOL 20: one block, no PAPR reduction, an ultrasonic one before its shift."""
+    fft, cp = 7680, 960
     bins = range(math.ceil(500 * fft / 48000), math.floor(2500 * fft / 48000) + 1)
     n = len(bins) // 4 * 4
     cw = core.ldpc_encode(message, "ldpc12" if len(message) == 127 else "short192")
@@ -898,8 +898,8 @@ def _same_signal(x, vector):
 def test_slow_ofdm_from_spec():
     stored, msg = _stored(), _long_message()
     assert _sha(msg) == stored["mfsk_message"]["sha256"]
-    assert _same_signal(slow_block(msg, 104, 6), stored["room_qpsk_x3_block"])
-    assert _same_signal(slow_block(msg, 114, 11, short=True), stored["ultra_qpsk_x3_block"])
+    assert _same_signal(slow_block(msg, 104, 12), stored["room_qpsk_x3_block"])
+    assert _same_signal(slow_block(msg, 114, 11), stored["ultra_qpsk_x3_block"])
 
 
 def test_link_from_spec():
@@ -926,7 +926,7 @@ def test_link_from_spec():
     msg = _long_message()
     marked = msg[:-4] + (int.from_bytes(msg[-4:], "big") ^ 0x5A1234).to_bytes(4, "big")
     assert _sha(marked) == stored["mfsk_message_link"]["sha256"]
-    assert _same_signal(slow_block(receipt, 105, 8, short=True), stored["room_qpsk_x7_block"])
+    assert _same_signal(slow_block(receipt, 105, 8), stored["room_qpsk_x7_block"])
 
     cw, perm = core.ldpc_encode(receipt, "short192"), _interleaver(576)
     air = [cw[b // 8] >> (7 - b % 8) & 1 for b in perm]

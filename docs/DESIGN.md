@@ -148,6 +148,7 @@ How to read:
 | E88 | 12-26/27 | A small movement in a room | among echoes the Doppler pilot's phase turns by itself and spoils what it should mend: a lost block read again without it, then decoded in rounds with its data as pilots. Measured rooms at 1 m, +-0.7 cm: wide-room-qpsk 58 -> 0 % lost, air-qpsk 43 -> 0; 16QAM in a hand stays lost; live little to gain so far (RX-61, B36, B37) |
 | E89 | 12-27 | Modems for a phone that moves | echo x Doppler spread is the least share of the signal that learning the channel costs, so movement, echo, speed: two of three. 80 + 30 ms, every 2nd cell a pilot, each codeword in its own part of the band: 5.1 / 4.4 / 3.0 / 2.0 kbit/s at 0 / 10 / 15 / 20 cm/s where today's QPSK gives nothing from 10 on; the same up to 7 kHz loses 0 % at 15 cm/s, 3 % at 20; ultrasound without its tone passes 6 cm/s (simulated; B38) |
 | E90 | 12-27 | The link's frames in movement | room-qpsk-x7 with symbols of 160 ms for 320: 24 of 24 at 20 cm/s (18), 17 at 50 (0), 1 dB more sensitive (J12). A hopping short block (the noncoherent RAKE of room-fsk64's room block) at 16 tones, 2.5 s, or 32, 3.5 s: whole at every speed to 1 m/s, by ultrasound too, where ultra-qpsk-x7 is lost from 6 cm/s (simulated) |
+| E91 | 12-27 | The slow OFDM and M-FSK data in movement | room-qpsk-x3 / -x11 with symbols of 160 ms hold 20 cm/s whole, at 0.1-0.4 dB (B39); by ultrasound OFDM can be brought to 10 cm/s, ultra-fsk64 as it is holds 50, ultra-fsk16 is lost from 2 (simulated) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6205,3 +6206,22 @@ By ultrasound, 0-100 cm/s: 16 tones 63 of 63 and 32 tones 42 of 42 in the author
 (0 of 8 still). E74 gave SF 4 no room block for its data: 8 ms symbols outlast the echo's first 24 ms only. For a frame in the strong code that is enough, but in the longest echo.
 
 **Taken** (the author, DECISIONS J13): x7, then 16 tones, then 64. **Left**: live recordings.
+
+### E91 The slow OFDM and M-FSK data in movement
+2026-12-27. **Question** (the author): the other robust OFDM modems must bear movement too. **Method**: E90's; 6 movements a point.
+
+**1. Audible**, blocks heard (symbols of 320 / **160** / 80 ms, the same copies):
+
+| | 20 cm/s | 50 cm/s | room r3, still and 20 cm/s (1 movement) | half heard in white noise |
+|---|---|---|---|---|
+| room-qpsk-x3 | 49 of 90 / **84 of 84** / 26 of 26 (2 movements) | 2 of 90 / **53 of 84** / 21 of 26 (2) | whole / **whole** / 3 of 26 | -4.6 / **-4.5** / about -4.4 dB |
+| room-qpsk-x11 | 19 of 24 / **24 of 24** / not run | 0 / **19 of 24** / not run | not run | -10.6 / **-10.2** / -10 dB |
+
+x6 as x3, its loss in noise 0.1 dB; x23 0.4 dB, not run moved. A walk (1 m/s) was not run.
+
+**2. Ultrasonic**, 60 blocks (x11: 24), the 17.2 kHz tone followed / not followed: x3 with 80 + 10 ms and 1 pilot in 2: 9 / 19 at 10 cm/s, 0 / 2 at 20; with 40 + 10 ms and 1 in 2: 57 / 60 and 5 / 25; x11 with
+40 + 10 ms and 1 in 4: 11 / 16 and 0 / 2. The modems of today have 0 or 1 of 16 at 6 cm/s. Following the tone did harm at every point.
+
+**3. M-FSK data by ultrasound**, at 10 / 20 / 50 cm/s: ultra-fsk64 36, 36, 34 of 36; ultra-room-fsk64 24, 24, 24 of 24; ultra-fsk16 0, 0, 0 of 60, though still it has 9-10 of 10, and at 2 cm/s 0 of 10 (one run).
+
+The simulation is not checked against a recording by ultrasound.

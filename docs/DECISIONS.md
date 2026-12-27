@@ -67,6 +67,7 @@ replaced (text kept at the end).
 | B36 | A lost block read again without the Doppler pilot's delay | in use (RX-61) | 2026-12-27 |
 | B37 | A lost block decoded in rounds, its data as pilots | in use (RX-61) | 2026-12-27 |
 | B38 | Three settings for a phone that moves: room-move, room-firm, ultra-move | experimental (branch exp/moving), not tried live | 2026-12-27 |
+| B39 | All the slow OFDM with symbols of 160 ms: a hand may move the phone | experimental | 2026-12-27 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1007,6 +1008,14 @@ codewords are decoded again, at most 8 times (turbo equalisation, known since th
 **Rejected**: pilots uneven over the band (too few at the bottom); room-firm with 1 pilot in 3 (42 % lost at 20 cm/s against 3); the 7 kHz tone in room-move (no difference); a second reading without the
 tone for ultra-move (more work for the receiver than not sending it).
 **Evidence**: DESIGN E89, `receptions::modems_for_a_phone_that_moves`, simulated only; the simulation agrees with run 65 for the audible modems, in ultrasound it is not checked.
+
+### B39. All the slow OFDM with symbols of 160 ms (2026-12-27, the author)
+**Decision** (TX-34 / RX-66): room-qpsk-x3 .. -x23 have symbols of 160 + 20 ms, twice as many, in place of 320 + 20 ms: the signal of the ultrasonic ones and of the link's frames (J12). The same bits, copies and pilots.
+**Why**: a hand. Simulated in the author's room, 6 movements, blocks heard: x3 at 20 cm/s 84 of 84 (49 of 90 before), at 50 cm/s 53 of 84 (2 of 90); x11 24 of 24 (19) and 19 of 24 (0).
+**Price**, taken knowingly by the author: a block 6 % longer; in white noise about 0.1 dB for x3 and x6, 0.4 dB for x11 and x23. **Gain besides**: one detector for the audible band again.
+**Rejected**: 80 + 20 ms: whole at 50 cm/s, but in the room of the longest echo x3 has 0 of 13. **By ultrasound** the x* stay as they are, for devices that lie still: with 40 ms and 1 pilot in 2 x3 holds
+10 cm/s (57 of 60), not 20 (5 of 60); ultra-fsk64 as it is holds 50 cm/s.
+**Evidence**: DESIGN E91, `slow::tests`; simulated only.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

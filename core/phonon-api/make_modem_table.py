@@ -34,10 +34,10 @@ DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'r
            'room-qpsk-x23', 'room-qpsk-x11', 'room-qpsk-x6', 'room-qpsk-x3', 'ultra-qpsk-x21', 'ultra-qpsk-x11', 'ultra-qpsk-x5', 'ultra-qpsk-x3']
 ANALOG = ['air-analog']
 DESCRIPTIONS = {
-    'room-qpsk-x23': 'QPSK with every bit sent 23 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
-    'room-qpsk-x11': 'QPSK with every bit sent 11 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
-    'room-qpsk-x6': 'QPSK with every bit sent 6 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
-    'room-qpsk-x3': 'QPSK with every bit sent 3 times (room): slow OFDM, 640 carriers x 3.125 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
+    'room-qpsk-x23': 'QPSK with every bit sent 23 times (room): slow OFDM, 320 carriers x 6.25 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
+    'room-qpsk-x11': 'QPSK with every bit sent 11 times (room): slow OFDM, 320 carriers x 6.25 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
+    'room-qpsk-x6': 'QPSK with every bit sent 6 times (room): slow OFDM, 320 carriers x 6.25 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
+    'room-qpsk-x3': 'QPSK with every bit sent 3 times (room): slow OFDM, 320 carriers x 6.25 Hz, 500-2500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
     'ultra-qpsk-x21': 'QPSK with every bit sent 21 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
     'ultra-qpsk-x11': 'QPSK with every bit sent 11 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
     'ultra-qpsk-x5': 'QPSK with every bit sent 5 times (ultra): slow OFDM, 320 carriers x 6.25 Hz, 17500-19500 Hz, prefix 20 ms; one LDPC codeword a block, no header',
@@ -95,10 +95,10 @@ DESCRIPTIONS = {
     'air-jscc-c16-ml': 'NEURAL picture (experimental), DeepJSCC model c16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually',
 }
 HINTS = {
-    'room-qpsk-x23': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~50 bit/s of a file; a block lasts 16 s; the devices must not move (walking: FSK); measured in simulation only',
-    'room-qpsk-x11': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~100 bit/s of a file; a block lasts 8 s; the devices must not move (walking: FSK); measured in simulation only',
-    'room-qpsk-x6': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~200 bit/s of a file; a block lasts 4 s; the devices must not move (walking: FSK); measured in simulation only',
-    'room-qpsk-x3': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~400 bit/s of a file; a block lasts 2 s; the devices must not move (walking: FSK); measured in simulation only',
+    'room-qpsk-x23': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~50 bit/s of a file; a block lasts 17 s; a hand may move the phone slowly (walking: FSK); measured in simulation only',
+    'room-qpsk-x11': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~100 bit/s of a file; a block lasts 9 s; a hand may move the phone slowly (walking: FSK); measured in simulation only',
+    'room-qpsk-x6': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~200 bit/s of a file; a block lasts 4 s; a hand may move the phone slowly (walking: FSK); measured in simulation only',
+    'room-qpsk-x3': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, across an echoing room; ~400 bit/s of a file; a block lasts 2 s; a hand may move the phone slowly (walking: FSK); measured in simulation only',
     'ultra-qpsk-x21': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~50 bit/s of a file; a block lasts 16 s; the devices must not move (walking: FSK)',
     'ultra-qpsk-x11': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~100 bit/s of a file; a block lasts 8 s; the devices must not move (walking: FSK)',
     'ultra-qpsk-x5': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~200 bit/s of a file; a block lasts 4 s; the devices must not move (walking: FSK)',
