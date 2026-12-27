@@ -3,6 +3,7 @@ package org.phonon.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -44,5 +45,18 @@ class WaterfallDrawTest {
         val after = bright()
         assertTrue(after > before + 20, "no new rows on screen ($before -> $after bright pixels)")
         assertEquals(composed, UiCounters.waterfall, "the waterfall was composed again for new rows")
+    }
+
+    /** 20 pictures a second are native memory that Java's collector does not see: the one before is freed at once (E94). */
+    @Test
+    fun aNewRowFreesThePictureBefore() {
+        val m = WaterfallModel()
+        val s = Settings(fftSize = 2048, waterfallRowsPerS = 20)
+        m.push(ByteArray(9600), s)
+        val first = m.bitmap()
+        assertTrue(first === m.bitmap() && !first.asSkiaBitmap().isClosed, "no new row: the same picture")
+        m.push(ByteArray(9600), s)
+        val second = m.bitmap()
+        assertTrue(first !== second && first.asSkiaBitmap().isClosed && !second.asSkiaBitmap().isClosed)
     }
 }

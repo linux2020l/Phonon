@@ -273,7 +273,12 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     /** The picture as an image to draw; reads [version], so call it while drawing. */
     fun bitmap(): androidx.compose.ui.graphics.ImageBitmap {
         val v = version
-        if (v != bitmapVersion || bitmap == null) { bitmap = PlatformImages.imageBitmap(pixels()); bitmapVersion = v }
+        if (v != bitmapVersion || bitmap == null) {
+            val old = bitmap
+            bitmap = PlatformImages.imageBitmap(pixels()); bitmapVersion = v
+            // (0.3 MB, 20 times a second; a frame recorded with it keeps its own hold on the pixels)
+            old?.let(PlatformImages::release)
+        }
         return bitmap!!
     }
 

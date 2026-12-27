@@ -229,8 +229,8 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   4. The strip's colours: by something an echo does not spoil (the decoder's iterations?).
   5. Plain ultra OFDM replaced by the ultra-room modems, as air was (the author: yes; the figures without an echo and the list first; FSK64 and below stay in both kinds); ultra-move-bpsk, which did not pass a swing.
   6. A frame "wait, still decoding, N s", for slow devices (the author): only as the answer to an ask, when the partner surely listens (the author: at the edge of the SNR a lost one must not set both talking).
-  7. **Important: the PC app holds 11.4 GB after a link** (run 66: 75 minutes open, a link of 13 minutes, three pictures sent; it starved the machine). Java's heap was 26 MB of 98, so it is native memory: the
-     core's or the drawing's; at rest it does not grow. To measure: the core alone with the run's recording and its two-way session, then the app's screens.
+  7. The PC app held 11.4 GB after a link: found and cured (DECISIONS I11, DESIGN E94). Left: the blinking dot of the link and of listening draws the window 165 times a second; ~10 steps a second would do
+     (a quarter of a core on the PC, and the phone's battery). A change of the look: the author's yes first.
   8. Low: a picture in the link that lost packets shows nothing new until it is whole; the Receive screen names the modem late when they change fast.
 - **Half-duplex link with two-way contact, at the very end** (the author 2026-12-21: its own
   tab on the main screen): the two sides take turns (call -> answer -> data in blocks ->

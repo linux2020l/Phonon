@@ -2244,6 +2244,14 @@ hole, and a pause makes none shorter. Ordinary focus (`GAIN`): notifications sti
 **Evidence**: Android's documentation (audio focus); the words and the stop: `QueueTest`,
 `NoticesTest`. Not tried on a phone yet (HARDWARE_TESTS 4).
 
+### I11. The PC app's window is drawn by OpenGL (2026-12-28)
+**Decision**: `-Dskiko.renderApi=OPENGL` in the PC app's options, beside `-Dsun.java2d.d3d=false`. Pictures made for a moment (decoding, encoding, the waterfall's 20 a second) are closed at once, not left to Java's collector.
+**Why**: by Skiko's Direct3D the window lost ~90 kB of native memory at every frame, 14.6 MB/s at 165 frames/s: 11.4 GB after the evening of run 66. Only on the AMD adapter, and only in a program without a console (`Phonon.exe`,
+`javaw.exe`), not in `java.exe`: so the flag of 2026-12-27 was taken for the whole cure. It ends another leak of the same size (Java's own Direct3D 9 beside Skiko's); both are needed.
+**Cost**: none measured: the same frames a second, half the processor time (28 % of a core for 51 %). Not known: OpenGL on other computers' adapters.
+**Rejected**: Skiko's drawing by the processor (64 frames/s and less); the NVIDIA adapter by `skiko.gpu.priority` (no leak, but it keeps a laptop's second adapter awake and most computers have one).
+**Evidence**: DESIGN E94; `python/tools/app_memory.py` asks the built program (`.claude/rules/memory.md`).
+
 ## J. The two-way link (2026-12-25, experimental)
 
 ### J1. A layer above the one-way modems (2026-12-25, the author)

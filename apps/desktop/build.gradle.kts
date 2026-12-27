@@ -49,6 +49,10 @@ compose.desktop {
         // Windows' DXGI objects behind at every frame (~90 kB a frame, 14.5 MB/s at 160 frames/s: 13 GB after
         // a long session). Skiko's drawing is not touched by this flag, and as fast.
         jvmArgs += "-Dsun.java2d.d3d=false"
+        // ... and Skiko draws by OpenGL: by its Direct3D an AMD adapter loses the same ~90 kB at every frame, but only
+        // in a program without a console (Phonon.exe, javaw.exe), so `gradlew run` never shows it: 11.4 GB after one
+        // evening (DESIGN E94). Checked on the built program: python/tools/app_memory.py.
+        jvmArgs += "-Dskiko.renderApi=OPENGL"
         // "Phonon dev" (-Pdev, the pc-app skill): a test build installed beside a release, as
         // on the phone; its own data and keys, no update check (Platform.desktop.kt). The
         // release (packageMsi, no -Pdev) never has it.

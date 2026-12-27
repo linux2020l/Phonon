@@ -88,6 +88,7 @@ the same commit.
 - **Pinned versions** (on purpose): AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01,
   Compose Multiplatform 1.9.3. BOM 2026.x needs AGP 9.1 + compileSdk 37: no upgrade
   without moving to AGP 9.
+- Rules that load by themselves with the files they are about (`.claude/rules/`): `memory` (core and apps).
 - Project skills (`.claude/skills/`): `verify` (the RULES 2 checks a change needs, one
   table), `ship-step` (commit the project's way; push only when asked), `pc-app` (rebuild + install the PC
   app), `apk` (started by hand, needs a phone: build, install, pull recordings). A hook

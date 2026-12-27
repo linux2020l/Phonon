@@ -69,6 +69,9 @@ actual object PlatformImages {
     actual fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap =
         bitmap(p).asImageBitmap()
 
+    /** Nothing: Android's collector knows the size of a Bitmap, and one recycled while the last frame still holds it ends the app. */
+    actual fun release(b: androidx.compose.ui.graphics.ImageBitmap) {}
+
     actual fun drawLabel(p: Pixels, text: String, corner: String, heightPx: Float): Pixels {
         val bmp = bitmap(p).copy(Bitmap.Config.ARGB_8888, true)
         val canvas = android.graphics.Canvas(bmp)

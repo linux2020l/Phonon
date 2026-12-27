@@ -11,6 +11,7 @@ import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.ImageInfo
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 
 /**
@@ -19,19 +20,23 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
  * Pictures.upright applies (the same path as on Android).
  */
 actual object PlatformImages {
-    private fun codec(data: ByteArray): Codec? = try { Codec.makeFromData(Data.makeFromBytes(data)) } catch (e: Exception) { null }
+    // Skia's objects are native memory behind a small Java one: Java does not see their size and is in no hurry to
+    // collect them, so each made here for a moment is closed at once (`use`).
+    private fun codec(data: ByteArray): Codec? = try { Data.makeFromBytes(data).use { Codec.makeFromData(it) } } catch (e: Exception) { null }
 
-    actual fun bounds(data: ByteArray): Pair<Int, Int>? = codec(data)?.let { it.width to it.height }
+    actual fun bounds(data: ByteArray): Pair<Int, Int>? = codec(data)?.use { it.width to it.height }
 
     actual fun decode(data: ByteArray, sample: Int): Pixels? {
         val c = codec(data) ?: return null
         return try {
-            if (sample <= 1) {
-                val bmp = Bitmap().apply { allocPixels(ImageInfo(c.width, c.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)) }
-                c.readPixels(bmp)
-                fromBitmap(bmp)
-            } else {
-                fromBitmap(subsampled(c, sample))
+            c.use {
+                if (sample <= 1) Bitmap().use { bmp ->
+                    bmp.allocPixels(ImageInfo(c.width, c.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL))
+                    c.readPixels(bmp)
+                    fromBitmap(bmp)
+                } else {
+                    subsampled(c, sample).use(::fromBitmap)
+                }
             }
         } catch (e: Exception) {
             null
@@ -63,7 +68,7 @@ actual object PlatformImages {
 
     // Skia's EncodedOrigin starts with UNUSED (ordinal 0), so TOP_LEFT's ordinal IS the EXIF
     // value 1 (ordinal + 1 mirrored every picture sent from the PC; found 2026-11-29)
-    actual fun orientation(data: ByteArray): Int = codec(data)?.encodedOrigin?.ordinal?.takeIf { it in 1..8 } ?: 1
+    actual fun orientation(data: ByteArray): Int = codec(data)?.use { it.encodedOrigin.ordinal }?.takeIf { it in 1..8 } ?: 1
 
     actual fun webp(p: Pixels, quality: Int): ByteArray = encode(p, EncodedImageFormat.WEBP, quality)
     actual fun png(p: Pixels): ByteArray = encode(p, EncodedImageFormat.PNG, 100)
@@ -73,12 +78,14 @@ actual object PlatformImages {
     actual fun decodeTruncated(prefix: ByteArray, sample: Int): Pixels? = null
 
     actual fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap =
-        raster(p).toComposeImageBitmap()
+        raster(p).use { it.toComposeImageBitmap() }
+
+    actual fun release(b: androidx.compose.ui.graphics.ImageBitmap) = b.asSkiaBitmap().close()
 
     actual fun drawLabel(p: Pixels, text: String, corner: String, heightPx: Float): Pixels {
         val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(p.width, p.height)
         val canvas = surface.canvas
-        canvas.drawImage(raster(p), 0f, 0f)
+        raster(p).use { canvas.drawImage(it, 0f, 0f) }
         val mgr = org.jetbrains.skia.FontMgr.default
         val face = mgr.matchFamilyStyle("Consolas", org.jetbrains.skia.FontStyle.BOLD)
             ?: mgr.matchFamilyStyle("DejaVu Sans Mono", org.jetbrains.skia.FontStyle.BOLD)
@@ -97,7 +104,7 @@ actual object PlatformImages {
         val fill = org.jetbrains.skia.Paint().apply { color = 0xFFFFFFFF.toInt(); isAntiAlias = true }
         canvas.drawTextLine(line, x, y, outline)
         canvas.drawTextLine(line, x, y, fill)
-        return fromBitmap(Bitmap.makeFromImage(surface.makeImageSnapshot()))
+        return surface.use { s -> s.makeImageSnapshot().use { i -> Bitmap.makeFromImage(i).use(::fromBitmap) } }
     }
 
     private fun raster(p: Pixels): Image {
@@ -110,8 +117,7 @@ actual object PlatformImages {
     }
 
     private fun encode(p: Pixels, fmt: EncodedImageFormat, quality: Int): ByteArray {
-        val img = raster(p)
-        return img.encodeToData(fmt, quality)?.bytes ?: throw IllegalStateException("Skia cannot encode $fmt")
+        return raster(p).use { img -> img.encodeToData(fmt, quality)?.use { it.bytes } } ?: throw IllegalStateException("Skia cannot encode $fmt")
     }
 
     /** The bitmap as [Pixels], read in bands of rows: one ByteArray of the whole size beside the

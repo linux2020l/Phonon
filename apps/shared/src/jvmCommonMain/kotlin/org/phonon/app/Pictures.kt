@@ -82,6 +82,8 @@ expect object PlatformImages {
 
     /** The pixels as a Compose picture, to show on screen. */
     fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap
+    /** The memory of a picture made by [imageBitmap] that nothing will draw again: for one made anew many times a second. */
+    fun release(b: androidx.compose.ui.graphics.ImageBitmap)
 
     /** [text] drawn into [corner] ("top-left", "bottom-right", ...): bold monospace,
      *  white with a black outline (it reads on any background), letters [heightPx] tall. */

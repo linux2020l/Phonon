@@ -27,6 +27,9 @@ the older lessons from the protocol work.
   own named thread. A new transmission cancels post-processing.
 - **No unbounded queues, no thread per event, no resource left open.** Receivers are closed
   explicitly; one worker per job keeps only the newest request (`LatestWorker`).
+- **Never leave a native object to Java's collector**: it sees a few bytes of a picture of megabytes. `use { }`, or
+  `PlatformImages.release`. And never call a leak cured from another program than the one people get (E94:
+  `java.exe` was flat, `Phonon.exe` lost 14.6 MB/s).
 - **Never trust a size read from the air before checking it against a cap.** In Rust an
   out-of-memory error is an abort, not an exception: a picture size from a header could
   crash the app remotely. The caps are in PROTOCOL.md (receiver caps, DECISIONS C6b, F4).
@@ -75,6 +78,7 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
 | Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~2 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
 | dav1d updated (DECISIONS E8) | port `keep-partial.patch`, `& $py core/third_party/dav1d/build.py`, then `cargo test --release -p phonon-core --test av1` (README there) | ~3 min | the guard `keep_partial_patch_is_in` green: never ship dav1d without the patch |
+| the window's memory (a change of how it is drawn: Skiko / JVM options, Compose version, endless animation) | `& $py tools/app_memory.py` (from `python/`, after `createDistributable`) | ~1 min | OK: it does not grow |
 | PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable -Pdev` then `& $py ../python/tools/make_shortcut.py --dev` (from `apps/`; "Phonon dev") | ~2 min | the installed app is the new one |
 
 The `verify` skill (`.claude/skills/verify`) picks and runs the rows a change needs (cargo,

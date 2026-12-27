@@ -151,6 +151,7 @@ How to read:
 | E91 | 12-27 | The slow OFDM and M-FSK data in movement | room-qpsk-x3 / -x11 with symbols of 160 ms hold 20 cm/s whole, at 0.1-0.4 dB (B39); by ultrasound OFDM can be brought to 10 cm/s, ultra-fsk64 as it is holds 50, ultra-fsk16 is lost from 2 (simulated) |
 | E92 | 12-27 | Can the receiver tell a movement, and what the link gains by it | the channel's speed of change in radians a second: no still block of 157 over 1.4, 67 of 68 from 10 cm/s on; the frames tell it too, less surely; with steps for movement 20 kB in 77 s for 164 (J15). An echo is not told |
 | E93 | 12-27 | The link when nothing comes of a burst, and its first step | a phone swung all the time: 21 kB in 572-601 s, before in hours or never; both sounding at once 1.3-1.6 times a session before, 0-0.03 now; air-qpsk from 9.9 dB on (J16) |
+| E94 | 12-28 | Where the PC app's 11.4 GB were | the window's Direct3D drawing, ~90 kB a frame, only in the program without a console; by OpenGL flat; the core flat at ~200 MB
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6280,3 +6281,29 @@ room's echo is in it). Median / worst tenth, seconds:
 (Swung all the time in LINK-4.0: without the frames' 12.5 dB, 32 sessions.) room-qpsk-x3 alone would take ~450 s. **Logs**: of 23 asks for what a receipt had just answered 21 came with a silence 4.4-117 s longer than if
 it had been heard, one 0.5 s shorter, one 1.0 longer: that one had been heard. air-qpsk after a frame of 10 dB and more: 27 of 31 bursts nearly whole; below 8 dB one, lost.
 **Left**: a modem for such a movement between room-qpsk-x3 (50 bytes/s) and room-move-qpsk (727); the cure live.
+
+### E94 Where the PC app's 11.4 GB were
+2026-12-28, after run 66: "Phonon exp" open for 90 minutes, a link of 13 among them: 11.45 GB private, the Java heap 26 MB. **Not it** (private memory, silent, a sound file or a partner in the program for the air):
+
+| | |
+|---|---|
+| the core's receiver with a link, the run's two recordings (783 and 860 s) | 193-212 MB, flat; back to 79 when it is dropped |
+| 5 pictures encoded, built, played | 9-15 MB, 48 at the peak |
+| the waterfall's pictures, 3000 rows | up to 0.24 GB of garbage over the start, collected; 0.13 with each closed (I11) |
+| the whole app by `java.exe`: listening; a link with 12 pictures | ~500 MB; ~670 with the partner; flat |
+
+**It**: a copy of the installed program. An empty window with a moving circle, Java's own Direct3D off:
+
+| program | drawing | grows, MB/s | frames/s | processor, % of a core |
+|---|---|---|---|---|
+| `java.exe` | Direct3D, AMD Radeon 780M | 0 | 165 | |
+| `Phonon.exe`, `javaw.exe` | the same | 14.6 | 165 | 51 |
+| `javaw.exe` | ..., no wait for the screen | 27.8 | 307 | 81 |
+| | Direct3D, NVIDIA RTX 5060 | 0 | 165 | 27 |
+| | **OpenGL** | 0.2 | 164 | 28 |
+| | the processor (SOFTWARE_FAST) | 0.3 | 64 | 17 |
+
+The whole app in that copy, a link with pictures at twice the pace: Direct3D +15.8 MB/s; OpenGL 950-1007 MB (the partner in it) from the 160th to the 370th second, level at the end. The program built with I11, `app_memory.py`: +0.02 and
+-0.07 MB/s; told to use Direct3D, +14.8 and exit code 1. Every picture of the leak fits: 13 minutes at 165 frames a second x 90 kB = 11.6 GB.
+**The lesson**: 2d5e84e measured by `java.exe` and called the leak cured. What is measured is the program that is given to people.
+**Left**: why the driver or Windows does so (not ours); other adapters; the link's dot and the listening lamp make 165 frames a second for a slow blink (ROADMAP).

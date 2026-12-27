@@ -270,8 +270,18 @@ fun main() {
             }
             TaskbarProgress(this@Window.window)
             DropArea { PhononMain(about) }
+            if (System.getProperty("phonon.frames") != null) EveryFrame()
         }
     }
+}
+
+/** The window drawn anew at every frame of the screen, as an animation makes it: for python/tools/app_memory.py
+ *  (-Dphonon.frames), which looks whether frames leave memory behind. */
+@androidx.compose.runtime.Composable
+private fun EveryFrame() {
+    var t by remember { mutableStateOf(0L) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) androidx.compose.runtime.withFrameNanos { t = it } }
+    androidx.compose.foundation.Canvas(Modifier) { drawCircle(Color.Transparent, (t % 2).toFloat()) }
 }
 
 /** While something is on air, its share on the window's taskbar button (green, like a
