@@ -90,7 +90,8 @@ impl Ear {
                 st.quiet(now);
             }
             match e {
-                StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, last, more, letters }, way, snr_db, .. }) => {
+                StreamEvent::Rx(Event::Link { frame: Frame::Text { session, n, part, last, more, letters }, way, snr_db, turns, .. }) => {
+                    if *session == st.session() { st.felt(now, *turns); }
                     // (a text whose last frame was lost, and the next one here already)
                     if self.texting.as_ref().is_some_and(|t| (t.session, t.n) != (*session, *n)) { out.extend(self.text_over(now, st)); }
                     let begun = self.begun.take().filter(|t| (t.session, t.n) == (*session, *n)).map(|t| Texting { snr_db: f64::INFINITY, ..t });
@@ -108,10 +109,14 @@ impl Ear {
                         out.extend(self.text_over(now, st));
                     }
                 }
-                StreamEvent::Rx(Event::Link { frame, way, snr_db, .. }) => {
+                StreamEvent::Rx(Event::Link { frame, way, snr_db, turns, .. }) => {
                     let whole = &self.whole;
                     let have = |id: u16| if whole.contains(&id) { Some(Lack::of(0, 0)) } else { memory.lock().lack(id) };
+                    // (of a call the session is ours only after it)
+                    let ours = frame.session() == st.session();
+                    if ours { st.felt(now, *turns); }
                     out.extend(st.frame(now, frame, *way, snr_db.unwrap_or(SNR_UNKNOWN_DB), &have));
+                    if !ours && frame.session() == st.session() { st.felt(now, *turns); }
                 }
                 StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) => {
                     let step = st.ladder().iter().find(|s| s.modem == h.modem);
@@ -152,8 +157,9 @@ impl Ear {
                         if last >= 0 { b.last_block = last; }
                     }
                 }
-                StreamEvent::Rx(Event::Block { block, snr_db, ok, n, .. }) => if let Some(b) = self.hearing.as_mut().filter(|b| self.latest == Some((b.id, true))) {
+                StreamEvent::Rx(Event::Block { block, snr_db, turns, ok, n, .. }) => if let Some(b) = self.hearing.as_mut().filter(|b| self.latest == Some((b.id, true))) {
                     if let Some(s) = b.blocks.step.and_then(|i| st.ladder().get(i)) { b.blocks.snrs.extend(snr_db.map(|v| s.on_frames_scale(v))); }
+                    b.blocks.turns.extend(turns);
                     b.blocks.came += ok;
                     b.blocks.of += n;
                     self.ended |= b.last_block >= 0 && *block >= b.last_block;
@@ -265,7 +271,8 @@ impl Ear {
 mod tests {
     use super::*;
     use crate::header::Layout;
-    use crate::link::{ladders, Config, Frame, State, Tell, KIND_AIR};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::link::{ladders, Config, Frame, Moves, State, Tell, KIND_AIR};
     use crate::packet::{make_image_id, CODEC_FILE};
     use crate::stream::StreamReceiver;
     use crate::tx_stream::TxStream;
@@ -346,7 +353,7 @@ mod tests {
         let mut st = Station::new("Ivan", cfg, 1);
         let call = Frame::Call { session: 9, kind: KIND_AIR, pause: 0, from: "Olha".into(), to: String::new() };
         let mut now = 1.0;
-        let mut say = |now: f64, f: &Frame, st: &mut Station| ear.hear(now, &[StreamEvent::Rx(Event::Link { frame: f.clone(), way: Way::Qpsk, snr_db: Some(9.0), start: ((now - 1.4) * SR) as i64 })], &memory, st);
+        let mut say = |now: f64, f: &Frame, st: &mut Station| ear.hear(now, &[StreamEvent::Rx(Event::Link { frame: f.clone(), way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: ((now - 1.4) * SR) as i64 })], &memory, st);
         say(now, &call, &mut st);
         st.answer(now);
         now = st.due();
@@ -416,7 +423,7 @@ mod tests {
             let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
             let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
             let call = Frame::Call { session: 5, kind, pause: 0, from: "A".into(), to: "b".into() };
-            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Fsk, snr_db: Some(9.0), start: 0 })], &b.rx.memory.clone(), &mut b.st);
+            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Fsk, snr_db: Some(9.0), turns: None, start: 0 })], &b.rx.memory.clone(), &mut b.st);
             b.st.answer(0.0);
             b.says();
             b.hear(&[0.0; 48000]);
@@ -466,7 +473,7 @@ mod tests {
         let s = l[KIND_AIR as usize][4].clone();
         let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
         let (mut ear, memory, mut st) = (Ear::default(), Locked::new(RxMemory::default()), Station::new("B", cfg, 1));
-        let link = |frame: Frame, at: f64| StreamEvent::Rx(Event::Link { frame, way: Way::Qpsk, snr_db: Some(9.0), start: (at * SR) as i64 });
+        let link = |frame: Frame, at: f64| StreamEvent::Rx(Event::Link { frame, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: (at * SR) as i64 });
         ear.hear(2.0, &[link(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }, 0.6)], &memory, &mut st);
         st.answer(2.0);
         let t = st.due();
@@ -532,6 +539,38 @@ mod tests {
             let only = t.spawn(move || one("air-qpsk", 6, 1));
             assert_eq!((two.join().unwrap() >= 2, only.join().unwrap()), (true, 1));
         });
+    }
+
+    /// With sound: a phone in a hand that swings and loses a burst by that says so and asks for a step for it (a swing across the way
+    /// to the partner breaks nothing: no matter then); the same phone at rest does not.
+    #[test]
+    fn a_hand_is_heard() {
+        let l = ladders();
+        let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+        let broken = AtomicUsize::new(0);
+        std::thread::scope(|s| for (swing, seed) in [(0.05, 1), (0.05, 2), (0.05, 3), (0.05, 4), (0.05, 5), (0.0, 1), (0.0, 2)] { let (l, cfg, broken) = (&l, cfg.clone(), &broken); s.spawn(move || {
+            let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
+            let frame = |f: Frame| TxStream::frame(f.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0;
+            let mut noise = crate::channel::Rng::new(seed);
+            let mut hand = |x: Vec<f64>| -> Vec<f64> { crate::channel::hand_in_a_room(&[&[0.0; 4800][..], &x, &[0.0; 48000]].concat(), swing, seed).iter().map(|v| v + 0.003 * noise.normal()).collect() };
+            b.hear(&hand(frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() })));
+            b.st.answer(b.now);
+            b.says();
+            b.hear(&hand(frame(Frame::Ask { session: 5, id: 9, silent: 0 })));
+            b.says();
+            let step = &l[KIND_AIR as usize][5];
+            let object = crate::filedata::wrap(&(0..200 * step.symbol).map(|i| (i * i % 251) as u8).collect::<Vec<_>>(), "a.bin", false, false, false);
+            let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+            let mut p = TxParams::new(&step.modem, Some(&step.fec), None, None).unwrap();
+            (p.end_sound, p.link) = (false, Some(5));
+            b.hear(&hand(TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], 0, 3 * step.per_block, 0).unwrap().collect().unwrap().0));
+            b.hear(&[0.0; 4 * 48000]);
+            let lost = b.ear.heard.as_ref().is_some_and(|h| 2 * h.blocks.came < h.blocks.of);
+            let Frame::Receipt { step, moves, .. } = b.says() else { panic!() };
+            if swing > 0.0 && lost { broken.fetch_add(1, Ordering::Relaxed); assert!(matches!(moves, Moves::Slowly | Moves::Fast) && l[KIND_AIR as usize][step as usize].moves, "{moves:?}, step {step}"); }
+            else if swing == 0.0 { assert!(!lost && moves == Moves::Still && (4..8).contains(&step), "{moves:?}, step {step}"); }
+        }); });
+        assert!(broken.load(Ordering::Relaxed) >= 2, "the case meant: {broken:?}");
     }
 
     /// Run 58: a stranger's picture amid a link was taken for the partner's and got a receipt from both. It is received, and

@@ -530,7 +530,7 @@ mod tests {
     }
 
     fn block(b: i64, ok: usize, n: usize) -> Event {
-        Event::Block { block: b, ok, n, snr_db: Some(20.0), modem: "air-16qam".into(), fec: "ldpc23".into(),
+        Event::Block { block: b, ok, n, snr_db: Some(20.0), turns: None, modem: "air-16qam".into(), fec: "ldpc23".into(),
                        view: Default::default() }
     }
 

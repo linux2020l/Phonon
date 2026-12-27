@@ -913,11 +913,11 @@ def test_link_from_spec():
         assert len(r) == 24 and _sha(r) == stored[f"link_frame_{name}"]["sha256"], name
         return r
     text = lambda s, n: s.encode("koi8_u").ljust(n, bytes(1))
-    frame("call", 0, 3, bytes([1 << 4 | 1]) + text("Оля", 9) + text("Петро", 9))
-    frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([3]))
+    frame("call", 0, 4, bytes([1 << 4 | 1]) + text("Оля", 9) + text("Петро", 9))
+    frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([4]))
     frame("ask", 2, 0, two(0xBEEF) + bytes([12]))
     cells = "".join(str(int(all(not 120 <= p < 150 for p in range(c * 200 // 104, (c + 1) * 200 // 104)))) for c in range(104))
-    receipt = frame("receipt", 3, 4 | 1, two(0xBEEF) + two(37) + bytes([120, 5]) + int(cells, 2).to_bytes(13, "big"))
+    receipt = frame("receipt", 3, 4 | 1, two(0xBEEF) + two(37) + bytes([120, 2 << 4 | 5]) + int(cells, 2).to_bytes(13, "big"))
     frame("text", 6, 1, bytes([7]) + text("як справи?", 18))
     # three messages in one object: 200, 201, 203
     words = "\x05" + chr(0x30 + (200 >> 6)) + chr(0x30 + (200 & 63)) + "Перше\x05друге\x05\x05a third one"

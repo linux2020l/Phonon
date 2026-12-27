@@ -35,12 +35,13 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-3.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-4.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
   coefficients), which 0.7.0 does not read, so it is told so instead of a link in which no picture ever comes. 3: room-qpsk-x7 has symbols half as long (P 20); the version before is still
-  heard in the short room block, and told.
+  heard in the short room block, and told. 4: a receipt says how the channel moves (4), and the air's ladder has two
+  steps for a phone that moves (5).
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
   revisions of one version understand each other.
 
@@ -62,12 +63,14 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
 | 0 call | LINK_VERSION | `pause << 4 \| kind` (1), the caller's name (9), whom it calls (9; empty: anybody) |
 | 1 answer | bit 2 want | `pause << 4 \| step` (1), the answerer's name (9), LINK_VERSION (1, at offset 13) |
 | 2 ask | 0 | object (2), silent (1): seconds since the asker last heard the partner, at most 255 |
-| 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), step (1), map (13) |
+| 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), `moves << 4 \| step` (1), map (13) |
 | 4 goodbye | 0 | - |
 | 5 text, 6 the last piece of a text | bit 2 more, bits 1-0 part | n (1), letters (18) |
 
 - **Names** and text letters: KOI8-U (P 19.5), padded with 0; a name at most 9 letters, one KOI8-U has not is "?".
 - **kind**: the ladder of the session (5). **step**: the ladder's step the partner may send at.
+- **moves** (receipt, 2 bits; the two over them are 0, a receiver does not heed them): how the channel moves by what the receiver heard last: 0 not known, 1 it is still, 2 it moves, 3 it moves fast. For the partner's log
+  and screen; the step that fits is named already.
 - **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
   7, 10 s. Both sides keep the longer of the two.
 - **part**: 0-3, the piece's place in its text. **more** (text): another piece follows in this transmission.
@@ -129,6 +132,10 @@ no such texts shows the words.
 | 5 | narrow-256qam | air-16qam | ultra-room-64qam |
 | 6 | - | air-64qam | ultra-room-256qam |
 | 7 | - | air-256qam | - |
+| 8 | - | room-firm-qpsk | - |
+| 9 | - | room-move-qpsk | - |
+
+Steps 8 and 9 are for a phone that moves (11): over steps 0 and 1 in place of 2-7, slower and faster of the two.
 
 The sender may go slower than it was told (its bursts that brought nothing; one block of a few words, when a sturdier step takes at most 2 s more), never needs to say so: the headers do. Packets of one
 size only add up (108 bytes at the M-FSK and x3 steps, 120 at the others): a receipt counts packets of `symbol` bytes.
@@ -250,12 +257,18 @@ The one who hears chooses: every receipt names the step for the next burst.
    Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
    amount), and M-FSK heard well beside it says nothing against that.
 
+**A phone that moves** (air). Every block and every room-qpsk-x7 frame says how fast its channel changes, in radians a second, by its pilots (`wiener.rs`; the slow OFDM's, whose band is low, times
+1.5); one that looks like noise says nothing. 1.4 and more in two of the last three: it moves; in none of three: it is still. Of a phone that moves
+- the step is one of 0, 1, 8, 9, by the last frame's SNR (a data block's is 10-20 dB too low there), and what came of a burst: 3 and 5 hold;
+- but a step of 2-7 at which the partner's last burst brought more than step 9 can stays.
+With the phone still again the others come back, by the SNR; what was known of the steps before counts no more, either way. The sender told a step of the other set forgets likewise what its bursts brought.
+
 The last few packets can all come and say nothing new (each does once in 2^missing). When the partner answered such a burst itself, not an ask, and names no slower step, the step has not failed.
 
 The sender goes slower than told by a step for every burst that brought nothing, remembers such a step as in 5 unless the receipt names a slower one (then the partner heard that burst and
 decides when the step comes again), and sends a few words (one block) at the sturdiest
 step that takes at most 2 s more. After a faster step brought nothing, the bursts at each of the two slowest steps (air, ultrasound) last at most 15, 30, 45 s, one after
-another: a walk often ends soon. The thresholds are white noise's, measured (`link.rs`, `RADIO`, `AIR`, `ULTRA`): an echo or movement can need more, and 5 is for that.
+another: a walk often ends soon. The thresholds are white noise's, measured (`link.rs`, `RADIO`, `AIR`, `AIR_MOVES`, `ULTRA`): an echo or movement can need more, and 5 is for that.
 
 ## 12. Code, vectors, simulators
 

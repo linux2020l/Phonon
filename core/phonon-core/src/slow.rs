@@ -78,6 +78,8 @@ pub const TONE: f64 = 0.19;
 const FFT: usize = 7680;
 const CP: usize = 960;
 const SYMBOL: usize = FFT + CP;
+/// These lie low (0.5-2.5 kHz), where one and the same movement turns the channel slower: told as a wide band would tell it.
+const LOW: f64 = 1.5;
 
 impl Mode {
     pub fn symbol(&self) -> usize {
@@ -516,7 +518,7 @@ impl Detector {
         let ratio = e.h.iter().zip(&e.error).map(|(h, n)| h.norm_sqr() / n.max(1e-30)).sum::<f64>() / e.h.len() as f64;
         let snr_db = Some(10.0 * (ratio * nc as f64 * 48000.0 / FFT as f64 / 3000.0).log10());
         let start = ((first - cp4) * DECIM as f64).round() as i64;
-        Some(Found { sf: m.sf, block: m.block, start, offset_hz: hz, score: c.score, message, iterations, map: None, points, snr_db })
+        Some(Found { sf: m.sf, block: m.block, start, offset_hz: hz, score: c.score, message, iterations, map: None, points, snr_db, turns: e.turns.map(|t| LOW * t * 48000.0 / SYMBOL as f64) })
     }
 
     /// What no block needs any more: the longest one, and two symbols.

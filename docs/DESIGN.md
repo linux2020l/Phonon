@@ -149,6 +149,7 @@ How to read:
 | E89 | 12-27 | Modems for a phone that moves | echo x Doppler spread is the least share of the signal that learning the channel costs, so movement, echo, speed: two of three. 80 + 30 ms, every 2nd cell a pilot, each codeword in its own part of the band: 5.1 / 4.4 / 3.0 / 2.0 kbit/s at 0 / 10 / 15 / 20 cm/s where today's QPSK gives nothing from 10 on; the same up to 7 kHz loses 0 % at 15 cm/s, 3 % at 20; ultrasound without its tone passes 6 cm/s (simulated; B38) |
 | E90 | 12-27 | The link's frames in movement | room-qpsk-x7 with symbols of 160 ms for 320: 24 of 24 at 20 cm/s (18), 17 at 50 (0), 1 dB more sensitive (J12). A hopping short block (the noncoherent RAKE of room-fsk64's room block) at 16 tones, 2.5 s, or 32, 3.5 s: whole at every speed to 1 m/s, by ultrasound too, where ultra-qpsk-x7 is lost from 6 cm/s (simulated) |
 | E91 | 12-27 | The slow OFDM and M-FSK data in movement | room-qpsk-x3 / -x11 with symbols of 160 ms hold 20 cm/s whole, at 0.1-0.4 dB (B39); by ultrasound OFDM can be brought to 10 cm/s, ultra-fsk64 as it is holds 50, ultra-fsk16 is lost from 2 (simulated) |
+| E92 | 12-27 | Can the receiver tell a movement, and what the link gains by it | the channel's speed of change in radians a second: no still block of 157 over 1.4, 67 of 68 from 10 cm/s on; the frames tell it too, less surely; with steps for movement 20 kB in 77 s for 164 (J15). An echo is not told |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6227,3 +6228,34 @@ x6 as x3, its loss in noise 0.1 dB; x23 0.4 dB, not run moved. A walk (1 m/s) wa
 **4. The room block at SF 4** (16 tones hopping, 8.4 s, 103 bit/s) by ultrasound, taken for ultra-fsk16 (B40): 7 of 7 still; 42 of 42, 42 of 42, 41 of 42 at 10, 50, 100 cm/s; r1 and r2 whole still and at 20 cm/s; r3 3 of 7 and 1 of 7. In white noise (24 blocks a point): 2, 17, 22, 24 at -8.75, -8, -7.25, -6.5 dB; ultra-fsk16 0, 0, 1, 24.
 
 The simulation is not checked against a recording by ultrasound.
+
+### E92 Can the receiver tell a movement, and what the link gains by it
+2026-12-27. **Question** (the author): can the receiver of the two-way link tell why a signal broke (echo, Doppler, a weak signal, noise), and choose the next modem by it? **Method**: E90's room and hand, ~1 movement a
+point and room; the channel estimator (`wiener.rs`) fits per band how fast the early sound and the tail change; its rate over the symbol's length, the median of a block's bands.
+
+**1. The measure.** Blocks told 1.4 rad/s and more:
+
+| | still (5 rooms and noises) | 5 cm/s | 10 cm/s | 20 cm/s |
+|---|---|---|---|---|
+| room-bpsk, room-qpsk, air-qpsk, air-16qam, room-firm, room-move | 0 of 157 | 54 of 63 | 32 of 33 | 35 of 35 |
+| room-qpsk-x7, the link's frame (x 1.5: its band is low) | 2 of 28 | 3 of 7 | 9 of 14 | 6 of 7 |
+| room-qpsk-x3 (x 1.5) | 0 of 28 | 3 of 7 | 10 of 14 | 6 of 7 |
+
+Counted a symbol, one limit had 13 % of the still blocks over it. The tail alone missed a hand beside the speaker (`hand_in_a_room`, +-5 cm once a second: the direct sound is 80 % and turns, the tail weighs 2 %), and a block lost whole
+could say 0: such bands now say nothing.
+
+**2. The SNR amid a movement** (the same noise): air-qpsk 10 dB still, -4 at 5 cm/s, -11 at 20; room-move-qpsk 7.5, -5, -11, though 108 of 108 and 21-40 % of its words come; the frame x7 10, 11, 9, 8. So there the frames' SNR is believed and not the blocks'.
+
+**3. An echo**: the tail's share says "long" of 27 of 48 blocks in the longest room and of 20 of 131 in the others; amid a movement nothing. Not used.
+
+**4. The link** (`link_sim hand 1000`, 20 kB, median / 90 %, s; a hand's movement breaks the data as measured and no frame):
+
+| | 8 dB | 14 dB | 25 dB |
+|---|---|---|---|
+| still, without the steps for movement / with | 99 / 99, the same | 30 / 55, the same | 15 / 15, the same |
+| two thirds of the time moving, spells of 30 s | 126 / 142, 114 / 126 | 120 / 184, 62 / 103 | 55 / 159, 50 / 78 |
+| all the time | 144 / 156, 108 / 127 | 147 / 1146, 82 / 108 | 164 / 175, 77 / 84 |
+
+No link lost in any. Thresholds (`margin db`, 10 % lost, white noise): room-firm-qpsk 4.8 dB, room-move-qpsk 9.2, room-qpsk 5.6.
+
+**Left**: live recordings (the limit first); ultrasound's measure; a sign of the echo.

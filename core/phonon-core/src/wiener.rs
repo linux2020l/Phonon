@@ -109,6 +109,13 @@ impl Likeness {
                    early: v(5) * MS, tail: v(6) * MS }
     }
 
+    /// How fast the channel changes, by its early sound or by a tail that weighs something: beside a speaker the direct sound is
+    /// nearly all there is. None: nothing seems to change, but so much is taken for noise that a fast movement may be in it.
+    fn turns(&self) -> Option<f64> {
+        let rate = if self.tail_share >= 0.05 { self.early_rate.max(self.tail_rate) } else { self.early_rate };
+        (rate > 0.0 || self.noise < 0.3).then_some(rate)
+    }
+
     /// The correlation of two cells `symbols` and `bins` apart, without the noise (1 at 0, 0).
     fn at(&self, symbols: f64, bins: f64, fft_size: usize) -> Complex64 {
         let w = TAU * bins / fft_size as f64;
@@ -296,6 +303,9 @@ pub struct Cells {
     /// of a pilot: |error|^2 of its prediction from the others over the expected one (1 on
     /// average; more on a carrier with a whistle, in a symbol with a click); 0 elsewhere
     pub surprise: Vec<f64>,
+    /// how fast the channel changes, radians a symbol: the median of the bands that can tell it (a phone that moves, a person who
+    /// walks); None: too few can
+    pub turns: Option<f64>,
 }
 
 /// The channel of a block of `n_sym` symbols and carriers `bins`: `x` = each pilot's
@@ -307,7 +317,8 @@ pub fn estimate(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], ff
 /// As [`estimate`], from the pilots `r` says.
 pub fn estimate_with(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], fft_size: usize, r: &Reach) -> Cells {
     let nc = bins.len();
-    let mut out = Cells { h: vec![ZERO; n_sym * nc], error: vec![1e30; n_sym * nc], surprise: vec![0.0; n_sym * nc] };
+    let mut out = Cells { h: vec![ZERO; n_sym * nc], error: vec![1e30; n_sym * nc], surprise: vec![0.0; n_sym * nc], turns: None };
+    let (mut turns, mut all) = (vec![], 0);
     let bands = ((nc as f64 / BAND_CARRIERS as f64).round() as usize).max(1);
     let width = nc.div_ceil(bands).next_multiple_of(r.group);
     let mut step = START;
@@ -316,6 +327,8 @@ pub fn estimate_with(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize
         let b1 = (b0 + width).min(nc);
         let power = fit(x, &windows_of(seen, n_sym, bins, (b0, b1), SPARSE), &mut step, fft_size, r.weak);
         let like = Likeness::of(&step, r.weak);
+        all += 1;
+        turns.extend(like.turns());
         // Cells with the same pattern of pilots around them have the same weights: solved once.
         let mut solved: HashMap<Vec<(i32, i32)>, (Vec<Complex64>, Vec<f64>)> = HashMap::new();
         for s in 0..n_sym {
@@ -376,6 +389,7 @@ pub fn estimate_with(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize
             }
         }
     }
+    out.turns = (3 * turns.len() >= all && all > 0).then(|| crate::ofdm_rx::median(&turns));
     out
 }
 

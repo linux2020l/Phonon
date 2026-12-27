@@ -260,7 +260,7 @@ pub fn vectors() -> Value {
     map(Frame::Answer { session: s, step: 5, pause: 0, want: true, from: "Петро".into() }, "answer");
     map(Frame::Ask { session: s, id: 0xBEEF, silent: 12 }, "ask");
     let here = link::packet_map(200, |i| !(120..150).contains(&i));
-    let receipt = map(Frame::Receipt { session: s, id: 0xBEEF, missing: 37, symbol: 120, step: 5, want: true, last: false, more: true, map: here }, "receipt");
+    let receipt = map(Frame::Receipt { session: s, id: 0xBEEF, missing: 37, symbol: 120, step: 5, moves: phonon_core::link::Moves::Slowly, want: true, last: false, more: true, map: here }, "receipt");
     map(Frame::Text { session: s, n: 7, part: 1, last: true, more: false, letters: mfsk::koi8u_encode("як справи?").unwrap() }, "text");
     let texts = [(200u8, "Перше".to_string()), (201, "друге".to_string()), (203, "a third one".to_string())];
     put("link_texts_object", bytes(link::texts_object(&texts).as_bytes()));

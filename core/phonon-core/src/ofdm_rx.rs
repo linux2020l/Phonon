@@ -132,6 +132,8 @@ pub struct DemodResult {
     pub channel: Vec<Complex64>,
     pub channel_looks: Vec<f64>,
     pub snr_db: Option<f64>,
+    /// how fast the channel changes, radians a second (wiener::Cells::turns): what tells a movement
+    pub turns: Option<f64>,
     /// for the display only
     pub view: Constellation,
 }
@@ -707,7 +709,7 @@ impl OfdmModem {
         //    given (a prior is one value a carrier), for the analog values (their weights are
         //    measured with it), and for the SNR shown. A carrier or a symbol whose pilots surprise
         //    (a whistle, a click) counts less, as in step 3.
-        let mut cell_error: Option<Vec<f64>> = None;
+        let (mut cell_error, mut turns): (Option<Vec<f64>>, _) = (None, None);
         if self.wiener && prior.is_none() && capture.is_none() && any_good {
             let seen_pilot: Vec<bool> = w.iter().map(|&v| v > 0.0).collect();
             let cells = wiener::estimate(&aligned, &seen_pilot, n_sym, &self.carriers, n, ps);
@@ -720,6 +722,7 @@ impl OfdmModem {
                 if pilots > 0.0 { (sum / pilots).max(1.0) } else { 1.0 }
             }).collect();
             cell_error = Some((0..n_sym * nc).map(|i| cells.error[i] * carrier[i % nc] * symbol[i / nc]).collect());
+            turns = cells.turns.map(|t| t * SAMPLE_RATE / sym as f64);
             h = cells.h;
         }
         if let (Some(out), Some(e)) = (block_cells, &cell_error) {
@@ -874,7 +877,7 @@ impl OfdmModem {
         let quality: Vec<f64> = per_bit.chunks(8).map(|c| c.iter().cloned().fold(f64::INFINITY, f64::min)).collect();
         let residual_hz = cpe_rate / (2.0 * std::f64::consts::PI * sym as f64 / SAMPLE_RATE);
         Ok(DemodResult { data, quality, timing_offset, llr, residual_hz, channel: block_channel,
-                         channel_looks: looks, snr_db, view })
+                         channel_looks: looks, snr_db, turns, view })
     }
 }
 

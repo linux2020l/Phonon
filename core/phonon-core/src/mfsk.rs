@@ -1413,6 +1413,8 @@ pub struct Found {
     pub points: Vec<i16>,
     /// a short block's and fsk16's SNR ([`frame_snr_db`]), for the two-way link; None: not measured
     pub snr_db: Option<f64>,
+    /// the slow OFDM's: how fast its channel changed, radians a second (wiener::Cells::turns)
+    pub turns: Option<f64>,
 }
 
 /// The SNR (3 kHz, mean power) of a decoded block: the tones sent against the median of the others (at most a neighbour
@@ -2118,7 +2120,7 @@ impl Detector {
                 return vec![f];
             }
         }
-        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0, map: None, points: vec![], snr_db: None }]
+        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0, map: None, points: vec![], snr_db: None, turns: None }]
     }
 
     /// Candidate c decoded as block b: the block's own frames make no more candidates of
@@ -2152,7 +2154,7 @@ impl Detector {
             let map = symbol_map(frame, &message, self.sf, b);
             let snr_db = if b.is_record() || self.sf == 4 && b == Block::Long || self.sf == 6 && b == Block::Room { self.frame_snr(&message, ta + tb * p_mid(self.sf, b) - base, fa + fb * p_mid(self.sf, b), b) } else { None };
             Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64, offset_hz: fa, score, message,
-                    iterations, map, points: vec![], snr_db }
+                    iterations, map, points: vec![], snr_db, turns: None }
         };
         if echo {
             if b.hops() || self.sf < 6 {

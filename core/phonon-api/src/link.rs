@@ -256,7 +256,7 @@ impl LinkApp {
     pub(crate) fn step(&mut self, now: f64, events: &[StreamEvent], memory: &Locked<RxMemory>) -> Vec<RxEvent> {
         for e in events {
             match e {
-                StreamEvent::Rx(Event::Link { frame, way, snr_db, start }) => {
+                StreamEvent::Rx(Event::Link { frame, way, snr_db, start, .. }) => {
                     // (a call says itself what the link will be)
                     let ultra = if let Frame::Call { kind, .. } = frame { *kind == link::KIND_ULTRA } else { self.ultra() };
                     self.heard_by = way.modem(ultra);

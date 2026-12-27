@@ -133,7 +133,7 @@ impl RxModem {
             RxModem::Fsk(p) => fsk_demodulate_data(samples, start as usize, n_bytes, p, df)
                 .map(|(data, quality, timing_offset, llr)| DemodResult {
                     data, quality, timing_offset, llr, residual_hz: 0.0, channel: vec![],
-                    channel_looks: vec![], snr_db: None,
+                    channel_looks: vec![], snr_db: None, turns: None,
                     view: Default::default(),
                 })
                 .ok_or(()),
@@ -513,7 +513,7 @@ impl SegmentDecoder {
             st.failed += oks.iter().filter(|&&o| !o).count();
             if st.listening {
                 st.events.push(Event::Block { block: b, ok: oks.iter().filter(|&&o| o).count(), n: oks.len(),
-                                              snr_db: d.snr_db, modem: self.names.0.clone(),
+                                              snr_db: d.snr_db, turns: d.turns, modem: self.names.0.clone(),
                                               fec: self.names.1.clone(),
                                               view: std::mem::take(&mut d.view) });
             }

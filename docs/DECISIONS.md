@@ -2364,6 +2364,19 @@ on (`LinkTest.aCallGivenUp` failed by chance). A long call (room-fsk64, 5.5 s) c
 **Rejected**: to wait for the end of every kind of frame, 5.5 s: the receiver tells the kinds apart, and the second rule cures the order.
 **Evidence**: `phonon-api` link::tests::a_call_cut_in_the_middle, 11 cuts in the three kinds: 4 failed before, none now; `link_sim stress 20000`: 0 faults.
 
+### J15. The receiver tells a movement, and has steps for it (2026-12-27, the author)
+**Decision** (LINK-4.0): the receiver measures how fast the channel changes in every OFDM block and room-qpsk-x7 frame. Two of three over 1.4 rad/s: the phone moves. Then the partner is told steps for that,
+room-firm-qpsk (257 bytes/s) or room-move-qpsk (727), over the two slowest, chosen by the frames' SNR and by what comes; three still ones in a row bring the ordinary steps back. The receipt says it in two bits of the
+step's byte that were 0: the frame is no longer.
+**Why**: amid a hand's movement a data block's SNR is told 10-20 dB too low though the noise is the same, so the link fell to room-fsk64 and room-qpsk-x3 (6 and 50 bytes/s) and stayed. The author asked
+whether the receiver can tell movement, echo, a weak signal and noise apart, and choose by it.
+**What can be told and what not**: movement, yes. A weak signal: the SNR, as before. A LONG ECHO, not reliably (27 of 48 blocks, 20 of 131 false in other rooms): not told. Loud noise against a weak
+signal: not measured, and the cure is the same. The two bits over the movement's are left for these.
+**Rules that came of the measurements**: radians a second, not a symbol (the first measure was 13 % false: its limit was another one for each modem); the early sound counts too (beside the speaker there is hardly a tail);
+a band that is all noise says nothing (a fast hand looked still by it).
+**Rejected**: choosing by the partner's word (the one who hears knows more); by ultrasound (its movement steps are the slowest ones already; its measure is not checked): nothing is told there, nor by radio.
+**Evidence**: DESIGN E92; `link::tests::a_phone_that_moves_gets_steps_of_its_own`, `link_ear::tests::a_hand_is_heard` (with sound); simulated only.
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)
