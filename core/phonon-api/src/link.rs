@@ -844,6 +844,32 @@ mod tests {
         assert!(two.iter().all(|a| !told(a).contains(&"linked")));
     }
 
+    /// The sound of a call cut at any moment, in each kind of frame. The partner may read the whole call from its beginning: it hears
+    /// no other frame of that kind before the call would have ended, and a long one it tells after the goodbye. The card goes out.
+    #[test]
+    fn a_call_cut_in_the_middle() {
+        std::thread::scope(|s| for (call, cuts) in [(1, vec![7, 9, 11, 13]), (2, vec![14, 18, 23]), (3, vec![30, 36, 42, 50])] { for cut in cuts { s.spawn(move || {
+            let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(100 * call + cut));
+            // (the shortest pause: a long one alone puts the goodbye behind a short frame)
+            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false }).unwrap(); }
+            two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
+            let sends = |a: &App| a.log.iter().filter(|l| l.contains("say call")).count();
+            talk(&mut two, &mut r, 60.0, |a| sends(&a[0]) == call as usize && a[0].playing);
+            talk(&mut two, &mut r, cut as f64 / 10.0 - 0.05, |_| false);
+            assert!(two[0].playing, "call {call}: over before {cut} tenths");
+            // (what the app does: the sound is stopped, the station told)
+            two[0].rx.link_end().unwrap();
+            two[0].playing = false;
+            two[0].rx.link_sent(0.0).unwrap();
+            let s = talk(&mut two, &mut r, 12.0, |a| a[1].rx.link_view().unwrap().state == "idle" && a[0].log.iter().any(|l| l.contains("say goodbye")) && !a[0].playing);
+            // (and what is told late does not bring it back)
+            talk(&mut two, &mut r, 3.0, |_| false);
+            assert_eq!(two[1].rx.link_view().unwrap().state, "idle", "call {call} cut at {cut} tenths: {:?}", two[1].log);
+            assert!(s < 5.0, "call {call} cut at {cut} tenths: {s} s");
+            assert!(told(&two[1]).iter().filter(|w| **w == "ringing").count() <= 1, "call {call} cut at {cut} tenths: {:?}", two[1].log);
+        }); } });
+    }
+
     /// A computer that is behind the sound says nothing: what waits may be the partner. With the sound all heard, or after
     /// BEHIND_MOST_S, it has its say.
     #[test]

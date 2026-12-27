@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-3.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-3.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
@@ -156,7 +156,7 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
    once, in the call's kind of frame; a later one after the next call.
 5. The caller confirms an answer by its data or by an answer of its own. Until then the called one does not count the link as made.
 6. After a goodbye nobody sends data. A goodbye may be answered by a goodbye (9); that one is not answered.
-7. A goodbye in the session of a call that is not a link yet ends the call, whoever says it. (LINK-1.0 does not heed it while its card is shown; that goes out by itself.)
+7. A goodbye in the session of a call that is not a link yet ends the call, whoever says it. A call of the session of the last goodbye heard is not heeded: a long one that was cut can be told after the goodbye. (LINK-1.0 does not heed it while its card is shown; that goes out by itself.)
 
 ## 9. States and times
 
@@ -173,7 +173,7 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
 
 (*) No link yet: the user sees "Connecting" until the caller is heard, and "does not answer" when 3 answers were not confirmed.
 
-**A call given up** (while calling, or after our answer and before the caller has confirmed it): idle at once, the sound on air is cut, and one goodbye goes out; nobody waits for a reply to it. A
+**A call given up** (while calling, or after our answer and before the caller has confirmed it): idle at once, the sound on air is cut, and one goodbye goes out (in the kind of the frame that was cut: when that frame would have ended, 1.4 s at most, for whoever has read half of it hears no other before); nobody waits for a reply to it. A
 partner that goes on with that session (its answer, its call, a question) is told again, 3 times at the most. The card there goes out and leaves "Missed call"; whoever had answered it reads
 that the caller has stopped. A new call of the same partner takes the place of the card of its last one.
 

@@ -2356,6 +2356,14 @@ takes 1.4 % of a PC's core for 0.8 (audible band, noise only).
 **Rejected**: 32 tones (3.5 s, 3 dB better than 16): a longer second try, and the third kind is there for a weak signal.
 **Evidence**: DESIGN E90, `link_sim stress 6000`: 0 faults; simulated only.
 
+### J14. A call given up amid its sound (2026-12-27, the author)
+**Decision** (LINK-3.1, no frame changed): the sound is cut at once as before, but the goodbye, when it goes in the kind of frame that was cut, begins when that frame would have ended (1.4 s at most).
+A call of the session of the last goodbye heard does not ring.
+**Why**: a call is read from about 60 % of its sound. The receiver that read it heard no other frame of that kind before the call's full length was over, so a goodbye inside it was lost and the card stayed
+on (`LinkTest.aCallGivenUp` failed by chance). A long call (room-fsk64, 5.5 s) cut at 3 or 5 s was told after the goodbye and rang anew.
+**Rejected**: to wait for the end of every kind of frame, 5.5 s: the receiver tells the kinds apart, and the second rule cures the order.
+**Evidence**: `phonon-api` link::tests::a_call_cut_in_the_middle, 11 cuts in the three kinds: 4 failed before, none now; `link_sim stress 20000`: 0 faults.
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

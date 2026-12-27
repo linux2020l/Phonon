@@ -52,9 +52,9 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 3;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 0;
+pub const LINK_REVISION: u8 = 1;
 
-/// "LINK-3.0", beside TX and RX.
+/// "LINK-3.1", beside TX and RX.
 pub fn version() -> String {
     format!("LINK-{LINK_VERSION}.{LINK_REVISION}")
 }
@@ -825,6 +825,10 @@ pub struct Station {
     /// when the state's own act is due; infinite: none
     timer: f64,
     on_air: bool,
+    /// when the last transmission of ours was asked for
+    aired_at: f64,
+    /// the session of the last goodbye heard: a call of it told later was cut on air, or is an older one
+    gone: Option<u16>,
     /// the short text of ours sent before the next burst of our object, and is it on air
     beside: Option<u16>,
     beside_on_air: bool,
@@ -876,7 +880,7 @@ pub struct Station {
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
         Station { name: name.into(), unasked: false, state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
-                  timer: f64::INFINITY, on_air: false, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
+                  timer: f64::INFINITY, on_air: false, aired_at: f64::NEG_INFINITY, gone: None, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None }
     }
 
@@ -1091,9 +1095,12 @@ impl Station {
             // (nobody has heard that there is a link. One goodbye: a card there goes out, an answer on its way is told, and our user is
             // done. Silence left the card there, it was answered, and "linked" stood on it with nobody, run 64)
             (self.goodbyes, self.left, self.quit) = (GOODBYES, true, true);
+            let cut = self.way;
             if calling { self.set_way(self.ways()[0]); }
-            // (an answer of ours that is on air is cut)
-            self.reply = Some((if unsure && !self.on_air { confirmed } else { now }, Frame::Bye { session: self.session }));
+            // A frame of ours that is on air is cut, and half of it is enough to be read. Whoever has read it hears no other of its
+            // kind before it would have ended, and a goodbye inside that time was lost: the card there stayed for half a minute
+            let at = if !self.on_air { if unsure { confirmed } else { now } } else if cut == self.way { now.max(self.aired_at + self.cfg.frame_s + cut.longer_s()) } else { now };
+            self.reply = Some((at, Frame::Bye { session: self.session }));
             return;
         }
         if !linked { return; }
@@ -1130,7 +1137,10 @@ impl Station {
 
     /// A frame of the link, heard at `snr_db`; `have`: what the receiver has of an object, None: nothing.
     pub fn frame(&mut self, now: f64, f: &Frame, way: Way, snr_db: f64, have: &dyn Fn(u16) -> Option<Lack>) -> Vec<Do> {
+        if let Frame::Bye { session } = f { self.gone = Some(*session); }
         if let Frame::Call { session, kind, pause, from, to } = f {
+            // (a long call that was cut can be told after the goodbye that followed it)
+            if self.gone == Some(*session) { return vec![]; }
             return self.called(now, *session, *kind, pause_s(*pause), from, to, way, snr_db);
         }
         if let Frame::Other { session, call, from, to, .. } = f {
@@ -1537,6 +1547,7 @@ impl Station {
     /// Time goes on: call it at [`Station::due`].
     pub fn tick(&mut self, now: f64) -> Vec<Do> {
         if now < self.due() { return vec![]; }
+        self.aired_at = now;
         if let Some((_, f)) = self.reply.take() {
             // the partner's object goes on after this receipt, for minutes perhaps: our short text goes with it, not after
             // all that (the author, 2026-12-25). It stays in the queue until its own receipt is here
