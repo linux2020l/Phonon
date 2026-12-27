@@ -145,6 +145,34 @@ a radio through a cable; SSB.
   apart, as Icom's two-pin plug has them; Kenwood's (Baofeng, AIOC) has the two the other way round and must not go in.
   To measure before a cable is made: the contacts of the Mic jack, its voltage, what keys the transmitter (33 kOhm to
   ground as in Icom's, or 2 kOhm), whether the radio's own PTT button sends the jack's sound.
+  The author's interface (2026-12-27; a proposal by calculation, NOT built yet): a USB sound card, three 600:600 ohm
+  transformers (the radio is wholly apart from the computer's ground), PTT by the tone in the right channel (ROADMAP "PTT
+  tone on the other channel"), the plug and its cord cut from an Icom two-pin headset:
+
+  ```
+  L out --T1-- 10k --+                                      T1, T2, T3: 600:600 ohm audio transformers
+                  [1k trimmer]--wiper-- 1u --+--------> Mic tip (2.5 mm)
+                     |                       |              GND here = the Mic jack's sleeve only
+                    GND                     Rptt            Rptt: 33k (Icom's way) or 2.2k (Cobra's later sets),
+                                             |               to be found: the largest that keys, then half of it
+                                             +--- push button to GND (PTT by hand, beside the transistor)
+                                             C
+  R out --T2-- 1u --+--|>|--+---- 10k ------B  BC547C
+                    |  D2   |                E
+                 D1 ^      1u // 100k        |
+                    |       |                |              D1, D2: BAT85 (Schottky)
+                   GND     GND              GND             1 nF from the Mic tip to GND, at the plug
+
+  Spkr tip, sleeve (3.5 mm) --T3-- 10k --+-- 1u --> card's mic input
+                                        1k
+                                         +--------> card's ground
+  ```
+
+  The same with a ready-made box (the author: ideally only wires to move; NOT tried yet): BTECH APRS-K1 PRO ($39.49: USB-C
+  sound card, keys PTT by itself when there is sound), its Kenwood plug cut off, the Icom headset's put on:
+  its 2.5 tip (speaker) -> Spkr tip; its 2.5 sleeve (ground) -> both sleeves; its 3.5 ring (mic) -> 1u -> Mic tip; its 3.5
+  sleeve (PTT, joined to the 2.5 sleeve to key) -> Rptt -> Mic tip; its 3.5 tip (+V) is left alone, isolated. First see that
+  the radio's two sleeves are one ground. Buyers tell of the transmitter getting into it: ferrite, the box away from the radio.
 
 ## 5. Log (since 2026-11-27; runs 1-13 in history)
 

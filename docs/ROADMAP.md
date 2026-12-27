@@ -1438,6 +1438,9 @@ robust per bit).
 - **Radio by a ready-made cable, nothing to solder** (the author 2026-12-27: neither the author nor the users want to; prices of that day, without delivery). None of these is tried with Phonon yet.
   - Today, any radio: the phone beside it, no cable.
   - Baofeng / Quansheng / Kenwood K1 plug: BTECH APRS-K1 PRO (USB-C sound card, keys PTT by itself when there is sound: nothing to write; one complaint of a tablet that did not key), or AIOC (from $25, open hardware).
+    AIOC can key by the sound itself too (its firmware from v1.3.0: PTT source VPTT, set once from a PC): no COM port needed then.
+  - A pair to test with, nothing to solder (advised to the author 2026-12-27, not decided): two Quansheng UV-K5 (1300-1670 UAH each; not the V3 / K1) with AIOC. M0LTE/quansheng-packet (Apache-2.0) gives that pair a flat
+    audio path, no squelch, sound 16 ms after PTT; packet-net/pdn-soundmodem plans FM OFDM through it (issues 825, 1068: never on the charger during a test, it modulates the carrier).
   - The author's Cobra FRS-100 (HARDWARE_TESTS 4), and Icom handhelds: Digirig Mobile $54.95 + its Icom HT cable $20.95, about $76 for one radio; the seller names the FRS100, from an "unverified" list. Before that is
     bought: an Icom two-pin headset with PTT (TE-S103-I, 185 UAH in Ukraine) shows whether the plug fits and keys the radio.
   - NOT Kenwood's plug in the Cobra: the two jacks have the opposite functions.

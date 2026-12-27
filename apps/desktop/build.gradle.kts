@@ -45,6 +45,10 @@ val copyRustDll by tasks.registering(Sync::class) {   // Sync: an old DLL name d
 compose.desktop {
     application {
         mainClass = "org.phonon.desktop.MainKt"
+        // Java's own old Direct3D 9 drawing is off: beside Skiko's Direct3D, which draws our window, it left
+        // Windows' DXGI objects behind at every frame (~90 kB a frame, 14.5 MB/s at 160 frames/s: 13 GB after
+        // a long session). Skiko's drawing is not touched by this flag, and as fast.
+        jvmArgs += "-Dsun.java2d.d3d=false"
         // "Phonon dev" (-Pdev, the pc-app skill): a test build installed beside a release, as
         // on the phone; its own data and keys, no update check (Platform.desktop.kt). The
         // release (packageMsi, no -Pdev) never has it.
