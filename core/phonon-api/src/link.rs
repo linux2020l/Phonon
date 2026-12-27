@@ -31,6 +31,8 @@ const BURST_S: f64 = 45.0;
 /// How late a reply can be told: the receiver's own 0.1 s for a frame, and the sound cards' buffers on both sides. (Near the
 /// threshold it takes up to 2 s: then an ask may meet the late reply, and it is asked again.)
 const DECODE_S: f64 = 0.7;
+/// What is due is put off for sound that waits, but not longer than this.
+const BEHIND_MOST_S: f64 = 30.0;
 /// The longest text that goes in fsk16's frames: by air OFDM is faster over two of them (a one-block burst 4.1-4.9 s), by
 /// radio over three (narrow 5.2-8.2 s).
 const TEXT_FRAMES_AIR: usize = 2;
@@ -177,6 +179,8 @@ pub(crate) struct LinkApp {
     /// from an order until its sound is over
     sending: bool,
     deaf_until: f64,
+    /// the sound recorded and not fed yet (Receiver::link_behind)
+    behind_s: f64,
     incoming: Option<u16>,
     coming: Coming,
     /// the object whose header was heard last, and the messages of the one that came whole last (link::texts_of_object)
@@ -230,7 +234,7 @@ impl LinkApp {
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
         Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
-                     bursts: 0, order: None, sending: false, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_id: 0, words: None, heard_by: "", shown: LinkView::default(), log: vec![] })
+                     bursts: 0, order: None, sending: false, behind_s: 0.0, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_id: 0, words: None, heard_by: "", shown: LinkView::default(), log: vec![] })
     }
 
     /// Its sound is in the ultrasonic band.
@@ -280,7 +284,11 @@ impl LinkApp {
             let left = h.lack.map_or("nothing of it".to_string(), |l| if l.missing == 0 { "whole".into() } else { format!("missing {} of {} B", l.missing, l.symbol) });
             self.log.push((now, format!("heard a burst of {:04x}: {left}; {} of {} codewords; on a frame's scale {}", h.id, h.blocks.came, h.blocks.of, snr_words(&h.blocks.snrs))));
         }
-        if self.st.due() <= now { todo.extend(self.st.tick(now)); }
+        // (sound that still waits to be decoded may be the partner speaking: run 64's PC was up to 15 s behind, and spoke over it. Not
+        // for ever: a computer that never catches up still has its say)
+        let due = self.st.due();
+        let waits = self.behind_s > link::BEHIND_S && now < due + BEHIND_MOST_S;
+        if due <= now && !waits { todo.extend(self.st.tick(now)); }
         let mut out = vec![];
         for d in todo {
             match d {
@@ -646,6 +654,11 @@ impl Receiver {
         Ok(tx.play(sound(&order, &settings, ultra, session)?, speaker, level))
     }
 
+    /// So much sound is recorded and not fed yet (told before every piece): meanwhile the station says nothing.
+    pub fn link_behind(&self, behind_s: f64) {
+        self.with_link(|link, _, _| if let Some(l) = link { l.behind_s = behind_s; })
+    }
+
     /// That sound is over, or could not be played. `behind_s`: the sound recorded and not fed yet (our own is in it).
     pub fn link_sent(&self, behind_s: f64) -> Result<LinkView> {
         self.link(|l, now| {
@@ -828,6 +841,28 @@ mod tests {
         talk(&mut two, &mut r, 60.0, |a| told(&a[1]).iter().filter(|w| **w == "missed").count() == 2 && a.iter().all(|a| !a.playing));
         assert_eq!(two[1].news.last().map(|n| (n.what, n.id)), Some(("missed", 1)));
         assert!(two.iter().all(|a| !told(a).contains(&"linked")));
+    }
+
+    /// A computer that is behind the sound says nothing: what waits may be the partner. With the sound all heard, or after
+    /// BEHIND_MOST_S, it has its say.
+    #[test]
+    fn nothing_is_said_while_sound_waits() {
+        for most in [8.0, BEHIND_MOST_S + 5.0] {
+            let a = app("Olha", true);
+            a.rx.link_behind(3.0);
+            a.rx.link_call("Ivan", link::KIND_AIR).unwrap();
+            let mut said = None;
+            for i in 0.. {
+                let t = i as f64 * 0.1;
+                if t > 60.0 || said.is_some() { break; }
+                if most < 10.0 && t > most { a.rx.link_behind(0.1); }
+                a.rx.feed(&[0.0; STEP]);
+                a.rx.clone().catch_up(&mut || Ok(())).unwrap();
+                while let Some(e) = a.rx.next_event() { if matches!(e, RxEvent::LinkSend { .. }) { said = Some(t); } }
+            }
+            let said = said.expect("it calls");
+            assert!((most.min(BEHIND_MOST_S) - 0.2..most + 1.0).contains(&said), "{said} s, not {most}");
+        }
     }
 
     /// Messages that wait go together, with one receipt: a few words in frames, more as an object. One taken away in time

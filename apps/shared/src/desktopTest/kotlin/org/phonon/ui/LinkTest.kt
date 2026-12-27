@@ -546,6 +546,19 @@ class LinkTest : RxRig() {
         p.rx.close()
     }
 
+    /** Run 64: the receiver was behind the sound, and the station spoke over what waited. It speaks when all of it is heard. */
+    @Test
+    fun silentWhileSoundWaits() {
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        // (six seconds recorded in no time; in the recorder's pieces, for one piece is taken whole however long it is)
+        repeat(60) { mic.give(ByteArray(2 * TICK)) }
+        until("the call") { LinkModel.sending }
+        // (a line: the clock, the seconds of sound heard, the words)
+        val said = File(home, "links").listFiles()!!.single().readLines().first { "say call" in it }.split(Regex("\\s+"))[1].toDouble()
+        assertTrue(said > 5.0, "$said s")
+    }
+
     /** What did not arrive waits for its partner; a listening that ends says so of it. */
     @Test
     fun aPartnerGone() {

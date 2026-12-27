@@ -129,6 +129,7 @@ replaced (text kept at the end).
 | J8 | Silence does not end a link | experimental (0.7.0) | 2026-12-26 |
 | J9 | A call given up is told; no link before the caller confirms | experimental | 2026-12-27 |
 | J10 | A frame without a reply: the short kind once more, then the long one | experimental | 2026-12-27 |
+| J11 | Not over what is not heard yet: late frames, a late receiver | experimental | 2026-12-27 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
@@ -2250,6 +2251,17 @@ in the second kind, one try in the first is enough.
 48 s (31 before), amid an echo 40 (22); one side in an echo and the other walking, 95.4 % of the pictures arrive (97.3). Where nothing disturbs, nothing changes.
 **Rejected for now**: one try in the short kind for the call only, two within a link.
 **Evidence**: `link_sim kinds` and `stress`: VERSIONS, LINK-1.1.
+
+### J11. Not over what is not heard yet (2026-12-27, the author)
+**Decision** (LINK-1.2): (1) the short room block is told up to 2 s after its end, the other frames within 0.7: the wait for a reply and the silence while one is being heard count that. (2) A receiver
+more than 0.5 s behind the sound says nothing until it has caught up, 30 s at the most; the log says what held it. (3) The last few packets of an object that came and said nothing new are not
+a failure of their step.
+**Why**: run 64: 5 collisions in 51 transmissions, 3 of them with the PC up to 15 s behind, one a question said into the end of a slow receipt; and 12 kB by narrow-qpsk in 107 s instead of 27.
+**From others**: Mercury does not answer a frame decoded too late. Ours is answered, but not before the rest is heard: a late reply still saves the partner's question.
+**Rejected**: timers for the caller only (Mercury): it would slow a talk; 4 spare packets instead of 1: +3 s for the last packets of every object, and GF(256) is to do it for nothing.
+**Price**: none found. A phone that never catches up speaks 30 s late.
+**Evidence**: `link_sim late 3000`, a talk of 5 minutes with a picture and 8 texts. Amid motion: 3.2 collisions (17.6 before), the last text after 103 s (255), links lost 0.2 % (2.0); with a computer up to
+15 s behind besides: 3.8 (22.0), 128 s (329), 0.4 % (9.4). On a good channel 1.0 (1.4); up to 15 s behind 2.3 (4.9). `kinds`, `texts` and `stress 6000`: no worse, 0 faults. (3) alone: unit tests only.
 
 ## Superseded
 

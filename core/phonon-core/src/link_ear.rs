@@ -103,7 +103,7 @@ impl Ear {
                     if *more {
                         // (near the threshold a frame is told up to 2 s late)
                         t.until = now + block_s + 2.0;
-                        st.busy(now + block_s);
+                        st.busy(now + block_s + way.late_s());
                     } else {
                         out.extend(self.text_over(now, st));
                     }
@@ -170,7 +170,10 @@ impl Ear {
                     self.is_whole(*image_id);
                     self.over(*image_id);
                 }
-                StreamEvent::Rx(Event::Hint { start, end, .. }) => if *start as f64 / SR > self.framed - 0.1 { st.busy((*end as f64 / SR + late_s(st.kind())).min(now + HINT_MAX_S)) },
+                StreamEvent::Rx(Event::Hint { modem, start, end, .. }) => if *start as f64 / SR > self.framed - 0.1 {
+                    let hop = if modem.ends_with(Way::Hop.modem(false)) { Way::Hop.late_s() } else { 0.0 };
+                    st.busy((*end as f64 / SR + late_s(st.kind()) + hop).min(now + HINT_MAX_S))
+                },
                 // (the end of a transmission before the one being heard: its post-processing gives way to the new header and may be told
                 // after it. Taken for the new one's end, a receipt goes out over the partner's burst: that is how run 64's log
                 // reads, though a replay of its recording did not show it)

@@ -511,11 +511,26 @@ object LinkModel {
     internal fun begun(r: CoreReceiver) {
         rx = r
         fed = 0.0
+        behind = 0.0
         stopAt = Double.POSITIVE_INFINITY
         ending = false
         LinkLog.next()
         tried { open(r) }
     }
+
+    /** How far behind the receiver was told to be. */
+    private var behind = 0.0
+
+    /** Before each piece of sound: [waits] seconds more of it are recorded already. The station does not speak over what it has not
+     *  heard yet (run 64: a PC 15 s behind). */
+    internal fun behind(r: CoreReceiver, waits: Double) {
+        val s = if (waits < 0.3) 0.0 else waits
+        if (s != behind) { behind = s; r.linkBehind(s) }
+    }
+
+    /** What a piece of [piece] seconds cost when the receiver is more than a second behind: which part of our work held it. */
+    internal fun slow(waits: Double, piece: Double, feed: Double, link: Double, status: Double) =
+        LinkLog.line(fed, String.format(java.util.Locale.US, "BEHIND by %.1f s: a piece of %.2f s took the receiver %.2f s, the link %.2f, the status %.2f", waits, piece, feed, link, status))
 
     /** After each piece of sound given to [r], [seconds] in all. */
     internal fun turn(r: CoreReceiver, seconds: Double) {

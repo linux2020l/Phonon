@@ -368,6 +368,9 @@ class CoreReceiver(private val listener: RxListener) {
     fun linkTake(tx: CoreTransmitter, speaker: String, level: Double): SignalInfo =
         CoreJson.decodeFromString(Core.rxCallStr(handle, "link_take", Core.json(arrayOf(tx.handle, speaker, level))))
 
+    /** So much sound is recorded and not fed yet: the station says nothing until it is heard. Told before a piece is fed. */
+    fun linkBehind(behindS: Double) { Core.rxCallStr(handle, "link_behind", Core.json(arrayOf(behindS))) }
+
     /** That sound is over, or was not played; [behindS]: the sound recorded up to its end and not fed yet. */
     fun linkSent(behindS: Double): LinkView = link("link_sent", behindS)
 

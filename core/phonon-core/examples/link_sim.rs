@@ -82,9 +82,19 @@ struct Path {
     motion: f64,
     spell_s: f64,
     alike: f64,
+    /// now and then a station's computer gives the receiver no time, for up to so long (0: never); then the sound that waits is
+    /// decoded [`CATCH_UP`] times faster than it came
+    stall_s: f64,
+    /// nothing is said while more than BEHIND_S of sound waits
+    hold: bool,
 }
 
-const STILL: Path = Path { snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, spell_s: 30.0, alike: 1.0 };
+const STALL_EVERY_S: f64 = 60.0;
+const CATCH_UP: f64 = 4.0;
+/// The hopping frame is told up to so much later than the others (13 frames of run 64: 0.1 .. 2.0 s after their end).
+const HOP_TOLD_S: f64 = 1.6;
+
+const STILL: Path = Path { stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, spell_s: 30.0, alike: 1.0 };
 /// What the robust QPSK's frame needs more than M-FSK's of the same transmitter (3 dB of it the lower mean).
 const QPSK_NEED_DB: f64 = 3.5;
 /// ... and the hopping one (its bench, 2026-12-25: 4 of 4 at -12 dB, 2 of 4 at -14), seen to begin so long after its start.
@@ -115,7 +125,42 @@ enum What {
 
 /// `last`: its sender is free after it (a receipt with a text after it is two of these)
 #[derive(Clone, Debug)]
-struct OnAir { from: usize, start: f64, end: f64, what: What, last: bool }
+struct OnAir {
+    from: usize, start: f64, end: f64, what: What, last: bool,
+    /// its sender hears nothing from here on: earlier than `start` when sound still waited
+    deaf: f64,
+}
+
+/// A station's clock is the sound its receiver was given. When (by the wall) it was given none, and for how long.
+#[derive(Default)]
+struct Stalls(Vec<(f64, f64)>);
+
+impl Stalls {
+    fn new(seed: u64, most: f64) -> Stalls {
+        let (mut r, mut t, mut v) = (Rng::new(seed), 0.0, vec![]);
+        while most > 0.0 && t < 5000.0 {
+            let s = 0.5 + (most - 0.5) * r.uniform();
+            t += (0.5 + r.uniform()) * STALL_EVERY_S;
+            v.push((t, s));
+            t += Self::over(s);
+        }
+        Stalls(v)
+    }
+    /// From a stall's begin until nothing waits any more.
+    fn over(s: f64) -> f64 { s * CATCH_UP / (CATCH_UP - 1.0) }
+    fn at(&self, t: f64) -> Option<(f64, f64)> { self.0.iter().copied().find(|&(from, s)| from <= t && t < from + Self::over(s)) }
+    /// The station's time at `t` by the wall.
+    fn heard(&self, t: f64) -> f64 { self.at(t).map_or(t, |(from, s)| from + CATCH_UP * (t - from - s).max(0.0)) }
+    /// When the sound of `t` is decoded.
+    fn wall(&self, t: f64) -> f64 { self.at(t).map_or(t, |(from, s)| from + s + (t - from) / CATCH_UP) }
+    /// When what is asked of the station at `t` is done.
+    fn free(&self, t: f64) -> f64 { self.at(t).map_or(t, |(from, s)| t.max(from + s)) }
+    /// When the station, whose time to speak is `due`, does.
+    fn speaks(&self, due: f64, hold: bool) -> f64 {
+        let t = self.wall(due);
+        match self.at(t) { Some((from, s)) if hold && t - self.heard(t) > link::BEHIND_S => from + Self::over(s), _ => t }
+    }
+}
 
 /// What a user does and when.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,6 +192,7 @@ struct World {
     r: Rng,
     air: Vec<OnAir>,
     off: [f64; 2],
+    stalls: [Stalls; 2],
     /// the objects' bytes by id
     bytes: BTreeMap<u16, usize>,
     /// (object, packet size) -> its receiver's fountain decoder (the numbers alone, a byte for each packet), kept from one
@@ -190,6 +236,7 @@ impl World {
     }
 
     fn doing(&mut self, who: usize, now: f64, dos: Vec<Do>, heard: &mut Vec<(usize, Tell)>) {
+        let deaf = self.stalls[who].heard(now);
         for d in dos {
             let (what, secs) = match d {
                 Do::Tell(t) => {
@@ -208,8 +255,8 @@ impl World {
                     if self.trace { println!("{now:8.1} {} -> {:?} and a text, {:.1} s", self.st[who].name, f, 3.0 * secs); }
                     self.out.transmissions += 1;
                     self.out.air_s += secs;
-                    self.air.push(OnAir { from: who, start: now, end: now + secs, what: What::Frame(f, way), last: false });
-                    self.air.push(OnAir { from: who, start: now + secs, end: now + 3.0 * secs, what: What::Text { id, way }, last: true });
+                    self.air.push(OnAir { from: who, start: now, end: now + secs, what: What::Frame(f, way), last: false, deaf });
+                    self.air.push(OnAir { from: who, start: now + secs, end: now + 3.0 * secs, what: What::Text { id, way }, last: true, deaf });
                     continue;
                 }
                 Do::Data { id, packets, step, fresh } => {
@@ -226,7 +273,7 @@ impl World {
             if self.air.iter().any(|a| a.from == who && a.end > now) { self.out.fault = Some(format!("{who} starts at {now:.1} while it transmits")); }
             self.out.transmissions += 1;
             self.out.air_s += secs;
-            self.air.push(OnAir { from: who, start: now, end: now + secs, what, last: true });
+            self.air.push(OnAir { from: who, start: now, end: now + secs, what, last: true, deaf });
         }
     }
 }
@@ -250,14 +297,14 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
     let mut r = Rng::new(seed);
     let fade = Fade::new(&path, &mut r);
     let mut w = World { st: [Station::new("A", cfg.clone(), seed * 2 + 1), Station::new("B", Config { turn_s: path.turn_b, ..cfg.clone() }, seed * 2 + 2)], cfg: cfg.clone(), path, fade, r,
-                        air: vec![], off: [f64::INFINITY; 2], bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), session: 0, out: Outcome::default(), trace, seed };
+                        air: vec![], off: [f64::INFINITY; 2], stalls: [Stalls::new(seed ^ 0x1A6 << 32, path.stall_s), Stalls::new(seed ^ 0x1A7 << 32, path.stall_s)], bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), session: 0, out: Outcome::default(), trace, seed };
     // events that are not a station's own: 0 tap, 1 transmission ends, 2 its receiver has told, 3 its header is heard, 4 the card's answer
-    let mut events: Vec<(f64, u8, usize)> = taps.iter().enumerate().map(|(i, t)| (t.0, 0, i)).collect();
+    let mut events: Vec<(f64, u8, usize)> = taps.iter().enumerate().map(|(i, t)| (w.stalls[t.1].free(t.0), 0, i)).collect();
     let mut received: Vec<(usize, u16, u16)> = vec![]; // (who, session, object: a session that broke off can tell it again)
     let mut now = 0.0;
     for _ in 0..200_000 {
         let next = events.iter().enumerate().min_by(|a, b| a.1 .0.total_cmp(&b.1 .0)).map(|(i, e)| (e.0, i));
-        let own = (0..2).filter(|&i| now < w.off[i]).map(|i| (w.st[i].due(), i)).min_by(|a, b| a.0.total_cmp(&b.0));
+        let own = (0..2).filter(|&i| now < w.off[i]).map(|i| (w.stalls[i].speaks(w.st[i].due(), path.hold), i)).min_by(|a, b| a.0.total_cmp(&b.0));
         let (t_event, t_own) = (next.map_or(f64::INFINITY, |e| e.0), own.map_or(f64::INFINITY, |o| o.0));
         if t_event.is_infinite() && t_own.is_infinite() {
             w.out.end = now;
@@ -275,7 +322,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
             now = now.max(t_own);
             let i = own.expect("finite").1;
             if now < w.off[i] {
-                let d = w.st[i].tick(now);
+                let d = w.st[i].tick(w.stalls[i].heard(now).max(w.st[i].due()));
                 w.doing(i, now, d, &mut tells);
             }
         } else {
@@ -284,28 +331,33 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
             match kind {
                 0 => {
                     let (_, who, tap) = taps[i];
+                    let heard = w.stalls[who].heard(now);
                     if now >= w.off[who] { continue; }
                     let partner = w.st[1 - who].name.clone();
                     if trace { println!("{now:8.1} {} user: {tap:?}", w.st[who].name); }
                     match tap {
-                        Tap::Call => w.st[who].call(now, &partner, link_kind),
+                        Tap::Call => w.st[who].call(heard, &partner, link_kind),
                         Tap::Send(b) => {
                             // (the link has closed by itself: the object waits for the next call, no fault)
                             w.out.after_end |= w.out.linked_at > 0.0 && w.st[who].state == State::Idle;
                             let id = (1 + who as u16) << 8 | i as u16;
                             w.bytes.insert(id, b);
-                            if b < TEXT_BYTES { w.st[who].send_text(now, id) } else if b < WORDS_BYTES && id % 3 == 0 { w.st[who].send_words(now, id, b, false) } else { w.st[who].send(now, id, b, false) }
+                            if b < TEXT_BYTES { w.st[who].send_text(heard, id) } else if b < WORDS_BYTES && id % 3 == 0 { w.st[who].send_words(heard, id, b, false) } else { w.st[who].send(heard, id, b, false) }
                         }
-                        Tap::End => w.st[who].end(now),
+                        Tap::End => w.st[who].end(heard),
                         Tap::Off => w.off[who] = now,
                     }
                 }
-                1 => { let a = w.air[i].from; if now < w.off[a] { w.st[a].sent(now); } }
+                1 => { let a = w.air[i].from; if now < w.off[a] { w.st[a].sent(w.air[i].end); } }
                 2 => {
                     let a = w.air[i].clone();
                     let to = 1 - a.from;
-                    let over = w.air.iter().any(|b| b.from == to && b.start < a.end && b.end > a.start);
-                    if over { w.out.collisions += 1; }
+                    let over = w.air.iter().any(|b| b.from == to && b.deaf < a.end && b.end > a.start);
+                    let heard_at = w.stalls[to].heard(now);
+                    if over {
+                        w.out.collisions += 1;
+                        if trace { println!("{now:8.1}    not heard, both spoke: {:?} of {}", a.what, w.st[a.from].name); }
+                    }
                     if now >= w.off[to] || a.end > w.off[a.from] || over || w.r.uniform() < w.path.drop { continue; }
                     let d = match a.what {
                         What::Frame(f, way) => {
@@ -318,7 +370,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let of = |id: u16| if whole.contains(&id) { Some(Lack::of(0, 0)) } else {
                                 front.get(&id).map(|&symbol| { let d = &have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
                             };
-                            w.st[to].frame(now, &f, way, guess, &of)
+                            w.st[to].frame(heard_at, &f, way, guess, &of)
                         }
                         What::Text { id, way } => {
                             let snr = w.snr(to, (a.start + a.end) / 2.0);
@@ -327,7 +379,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let again = w.whole.contains(&id);
                             if heard == 2 { w.whole.insert(id); }
                             let (session, guess) = (w.st[a.from].session(), snr + 1.5 * w.r.normal());
-                            w.st[to].text(now, session, id, (2 - heard, 0), way, guess, again)
+                            w.st[to].text(heard_at, session, id, (2 - heard, 0), way, guess, again)
                         }
                         What::Data { id, first, packets, step } => {
                             let s = cfg.ladders[link_kind as usize][step].clone();
@@ -349,7 +401,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let lack = if w.whole.contains(&id) { Some(Lack::of(0, 0)) } else {
                                 w.front.get(&id).map(|&symbol| { let d = &w.have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
                             };
-                            w.st[to].data(now, id, lack, &Blocks { step: Some(step), snrs, came: good.iter().filter(|g| **g).count(), of: good.len() })
+                            w.st[to].data(heard_at, id, lack, &Blocks { step: Some(step), snrs, came: good.iter().filter(|g| **g).count(), of: good.len() })
                         }
                     };
                     w.doing(to, now, d, &mut tells);
@@ -357,12 +409,14 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                 3 => {
                     let a = &w.air[i];
                     let to = 1 - a.from;
+                    let now = w.stalls[to].heard(now);
                     let way = if let What::Frame(_, w) | What::Text { way: w, .. } = a.what { w } else { Way::Fsk };
+                    let hop_late = if way == Way::Hop { link::HOP_LATE_S } else { 0.0 };
                     let until = match a.what {
                         What::Data { .. } => a.end + DATA_TOLD_S,
                         // (seen to begin, then its first frame told: it says that another one follows)
-                        What::Text { .. } if now > a.start + late + way_s(way) => a.end + FRAME_TOLD_S,
-                        _ => a.start + way_s(way) + FRAME_TOLD_S,
+                        What::Text { .. } if now > a.start + late + way_s(way) => a.end + FRAME_TOLD_S + hop_late,
+                        _ => a.start + way_s(way) + FRAME_TOLD_S + hop_late,
                     };
                     let snr = w.snr(to, now);
                     // (the robust QPSK's frames are not seen to begin)
@@ -370,25 +424,27 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     let passes = matches!(w.air[i].what, What::Data { .. }) || (way != Way::Qpsk || !first) && w.frame_passes(to, start, 99.0, way);
                     let a = &w.air[i];
                     let seen = matches!(a.what, What::Data { .. }) || passes && snr > if now > a.start + late + way_s(way) { FRAME_NEED_DB } else if way == Way::Hop { HOP_HINT_NEED_DB } else { HINT_NEED_DB };
-                    if seen && !w.air.iter().any(|b| b.from == to && b.end > a.start && b.start < now) { w.st[to].busy(until + late); }
+                    if seen && !w.air.iter().any(|b| b.from == to && b.end > a.start && b.deaf < now) { w.st[to].busy(until + late); }
                 }
-                _ => w.st[i].answer(now),
+                _ => { let t = w.stalls[i].heard(now); w.st[i].answer(t) }
             }
         }
         for a in n_air..w.air.len() {
             let (start, end, data) = (w.air[a].start, w.air[a].end, matches!(w.air[a].what, What::Data { .. }));
-            if w.air[a].last { events.push((end, 1, a)); }
-            events.push((end + late + if data { DATA_TOLD_S } else { FRAME_TOLD_S } - 0.01, 2, a));
-            if data { events.push((start + late + 1.5, 3, a)); } else {
+            let (own, to) = (&w.stalls[w.air[a].from], &w.stalls[1 - w.air[a].from]);
+            if w.air[a].last { events.push((own.free(end), 1, a)); }
+            let hop = matches!(w.air[a].what, What::Frame(_, Way::Hop) | What::Text { way: Way::Hop, .. });
+            let hop_told = if hop { HOP_TOLD_S * Rng::new(seed ^ (a as u64) << 24 ^ 0x40B).uniform() } else { 0.0 };
+            events.push((to.wall(end + late + if data { DATA_TOLD_S } else { FRAME_TOLD_S + hop_told } - 0.01), 2, a));
+            if data { events.push((to.wall(start + late + 1.5), 3, a)); } else {
                 // (a hopping frame's first array is as long as 7 of its symbols: seen later)
-                let hop = matches!(w.air[a].what, What::Frame(_, Way::Hop) | What::Text { way: Way::Hop, .. });
-                events.push((start + late + if hop { HOP_HINT_S } else { HINT_S }, 3, a));
+                events.push((to.wall(start + late + if hop { HOP_HINT_S } else { HINT_S }), 3, a));
             }
-            if let What::Text { way, .. } = w.air[a].what { events.push((start + late + way_s(way) + FRAME_TOLD_S, 3, a)); }
+            if let What::Text { way, .. } = w.air[a].what { events.push((to.wall(start + late + way_s(way) + FRAME_TOLD_S), 3, a)); }
         }
         for (who, t) in tells {
             match &t {
-                Tell::Ringing(_) => if let Some(s) = answer_s { events.push((now + s, 4, who)); },
+                Tell::Ringing(_) => if let Some(s) = answer_s { events.push((w.stalls[who].free(now + s), 4, who)); },
                 Tell::Linked(_) => if w.out.linked_at == 0.0 { w.out.linked_at = now; },
                 Tell::NoAnswer => w.out.no_answer = true,
                 Tell::Lost => w.out.lost += 1,
@@ -515,6 +571,28 @@ fn texts(n: usize, one: Option<usize>) {
     }
 }
 
+/// A talk of five minutes through the air as in the app, a picture in it, on computers that now and then have no time for the receiver.
+fn late(n: usize, one: Option<usize>) {
+    println!("20 kB and 8 short texts in 5 minutes: all delivered, links lost, collisions and transmissions a session, seconds to the last one from its tap (median / 90 %)");
+    for (channel, motion) in [("a good channel", 0.0), ("motion all the time", 1.0)] {
+        for (name, stall_s, hold) in [("never behind", 0.0, true), ("up to 5 s behind, speaks", 5.0, false), ("up to 5 s behind, waits", 5.0, true), ("up to 15 s behind, speaks", 15.0, false), ("up to 15 s behind, waits", 15.0, true)] {
+            let cfg = Config { ways: vec![link::ways()[1]], ladders: vec![link::ladders()[1].clone()], ..config(vec![], 0.5, 45.0) };
+            let v = on_all_cores(one.map_or(n, |_| 1), |i| {
+                let i = one.unwrap_or(i);
+                let mut r = Rng::new(31_000 + i as u64);
+                let mut taps = vec![(0.0, 0, Tap::Call), (40.0, i % 2, Tap::Send(20_000))];
+                taps.extend((0..8).map(|q| (40.0 + 260.0 * r.uniform(), q % 2, Tap::Send(20))));
+                let last = taps.iter().fold(0.0, |m, t| f64::max(m, t.0));
+                let o = session(&cfg, Path { snr: [20.0; 2], motion, stall_s, hold, turn_b: 0.5, ..STILL }, &taps, Some(2.5), 31_000 + i as u64, one.is_some());
+                (o.delivered[0] + o.delivered[1] == 9, o.lost, o.collisions, o.transmissions, o.delivered_at[0].max(o.delivered_at[1]) - last)
+            });
+            let ok: Vec<f64> = v.iter().filter(|v| v.0).map(|v| v.4).collect();
+            let mean = |f: &dyn Fn(&(bool, usize, usize, usize, f64)) -> usize| v.iter().map(f).sum::<usize>() as f64 / v.len() as f64;
+            println!("  {channel:20} {name:26} {:5.1} %  lost {:5.3}  collisions {:5.2} of {:5.1}   {:4.0} / {:4.0} s", 100.0 * ok.len() as f64 / v.len() as f64, mean(&|v| v.1), mean(&|v| v.2), mean(&|v| v.3), part(&ok, 0.5), part(&ok, 0.9));
+        }
+    }
+}
+
 /// The two kinds of frame against one alone, where echo and motion come and go.
 fn kinds(n: usize) {
     println!("20 kB from A to B, then a text back: delivered, seconds from the link (median / 90 %), from the call to the link (median / 90 %), transmissions");
@@ -571,7 +649,7 @@ fn one_way(s: &Step, path: Path, bytes: usize, repair: f64, n: usize) -> (f64, f
     let ok = on_all_cores(n, |i| {
         let mut r = Rng::new(90_000 + i as u64);
         let mut w = World { st: [Station::new("A", config(vec![s.clone()], 1.0, 30.0), 1), Station::new("B", config(vec![s.clone()], 1.0, 30.0), 2)],
-                            cfg: config(vec![s.clone()], 1.0, 30.0), path, fade: Fade::new(&path, &mut r), r, air: vec![], off: [f64::INFINITY; 2],
+                            cfg: config(vec![s.clone()], 1.0, 30.0), path, fade: Fade::new(&path, &mut r), r, air: vec![], off: [f64::INFINITY; 2], stalls: Default::default(),
                             bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), session: 0, out: Outcome::default(), trace: false, seed: i as u64 };
         let (mut head, mut d) = (false, Decoder::new(k, 1, i as u16).expect("k"));
         for b in 0..blocks {
@@ -628,6 +706,7 @@ fn main() {
         Some("texts") => texts(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(20_000), a.get(2).and_then(|n| n.parse().ok())),
         Some("burst") => burst(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
         Some("kinds") => kinds(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000)),
+        Some("late") => late(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000), a.get(2).and_then(|n| n.parse().ok())),
         Some("oneway") => oneway(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
         // (one session of `kinds` where somebody walks all the time)
         Some("walk") => {
@@ -645,6 +724,6 @@ fn main() {
                 println!("   {name:36} {:5.1} % {m:4.0} / {p:4.0} s", ok * 100.0);
             }
         }
-        _ => println!("facts | stress [N [FIRST]] | one SEED | texts [N [SEED]] | burst [BYTES] | oneway [BYTES] | kinds [N] | talk SNR FADE_DB BYTES"),
+        _ => println!("facts | stress [N [FIRST]] | one SEED | texts [N [SEED]] | burst [BYTES] | oneway [BYTES] | kinds [N] | late [N [SEED]] | talk SNR FADE_DB BYTES"),
     }
 }

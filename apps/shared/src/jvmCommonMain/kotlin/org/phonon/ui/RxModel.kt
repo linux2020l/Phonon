@@ -460,6 +460,7 @@ object RxModel {
             var heard = 0.0
             var failedAt = -1.0         // (in seconds heard) the receiver's last error, still in the status line
             var lostSaid = 0.0          // ms of sound that never came (ChunkPump), said in the logs so far
+            var slowSaid = -9.0         // (in seconds heard) the link's log told last that the receiver is behind
             var lagShown = 0            // whole seconds shown in the status line, 0 = none
             var inputSeen = ""          // the recorder's input last put in the status line
             while (decoding || queue.isNotEmpty()) {
@@ -479,9 +480,20 @@ object RxModel {
                     notes { muteNote = if (mute) tr("the microphone is silent: a call or another app uses it") else "" }
                 }
                 try {
+                    val t0 = System.nanoTime()
+                    rx?.let { LinkModel.behind(it, queue.lagSeconds()) }
                     rx?.feedPcm16(block)
+                    val t1 = System.nanoTime()
                     rx?.let { LinkModel.turn(it, heard) }
+                    val t2 = System.nanoTime()
                     rx?.let { pollStatus(it, levelDb ?: -120.0, force = false) }
+                    val t3 = System.nanoTime()
+                    // (one line for each second of it more or less, so that a long delay does not fill the log)
+                    val waits = queue.lagSeconds()
+                    if (LinkModel.active && waits > 1.0 && (heard - slowSaid > 1.0 || t3 - t0 > 1_000_000_000L)) {
+                        slowSaid = heard
+                        LinkModel.slow(waits, block.size / 2.0 / SAMPLE_RATE, (t1 - t0) / 1e9, (t2 - t1) / 1e9, (t3 - t2) / 1e9)
+                    }
                     // (it goes on after an error: said long enough to be read, not to the end)
                     if (failedAt >= 0 && heard - failedAt > 5.0) {
                         failedAt = -1.0

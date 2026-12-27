@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-1.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-1.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7 and do not link with it.
@@ -195,6 +195,9 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | a burst that tries a step for the first time | two turns: 13-18 s | `short_s` |
 | asks without a reply before "lost" | 8 | `TRIES` |
 | receipts one after another with nothing new before "lost" | 6 | `STALLS` |
+| ... of the last few packets, not counted (11) | 3 | `DULL`, `DULL_BITS` |
+| the short room block is told later than the other frames by up to | 1.4 s: the wait for a reply, and the silence while one is heard, are longer by that | `HOP_LATE_S` |
+| sound that waits to be decoded, at the most, to begin to speak | 0.5 s; put off for 30 s at the most | `BEHIND_S`, `BEHIND_MOST_S` (phonon-api) |
 | nothing heard of the partner: the object is asked for first | 120 s | `IDLE_S` |
 | silence after which the partner is asked whether it is there | 600 s, the called one 630 | `CHECK_S`, `CHECK_LATER_S` |
 | such asks without a reply before "lost" | 7: three at once, then a minute apart | `CHECK_TRIES`, `CHECKS_AT_ONCE`, `CHECK_GAP_S` |
@@ -202,6 +205,9 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | a goodbye said again to a partner that goes on | 3 times | `GOODBYES` |
 | a goodbye nobody answered said again | 2 times | `GOODBYE_AGAIN` |
 | a short text in frames, at the most | 2 frames, by radio 3, while the partner's object is coming 4 (18 letters each) | `TEXT_FRAMES_*` (phonon-api) |
+
+**A receiver that is behind** (the computer had no time for it) says nothing until it has heard all that is recorded: what waits may be the partner speaking, and while we speak the rest of it would be
+taken for our own sound. The app tells the core before every piece (`link_behind`), and its log says what held the receiver when it is more than a second behind.
 
 When both start at once, both hear nothing and both ask: the caller sooner, the called one a frame later, with a random part.
 
@@ -234,6 +240,8 @@ The one who hears chooses: every receipt names the step for the next burst.
 5. A step that lost more than half of a burst is not told for 4 bursts (of one block: for one), or until the partner comes 4 dB louder.
    Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
    amount), and M-FSK heard well beside it says nothing against that.
+
+The last few packets can all come and say nothing new (each does once in 2^missing). When the partner answered such a burst itself, not an ask, and names no slower step, the step has not failed.
 
 The sender goes slower than told by a step for every burst that brought nothing, remembers such a step as in 5 unless the receipt names a slower one (then the partner heard that burst and
 decides when the step comes again), and sends a few words (one block) at the sturdiest

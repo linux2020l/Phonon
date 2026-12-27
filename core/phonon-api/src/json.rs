@@ -208,6 +208,11 @@ impl Session {
             // link_content(transmitter, label, caption, begun); link_take(transmitter, speaker, level) -> the signal, to be read from it
             "link_content" => Ok(js(&r.link_content(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, &a.str(2)?, a.bool(3))?)),
             "link_take" => Ok(js(&r.link_take(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, a.f64(2)?)?)),
+            // link_behind(seconds of sound recorded and not fed yet)
+            "link_behind" => {
+                r.link_behind(a.f64(0)?);
+                Ok("".into())
+            }
             // link_sent(seconds of sound recorded and not fed yet)
             "link_sent" => Ok(js(&r.link_sent(a.f64(0)?)?)),
             "constellation" => Ok(js(&r.constellation())),

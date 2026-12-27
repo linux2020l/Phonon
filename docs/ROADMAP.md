@@ -498,14 +498,17 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   after the goodbyes, a link broken amid a photo and called again. Mended by LINK-2.3: 256QAM came only with the fifth photo; an app started again sent the beginning of a photo once more; after a walk the link stayed at room-fsk64 for good.
   - **A walk stays the link's weak place** (run 47, 63): no OFDM comes through, room-fsk64 carries 6 B/s: words arrive, a photo waits until the person stands. With the work on Doppler.
   - From others' protocols (notes/related-projects.md 9): by radio the partner tells how long a VOX tone it heard (ARDOP); a step that failed is tried again after a time, not after bursts (Mercury): simulate.
-  - **From Mercury** (studied 2026-12-27 after run 64, notes/related-projects.md 9; ideas only, its code is GPL-3.0). Agreed: (1) the age of a decoded frame: late ones are data and get no
-    reply, nothing is said while heard sound still waits; the wait for a reply counts room-fsk64's decoding (~2.5 s); the log says what the decoding thread did when it was over 1 s late; a few packets that brought
-    nothing new are not a failed modem. Offered, no word yet: (2) the start of a frame that is heard keeps us silent to its end (room-qpsk-x7 is noticed only when decoded); (3) a tool that lays two stations' logs
+  - **From Mercury** (studied 2026-12-27 after run 64, notes/related-projects.md 9; ideas only, its code is GPL-3.0). Done in LINK-1.2 (J11): (1) nothing is said while heard sound waits; the late
+    slow frame is waited for; the log says what held the receiver; the last packets that brought nothing new are not a failed modem. Offered, no word yet: (2) the start of a frame that is heard keeps us silent to its end (room-qpsk-x7 is noticed only when decoded); (3) a tool that lays two stations' logs
     over each other and names the collisions; (4) in link_sim each rule of whose turn it is broken on purpose: the collisions must come back. Later: (5) an impulse blanker (claps, keys, a door; measure in a
     room, where a click rings on); (6) a step that failed tried again after 60 s, then rarer, a burst nobody answered = one loss; (7) a receipt inside a data burst (format; saves turns by radio).
     Not to repeat (their negative results): a memory of the partner's best step, an early stop of LDPC, timers for the caller only (it would slow a chat).
-  - **GF(256) in place of GF(2) for the repair packets** (the author 2026-12-27: "let's try"; changes on the air are welcome in beta versions): design first, with the largest K, memory and time on a phone; ONE block, not
-    many (Mercury's RaptorQ in 16 blocks cost 5-17 % more frames). Now 1 packet lacking and 2 sent: whole in 77 %, 6 and 7: 58 %; with GF(256) over 99.9 % (computed from theory, not run).
+  - **GF(256) in place of GF(2) for the repair packets** (the author 2026-12-27: "let's try"; changes on the air are welcome in beta versions). DESIGN, waits for the author's yes. A repair packet = the sum of all
+    source packets, each times a byte from fmix32 (as the bits now); the first K packets, the header and the packets' format stay. One block, not many (Mercury's RaptorQ in 16 blocks cost 5-17 % more frames). Only up to
+    K = 2048 (245 kB by 120 B); above it GF(2) as now: there the tenth to spare is over 200 packets and the rows would take 64 MB.
+    Measured (20,000 trials; a scratch program): 6 lacking and as many sent: whole in 99.6 % (GF(2): 30 %), one more: 100.0 % (58 %). Decoding on this PC, plain code without unsafe, in all / the dearest packet / memory:
+    20 kB 3 ms / 0.1 ms / 0.03 MB; 120 kB 0.2 s / 1.6 ms / 1.1 MB; 240 kB with no source packet heard 1.5 s / 18 ms / 4.2 MB (GF(2): 0.04 s / 1.3 ms / 0.8 MB), a tenth lost 0.03 s. The phone is not measured.
+    Then `extra` in the link can go from "a tenth, at least 1" to 1 packet, and one-way repair is chosen by losses alone. Changes PROTOCOL 9, its vector, DECISIONS D2, the Python copy, header.VERSION or not (C9).
   - **Keys and encryption of a chat: design first, after the plain chat works well** (the author, 2026-12-26). The author's: the chat says which it is in both cases, not encrypted (everybody in
     range can read it) and encrypted (by radio with the warning that it is not allowed everywhere); by a key rather than a password. Proposed, not agreed: a key as the base, a password only as a second way
     to make the first acquaintance (a PAKE, so that a short one cannot be guessed from a recording), the state as a lock at the top of the chat, "checked" or "not checked".
@@ -1432,6 +1435,14 @@ robust per bit).
   and some PAPR; it could help only where the channel changes fast within a segment
   (fm_mobile). Only after a measurement on fm_mobile shows a loss that the scattered
   pilots cannot follow.
+- **Radio by a ready-made cable, nothing to solder** (the author 2026-12-27: neither the author nor the users want to; prices of that day, without delivery). None of these is tried with Phonon yet.
+  - Today, any radio: the phone beside it, no cable.
+  - Baofeng / Quansheng / Kenwood K1 plug: BTECH APRS-K1 PRO (USB-C sound card, keys PTT by itself when there is sound: nothing to write; one complaint of a tablet that did not key), or AIOC (from $25, open hardware).
+  - The author's Cobra FRS-100 (HARDWARE_TESTS 4), and Icom handhelds: Digirig Mobile $54.95 + its Icom HT cable $20.95, about $76 for one radio; the seller names the FRS100, from an "unverified" list. Before that is
+    bought: an Icom two-pin headset with PTT (TE-S103-I, 185 UAH in Ukraine) shows whether the plug fits and keys the radio.
+  - NOT Kenwood's plug in the Cobra: the two jacks have the opposite functions.
+  - To write (offered, waits for the author's yes; a design first): **PTT by the interface's COM port**: AIOC DTR = 1 and RTS = 0, Digirig RTS; a choice in Settings -> Radio, on the PC first, then Android (a USB serial library).
+    Released at the end, on an error and by a time limit whatever happens (P1).
 - **PTT control** (the author: a cable that keys PTT makes reception and use much better;
   today VOX or by hand): a design first. PTT kinds (U1), lead / tail and the deaf window
   after sending (U2), always released + a transmit time limit (P1), a lead tone for VOX (P2).

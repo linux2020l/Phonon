@@ -141,6 +141,10 @@ a radio through a cable; SSB.
   4 vs 6 at -34 / -38 dB (the same setup, ~11 min).
 - The two radios: a cable test first (`probe.py` through the radio's jack, then the narrow
   modems and fsk4 with `--fm-comp` and a lead-in tone; E33's VOX findings).
+  The radios: Cobra MicroTalk FRS-100 (FCC ID BBOFRS100, 1998). Two jacks on top: Mic 2.5 mm, Spkr 3.5 mm (mono), 10 mm
+  apart, as Icom's two-pin plug has them; Kenwood's (Baofeng, AIOC) has the two the other way round and must not go in.
+  To measure before a cable is made: the contacts of the Mic jack, its voltage, what keys the transmitter (33 kOhm to
+  ground as in Icom's, or 2 kOhm), whether the radio's own PTT button sends the jack's sound.
 
 ## 5. Log (since 2026-11-27; runs 1-13 in history)
 
