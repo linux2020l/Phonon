@@ -53,7 +53,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 4;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 0;
+pub const LINK_REVISION: u8 = 1;
 
 /// "LINK-4.0", beside TX and RX.
 pub fn version() -> String {
@@ -117,6 +117,18 @@ const ANEW: f64 = 2.0;
 /// A step that lost most of a burst is not told again for so many bursts (one that lost a single block: for the next one
 /// only; run 56 sent a picture of 27 kB at half the speed because a text of one block was lost before it).
 const FAILED_BURSTS: u32 = 4;
+/// ... and one that nothing came of amid a movement, for twice as many each time in a row, so many times: a phone swung all the time
+/// lost every fifth burst to the same try (link_sim room).
+const FALLS: u32 = 4;
+/// Our receipt was not heard when the partner's silence began so long before its end (its ask says how long). All the logs up to run 66:
+/// 21 of 4.4 s and more, one of 1.0 (whole seconds, and two clocks), and with 1.0 that one was answered by room-fsk64 for nothing.
+const UNHEARD_S: f64 = 2.5;
+/// A frame's SNR in a room reads 10-13 dB where the data's is 23 (its own echo is in it): the first step of the whole band, by such a frame
+/// alone, is told this much sooner (air-qpsk from 9.9 dB on), unless the frame says that the phone moves. Of 31 bursts of air-qpsk after a
+/// frame of 10 dB and more 27 came nearly whole (the logs up to run 66).
+const SOONER_DB: f64 = 5.0;
+/// The steps meant: the band costs them more than this ([`Step::band_db`]).
+const WIDE_DB: f64 = 8.0;
 /// Exchanges in a row begun in the second kind of frame, until the first, four times as short, is tried again.
 const HOPS: u32 = 2;
 /// ... or until the blocks are heard so much better than then.
@@ -649,6 +661,13 @@ pub fn step_for(ladder: &[Step], snr_db: f64, margin_db: f64) -> u8 {
     (0..ladder.len()).rev().find(|&i| needs(ladder, i, margin_db, -2.0) <= snr_db).unwrap_or(0) as u8
 }
 
+/// ... by a frame alone, before any data: one of the whole band for a still phone [`SOONER_DB`] sooner.
+fn first_step(ladder: &[Step], snr_db: f64, margin_db: f64) -> u8 {
+    let (usual, sooner) = (step_for(ladder, snr_db, margin_db), step_for(ladder, snr_db, margin_db - SOONER_DB));
+    let wide = |i: u8| ladder[i as usize].band_db > WIDE_DB && !ladder[i as usize].moves;
+    if wide(sooner) && !wide(usual) { sooner } else { usual }
+}
+
 /// What step i needs, with a margin; `second`: the margin of the one over the slowest steps with packets of their own size
 /// (fsk16). It is 3-4 times as fast, a burst of it for nothing costs seconds, and an object begun at the slowest stays
 /// there: with the ordinary margin 3000 bytes at 3 +- 3 dB took 123 s in the worst 10 %, without fsk16 77 (link_sim talk).
@@ -683,6 +702,8 @@ pub struct Blocks {
     /// codewords decoded, and all of those blocks
     pub came: usize,
     pub of: usize,
+    /// when the burst was over, by the clock of [`Station::data`]'s `now` (0: not known)
+    pub until: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -832,6 +853,10 @@ pub struct Station {
     hops: u32,
     /// the object of our last receipt and when it ended, until the partner is heard to act on it
     told: Option<(u16, f64)>,
+    /// the object the partner asked for last, and when that was heard
+    asked: Option<(u16, f64)>,
+    /// steps for a phone that moves that brought nothing, in a row
+    falls: u32,
     /// the end of the partner's last transmission
     heard_end: f64,
     /// this session's pause: the longer of ours and the partner's; and the caller's own, between its calls
@@ -924,7 +949,7 @@ pub struct Station {
 
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
-        Station { name: name.into(), unasked: false, state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
+        Station { name: name.into(), unasked: false, asked: None, falls: 0, state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, aired_at: f64::NEG_INFINITY, gone: None, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None,
                   turns: VecDeque::new(), moving: false, tell_moves: false, send_moves: false, stalls_before: 0 }
@@ -1082,6 +1107,8 @@ impl Station {
     pub fn answer(&mut self, now: f64) {
         if self.state != State::Ringing { return; }
         self.state = State::Linked;
+        // (the call's own word on a movement came after it)
+        self.choose_by_frame();
         // still in the pause after the call: at once; else after the next call, and if none comes anyway
         let period = self.listen_s() + self.call_turn.max(CALL_TURN_S) + 4.0 * self.cfg.frame_s + self.ways()[2].longer_s();
         let at_once = now < self.call_at + TAP_S + self.call_turn;
@@ -1220,10 +1247,10 @@ impl Station {
         }
         if self.state == State::Ringing { return vec![]; }
         let lost = match (f, self.told) {
-            // (it has heard something after our receipt began: that very receipt. A second is between the two at the least)
-            (Frame::Ask { id, silent, .. }, Some((told, end))) if told == *id => *silent as f64 > now - self.decode_s() - self.cfg.frame_s - way.longer_s() - end + 1.0,
+            (Frame::Ask { id, silent, .. }, Some((told, end))) if told == *id => *silent as f64 > now - self.decode_s() - self.cfg.frame_s - way.longer_s() - end + UNHEARD_S,
             _ => false,
         };
+        let told = self.told.map(|t| t.0);
         self.frame_db = snr_db;
         self.heard(now);
         self.follow(way, lost);
@@ -1253,6 +1280,12 @@ impl Station {
             Frame::Ask { id, .. } => {
                 if id == CHECK_ID { out.push(Do::Tell(Tell::Beacon)); }
                 let lack = have(id);
+                self.asked = Some((id, now));
+                // (our receipt was heard and it asks again: a burst was between the two, and nothing came of it. Of an object never
+                // heard of perhaps nothing was sent yet)
+                let before = self.heard.get(&id).copied();
+                let nothing = lack.is_none_or(|l| l.missing > 0 && before == Some(l.missing));
+                if nothing && !lost && id != CHECK_ID && (told == Some(id) || before.is_none()) { self.nothing_came(None, told == Some(id)); }
                 if let Some(l) = lack {
                     self.heard.insert(id, l.missing);
                     self.last = Some(id);
@@ -1284,7 +1317,7 @@ impl Station {
         (self.failed, self.lost, self.proved, self.fell) = (None, None, None, None);
         (self.came, self.clean, self.trial) = (None, (0, 0), None);
         self.turns.clear();
-        (self.moving, self.tell_moves) = (false, false);
+        (self.moving, self.tell_moves, self.falls) = (false, false, 0);
     }
 
     /// How the channel moves, for our receipt.
@@ -1324,7 +1357,30 @@ impl Station {
         let all = &self.cfg.ladders[self.kind as usize];
         let set = rungs(all, self.tell_moves);
         let ladder: Vec<Step> = set.iter().map(|&i| all[i].clone()).collect();
-        let step = step_for(&ladder, self.frame_db, self.cfg.margin_db) as usize;
+        // (one frame is not enough to believe a movement, but enough not to hurry)
+        let calm = self.turns.back().is_none_or(|&t| t < TURNS_MOVE);
+        let step = if calm { first_step } else { step_for }(&ladder, self.frame_db, self.cfg.margin_db) as usize;
+        self.tell_step = set[self.failed.map_or(step, |f| step.min(f.step - 1))] as u8;
+    }
+
+    /// Amid a movement nothing came of the partner's burst at step `at` (None: the one told): the steps for a phone that moves, and if it was
+    /// one of those the next one down. Without a word of it here the step told stayed 16QAM while a hand swung the phone (run 66).
+    /// `sent`: false when there was perhaps no burst.
+    fn nothing_came(&mut self, at: Option<usize>, sent: bool) {
+        if !self.moving { return; }
+        let at = at.unwrap_or(self.tell_step as usize);
+        self.clean = (0, 0);
+        let moved = self.tell_moves;
+        if !moved { self.other_rungs(); }
+        let all = &self.cfg.ladders[self.kind as usize];
+        let set = rungs(all, true);
+        // (not the two at the bottom: the sender changes between those itself)
+        if let Some(i) = set.iter().position(|&i| i == at).filter(|&i| i > 1 && moved && sent) {
+            self.failed = Some(Failed { step: i, left: FAILED_BURSTS << self.falls, at_db: self.frame_db });
+            self.falls = (self.falls + 1).min(FALLS);
+        }
+        let ladder: Vec<Step> = set.iter().map(|&i| all[i].clone()).collect();
+        let step = step_for(&ladder, self.frame_db, self.cfg.margin_db / 2.0) as usize;
         self.tell_step = set[self.failed.map_or(step, |f| step.min(f.step - 1))] as u8;
     }
 
@@ -1539,6 +1595,18 @@ impl Station {
             return if missing == 0 && self.heard.insert(id, 0) != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
         }
         if !matches!(self.state, State::Linked | State::Sending) { return vec![]; }
+        // Told so late that the partner has asked meanwhile and was answered: it sends the next one now, and a second receipt sounded over it
+        // (run 66, twice: a burst without its first header was decoded for 15 s). What came of it goes into the next receipt
+        if self.reply.is_none() && self.asked.is_some_and(|(i, at)| i == id && blocks.until > 0.0 && at > blocks.until) {
+            let missing = lack.map_or(NOTHING as usize, |l| l.missing);
+            let before = self.heard.insert(id, missing);
+            if !blocks.snrs.is_empty() {
+                // (the ask took it for lost)
+                if 2 * blocks.came >= blocks.of { (self.failed, self.falls) = (None, 0); }
+                self.choose(blocks, lack);
+            }
+            return if missing == 0 && before != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
+        }
         // (sent again though we said that it is whole: that was not heard. Else as at the start of any exchange)
         let told = self.told.take();
         if told.is_some_and(|t| t.0 == id) && self.heard.get(&id) == Some(&0) { self.other_way(); }
@@ -1569,7 +1637,10 @@ impl Station {
 
     /// The step the partner is told to send at, after a burst of it that left `lack`.
     fn choose(&mut self, b: &Blocks, lack: Option<Lack>) {
-        if b.snrs.is_empty() { return; }
+        if b.snrs.is_empty() {
+            if b.step.is_some() && b.came == 0 { self.nothing_came(b.step, true); }
+            return;
+        }
         for &t in &b.turns { self.feels(Some(t)); }
         let all = &self.cfg.ladders[self.kind as usize];
         // (the burst's own rungs: the partner may not have heard of the others)
@@ -1599,6 +1670,7 @@ impl Station {
             if let Some(at) = at {
                 if 2 * b.came < b.of && at > 0 { self.failed = Some(Failed { step: at, left: FAILED_BURSTS, at_db: self.frame_db }); }
                 if whole { step = step.max(at); }
+                if at > 1 && 2 * b.came >= b.of { self.falls = 0; }
             }
             if let Some(f) = self.failed { step = step.min(f.step - 1); }
             self.tell_step = set[step] as u8;
@@ -1782,7 +1854,7 @@ impl Station {
         (self.session, self.tries, self.out, self.reply, self.last, self.goodbyes, self.left, self.quit) = (session, 0, None, None, None, 0, false, false);
         self.heard.clear();
         self.fresh();
-        (self.said, self.passes, self.hops, self.told) = (false, 0, 0, None);
+        (self.said, self.passes, self.hops, self.told, self.asked) = (false, 0, 0, None, None);
         self.first_way();
         (self.send_step, self.tell_step, self.checking, self.heard_end) = (0, 0, false, f64::NEG_INFINITY);
         (self.send_moves, self.stalls_before) = (false, 0);
@@ -2319,7 +2391,7 @@ mod tests {
 
     /// A burst heard: its step, its blocks' SNR, the share of codewords decoded.
     fn heard(step: Option<usize>, snrs: &[f64], came: f64) -> Blocks {
-        Blocks { step, snrs: snrs.to_vec(), turns: vec![], came: (8.0 * came * snrs.len() as f64) as usize, of: 8 * snrs.len() }
+        Blocks { step, snrs: snrs.to_vec(), turns: vec![], came: (8.0 * came * snrs.len() as f64) as usize, of: 8 * snrs.len(), until: 0.0 }
     }
 
     /// Two linked stations, A the caller.
@@ -2444,7 +2516,7 @@ mod tests {
     #[test]
     fn a_phone_that_moves_gets_steps_of_its_own() {
         let (firm, moving) = (8, 9);
-        let burst = |step, came: f64, turns: f64, db: f64| Blocks { step: Some(step), snrs: vec![db; 4], turns: vec![turns; 4], came: (came * 40.0) as usize, of: 40 };
+        let burst = |step, came: f64, turns: f64, db: f64| Blocks { step: Some(step), snrs: vec![db; 4], turns: vec![turns; 4], came: (came * 40.0) as usize, of: 40, until: 0.0 };
         let mut b = by_air();
         b.choose(&burst(5, 0.1, 5.0, -8.0), None);
         assert_eq!((b.tell_step, b.moves()), (moving, Moves::Fast), "the blocks' SNR is not believed there");
@@ -2462,6 +2534,84 @@ mod tests {
         let mut b = Station { frame_db: 9.5, ..by_air() };
         b.choose(&burst(3, 0.1, 5.0, -8.0), None);
         assert_eq!(b.tell_step, firm);
+    }
+
+    /// Run 66, a phone swung by hand: nothing at all came of the partner's bursts, and it was told 16QAM five times on.
+    #[test]
+    fn a_burst_lost_whole_amid_a_movement() {
+        let mut b = Station { state: State::Linked, sure: true, session: 5, heard_end: 95.0, ..by_air() };
+        for _ in 0..2 { b.feels(Some(5.0)); }
+        b.tell_step = 5;
+        let (mut now, mut told) = (100.0, vec![]);
+        for _ in 0..14 {
+            // (its silence began with our last receipt: that was heard, the burst after it was not)
+            let silent = b.told.map_or(30, |(_, end)| (now - b.decode_s() - b.cfg.frame_s - end).round() as u8);
+            b.frame(now, &Frame::Ask { session: 5, id: 9, silent }, Way::Qpsk, 25.0, &nothing);
+            assert_eq!(b.way, Way::Qpsk, "our receipt was heard: no slower kind");
+            let at = b.due();
+            let Do::Send(Frame::Receipt { step, .. }, _) = b.tick(at)[0] else { panic!() };
+            b.sent(at + 1.4);
+            told.push(step);
+            now = at + 40.0;
+        }
+        assert_eq!(told[..4], [9, 8, 1, 1]);
+        // a step that failed is tried again, and later each time
+        let mut b = Station { frame_db: 25.0, ..by_air() };
+        for _ in 0..2 { b.feels(Some(5.0)); }
+        b.nothing_came(Some(5), true);
+        let slow = |b: &mut Station| (0..).take_while(|_| { b.choose(&Blocks { step: Some(1), snrs: vec![5.0; 4], turns: vec![5.0; 4], came: 4, of: 4, until: 0.0 }, None); b.tell_step == 1 }).count();
+        let mut waits = vec![];
+        for _ in 0..3 {
+            while b.tell_step > 1 { b.nothing_came(Some(b.tell_step as usize), true); }
+            waits.push(slow(&mut b));
+        }
+        assert!(waits[0] < waits[1] && waits[1] < waits[2], "{waits:?}");
+        // a still phone: the sender goes down itself, as before
+        let mut b = Station { tell_step: 5, ..by_air() };
+        b.nothing_came(Some(5), true);
+        assert_eq!(b.tell_step, 5);
+    }
+
+    /// Run 66: what an ask was answered for was told 17 s late, and its second receipt sounded over the partner's next burst.
+    #[test]
+    fn a_burst_told_after_its_ask_has_no_second_receipt() {
+        let late = Blocks { step: Some(5), until: 90.0, ..Default::default() };
+        let mut b = Station { state: State::Linked, sure: true, session: 5, ..by_air() };
+        b.frame(100.0, &Frame::Ask { session: 5, id: 9, silent: 30 }, Way::Qpsk, 25.0, &nothing);
+        // (the receipt has not begun yet: it says the newer word)
+        b.data(100.1, 9, lack(40), &late);
+        let at = b.due();
+        assert!(matches!(b.tick(at)[0], Do::Send(Frame::Receipt { missing: 40, .. }, _)));
+        b.sent(at + 1.4);
+        assert_eq!(b.data(105.0, 9, lack(0), &late), [Do::Tell(Tell::Received(9))], "told to our user all the same");
+        assert!(b.reply.is_none());
+        // the next burst has its own
+        b.data(150.0, 9, lack(0), &Blocks { until: 149.0, ..late });
+        assert!(b.reply.is_some());
+    }
+
+    /// The echo of a room keeps a frame's SNR at 10-13 dB: the whole band is begun with from there on, but not for a phone that moves, and
+    /// what is slower than that not sooner.
+    #[test]
+    fn the_whole_band_is_begun_sooner() {
+        let still: Vec<Step> = ladders()[KIND_AIR as usize].iter().filter(|s| !s.moves).cloned().collect();
+        let first = |db| first_step(&still, db, 2.0);
+        assert_eq!([7.0, 9.0, 10.0, 12.0, 15.0, 18.0].map(first), [2, 2, 4, 4, 4, 4]);
+        let all = ladders();
+        let moving: Vec<Step> = rungs(&all[KIND_AIR as usize], true).iter().map(|&i| all[KIND_AIR as usize][i].clone()).collect();
+        for db in [5.0, 9.0, 10.0, 12.0] {
+            assert_eq!(first_step(&moving, db, 2.0), step_for(&moving, db, 2.0));
+            for k in [KIND_RADIO, KIND_ULTRA] { assert_eq!(first_step(&all[k as usize], db, 2.0), step_for(&all[k as usize], db, 2.0)); }
+        }
+        // the one who was called names the first step: by the call, and what it says of a movement
+        let named = |turns| {
+            let mut b = Station::new("B", Config { ladders: ladders(), ways: ways(), ..cfg() }, 1);
+            b.frame(10.0, &Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: String::new() }, Way::Qpsk, 11.0, &nothing);
+            b.felt(10.0, Some(turns));
+            b.answer(12.0);
+            b.tell_step
+        };
+        assert_eq!((named(0.3), named(5.0)), (4, 3));
     }
 
     /// The sender goes a step slower for every burst that brought nothing; steps of the other kind begin without that debt.

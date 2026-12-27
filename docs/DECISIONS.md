@@ -2377,6 +2377,17 @@ a band that is all noise says nothing (a fast hand looked still by it).
 **Rejected**: choosing by the partner's word (the one who hears knows more); by ultrasound (its movement steps are the slowest ones already; its measure is not checked): nothing is told there, nor by radio.
 **Evidence**: DESIGN E92; `link::tests::a_phone_that_moves_gets_steps_of_its_own`, `link_ear::tests::a_hand_is_heard` (with sound); simulated only.
 
+### J16. A burst lost whole is news too; no second receipt; the whole band from the start (2026-12-27, the author)
+**Decision** (LINK-4.1, no frame changed): (1) amid a movement a burst of which nothing came brings the steps for movement, then the next one down to room-qpsk-x3; a step that brought nothing waits twice as long
+each time. (2) What is decoded after the partner's ask was answered is kept for the next receipt. (3) Our receipt counts as unheard when the ask's silence began 2.5 s before its end (1.0 before). (4) By a frame's SNR
+alone air-qpsk is named 5 dB sooner, unless that frame says that the channel moves.
+**Why**: run 66, the first live link of LINK-4.0: a phone swung by hand said "moving" and "step 5" (16QAM) five times on, for a burst without one readable block chose nothing. Two receipts sounded over the partner's
+next burst, 17 s late. room-fsk64 (6 s a frame) was taken for a receipt that had been heard. And the link began with room-qpsk where air-qpsk passed (the author: do not begin with the narrow ones).
+**Cost**: at 9 dB a still phone's 21 kB in the worst tenth 135 s for 125, 5 kB 52 for 41: air-qpsk tried for nothing. In a hand all the time at 25 dB 75 s for 71.
+**Rejected**: sooner for every step and with no look at the movement (a phone in a hand: 87 s for 71; and room-qpsk did not pass live at 6-8 dB); a burst of another packet size that brought nothing counted as a failure
+(no gain); a "wait, decoding" frame said unasked (nobody knows then that the partner listens): as the answer to an ask it stays an idea (ROADMAP 1).
+**Evidence**: DESIGN E93; `link::tests::a_burst_lost_whole_amid_a_movement`, `a_burst_told_after_its_ask_has_no_second_receipt`, `the_whole_band_is_begun_sooner`. The faults are live, the cure is simulated only.
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

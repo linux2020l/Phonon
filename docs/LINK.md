@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-4.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-4.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
@@ -210,6 +210,7 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | a burst, at the most | 45 s | `BURST_S` (phonon-api) |
 | a burst that tries a step for the first time | two turns: 13-18 s | `short_s` |
 | asks without a reply before "lost" | 8 | `TRIES` |
+| a receipt was not heard: the partner's silence, told by its ask, began so long before the receipt's end | 2.5 s | `UNHEARD_S` |
 | receipts one after another with nothing new before "lost" | 6 | `STALLS` |
 | ... of the last few packets, not counted (11) | 3 | `DULL`, `DULL_BITS` |
 | the short room block of SF 6 is told later than the other frames by up to | 1.4 s: the wait for a reply, and the silence while one is heard, are longer by that | `HOP_LATE_S` |
@@ -238,7 +239,8 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
 | the first packets of a picture | the next burst begins with them (`first_again`): without its caption and preview nothing shows, and new packets would bring them only with the last one of all |
 | the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
-| a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower |
+| a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower. Amid a movement the receipt names it: 11 |
+| ... and it is still being decoded when the ask comes | the ask is answered with what is there; what the decoding brings after that goes into the next receipt, not into a second one: that sounded over the partner's next burst (run 66) |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
 | an ask or its reply | the ask again, in the kinds of frame as a call, 8 at the most; the receipt that was not heard likewise |
 | the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest, also after its app was started again |
@@ -247,6 +249,8 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 ## 11. The choice of speed
 
 The one who hears chooses: every receipt names the step for the next burst.
+0. Before any data: by the last frame's SNR, 2 dB in hand (`margin_db`). A room's own echo keeps that SNR at 10-13 dB where the data's is 23: a step of the whole band (air-qpsk) is named
+   5 dB sooner, from 9.9 dB on, unless that frame says that the channel moves.
 1. From the SNRs of the last 12 blocks: the step that would have brought the most through them (its speed x the share of the blocks over its threshold and 1 dB).
    A block within 3 dB of the most its modem lets be told says only "at least this": it is forgotten once a burst of a denser modem has told more.
 2. Of a wider band only its slowest modem, until something came in that band.
@@ -260,7 +264,9 @@ The one who hears chooses: every receipt names the step for the next burst.
 **A phone that moves** (air). Every block and every room-qpsk-x7 frame says how fast its channel changes, in radians a second, by its pilots (`wiener.rs`; the slow OFDM's, whose band is low, times
 1.5); one that looks like noise says nothing. 1.4 and more in two of the last three: it moves; in none of three: it is still. Of a phone that moves
 - the step is one of 0, 1, 8, 9, by the last frame's SNR (a data block's is 10-20 dB too low there), and what came of a burst: 3 and 5 hold;
-- but a step of 2-7 at which the partner's last burst brought more than step 9 can stays.
+- but a step of 2-7 at which the partner's last burst brought more than step 9 can stays;
+- a burst of which nothing came (told by its last header, or by an ask though our last receipt was heard) leads to these steps at once, and from 9 to 8 to 1. The step that brought nothing
+  is left alone for 4 bursts, then 8, 16, 32, 64, until one of 8 or 9 comes.
 With the phone still again the others come back, by the SNR; what was known of the steps before counts no more, either way. The sender told a step of the other set forgets likewise what its bursts brought.
 
 The last few packets can all come and say nothing new (each does once in 2^missing). When the partner answered such a burst itself, not an ask, and names no slower step, the step has not failed.

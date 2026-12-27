@@ -172,6 +172,8 @@ impl Ear {
                 // whole here, not decoded again: the partner missed the receipt
                 StreamEvent::Rx(Event::Repeat { image_id, until, link }) => {
                     st.busy(*until as f64 / SR);
+                    // (a burst that sounds now: an ask before it did not ask for this)
+                    self.end = self.end.max(now);
                     if !link { continue; }
                     self.is_whole(*image_id);
                     self.over(*image_id);
@@ -209,7 +211,8 @@ impl Ear {
                 None => None,
             }
         };
-        let b = self.hearing.take().expect("above");
+        let mut b = self.hearing.take().expect("above");
+        b.blocks.until = self.end;
         self.ended = false;
         self.told = Some(b.id);
         self.heard = Some(Heard { id: b.id, lack, blocks: b.blocks.clone() });
@@ -436,6 +439,9 @@ mod tests {
             b.hear(&[0.0; 6 * 48000]);
             let h = b.ear.heard.take().unwrap_or_else(|| panic!("{} {}: {:?}", s.modem, blocks, b.st.state));
             assert_eq!((h.blocks.step, h.blocks.came, h.blocks.of, h.blocks.snrs.len()), (Some(0), blocks, blocks, blocks), "{}: {h:?}", s.modem);
+            // (its end: an ask heard after that was answered for it, Station::data. The silences fed are 2 s and 8; told late: link.rs)
+            let late = h.blocks.until - (b.now - 10.0);
+            assert!((-1.0..1.0 + crate::link::late_s(kind) + crate::link::HOP_LATE_S).contains(&late), "{}: over at {}, {} now", s.modem, h.blocks.until, b.now);
         }
     }
 

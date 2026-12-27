@@ -150,6 +150,7 @@ How to read:
 | E90 | 12-27 | The link's frames in movement | room-qpsk-x7 with symbols of 160 ms for 320: 24 of 24 at 20 cm/s (18), 17 at 50 (0), 1 dB more sensitive (J12). A hopping short block (the noncoherent RAKE of room-fsk64's room block) at 16 tones, 2.5 s, or 32, 3.5 s: whole at every speed to 1 m/s, by ultrasound too, where ultra-qpsk-x7 is lost from 6 cm/s (simulated) |
 | E91 | 12-27 | The slow OFDM and M-FSK data in movement | room-qpsk-x3 / -x11 with symbols of 160 ms hold 20 cm/s whole, at 0.1-0.4 dB (B39); by ultrasound OFDM can be brought to 10 cm/s, ultra-fsk64 as it is holds 50, ultra-fsk16 is lost from 2 (simulated) |
 | E92 | 12-27 | Can the receiver tell a movement, and what the link gains by it | the channel's speed of change in radians a second: no still block of 157 over 1.4, 67 of 68 from 10 cm/s on; the frames tell it too, less surely; with steps for movement 20 kB in 77 s for 164 (J15). An echo is not told |
+| E93 | 12-27 | The link when nothing comes of a burst, and its first step | a phone swung all the time: 21 kB in 572-601 s, before in hours or never; both sounding at once 1.3-1.6 times a session before, 0-0.03 now; air-qpsk from 9.9 dB on (J16) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6259,3 +6260,23 @@ could say 0: such bands now say nothing.
 No link lost in any. Thresholds (`margin db`, 10 % lost, white noise): room-firm-qpsk 4.8 dB, room-move-qpsk 9.2, room-qpsk 5.6.
 
 **Left**: live recordings (the limit first); ultrasound's measure; a sign of the echo.
+
+### E93 The link when nothing comes of a burst, and its first step
+2026-12-27, after run 66 (HARDWARE_TESTS). **Method**: `link_sim room`, 21 kB through the air, 200-1000 sessions a point, a wander of 1.5 dB. New in the model, from the run: a swung phone (room-qpsk-x3 97 % and
+room-fsk64 100 % of the words, room-bpsk 10 %, the others nothing; of a burst lost whole half are told, and late by 0.9 of its length; a frame tells the movement 2 times of 3), and a frame's SNR of 12.5 dB at the most (the
+room's echo is in it). Median / worst tenth, seconds:
+
+| | LINK-4.0 | LINK-4.1 |
+|---|---|---|
+| swung all the time, 9 dB | 1806 / 4139 | 601 / 2335 |
+| ... 12 dB | 16,697 / 32,679 | 572 / 813 |
+| ... 25 dB | none delivered | 591 / 684 |
+| swung 2 of 3 minutes, 16 dB | 172 / 775 | 177 / 580 |
+| ... both sounding at once, a session | 1.3-1.6 | 0-0.03 |
+| still, 25 dB | 38 / 46 | 31 / 31 |
+| still, 9 dB | 109 / 125 | 109 / 135 |
+| in a hand all the time, 25 dB | 71 / 93 | 75 / 94 |
+
+(Swung all the time in LINK-4.0: without the frames' 12.5 dB, 32 sessions.) room-qpsk-x3 alone would take ~450 s. **Logs**: of 23 asks for what a receipt had just answered 21 came with a silence 4.4-117 s longer than if
+it had been heard, one 0.5 s shorter, one 1.0 longer: that one had been heard. air-qpsk after a frame of 10 dB and more: 27 of 31 bursts nearly whole; below 8 dB one, lost.
+**Left**: a modem for such a movement between room-qpsk-x3 (50 bytes/s) and room-move-qpsk (727); the cure live.

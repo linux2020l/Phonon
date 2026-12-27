@@ -352,6 +352,42 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 66 (2026-12-27 20:35-22:01): a room; still, held, somebody walking, the phone swung; the first link of LINK-4.0 (TX-36 / RX-68)
+
+The laptop's left speaker -> the S23+, the far end of the room if not said otherwise. Files, recordings, scripts: `out/hwtest/run66/` (not in git). Codewords received of sent:
+
+| audible | lying | in the hand, standing | lying, somebody walks between | swung by hand to the laptop and back |
+|---|---|---|---|---|
+| air-16qam (ldpc23) | 144 / 144 | 144 / 144 | **0 / 144** | 0 |
+| air-qpsk | 96 / 96 | 96 / 96 | 94 / 96 | 0 / 96 |
+| room-qpsk | 40 / 40 | 40 / 40 | 48 / 48 | 0 |
+| room-move-qpsk | 42 / 42 | 42 / 42 | 42 / 42 | **0 / 60** |
+| room-firm-qpsk | 16 / 16 | 16 / 16 | 16 / 16 | **0 / 16** |
+| room-qpsk-x3 | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+
+room-fsk64 was heard lying and swung; the link's frames (room-qpsk-x7, room-fsk16, room-fsk64) 6 of 6 each, lying and swung. The swing: 0.19 m/s in the median, 0.36 at the most (95 %), by the Doppler shift. The two
+steps for movement (J15) do not pass it: the simulated hand was too kind.
+With the room's own noise added to the still recording, whole up to: air-16qam +6 dB, room-move +15, air-qpsk +18, room-qpsk and room-firm +24, x3 +27; the frames +33. The strip's colours say otherwise (yellow for
+modems with 15-24 dB in hand): the limits were measured on noise, an echo corrects many bytes too.
+
+| ultrasound | far, still | 1 m, still | swung |
+|---|---|---|---|
+| ultra-room-qpsk | 16 / 16 | 16 / 16 | 0 |
+| ultra-room-16qam, -64qam, -256qam | 28 / 28, 0 / 48, 0 / 60 | 28 / 28, 40 / 40, 51 / 52 | - |
+| ultra-16qam, -64qam, -256qam | 1 / 32, 0 / 48, 0 / 60 | 28 / 28, 33 / 48, 0 / 60 | - |
+| ultra-room-bpsk, ultra-move-bpsk | 12 / 12, 8 / 8 | - | 0, 0 |
+| ultra-room-fsk16, ultra-fsk64 | 3 / 3, heard | - | 3 / 3, heard |
+
+**The link**, a picture of 21 kB each time, PC -> phone:
+
+| | time | how |
+|---|---|---|
+| still | 35 s | room-qpsk (short), then air-qpsk, nothing again |
+| somebody walks between | 19 s | air-16qam (ldpc12) at once: live 78 of 240 codewords, the last pass made it whole |
+| swung | 348 s | 16QAM, air-qpsk, room-qpsk twice for nothing; room-bpsk, whole once the swinging stopped |
+
+The faults of the third one are J16's. Not explained yet: room-move-qpsk's third block told 13-15 dB lower with the channel steady (the receiver's own); a false "moves fast" (14.6 rad/s) in the last blocks of a clean file.
+
 ### Run 47 (2026-12-24 21:12-22:27): ultra in a house, in a yard up to 42 m, and walking (the experimental build eee8be0)
 
 "Phonon exp" (branch exp/slow-ofdm: the next format, the slow OFDM; its modems ultra-slow400 / 200 / 100 / 50 are

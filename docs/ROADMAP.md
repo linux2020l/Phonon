@@ -221,6 +221,17 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   Not worse in plain noise (narrow, steps of 0.5 dB) nor in a moving hand (room-qpsk). Price: the first part of a picture
   later (narrow-qpsk 6 -> 12 s, narrow-16qam 3 -> 6 s, room-qpsk 1 -> 4 s); a small content would only be padded, so it
   keeps today's depth (D3). 12 trials a point, simulated: a live check first.
+- **After run 66** (live, 2026-12-27; HARDWARE_TESTS, DESIGN E93), in this order, each: numbers, then the author's yes:
+  1. The receiver's own fall of 13-15 dB at room-move-qpsk's third block, and the false "moves fast" of a clean file.
+  2. The app's default modem must bear somebody walking between the devices and a phone at rest in a hand (the author): air-16qam with ldpc23 lost all of it, with ldpc12 it came once, at the limit.
+     To compare: ldpc12, more pilots or shorter symbols, a better receiver, air-qpsk as the default.
+  3. A modem for a swung phone (0.2-0.4 m/s) between room-qpsk-x3 (50 bytes/s) and steps 8, 9 of the link (they do not pass it): a low band, since the shift grows with the frequency.
+  4. The strip's colours: by something an echo does not spoil (the decoder's iterations?).
+  5. Plain ultra OFDM replaced by the ultra-room modems, as air was (the author: yes; the figures without an echo and the list first; FSK64 and below stay in both kinds); ultra-move-bpsk, which did not pass a swing.
+  6. A frame "wait, still decoding, N s", for slow devices (the author): only as the answer to an ask, when the partner surely listens (the author: at the edge of the SNR a lost one must not set both talking).
+  7. **Important: the PC app holds 11.4 GB after a link** (run 66: 75 minutes open, a link of 13 minutes, three pictures sent; it starved the machine). Java's heap was 26 MB of 98, so it is native memory: the
+     core's or the drawing's; at rest it does not grow. To measure: the core alone with the run's recording and its two-way session, then the app's screens.
+  8. Low: a picture in the link that lost packets shows nothing new until it is whole; the Receive screen names the modem late when they change fast.
 - **Half-duplex link with two-way contact, at the very end** (the author 2026-12-21: its own
   tab on the main screen): the two sides take turns (call -> answer -> data in blocks ->
   a receipt "N packets missing" -> only those again: the fountain code makes the receipt a

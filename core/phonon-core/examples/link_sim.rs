@@ -6,6 +6,7 @@
 //!   cargo run --release -p phonon-core --example link_sim -- burst            seconds of data before a receipt, by channel
 //!   cargo run --release -p phonon-core --example link_sim -- kinds            frames of two kinds against M-FSK's alone
 //!   cargo run --release -p phonon-core --example link_sim -- hand             a phone that a hand moves: the steps for that, against none
+//!   cargo run --release -p phonon-core --example link_sim -- room [N [BYTES [still|held|swung [SEED]]]]  the app's link in a room
 //!   cargo run --release -p phonon-core --example link_sim -- oneway           against one-way transmissions
 //!   cargo run --release -p phonon-core --example link_sim -- talk SNR FADE_DB BYTES   the channel and settings of `link_audio session`
 //!
@@ -83,6 +84,10 @@ struct Path {
     motion: f64,
     /// ... of that motion only a hand's (5-20 cm/s): it breaks the data and no frame
     hand: bool,
+    /// ... and that hand swings the phone (run 66): SWUNG in IN_HAND's place
+    swing: bool,
+    /// a room's own echo lets a frame's SNR read no more than this
+    frames_to: f64,
     spell_s: f64,
     alike: f64,
     /// now and then a station's computer gives the receiver no time, for up to so long (0: never); then the sound that waits is
@@ -97,10 +102,24 @@ const CATCH_UP: f64 = 4.0;
 /// The hopping frame is told up to so much later than the others (13 frames of run 64: 0.1 .. 2.0 s after their end).
 const HOP_TOLD_S: f64 = 1.6;
 
-const STILL: Path = Path { stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, hand: false, spell_s: 30.0, alike: 1.0 };
+const STILL: Path = Path { stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, hand: false, swing: false, frames_to: f64::INFINITY, spell_s: 30.0, alike: 1.0 };
 /// The share of codewords a hand's movement leaves of each modem (5, 10 and 20 cm/s in the simulated room, noise aside), and how much too
 /// low the SNR of its blocks is told.
 const IN_HAND: [(&str, f64); 6] = [("room-fsk64", 1.0), ("room-qpsk-x3", 0.97), ("room-bpsk", 0.7), ("room-qpsk", 0.35), ("room-firm-qpsk", 1.0), ("room-move-qpsk", 0.8)];
+/// ... and of one swung to the partner and back, 20-40 cm/s (run 66, live).
+const SWUNG: [(&str, f64); 3] = [("room-fsk64", 1.0), ("room-qpsk-x3", 0.97), ("room-bpsk", 0.1)];
+
+impl Path {
+    /// The share of a modem's codewords that a hand leaves.
+    fn left(&self, modem: &str) -> f64 {
+        let of = |t: &[(&str, f64)]| t.iter().find(|m| m.0 == modem).map_or(0.0, |m| m.1);
+        if self.swing { of(&SWUNG) } else { of(&IN_HAND) }
+    }
+    /// What a frame's SNR reads.
+    fn frame_db(&self, db: f64) -> f64 {
+        -10.0 * (10f64.powf(-db / 10.0) + 10f64.powf(-self.frames_to / 10.0)).log10()
+    }
+}
 const HAND_HIDES_DB: f64 = 12.0;
 /// What the robust QPSK's frame needs more than M-FSK's of the same transmitter (3 dB of it the lower mean; 3.5 before LINK-3.0,
 /// whose shorter symbols need 1 dB less).
@@ -234,7 +253,7 @@ impl World {
     /// How fast the receiver says the channel changes: now and then wrong.
     fn turns(&mut self, to: usize, t: f64) -> f64 {
         let moves = self.path.hand && self.spell(to, t).1;
-        let wrong = self.r.uniform() < if moves { 0.1 } else { 0.03 };
+        let wrong = self.r.uniform() < if moves && self.path.swing { 0.33 } else if moves { 0.1 } else { 0.03 };
         if moves != wrong { 1.4 + 5.0 * self.r.uniform() } else { self.r.uniform() }
     }
     /// A frame of a kind at `t`: its spell lets it through, and the noise does.
@@ -383,14 +402,18 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             if !w.frame_passes(to, a.start, snr, way) { continue; }
                             // (as bytes: what does not come back is a fault of the format)
                             let f = Frame::parse(&f.to_bytes()).expect("a frame");
-                            let guess = snr + 1.5 * w.r.normal();
+                            let guess = w.path.frame_db(snr) + 1.5 * w.r.normal();
                             let turns = (way == Way::Qpsk).then(|| w.turns(to, a.start));
                             if f.session() == w.st[to].session() { w.st[to].felt(heard_at, turns); }
                             let (have, front, whole) = (&w.have, &w.front, &w.whole);
                             let of = |id: u16| if whole.contains(&id) { Some(Lack::of(0, 0)) } else {
                                 front.get(&id).map(|&symbol| { let d = &have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
                             };
-                            w.st[to].frame(heard_at, &f, way, guess, &of)
+                            let ours = f.session() == w.st[to].session();
+                            let d = w.st[to].frame(heard_at, &f, way, guess, &of);
+                            // (a call's session is its own only now: as Ear::hear)
+                            if !ours && f.session() == w.st[to].session() { w.st[to].felt(heard_at, turns); }
+                            d
                         }
                         What::Text { id, way } => {
                             let snr = w.snr(to, (a.start + a.end) / 2.0);
@@ -398,7 +421,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             if heard == 0 { continue; }
                             let again = w.whole.contains(&id);
                             if heard == 2 { w.whole.insert(id); }
-                            let (session, guess) = (w.st[a.from].session(), snr + 1.5 * w.r.normal());
+                            let (session, guess) = (w.st[a.from].session(), w.path.frame_db(snr) + 1.5 * w.r.normal());
                             w.st[to].text(heard_at, session, id, (2 - heard, 0), way, guess, again)
                         }
                         What::Data { id, first, packets, step } => {
@@ -406,6 +429,14 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let of_block = |b: usize| s.per_block.min(packets - b * s.per_block);
                             let (mut good, mut snrs, mut turns) = (vec![], vec![], vec![]);
                             if !w.passes(w.snr(to, a.start + 1.0), (s.need_db - 3.0).max(-6.0)) { continue; }
+                            if w.path.swing && w.spell(to, a.start).1 && w.path.left(&s.modem) == 0.0 {
+                                // (nothing to read: half of the time its last header alone is heard, and told when all of it was tried again)
+                                if Rng::new(seed ^ (i as u64) << 24 ^ 0x51D).uniform() < 0.5 { continue; }
+                                let lack = if w.whole.contains(&id) { Some(Lack::of(0, 0)) } else { w.front.get(&id).map(|&symbol| { let d = &w.have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) }) };
+                                let d = w.st[to].data(heard_at, id, lack, &Blocks { step: Some(step), until: a.end, ..Default::default() });
+                                w.doing(to, now, d, &mut tells);
+                                continue;
+                            }
                             for b in 0..packets.div_ceil(s.per_block) {
                                 let mid = a.start + s.head_s * 0.7 + (b as f64 + 0.5) * s.block_s;
                                 let snr = (0..5).map(|q| w.snr(to, mid + (q as f64 - 2.0) / 5.0 * s.block_s)).sum::<f64>() / 5.0;
@@ -417,7 +448,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                                 let mut words = w.block(snr, s.need_db, of_block(b));
                                 if hand {
                                     // (a hand is now slow, now fast: a block loses many words or few)
-                                    let left = IN_HAND.iter().find(|m| m.0 == s.modem).map_or(0.0, |m| m.1);
+                                    let left = w.path.left(&s.modem);
                                     let left = (left + (1.0 - left) * left * (2.0 * w.r.uniform() - 1.0)).clamp(0.0, 1.0);
                                     for ok in &mut words { *ok &= w.r.uniform() < left; }
                                 }
@@ -431,7 +462,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let lack = if w.whole.contains(&id) { Some(Lack::of(0, 0)) } else {
                                 w.front.get(&id).map(|&symbol| { let d = &w.have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
                             };
-                            w.st[to].data(heard_at, id, lack, &Blocks { step: Some(step), snrs, turns, came: good.iter().filter(|g| **g).count(), of: good.len() })
+                            w.st[to].data(heard_at, id, lack, &Blocks { step: Some(step), snrs, turns, came: good.iter().filter(|g| **g).count(), of: good.len(), until: a.end })
                         }
                     };
                     w.doing(to, now, d, &mut tells);
@@ -465,7 +496,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
             if w.air[a].last { events.push((own.free(end), 1, a)); }
             let hop = matches!(w.air[a].what, What::Frame(_, Way::Hop64) | What::Text { way: Way::Hop64, .. });
             let hop_told = if hop { HOP_TOLD_S * Rng::new(seed ^ (a as u64) << 24 ^ 0x40B).uniform() } else { 0.0 };
-            events.push((to.wall(end + late + if data { DATA_TOLD_S } else { FRAME_TOLD_S + hop_told } - 0.01), 2, a));
+            let lost = match &w.air[a].what { What::Data { step, .. } if w.path.swing && w.spell(1 - w.air[a].from, start).1 && w.path.left(&cfg.ladders[link_kind as usize][*step].modem) == 0.0 => 0.9 * (end - start), _ => 0.0 };
+            events.push((to.wall(end + lost + late + if data { DATA_TOLD_S } else { FRAME_TOLD_S + hop_told } - 0.01), 2, a));
             if data { events.push((to.wall(start + late + 1.5), 3, a)); } else {
                 // (a hopping frame's first array is as long as 7 of its symbols: seen later)
                 events.push((to.wall(start + late + if hop { HOP_HINT_S } else { HINT_S }), 3, a));
@@ -645,6 +677,26 @@ fn kinds(n: usize) {
     }
 }
 
+/// The app's own link through the air in a room, where a frame's SNR reads 12.5 dB at the most: a phone at rest, held, swung (run 66).
+fn room(n: usize, bytes: usize, only: &str, one: Option<usize>) {
+    println!("{bytes} bytes from A to B: delivered, seconds from the link (median / 90 %), links lost, both at once, transmissions");
+    let cfg = Config { ways: link::ways()[..2].to_vec(), ladders: link::ladders()[..2].to_vec(), ..config(vec![], 0.5, 45.0) };
+    for (name, motion, spell_s, swing) in [("still", 0.0, 30.0, false), ("held a third", 0.33, 30.0, false), ("held always", 1.0, 30.0, false), ("swung 2 of 3", 0.67, 60.0, true), ("swung always", 1.0, 30.0, true)] {
+        if !name.contains(only) { continue; }
+        for snr in [9.0, 12.0, 16.0, 25.0] {
+            let path = Path { snr: [snr; 2], fade_db: 1.5, motion, hand: true, swing, spell_s, turn_b: 0.5, frames_to: 12.5, ..STILL };
+            let v = on_all_cores(one.map_or(n, |_| 1), |i| {
+                let o = session(&cfg, path, &[(0.0, 0, Tap::Call), (12.0, 0, Tap::Send(bytes))], Some(2.5), 41_000 + one.unwrap_or(i) as u64, one.is_some());
+                (o.delivered[0] == 1, o.delivered_at[0] - o.linked_at, o.lost, o.transmissions, o.fault.is_some(), o.collisions)
+            });
+            let ok: Vec<f64> = v.iter().filter(|v| v.0).map(|v| v.1).collect();
+            let mean = |sum: usize| sum as f64 / v.len() as f64;
+            println!("  {name:13} {snr:3.0} dB  {:5.1} %  {:4.0} / {:4.0} s   {:3} lost  {:4.2}  {:5.1}{}", 100.0 * mean(ok.len()), part(&ok, 0.5), part(&ok, 0.9), v.iter().map(|v| v.2).sum::<usize>(),
+                     mean(v.iter().map(|v| v.5).sum()), mean(v.iter().map(|v| v.3).sum()), if v.iter().any(|v| v.4) { "  FAULTS" } else { "" });
+        }
+    }
+}
+
 /// A phone that a hand moves: the ladder with its steps for that against the one without.
 fn hand(n: usize, one: Option<usize>) {
     println!("20 kB from A to B through the air: delivered, seconds from the link (median / 90 %), links lost, transmissions");
@@ -759,6 +811,7 @@ fn main() {
         Some("kinds") => kinds(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000)),
         Some("hand") => hand(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(1000), a.get(2).and_then(|n| n.parse().ok())),
         Some("late") => late(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000), a.get(2).and_then(|n| n.parse().ok())),
+        Some("room") => room(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(1000), a.get(2).and_then(|n| n.parse().ok()).unwrap_or(21_000), a.get(3).map_or("", |s| s), a.get(4).and_then(|n| n.parse().ok())),
         Some("oneway") => oneway(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
         // (one session of `kinds` where somebody walks all the time)
         Some("walk") => {
