@@ -2309,6 +2309,15 @@ a failure of their step.
 **Evidence**: `link_sim late 3000`, a talk of 5 minutes with a picture and 8 texts. Amid motion: 3.2 collisions (17.6 before), the last text after 103 s (255), links lost 0.2 % (2.0); with a computer up to
 15 s behind besides: 3.8 (22.0), 128 s (329), 0.4 % (9.4). On a good channel 1.0 (1.4); up to 15 s behind 2.3 (4.9). `kinds`, `texts` and `stress 6000`: no worse, 0 faults. (3) alone: unit tests only.
 
+### J12. The audible frame's symbols half as long (2026-12-27, the author)
+**Decision** (LINK-3.0, TX-32 / RX-64): room-qpsk-x7 is 8 symbols of 160 + 20 ms in place of 4 of 320 + 20: ultra-qpsk-x7's signal, not shifted up. The same bits, copies and pilots, 1.44 s for 1.36.
+**Why**: the author saw the link's frames fall apart in movement. In 320 ms a hand's Doppler (20 cm/s, 2.5 kHz: 1.5 Hz) is half of a carrier's 3.1 Hz. Simulated in the author's room, frames heard at
+20 cm/s: 18 of 24 before, 24 of 24 now; at 50 cm/s 0 and 17 of 24. In white noise it needs 1 dB less.
+**Rejected**: symbols of 80 ms: better at 50 cm/s (24 of 24), but in the room of the longest echo 2 of 12 still and 4 of 12 at 20 cm/s, where 160 ms has all. **A walk** (1 m/s) no shape of it passes: the
+short room block does.
+**Price**: a second detector for the audible band (0.3 % of a core); stations of LINK-2 hear a call in the short room block alone, and are told of the version.
+**Evidence**: DESIGN E90, simulated only.
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

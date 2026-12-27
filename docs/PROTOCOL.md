@@ -1491,12 +1491,13 @@ receiver does with them are 19.3 / 19.4's.
 | ultra-qpsk-x3 | 114 | 11 | 1.98 s | 2.6 | 216 |
 
 Two more carry the two-way link's frames (LINK.md 3), 24 message bytes in one short192 codeword of 576 bits (7.2), and
-nothing else: **room-qpsk-x7** (q 105, S = 4, 1.36 s) and **ultra-qpsk-x7** (q 115, S = 8, 1.44 s), 6.7 copies.
+nothing else: **room-qpsk-x7** (q 105, S = 8, 1.44 s) and **ultra-qpsk-x7** (q 115, S = 8, 1.44 s), 6.7 copies.
 
 **The signal** (normative):
-- Band 500-2500 Hz. Audible: fft 15360 (3.125 Hz), prefix 960 (20 ms), 640 carriers (bins 160..799), a symbol of
-  340 ms. Ultrasonic: fft 7680 (6.25 Hz), prefix 960, 320 carriers (bins 80..399), 180 ms, then shifted up as 13
-  (17.5-19.5 kHz on air), with the 17.2 kHz tone of 14 at amplitude 0.19.
+- Band 500-2500 Hz. The audible modems: fft 15360 (3.125 Hz), prefix 960 (20 ms), 640 carriers (bins 160..799), a symbol of
+  340 ms. The ultrasonic ones and both frames, room-qpsk-x7 too (since TX-32): fft 7680 (6.25 Hz), prefix 960, 320 carriers
+  (bins 80..399), 180 ms. The ultrasonic ones are then shifted up as 13 (17.5-19.5 kHz on air), with the 17.2 kHz tone of 14
+  at amplitude 0.19.
 - Symbols as 6.3 (inverse real FFT, prefix, joining); the level (target PAPR 4 dB) is transmitter policy.
 - **Pilots**: carrier j (0 .. n-1) of symbol s (0 .. S-1) is a pilot when `(s + j) mod 4 == 0`; its value is real,
   a(s) b(j), with `a(s) = 1 - 2 (fmix32(s + 64 q + 0x5A000) & 1)`, `b(j) = 1 - 2 (fmix32(j + 0x510) & 1)`.

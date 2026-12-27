@@ -95,8 +95,9 @@ const CATCH_UP: f64 = 4.0;
 const HOP_TOLD_S: f64 = 1.6;
 
 const STILL: Path = Path { stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, spell_s: 30.0, alike: 1.0 };
-/// What the robust QPSK's frame needs more than M-FSK's of the same transmitter (3 dB of it the lower mean).
-const QPSK_NEED_DB: f64 = 3.5;
+/// What the robust QPSK's frame needs more than M-FSK's of the same transmitter (3 dB of it the lower mean; 3.5 before LINK-3.0,
+/// whose shorter symbols need 1 dB less).
+const QPSK_NEED_DB: f64 = 2.5;
 /// ... and the hopping one (its bench, 2026-12-25: 4 of 4 at -12 dB, 2 of 4 at -14), seen to begin so long after its start.
 const HOP_NEED_DB: f64 = -5.5;
 const HOP_HINT_S: f64 = 3.0;

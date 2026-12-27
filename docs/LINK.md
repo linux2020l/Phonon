@@ -35,11 +35,12 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-3.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
-  coefficients), which 0.7.0 does not read, so it is told so instead of a link in which no picture ever comes.
+  coefficients), which 0.7.0 does not read, so it is told so instead of a link in which no picture ever comes. 3: room-qpsk-x7 has symbols half as long (P 20); the version before is still
+  heard in the short room block, and told.
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
   revisions of one version understand each other.
 
@@ -83,8 +84,8 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
 **short room block**; by ultrasound ultra-qpsk-x7 or the short room block moved up (P 19.6). The short room block is
 P 19.7's room block of SF 6 with one short192 codeword instead of ldpc12: N = 576 / 4 = 144 data symbols, the interleaver over 576 as
 P 19.5, and Costas arrays of its own, in frame order (2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4),
-(5, 0, 4, 2, 1, 3, 6): 172 symbols, 5.504 s. A receiver hears both; the first is four times as short and passes an echo, the
-second a walk too. A frame that was not answered goes again in the other one, and a reply goes in the one its frame came in.
+(5, 0, 4, 2, 1, 3, 6): 172 symbols, 5.504 s. A receiver hears both; the first is four times as short and passes an echo and a hand that
+moves the phone (audible: to 20 cm/s; ultrasonic: not 6), the second a walk too. A frame that was not answered goes again in the other one, and a reply goes in the one its frame came in.
 
 ## 4. Objects
 

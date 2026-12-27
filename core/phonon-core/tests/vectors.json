@@ -405,9 +405,9 @@
   "sha256": "2a46841620884e56211a8985bd82a9a0dd5d5938c1699c5fee2e932fa706748e"
  },
  "link_frame_answer": {
-  "head": "4c123405f0c5d4d2cf00000000020000",
+  "head": "4c123405f0c5d4d2cf00000000030000",
   "len": 24,
-  "sha256": "628e244cf640554a490af708510d1a1e494b0dcd7c44f86b51f6fe44a337d146"
+  "sha256": "6d5f0f6f4f28b00527eabcaec2a668de123f13759023d35335dc936246f138b7"
  },
  "link_frame_ask": {
   "head": "501234beef0c00000000000000000000",
@@ -415,9 +415,9 @@
   "sha256": "d5b63bb44e5daa31668bc462ba1d02dddb7e073b07af6c6f1023c6ff225c32ed"
  },
  "link_frame_call": {
-  "head": "42123411efccd1000000000000f0c5d4",
+  "head": "43123411efccd1000000000000f0c5d4",
   "len": 24,
-  "sha256": "5f2c1f46ace44ba0fb34bae932c5ad3778405a6a2a0d3885dbd45da151450541"
+  "sha256": "badc61046e7ec26309a4191de767a976c50eb2b43a5abfc8b87328f9dc683299"
  },
  "link_frame_receipt": {
   "head": "5d1234beef00257805ffffffffffffff",
@@ -661,13 +661,13 @@
  },
  "room_qpsk_x7_block": {
   "head": [
-   -5.819e-6,
-   -0.000121096,
-   -0.000559256,
-   -0.001571401
+   -0.000029567,
+   -0.000302259,
+   -0.000897893,
+   -0.001774835
   ],
-  "len": 65280,
-  "sha256": "e479d81824717ee274ce062c03ef62dedaac807a9a064681bc631901e80d4930"
+  "len": 69120,
+  "sha256": "c5890bc17a1971230295a8ace8a7585112a6950426130cd39de031cb37c9c20d"
  },
  "ultra_fsk16_short_block": {
   "head": [

@@ -147,6 +147,7 @@ How to read:
 | E87 | 12-23 | The channel estimated cell by cell | a Wiener filter whose likeness is read from the block's own pilots: air-64qam in a moving hand received (4 -> 100 of 128 codewords), air-16qam in a simulated hand 6.5 dB better, still modems 0-2.3 dB; live 412 -> 419 complete, codewords lost in the first pass -59 % (RX-58, B29) |
 | E88 | 12-26/27 | A small movement in a room | among echoes the Doppler pilot's phase turns by itself and spoils what it should mend: a lost block read again without it, then decoded in rounds with its data as pilots. Measured rooms at 1 m, +-0.7 cm: wide-room-qpsk 58 -> 0 % lost, air-qpsk 43 -> 0; 16QAM in a hand stays lost; live little to gain so far (RX-61, B36, B37) |
 | E89 | 12-27 | Modems for a phone that moves | echo x Doppler spread is the least share of the signal that learning the channel costs, so movement, echo, speed: two of three. 80 + 30 ms, every 2nd cell a pilot, each codeword in its own part of the band: 5.1 / 4.4 / 3.0 / 2.0 kbit/s at 0 / 10 / 15 / 20 cm/s where today's QPSK gives nothing from 10 on; the same up to 7 kHz loses 0 % at 15 cm/s, 3 % at 20; ultrasound without its tone passes 6 cm/s (simulated; B38) |
+| E90 | 12-27 | The link's frames in movement | room-qpsk-x7 with symbols of 160 ms for 320: 24 of 24 at 20 cm/s (18), 17 at 50 (0), 1 dB more sensitive (J12). A hopping short block (the noncoherent RAKE of room-fsk64's room block) at 16 tones, 2.5 s, or 32, 3.5 s: whole at every speed to 1 m/s, by ultrasound too, where ultra-qpsk-x7 is lost from 6 cm/s (simulated) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6171,3 +6172,36 @@ BPSK 40 + 16 ms (ultra-move): 16 of 16 at 3 and at 6 cm/s; at 10 cm/s the header
 ultra-move -1.75 / -0.5 (ultra-bpsk -1.5 / -0.25).
 
 **Left**: live recordings of all three in movement; the link choosing among them; the older ultra modems' lost blocks read again without the tone (offered to the author).
+
+### E90 The link's frames in movement
+
+**Question** (the author): the frames of the two-way link fall apart in movement, all but room-fsk64's; what to do? And: can fsk16 have the RAKE that room-fsk64 has?
+
+**Method**: E89's simulation (the author's room, its response measured; every echo from a direction of its own; the speed is the rms of the 3-D movement), 12 frames a run (the longer ones fewer), 1-2 movements
+a point; the measured noise. The other rooms of E89, here r1 .. r3: r3 has the longest echo (5.5 dB of its energy later than 24 ms). The frames at one mean power: at one peak the M-FSK ones are 3 dB (audible) and 4 dB (ultrasonic) louder than here.
+
+**1. room-qpsk-x7** by its symbols (the same bits, ~1.4 s), heard of 24 (0 cm/s and the rooms: of 12):
+
+| symbols | 0 | 20 | 50 | 100 cm/s | r3 still / 20 cm/s | half heard in white noise |
+|---|---|---|---|---|---|---|
+| 320 + 20 ms x 4 (until TX-31) | 12 | 18 | 0 | 0 | 12 / 12 | -7 dB |
+| **160 + 20 x 8** (TX-32) | 12 | 24 | 17 | 5 | 12 / 12 | -8 dB |
+| 80 + 20 x 14 | 12 | 24 | 24 | 7 | 2 / 4 | -7.3 dB |
+
+At 15 cm/s the first two are whole.
+
+**2. ultra-qpsk-x7**: 4 of 24 at 6 cm/s, 2 at 10, 0 at 15, with the 17.2 kHz tone followed or not; shorter symbols (80, 40, 20 ms) at best half at 10 cm/s, nothing at 20. ultra-fsk16's short block: 24 of 24 still, 12-19 of
+24 from 6 to 50 cm/s.
+
+**3. The hopping short block** (P 19.7: the tones in G groups, a symbol's echo of the next G - 1 symbols lies where nobody sends, and is added) with fewer tones than room-fsk64's 64, G = 4:
+
+| | block | the author's room, 0-100 cm/s | r1, r2 | r3, still / 20 cm/s | half heard in white noise |
+|---|---|---|---|---|---|
+| 16 tones of 8 ms | 2.5 s | 45 of 45 | 36 of 36 | 2 / 4 of 9 | -8 dB |
+| 32 tones of 16 ms | 3.5 s | 30 of 30 | 24 of 24 | 6 / 6 of 6 | -11 dB |
+| 64 tones of 32 ms (today's) | 5.5 s | 39 of 40 (10-100 cm/s) | 16 of 16 | 4 / 3 of 4 | -14 dB |
+
+By ultrasound, 0-100 cm/s: 16 tones 63 of 63 and 32 tones 42 of 42 in the author's room; r1 and r2 whole at 20 cm/s, r3 7 of 9 and 6 of 6. With 2 groups (1.8 / 2.8 s) 16 tones lose one in twelve or more, 32 tones none but in r3
+(0 of 8 still). E74 gave SF 4 no room block for its data: 8 ms symbols outlast the echo's first 24 ms only. For a frame in the strong code that is enough, but in the longest echo.
+
+**Left**: which of the hopping blocks the link takes, and in what order (the author's choice); live recordings.

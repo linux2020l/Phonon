@@ -48,13 +48,13 @@ pub const FRAME_FORMAT: u8 = 1;
 /// contents, the pause after a call. One more with every change of these, 1-7. It goes in the call and the answer: a
 /// partner with another one is told so, instead of a link that breaks somewhere later (run 52). The count began anew with
 /// v0.7.0 (the author), the first release with the link; the experimental builds before it had 0-7. 2: the contents' packets
-/// are of version 5 (PROTOCOL 9), which 0.7.0 does not read.
-pub const LINK_VERSION: u8 = 2;
+/// are of version 5 (PROTOCOL 9), which 0.7.0 does not read. 3: room-qpsk-x7 has symbols half as long.
+pub const LINK_VERSION: u8 = 3;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
 pub const LINK_REVISION: u8 = 0;
 
-/// "LINK-2.0", beside TX and RX.
+/// "LINK-3.0", beside TX and RX.
 pub fn version() -> String {
     format!("LINK-{LINK_VERSION}.{LINK_REVISION}")
 }
