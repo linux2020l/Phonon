@@ -80,12 +80,19 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
   Of a short text: cell i = its piece i, `missing` counts pieces (at least 1 when the last was not heard), `symbol` = 18.
 - A receiver of another LINK_VERSION reads only the names (an answer's version is at offset 13, a call's in byte 0) and tells its user.
 
-**What a frame goes in** (normative): by radio the short block of fsk16 (P 19.5). Through the air either room-qpsk-x7 (P 20) or the
-**short room block**; by ultrasound ultra-qpsk-x7 or the short room block moved up (P 19.6). The short room block is
-P 19.7's room block of SF 6 with one short192 codeword instead of ldpc12: N = 576 / 4 = 144 data symbols, the interleaver over 576 as
+**What a frame goes in** (normative): by radio the short block of fsk16 (P 19.5). Through the air one of three kinds: room-qpsk-x7 (P 20),
+the **short room block** of SF 4 or that of SF 6; by ultrasound ultra-qpsk-x7 or the same two moved up (P 19.6). The short room block is
+P 19.7's room block with one short192 codeword instead of ldpc12: N = 576 / (SF - 2) data symbols, the interleaver over 576 as
 P 19.5, and Costas arrays of its own, in frame order (2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4),
-(5, 0, 4, 2, 1, 3, 6): 172 symbols, 5.504 s. A receiver hears both; the first is four times as short and passes an echo and a hand that
-moves the phone (audible: to 20 cm/s; ultrasonic: not 6), the second a walk too. A frame that was not answered goes again in the other one, and a reply goes in the one its frame came in.
+(5, 0, 4, 2, 1, 3, 6). SF 4: 288 data symbols, 316 symbols of 8 ms, 2.528 s; SF 6: 144, 172 of 32 ms, 5.504 s. A receiver hears all three.
+
+| kind | takes | passes (simulated, DESIGN E90) |
+|---|---|---|
+| 1. room-qpsk-x7 / ultra-qpsk-x7 | 1.4 s | an echo, and a hand that moves the phone (audible: to 20 cm/s; ultrasonic: not 6) |
+| 2. the short room block of SF 4 | 2.5 s | a walk too; not the longest echoes |
+| 3. the short room block of SF 6 | 5.5 s | those too, and a signal 6 dB weaker than the second |
+
+A frame that was not answered goes again in the next kind, after the third by turns in the second and the third (DECISIONS J13); a reply goes in the kind its frame came in.
 
 ## 4. Objects
 
@@ -145,7 +152,7 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
 2. An exchange is one object and its receipts. Who starts it holds the only timer: it asks when no receipt came; the other side only replies.
 3. A reply begins `pause` seconds after the partner's end, by the longer pause of the two.
 4. **The pause after a call** is at least 9 s (the partner's user taps) + twice the time a receiver takes to tell of a frame (0.7 s, by ultrasound 1.85) + an
-   ordinary frame in the kind the call went in (1.4 s; the short room block 5.5) + the caller's `pause`. An answer tapped within 9 s + that `pause` begins at
+   ordinary frame in the kind the call went in (1.4 s; the short room blocks 2.5 and 5.5) + the caller's `pause`. An answer tapped within 9 s + that `pause` begins at
    once, in the call's kind of frame; a later one after the next call.
 5. The caller confirms an answer by its data or by an answer of its own. Until then the called one does not count the link as made.
 6. After a goodbye nobody sends data. A goodbye may be answered by a goodbye (9); that one is not answered.
@@ -198,7 +205,7 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | asks without a reply before "lost" | 8 | `TRIES` |
 | receipts one after another with nothing new before "lost" | 6 | `STALLS` |
 | ... of the last few packets, not counted (11) | 3 | `DULL`, `DULL_BITS` |
-| the short room block is told later than the other frames by up to | 1.4 s: the wait for a reply, and the silence while one is heard, are longer by that | `HOP_LATE_S` |
+| the short room block of SF 6 is told later than the other frames by up to | 1.4 s: the wait for a reply, and the silence while one is heard, are longer by that | `HOP_LATE_S` |
 | sound that waits to be decoded, at the most, to begin to speak | 0.5 s; put off for 30 s at the most | `BEHIND_S`, `BEHIND_MOST_S` (phonon-api) |
 | nothing heard of the partner: the object is asked for first | 120 s | `IDLE_S` |
 | silence after which the partner is asked whether it is there | 600 s, the called one 630 | `CHECK_S`, `CHECK_LATER_S` |
@@ -217,8 +224,8 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 
 | what is lost | what happens |
 |---|---|
-| a call | the next one: twice in the first kind of frame, then by turns in the two (through the air, by ultrasound) |
-| the partner is heard only in the slow kind of frame | our exchanges begin in it too, every third in the first; a receipt in the first kind after which its data simply go on was heard: the first kind from then on (run 62) |
+| a call | the next one: in the second kind of frame, then the third, then by turns in these two (through the air, by ultrasound) |
+| the partner is heard only in a slower kind of frame | our exchanges begin in it too, every third in the kind before it; a receipt in that one after which its data simply go on was heard: that kind from then on (run 62), and so down to the first |
 | an answer | the called one says it again, 3 times; or the next call comes |
 | a piece of a short text | the receipt says which pieces came; the others go again |
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
@@ -226,7 +233,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
-| an ask or its reply | the ask again, twice in the first kind of frame, then by turns, 8 at the most; the receipt that was not heard likewise |
+| an ask or its reply | the ask again, in the kinds of frame as a call, 8 at the most; the receipt that was not heard likewise |
 | the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest, also after its app was started again |
 | the goodbye, or its answer | the goodbye again, twice; a partner that goes on is told again |
 

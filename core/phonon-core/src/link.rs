@@ -48,7 +48,7 @@ pub const FRAME_FORMAT: u8 = 1;
 /// contents, the pause after a call. One more with every change of these, 1-7. It goes in the call and the answer: a
 /// partner with another one is told so, instead of a link that breaks somewhere later (run 52). The count began anew with
 /// v0.7.0 (the author), the first release with the link; the experimental builds before it had 0-7. 2: the contents' packets
-/// are of version 5 (PROTOCOL 9), which 0.7.0 does not read. 3: room-qpsk-x7 has symbols half as long.
+/// are of version 5 (PROTOCOL 9), which 0.7.0 does not read. 3: room-qpsk-x7 has symbols half as long, and room-fsk16 is a third kind of frame.
 pub const LINK_VERSION: u8 = 3;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
@@ -180,24 +180,26 @@ pub enum Frame {
 
 /// How a frame is sent. By radio in fsk16. Through the air in the robust QPSK, which an echo does not hurt (run 53: receipts
 /// 26 dB over the noise were lost in an echo the data passed; run 55: 22 of 22 heard, fsk16 0 of 3 from across a room), and
-/// where that is not heard, in room-fsk64's hopping short block: it passes a walk too, and takes four times as long.
+/// where that is not heard, in a hopping short block, which passes a walk too: of 16 tones, 2.5 s, and where that is not heard
+/// either (the longest echoes, a weak signal), of 64 tones, 5.5 s (DESIGN E90).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Way {
     #[default]
     Fsk,
     Qpsk,
-    Hop,
+    Hop16,
+    Hop64,
 }
 
 impl Way {
     /// Its mode and block (mfsk.rs, slow.rs).
     pub fn block(self, ultra: bool) -> (u32, Block) {
-        match (self, ultra) { (Way::Fsk, _) => (4, Block::Short), (Way::Qpsk, false) => (105, Block::Short), (Way::Qpsk, true) => (115, Block::Short), (Way::Hop, _) => (6, Block::RoomShort) }
+        match (self, ultra) { (Way::Fsk, _) => (4, Block::Short), (Way::Qpsk, false) => (105, Block::Short), (Way::Qpsk, true) => (115, Block::Short), (Way::Hop16, _) => (4, Block::RoomShort), (Way::Hop64, _) => (6, Block::RoomShort) }
     }
 
     /// ... and back. None: no frame's.
     pub fn of(sf: u32, b: Block) -> Option<Way> {
-        match (sf, b) { (4, Block::Short) => Some(Way::Fsk), (105 | 115, Block::Short) => Some(Way::Qpsk), (6, Block::RoomShort) => Some(Way::Hop), _ => None }
+        match (sf, b) { (4, Block::Short) => Some(Way::Fsk), (105 | 115, Block::Short) => Some(Way::Qpsk), (4, Block::RoomShort) => Some(Way::Hop16), (6, Block::RoomShort) => Some(Way::Hop64), _ => None }
     }
 
     /// Seconds of a frame's block.
@@ -208,25 +210,25 @@ impl Way {
 
     /// How much later than the others' its frame's end is told ([`HOP_LATE_S`]).
     pub fn late_s(self) -> f64 {
-        if self == Way::Hop { HOP_LATE_S } else { 0.0 }
+        if self == Way::Hop64 { HOP_LATE_S } else { 0.0 }
     }
 
     /// How much longer its frame is than the ordinary one ([`Config::frame_s`]).
     fn longer_s(self) -> f64 {
-        if self == Way::Hop { Way::Hop.block_s(false) - Way::Fsk.block_s(false) } else { 0.0 }
+        if matches!(self, Way::Hop16 | Way::Hop64) { self.block_s(false) - Way::Fsk.block_s(false) } else { 0.0 }
     }
 
     /// The modem's name for people.
     pub fn modem(self, ultra: bool) -> &'static str {
         match (self, ultra) { (Way::Fsk, false) => "fsk16", (Way::Fsk, true) => "ultra-fsk16", (Way::Qpsk, false) => "room-qpsk-x7", (Way::Qpsk, true) => "ultra-qpsk-x7",
-                                      (Way::Hop, false) => "room-fsk64", (Way::Hop, true) => "ultra-room-fsk64" }
+                                      (Way::Hop16, false) => "room-fsk16", (Way::Hop16, true) => "ultra-room-fsk16", (Way::Hop64, false) => "room-fsk64", (Way::Hop64, true) => "ultra-room-fsk64" }
     }
 
     /// The SNR told of a frame as fsk16's of the same transmitter would be: at the same peak the robust QPSK's mean is lower
     /// (3.0 / 5.3 dB), its estimate has an error of its own (0.8 / 0.5), and it says no more than 10.55 / 10.1 dB, the noise
     /// the transmitter makes by cutting the peaks (measured with none else; by the frame's content 0.3 dB more or less).
     pub fn on_frames_scale(self, told_db: f64, ultra: bool) -> f64 {
-        match (self, ultra) { (Way::Fsk | Way::Hop, _) => told_db, (Way::Qpsk, false) => channel_db(told_db, 10.55, SEEN_OVER_DB) + 3.8, (Way::Qpsk, true) => channel_db(told_db, 10.1, SEEN_OVER_DB) + 5.8 }
+        match (self, ultra) { (Way::Fsk | Way::Hop16 | Way::Hop64, _) => told_db, (Way::Qpsk, false) => channel_db(told_db, 10.55, SEEN_OVER_DB) + 3.8, (Way::Qpsk, true) => channel_db(told_db, 10.1, SEEN_OVER_DB) + 5.8 }
     }
 
 }
@@ -571,8 +573,8 @@ pub fn ladders() -> Vec<Vec<Step>> {
     vec![of(&RADIO), of(&AIR), of(&ULTRA)]
 }
 /// ... and the kinds their frames go in ([`Config::ways`]).
-pub fn ways() -> Vec<[Way; 2]> {
-    vec![[Way::Fsk; 2], [Way::Qpsk, Way::Hop], [Way::Qpsk, Way::Hop]]
+pub fn ways() -> Vec<[Way; 3]> {
+    vec![[Way::Fsk; 3], [Way::Qpsk, Way::Hop16, Way::Hop64], [Way::Qpsk, Way::Hop16, Way::Hop64]]
 }
 pub const KIND_RADIO: u8 = 0;
 pub const KIND_AIR: u8 = 1;
@@ -652,8 +654,8 @@ pub struct Config {
     /// by the call's `kind` ([`ladders`])
     pub ladders: Vec<Vec<Step>>,
     /// ... and what its frames go in ([`Way`]): every exchange begins in the first, a frame that was not answered goes in the
-    /// other. The same twice: a radio (no echo, and its band cuts the robust QPSK's)
-    pub ways: Vec<[Way; 2]>,
+    /// second, then in the third ([`Station::other_way`]). All the same: a radio (no echo, and its band cuts the robust QPSK's)
+    pub ways: Vec<[Way; 3]>,
     /// silence after the partner's end before our first block: PTT, a VOX tail and our own lead-in tone, the partner's
     /// own turn. Told to the partner ([`PAUSES_S`]): the longer of the two is the session's
     pub turn_s: f64,
@@ -788,12 +790,10 @@ pub struct Station {
     /// the kind of our next frame, and was our last transmission a frame: what comes after it then says how it fared
     way: Way,
     said: bool,
-    /// the partner was last heard in the second kind (somebody walks), and so many exchanges in a row began in it since the
-    /// first kind was last tried
-    hopped: bool,
+    /// the kind that passes now, by its place in [`Config::ways`]: the partner was last heard in it (not the first: somebody
+    /// walks), and so many exchanges in a row began in it since the one before it was last tried
+    passes: usize,
     hops: u32,
-    /// a frame without a reply was said once more in the first kind already: by turns from now ([`Station::other_way`])
-    twice: bool,
     /// the object of our last receipt and when it ended, until the partner is heard to act on it
     told: Option<(u16, f64)>,
     /// the end of the partner's last transmission
@@ -875,7 +875,7 @@ pub struct Station {
 
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
-        Station { name: name.into(), unasked: false, state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, hopped: false, hops: 0, twice: false, told: None, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
+        Station { name: name.into(), unasked: false, state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None }
     }
@@ -1033,7 +1033,7 @@ impl Station {
         if self.state != State::Ringing { return; }
         self.state = State::Linked;
         // still in the pause after the call: at once; else after the next call, and if none comes anyway
-        let period = self.listen_s() + self.call_turn.max(CALL_TURN_S) + 4.0 * self.cfg.frame_s + self.ways()[1].longer_s();
+        let period = self.listen_s() + self.call_turn.max(CALL_TURN_S) + 4.0 * self.cfg.frame_s + self.ways()[2].longer_s();
         let at_once = now < self.call_at + TAP_S + self.call_turn;
         self.timer = if at_once { now } else { (self.call_at + period + 1.0).max(now) };
     }
@@ -1097,7 +1097,7 @@ impl Station {
             return;
         }
         if !linked { return; }
-        (self.goodbyes, self.tries, self.twice) = (GOODBYES, 0, false);
+        (self.goodbyes, self.tries) = (GOODBYES, 0);
         self.reply = Some(match owed {
             // a receipt we owe says goodbye itself: without it the partner would not know that its object is here
             Some((at, Frame::Receipt { session, id, missing, symbol, step, map, .. })) => (at, Frame::Receipt { session, id, missing, symbol, step, want: false, last: true, more: false, map }),
@@ -1239,7 +1239,7 @@ impl Station {
         if self.state != State::Linked || !self.sure || self.on_air || self.reply.is_some() || self.next().is_some() || self.partner_open() { return None; }
         if self.kind == KIND_RADIO { return Some(self.timer); }
         // (the checks still to come, each in its kind of frame (Station::other_way), with the wait after it: Station::sent)
-        let check = |n: u32| self.cfg.frame_s + if n >= 3 && n % 2 == 1 { self.ways()[1].longer_s() } else { 0.0 } + if n < CHECKS_AT_ONCE { self.wait_of(0.5) } else { CHECK_GAP_S };
+        let check = |n: u32| self.cfg.frame_s + self.ways()[match n { 1 => 0, n if n % 2 == 0 => 1, _ => 2 }].longer_s() + if n < CHECKS_AT_ONCE { self.wait_of(0.5) } else { CHECK_GAP_S };
         Some(self.timer + (self.tries + 1..=CHECK_TRIES).map(check).sum::<f64>())
     }
 
@@ -1306,46 +1306,42 @@ impl Station {
 
     /// The partner was heard in `way`; `lost`: it asks for what we have just told it.
     fn follow(&mut self, way: Way, lost: bool) {
-        if !lost { self.set_way(way); } else if way == self.ways()[0] { self.other_way(); } else { self.turn_way(); }
-        (self.told, self.hopped) = (None, way != self.ways()[0]);
+        if lost { self.other_way(); } else { self.set_way(way); }
+        (self.told, self.passes) = (None, self.place(way));
     }
 
-    fn ways(&self) -> [Way; 2] {
+    fn ways(&self) -> [Way; 3] {
         self.cfg.ways[self.kind as usize]
     }
 
-    /// The other of the two kinds.
-    fn turn_way(&mut self) {
-        let [first, second] = self.ways();
-        self.way = if self.way == first { second } else { first };
+    /// The place of a kind in this session's; one that is not its: the first.
+    fn place(&self, way: Way) -> usize {
+        self.ways().iter().position(|w| *w == way).unwrap_or(0)
     }
 
-    /// What was said has no reply: how it is said again. In the first kind twice, then by turns: mostly it was a noise, or both spoke at
-    /// once, and the second kind is three times as long (the author, 2026-12-27).
+    /// What was said has no reply: how it is said again. After the first kind the second, 1.1 s longer, which passes a walk too; then the
+    /// third, for the longest echoes and a weak signal; then these two by turns: what the first passes, one of them does (the author,
+    /// 2026-12-27, DECISIONS J13; J10 said the first kind twice, for the only other one was four times as long).
     fn other_way(&mut self) {
-        let twice = std::mem::replace(&mut self.twice, true);
-        if twice || self.way != self.ways()[0] { self.turn_way(); }
+        self.way = self.ways()[if self.place(self.way) == 1 { 2 } else { 1 }];
     }
 
     fn set_way(&mut self, way: Way) {
-        let ways = self.ways();
-        (self.way, self.twice) = (if ways.contains(&way) { way } else { ways[0] }, false);
+        self.way = self.ways()[self.place(way)];
     }
 
-    /// The kind a new exchange begins in: the first; where the partner is heard only in the second, HOPS exchanges in that
-    /// and then the first once more. Begun in the first every time, a walk lost each of them, both sides then said the long
+    /// The kind a new exchange begins in: the first; where the partner is heard only in a later one, HOPS exchanges in that
+    /// and then one in the kind before it. Begun in the first every time, a walk lost each of them, both sides then said the long
     /// ones at once, and half the links broke (link_sim kinds, -2 dB).
     fn first_way(&mut self) {
-        let hop = self.hopped && self.hops < HOPS;
-        self.hops = if hop { self.hops + 1 } else { 0 };
-        self.way = self.ways()[hop as usize];
-        // (the partner is heard in the second kind only: one try in the first is enough)
-        self.twice = self.hopped;
+        let stay = self.passes == 0 || self.hops < HOPS;
+        self.hops = if stay && self.passes > 0 { self.hops + 1 } else { 0 };
+        self.way = self.ways()[if stay { self.passes } else { self.passes - 1 }];
     }
 
     /// How much longer than an ordinary frame the partner's reply may be.
     fn longer_s(&self) -> f64 {
-        if self.hopped { self.ways()[1].longer_s() } else { self.way.longer_s() }
+        self.ways()[self.passes].longer_s().max(self.way.longer_s())
     }
 
     /// This session was called by us.
@@ -1360,7 +1356,7 @@ impl Station {
 
     /// The short room block is told later than the rest: ours at the partner's, and its reply here.
     fn hop_late_s(&self) -> f64 {
-        self.way.late_s() + if self.hopped { self.ways()[1].late_s() } else { self.way.late_s() }
+        self.way.late_s() + self.ways()[self.passes].late_s().max(self.way.late_s())
     }
 
     /// From a transmission's end until its receiver has told of it.
@@ -1430,9 +1426,9 @@ impl Station {
         let told = self.told.take();
         if told.is_some_and(|t| t.0 == id) && self.heard.get(&id) == Some(&0) { self.other_way(); }
         else {
-            // (it goes on without a question: our receipt was heard, and in the first kind that says it passes again. Run 62: after one
+            // (it goes on without a question: our receipt was heard, and in a shorter kind that says it passes again. Run 62: after one
             // call in the slow kind the receipts of a whole session came in it by turns, 6 s each)
-            if told.is_some() && self.way == self.ways()[0] { self.hopped = false; }
+            if told.is_some() { self.passes = self.passes.min(self.place(self.way)); }
             self.first_way();
         }
         self.arrived(now, id, lack, blocks)
@@ -1639,7 +1635,7 @@ impl Station {
         (self.session, self.tries, self.out, self.reply, self.last, self.goodbyes, self.left, self.quit) = (session, 0, None, None, None, 0, false, false);
         self.heard.clear();
         self.fresh();
-        (self.said, self.hopped, self.hops, self.told) = (false, false, 0, None);
+        (self.said, self.passes, self.hops, self.told) = (false, 0, 0, None);
         self.first_way();
         (self.send_step, self.tell_step, self.checking, self.heard_end) = (0, 0, false, f64::NEG_INFINITY);
     }
@@ -1899,7 +1895,7 @@ mod tests {
 
     fn cfg() -> Config {
         let step = |modem: &str, need_db, block_s, symbol| Step { modem: modem.into(), fec: "ldpc12".into(), need_db, level_db: 0.0, band_db: 0.0, best_db: f64::INFINITY, symbol, head_s: 3.0, block_s, per_block: 8, shallow: vec![1, 2, 4], least: 1 };
-        Config { ways: vec![[Way::Fsk; 2]], ladders: vec![vec![step("slow", -2.0, 12.0, 120), step("middle", 1.0, 6.0, 120), step("fast", 9.0, 3.0, 163)]],
+        Config { ways: vec![[Way::Fsk; 3]], ladders: vec![vec![step("slow", -2.0, 12.0, 120), step("middle", 1.0, 6.0, 120), step("fast", 9.0, 3.0, 163)]],
                  turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 30.0, extra: 0.1, margin_db: 2.0 }
     }
 
@@ -2059,10 +2055,10 @@ mod tests {
         assert_eq!((a.state, a.due()), (State::Idle, f64::INFINITY));
     }
 
-    /// The kinds of the frames: the short robust QPSK first, the hopping one where that is not heard, in both directions.
+    /// The kinds of the frames: the short robust QPSK first, the hopping ones where that is not heard, in both directions.
     #[test]
-    fn a_frame_unanswered_goes_in_the_other_kind() {
-        let both = Config { ways: vec![[Way::Qpsk, Way::Hop]], ..cfg() };
+    fn a_frame_unanswered_goes_in_the_next_kind() {
+        let both = Config { ways: vec![AIR_WAYS], ..cfg() };
         let (mut a, mut b) = (Station::new("A", both.clone(), 1), Station::new("B", both, 2));
         // (its end, and when the partner is told of it)
         let said = |s: &mut Station| {
@@ -2074,16 +2070,16 @@ mod tests {
         };
         a.call(0.0, "B", 0);
         let (_, first, _) = said(&mut a);
-        assert_eq!((first, said(&mut a).1), (Way::Qpsk, Way::Qpsk), "one frame lost is a noise: the short kind once more");
-        let (call, second, t) = said(&mut a);
-        assert_eq!(second, Way::Hop);
-        b.frame(t, &call, second, 10.0, &nothing);
+        assert_eq!((first, said(&mut a).1), (Way::Qpsk, Way::Hop16), "a walk passes the second already");
+        let (call, third, t) = said(&mut a);
+        assert_eq!(third, Way::Hop64);
+        b.frame(t, &call, third, 10.0, &nothing);
         b.answer(t);
         let (answer, way, t) = said(&mut b);
-        assert_eq!(way, Way::Hop, "in the kind it was called in");
+        assert_eq!(way, Way::Hop64, "in the kind it was called in");
         a.frame(t, &answer, way, 10.0, &nothing);
         let (confirmed, way, t) = said(&mut a);
-        assert_eq!(way, Way::Hop, "in the kind it was answered in");
+        assert_eq!(way, Way::Hop64, "in the kind it was answered in");
         b.frame(t, &confirmed, way, 10.0, &nothing);
         // an object; its receipt is lost, and the first ask too
         a.send(t + 1.0, 7, 1000, false);
@@ -2091,18 +2087,19 @@ mod tests {
         assert!(matches!(a.tick(at)[..], [Do::Data { .. }]));
         a.sent(at + 10.0);
         b.data(at + 10.5, 7, lack(0), &Blocks::default());
-        assert_eq!(said(&mut b).1, Way::Hop, "the partner was last heard in it");
-        assert_eq!(said(&mut a).1, Way::Hop, "so was ours");
+        assert_eq!(said(&mut b).1, Way::Hop64, "the partner was last heard in it");
+        assert_eq!(said(&mut a).1, Way::Hop64, "so was ours");
         let (ask, way, t) = said(&mut a);
         assert!(matches!(ask, Frame::Ask { id: 7, silent: 10.., .. }), "{ask:?}");
-        assert_eq!(way, Way::Qpsk);
-        // it did not hear what it was told in the hopping kind: the other
+        assert_eq!(way, Way::Hop16);
+        // it did not hear what it was told in the slowest kind: the one before it
         b.frame(t, &ask, way, 10.0, &|_| lack(0));
         let (receipt, way, t) = said(&mut b);
-        assert_eq!(way, Way::Qpsk);
+        assert_eq!(way, Way::Hop16);
         assert_eq!(a.frame(t, &receipt, way, 10.0, &nothing), [Do::Tell(Tell::Delivered(7))]);
-        // heard in the first kind again: so begins the next. Its data are lost: the ask says that the receipt before was
+        // both heard in the first kind again: so begins the next. Its data are lost: the ask says that the receipt before was
         // heard, and the reply is in the ask's kind
+        a.follow(Way::Qpsk, false);
         a.send(t + 1.0, 8, 1000, false);
         let at = a.due();
         a.tick(at);
@@ -2111,32 +2108,35 @@ mod tests {
         let (ask, way, t) = said(&mut a);
         b.frame(t, &ask, way, 10.0, &nothing);
         assert_eq!((way, said(&mut b).1), (Way::Qpsk, Way::Qpsk));
-        // that reply is lost: once more in the short kind, on both sides, and only then the long one; by turns after it
-        let (ask, way, t) = said(&mut a);
-        b.frame(t, &ask, way, 10.0, &nothing);
-        assert_eq!((way, said(&mut b).1), (Way::Qpsk, Way::Qpsk));
-        let (ask, way, t) = said(&mut a);
-        b.frame(t, &ask, way, 10.0, &nothing);
-        assert_eq!((way, said(&mut b).1), (Way::Hop, Way::Hop));
-        assert_eq!([said(&mut a).1, said(&mut a).1], [Way::Qpsk, Way::Hop]);
+        // that reply is lost: on both sides the second kind, then the third; by turns after it
+        for next in [Way::Hop16, Way::Hop64, Way::Hop16] {
+            let (ask, way, t) = said(&mut a);
+            b.frame(t, &ask, way, 10.0, &nothing);
+            assert_eq!((way, said(&mut b).1), (next, next));
+        }
+        assert_eq!([said(&mut a).1, said(&mut a).1], [Way::Hop64, Way::Hop16]);
         // a radio's ladder has one kind and never turns
         let mut c = Station::new("C", cfg(), 3);
         c.call(0.0, "", 0);
         assert!((0..4).all(|_| said(&mut c).1 == Way::Fsk));
     }
 
-    /// Where the partner is heard only in the long kind, exchanges begin in it, and every third one tries the short one.
+    /// Where the partner is heard only in a longer kind, exchanges begin in it, and every third one tries the one before it.
     #[test]
     fn a_walk_does_not_cost_every_exchange_its_first_frame() {
-        let mut a = Station::new("A", Config { ways: vec![[Way::Qpsk, Way::Hop]], ..cfg() }, 1);
-        a.follow(Way::Hop, false);
-        let mut begun = || { a.first_way(); a.way };
-        assert_eq!([begun(), begun(), begun(), begun(), begun(), begun()], [Way::Hop, Way::Hop, Way::Qpsk, Way::Hop, Way::Hop, Way::Qpsk]);
-        assert!((a.reply_s() - a.cfg.reply_s(a.turn) - Way::Hop.longer_s() - HOP_LATE_S).abs() < 1e-9, "its reply is a long one, told late, whatever ours was");
+        let mut a = Station::new("A", Config { ways: vec![AIR_WAYS], ..cfg() }, 1);
+        for (heard, before) in [(Way::Hop16, Way::Qpsk), (Way::Hop64, Way::Hop16)] {
+            a.follow(heard, false);
+            let mut begun = || { a.first_way(); a.way };
+            assert_eq!([begun(), begun(), begun(), begun(), begun(), begun()], [heard, heard, before, heard, heard, before]);
+        }
+        assert!((a.reply_s() - a.cfg.reply_s(a.turn) - Way::Hop64.longer_s() - HOP_LATE_S).abs() < 1e-9, "its reply is a long one, told late, whatever ours was");
         a.follow(Way::Qpsk, false);
         a.first_way();
         assert_eq!((a.way, a.longer_s()), (Way::Qpsk, 0.0));
     }
+
+    const AIR_WAYS: [Way; 3] = [Way::Qpsk, Way::Hop16, Way::Hop64];
 
     fn nothing(_: u16) -> Option<Lack> { None }
 
@@ -2366,15 +2366,17 @@ mod tests {
     #[test]
     fn the_slow_frame_is_told_late() {
         let (mut a, _, _) = linked();
-        a.cfg.ways = vec![[Way::Qpsk, Way::Hop]];
+        a.cfg.ways = vec![AIR_WAYS];
         a.set_way(Way::Qpsk);
-        a.hopped = false;
+        a.passes = 0;
         let short = a.reply_s();
-        a.set_way(Way::Hop);
-        assert!((a.reply_s() - short - Way::Hop.longer_s() - 2.0 * HOP_LATE_S).abs() < 1e-9);
+        a.set_way(Way::Hop64);
+        assert!((a.reply_s() - short - Way::Hop64.longer_s() - 2.0 * HOP_LATE_S).abs() < 1e-9);
         a.set_way(Way::Qpsk);
-        a.hopped = true;
-        assert!((a.reply_s() - short - Way::Hop.longer_s() - HOP_LATE_S).abs() < 1e-9, "only the reply may be a slow one");
+        a.passes = 2;
+        assert!((a.reply_s() - short - Way::Hop64.longer_s() - HOP_LATE_S).abs() < 1e-9, "only the reply may be a slow one");
+        a.passes = 1;
+        assert!((a.reply_s() - short - Way::Hop16.longer_s()).abs() < 1e-9, "the one of 16 tones is told as soon as the rest");
     }
 
     /// Run 59: 17.9 dB told of a 64QAM burst without a loss, 1.6 short of its threshold and margin, and 16QAM came next. What
@@ -2462,7 +2464,7 @@ mod tests {
     /// The tap has TAP_S, whatever the kind of frame the call came in; ... and the caller waits as long.
     #[test]
     fn the_tap_has_its_time() {
-        for (kind, way) in [(KIND_RADIO, Way::Fsk), (KIND_AIR, Way::Qpsk), (KIND_ULTRA, Way::Qpsk), (KIND_ULTRA, Way::Hop)] {
+        for (kind, way) in [(KIND_RADIO, Way::Fsk), (KIND_AIR, Way::Qpsk), (KIND_ULTRA, Way::Qpsk), (KIND_ULTRA, Way::Hop64)] {
             let cfg = Config { ladders: ladders(), ways: ways(), decode_s: 0.7, ..cfg() };
             let (mut a, mut b) = (Station::new("a", cfg.clone(), 1), Station::new("b", cfg, 2));
             a.call(0.0, "", kind);
@@ -2665,7 +2667,7 @@ mod tests {
     /// whoever has ended it is free at once.
     #[test]
     fn a_call_given_up_is_told() {
-        let both = Config { ways: vec![[Way::Qpsk, Way::Hop]], ..cfg() };
+        let both = Config { ways: vec![AIR_WAYS], ..cfg() };
         let start = |called: bool| {
             let (mut a, mut b) = (Station::new("A", both.clone(), 1), Station::new("B", both.clone(), 2));
             a.call(0.0, "B", 0);
@@ -2751,7 +2753,7 @@ mod tests {
     #[test]
     fn a_goodbye_is_answered() {
         let (mut a, mut b, t) = linked();
-        for s in [&mut a, &mut b] { s.cfg.ways = vec![[Way::Fsk, Way::Qpsk]]; }
+        for s in [&mut a, &mut b] { s.cfg.ways = vec![[Way::Fsk, Way::Qpsk, Way::Hop64]]; }
         a.end(t);
         let Do::Send(bye, way) = a.tick(a.due()).remove(0) else { panic!() };
         a.sent(t + 1.4);
@@ -2760,11 +2762,8 @@ mod tests {
         let Do::Send(reply, _) = b.tick(b.due()).remove(0) else { panic!() };
         b.sent(t + 4.0);
         assert!(!b.ending() && b.due().is_infinite());
-        // that was lost: said again; and that too: in the other kind of frame, answered in that kind
+        // that was lost: said again, in the next kind of frame, and answered in that kind
         assert!(a.ending() && a.due() > t + 4.0, "not over the reply: {}", a.due() - t);
-        let t = a.due();
-        assert_eq!(a.tick(t), [Do::Send(bye.clone(), way)]);
-        a.sent(t + 1.4);
         let t = a.due();
         let Do::Send(again, other) = a.tick(t).remove(0) else { panic!() };
         assert!(again == bye && other != way);
@@ -2979,26 +2978,27 @@ mod tests {
         (a.kind, b.kind) = (kind, kind);
         for s in [&mut a, &mut b] {
             s.cfg.ladders = vec![s.cfg.ladders[0].clone(); 3];
-            s.cfg.ways = vec![[Way::Qpsk, Way::Hop]; 3];
+            s.cfg.ways = vec![AIR_WAYS; 3];
             s.timer = t + s.silence_s();
         }
         (a, b, t)
     }
 
-    /// The partner was heard in the slow kind; its data go on after a receipt of ours in the first: that one is enough from then on.
+    /// The partner was heard in the slowest kind; its data go on after a receipt of ours in a shorter one: that one is enough from then
+    /// on, and so down to the first.
     #[test]
-    fn a_receipt_heard_in_the_first_kind_ends_the_slow_one() {
+    fn a_receipt_heard_in_a_shorter_kind_ends_the_slow_one() {
         let (_, mut b, mut t) = linked_by(KIND_AIR);
-        b.frame(t, &Frame::Ask { session: b.session, id: 7, silent: 0 }, Way::Hop, 5.0, &nothing);
+        b.frame(t, &Frame::Ask { session: b.session, id: 7, silent: 0 }, Way::Hop64, 5.0, &nothing);
         let mut ways = vec![];
-        for missing in [60, 50, 40, 30, 20, 10] {
+        for missing in [80, 70, 60, 50, 40, 30, 20, 10] {
             let Do::Send(_, way) = b.tick(b.due()).remove(0) else { panic!() };
             ways.push(way);
             b.sent(t + 5.0);
             t += 20.0;
             b.data(t, 7, lack(missing), &heard(Some(1), &[8.0], 0.9));
         }
-        assert_eq!(ways, [Way::Hop, Way::Hop, Way::Hop, Way::Qpsk, Way::Qpsk, Way::Qpsk]);
+        assert_eq!(ways, [Way::Hop64, Way::Hop64, Way::Hop64, Way::Hop16, Way::Hop16, Way::Hop16, Way::Qpsk, Way::Qpsk]);
     }
 
     /// Silence does not end a link: now and then the caller asks whether the partner is there, and its "nothing" is enough.
@@ -3047,7 +3047,7 @@ mod tests {
             assert_eq!((sent.len(), told, a.state), (checks as usize, vec![end], State::Idle));
             assert!(says.iter().all(|s| (s - now).abs() < 20.0) && a.closes_at().is_none(), "{says:?} {now}");
             if kind == KIND_RADIO { assert!((CLOSE_S..CLOSE_S + 1.0).contains(&(now - t))); continue; }
-            assert_eq!(sent, [Way::Qpsk, Way::Qpsk, Way::Hop, Way::Qpsk, Way::Hop, Way::Qpsk, Way::Hop]);
+            assert_eq!(sent, [Way::Qpsk, Way::Hop16, Way::Hop64, Way::Hop16, Way::Hop64, Way::Hop16, Way::Hop64]);
             assert!((CHECK_S + 120.0..CHECK_S + 400.0).contains(&(now - t)), "{}", now - t);
         }
     }

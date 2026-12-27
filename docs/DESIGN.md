@@ -6204,4 +6204,4 @@ At 15 cm/s the first two are whole.
 By ultrasound, 0-100 cm/s: 16 tones 63 of 63 and 32 tones 42 of 42 in the author's room; r1 and r2 whole at 20 cm/s, r3 7 of 9 and 6 of 6. With 2 groups (1.8 / 2.8 s) 16 tones lose one in twelve or more, 32 tones none but in r3
 (0 of 8 still). E74 gave SF 4 no room block for its data: 8 ms symbols outlast the echo's first 24 ms only. For a frame in the strong code that is enough, but in the longest echo.
 
-**Left**: which of the hopping blocks the link takes, and in what order (the author's choice); live recordings.
+**Taken** (the author, DECISIONS J13): x7, then 16 tones, then 64. **Left**: live recordings.

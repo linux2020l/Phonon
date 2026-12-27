@@ -263,8 +263,10 @@ pub fn vectors() -> Value {
     put("link_texts_object", bytes(link::texts_object(&texts).as_bytes()));
     put("room_qpsk_x7_block", signal(&slow::modulate_block_plain(&receipt, 105).unwrap()));
     let hop = mfsk::Block::RoomShort;
-    let syms = mfsk::frame_symbols(&mfsk::data_symbols(&receipt, 6, hop).unwrap(), 6, hop);
-    put("link_frame_room_symbols", bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
+    for (sf, name) in [(6, "link_frame_room_symbols"), (4, "link_frame_room16_symbols")] {
+        let syms = mfsk::frame_symbols(&mfsk::data_symbols(&receipt, sf, hop).unwrap(), sf, hop);
+        put(name, bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
+    }
 
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
     // ones send the air header by their own rule)

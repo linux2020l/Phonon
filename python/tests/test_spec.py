@@ -930,11 +930,14 @@ def test_link_from_spec():
 
     cw, perm = core.ldpc_encode(receipt, "short192"), _interleaver(576)
     air = [cw[b // 8] >> (7 - b % 8) & 1 for b in perm]
-    tone_of = {s ^ (s >> 1): s for s in range(16)}
-    labels = [tone_of[int("".join(map(str, air[k:k + 4])), 2)] for k in range(0, 576, 4)]
-    tones = []
-    for a, array in enumerate(((2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4), (5, 0, 4, 2, 1, 3, 6))):
-        tones += [(2 * c + 1) * 64 // 14 for c in array]
-        for label in labels[36 * a:36 * (a + 1)]:
-            tones.append(len(tones) % 4 * 16 + label)
-    assert len(tones) == 172 and _sha(b"".join(two(t) for t in tones)) == stored["link_frame_room_symbols"]["sha256"]
+    # the short room block of 64 tones and the one of 16
+    for bits, symbols, name in ((4, 172, "link_frame_room_symbols"), (2, 316, "link_frame_room16_symbols")):
+        group = 1 << bits
+        tone_of = {s ^ (s >> 1): s for s in range(group)}
+        labels = [tone_of[int("".join(map(str, air[k:k + bits])), 2)] for k in range(0, 576, bits)]
+        quarter, tones = len(labels) // 4, []
+        for a, array in enumerate(((2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4), (5, 0, 4, 2, 1, 3, 6))):
+            tones += [(2 * c + 1) * 4 * group // 14 for c in array]
+            for label in labels[quarter * a:quarter * (a + 1)]:
+                tones.append(len(tones) % 4 * group + label)
+        assert len(tones) == symbols and _sha(b"".join(two(t) for t in tones)) == stored[name]["sha256"]

@@ -166,7 +166,7 @@ fn latency() {
 /// A frame on air: when the receiver says that something begins (Event::Hint: the partner must not start over it), and
 /// when it has told the frame.
 fn frames_told() {
-    for (ultra, way, snr) in [(true, Way::Qpsk, -5.0), (true, Way::Qpsk, 0.0), (true, Way::Hop, -10.0), (true, Way::Hop, -5.0), (true, Way::Hop, 0.0)].into_iter().chain([(Way::Fsk, -6.0), (Way::Fsk, -4.0), (Way::Fsk, 0.0), (Way::Qpsk, -4.0), (Way::Qpsk, 0.0), (Way::Hop, -12.0), (Way::Hop, -10.0), (Way::Hop, -8.0), (Way::Hop, -5.0), (Way::Hop, 0.0)].map(|(w, s)| (false, w, s))) {
+    for (ultra, way, snr) in [(true, Way::Qpsk, -5.0), (true, Way::Qpsk, 0.0), (true, Way::Hop16, -7.0), (true, Way::Hop16, -5.0), (true, Way::Hop16, 0.0), (true, Way::Hop64, -10.0), (true, Way::Hop64, -5.0), (true, Way::Hop64, 0.0)].into_iter().chain([(Way::Fsk, -6.0), (Way::Fsk, -4.0), (Way::Fsk, 0.0), (Way::Qpsk, -4.0), (Way::Qpsk, 0.0), (Way::Hop16, -7.0), (Way::Hop16, -5.0), (Way::Hop16, 0.0), (Way::Hop16, 15.0), (Way::Hop64, -12.0), (Way::Hop64, -10.0), (Way::Hop64, -8.0), (Way::Hop64, -5.0), (Way::Hop64, 0.0)].map(|(w, s)| (false, w, s))) {
         let v = on_all_cores(16, |i| {
             let mut x = vec![0.0; SR * 3 + i * 777];
             let start = x.len() as f64 / SR as f64;
@@ -254,7 +254,7 @@ struct Talk { seconds: Option<f64>, bursts: usize, frames: usize, wrong: bool }
 /// One object of `bytes` from A to B; seconds: from the link to "delivered".
 fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, rt60: f64, echo: &[f64]) -> Talk {
     let l = ladders()[kind as usize].clone();
-    let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![[Way::Fsk; 2]; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+    let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![[Way::Fsk; 3]; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
     let side = |name: &str, s: u64| Side { st: Station::new(name, cfg.clone(), seed * 2 + s), rx: StreamReceiver::new(true, kind == link::KIND_ULTRA, None), ear: Ear::default(), out: None,
                                            objects: BTreeMap::new(), next: BTreeMap::new(), bursts: 0, got: vec![], done: vec![] };
     let mut s = [side("A", 0), side("B", 1)];

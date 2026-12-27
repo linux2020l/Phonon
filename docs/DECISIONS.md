@@ -2289,7 +2289,7 @@ amid a slow frame sounded on for 6 s.
 **Price**: 2 s of sound after a call given up. If that goodbye is lost, the card stays its 40 s, and an answer is told again that nobody is there.
 **Rejected**: silence and only a sooner end at the one who answered (its user would still answer a dead call).
 
-### J10. The short kind of frame once more, then the long one (2026-12-27, the author)
+### J10. The short kind of frame once more, then the long one (2026-12-27, the author; its order replaced by J13)
 **Decision** (LINK-1.1): a call, an answer, a question, a receipt or a goodbye without a reply is said again in the first kind; the third time in the second kind; then by turns. Where the partner was last heard
 in the second kind, one try in the first is enough.
 **Why**: run 64, 20 dB over the noise: what was lost met the other side's sound, and the repeat took 6 s for 2.
@@ -2317,6 +2317,17 @@ a failure of their step.
 short room block does.
 **Price**: a second detector for the audible band (0.3 % of a core); stations of LINK-2 hear a call in the short room block alone, and are told of the version.
 **Evidence**: DESIGN E90, simulated only.
+
+### J13. A third kind of frame between the two: room-fsk16 (2026-12-27, the author)
+**Decision** (LINK-3.0, TX-33 / RX-65): the short room block of SF 4 (16 tones hopping over 4 groups, the echo of the next 3 symbols added), 2.5 s. A frame without a reply goes again in it, then in
+room-fsk64's (5.5 s), then by turns in these two. Who hears the partner in a slower kind begins in it, and comes down one kind at a time.
+**Why**: J10 said a frame twice in the kind that a movement destroys, and then took 5.5 s. 16 tones pass every speed to 1 m/s, by ultrasound too, where ultra-qpsk-x7 is lost from 6 cm/s.
+**Simulated** (`link_sim`): amid a motion that never stops a link is made in 25 s (50 with J10), a picture with a third of the time each in quiet, echo and motion 68 s (80); a talk amid motion
+(`late`): 1.05 collisions (3.2), the last text after 42 s (103). On a good channel nothing changes.
+**Price**: room-fsk16 needs 6 dB more signal than room-fsk64 and fails in the longest echo, so there the third try is the first that passes, as before; the receiver looks for one more block at SF 4: M-FSK's listening
+takes 1.4 % of a PC's core for 0.8 (audible band, noise only).
+**Rejected**: 32 tones (3.5 s, 3 dB better than 16): a longer second try, and the third kind is there for a weak signal.
+**Evidence**: DESIGN E90, `link_sim stress 6000`: 0 faults; simulated only.
 
 ## Superseded
 

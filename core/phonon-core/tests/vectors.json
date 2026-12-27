@@ -424,6 +424,11 @@
   "len": 24,
   "sha256": "5c3ac6f7254a166de2916bbadea944494d10841c9e4c46c44c225b22b9622437"
  },
+ "link_frame_room16_symbols": {
+  "head": "00050003000e000a000c00010008000f",
+  "len": 632,
+  "sha256": "82458e1b35f52808e896b3522b3fcc0bc1502eaccf4183725f57b4956d5a31db"
+ },
  "link_frame_room_symbols": {
   "head": "0016000d003b0029003200040020003f",
   "len": 344,

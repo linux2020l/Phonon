@@ -1438,7 +1438,7 @@ of 19.2 / 19.3, one ldpc12 codeword, with three differences:
   (6, 4, 1, 5, 0, 3, 2), (5, 3, 4, 0, 2, 1, 6): with the long and short blocks' at most 4
   of 28 cells coincide at any shift (DESIGN E74, E65's method). They tell the receiver
   which block it hears. SF 4 has no room block (its 8 ms symbols' echo outlasts 4 symbols:
-  E74).
+  E74), but the two-way link has a short one of it for its frames (LINK 3).
 
 | modem | SF | id | symbols | block | net data rate | threshold, 3 kHz (white, RX-46) |
 |---|---|---|---|---|---|---|

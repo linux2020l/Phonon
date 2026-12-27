@@ -94,7 +94,7 @@ pub const COSTAS_ROOM: [[u8; 7]; N_ARRAYS] = [
     [5, 3, 4, 0, 2, 1, 6],
 ];
 /// The short room block's 4 arrays (EXPERIMENT, the two-way link's frames; the same descent with the three sets above fixed,
-/// SF 6: at most 4 of 28 cells coincide with any of them or with itself shifted).
+/// SF 6, and checked for SF 4: at most 4 of 28 cells coincide with any of them or with itself shifted).
 pub const COSTAS_ROOM_SHORT: [[u8; 7]; N_ARRAYS] = [
     [2, 1, 6, 4, 5, 0, 3],
     [0, 1, 5, 3, 6, 2, 4],
@@ -110,6 +110,9 @@ pub const SFS: [u32; 3] = [4, 6, 8];
 pub const ROOM_GROUPS: usize = 4;
 /// The SFs that have a room block (E74: at SF 4 the 8 ms symbols' echo outlasts 4 symbols).
 pub const ROOM_SFS: [u32; 2] = [6, 8];
+/// ... and those of the short room block: the link's frame of 2.5 s, whose strong code bears what of the echo outlasts them
+/// (E90), and the one of 5.5 s.
+pub const ROOM_SHORT_SFS: [u32; 2] = [4, 6];
 
 /// The blocks of PROTOCOL 19: the long one (any content, 19.2 / 19.3), the short one (a
 /// compact text record, 19.5) and the room one (the long block's content, its data symbols
@@ -120,8 +123,8 @@ pub enum Block {
     Long,
     Short,
     Room,
-    /// the short block's 24 bytes hopping as the room block does (EXPERIMENT: a frame of the two-way link that passes both
-    /// an echo and a walk; SF 6 alone, 5.5 s)
+    /// the short block's 24 bytes hopping as the room block does (EXPERIMENT: the frames of the two-way link that pass both
+    /// an echo and a walk; SF 4, 2.5 s, and SF 6, 5.5 s)
     RoomShort,
     /// the slow OFDM's block (EXPERIMENT, slow.rs): the long block's message and code, no tones
     Slow,
@@ -140,9 +143,9 @@ impl Block {
         }
     }
 
-    /// Does this SF have this block (the room block: ROOM_SFS only)?
+    /// Does this SF have this block (the room blocks: not all)?
     pub fn exists(self, sf: u32) -> bool {
-        match self { Block::Room => ROOM_SFS.contains(&sf), Block::RoomShort => sf == 6, _ => true }
+        match self { Block::Room => ROOM_SFS.contains(&sf), Block::RoomShort => ROOM_SHORT_SFS.contains(&sf), _ => true }
     }
 
     /// Do its data symbols hop over the ROOM_GROUPS groups?
@@ -367,6 +370,8 @@ pub fn name_of(sf: u32, ultra: bool) -> &'static str {
 /// The modem name of a block received: the room block's room-fsk*, the others' as name_of.
 pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
     match b {
+        // (no modem of its own: a frame of the link alone)
+        Block::RoomShort if sf == 4 => if ultra { "ultra-room-fsk16" } else { "room-fsk16" },
         Block::Room | Block::RoomShort => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && m.0.starts_with("ultra-") == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
         _ => name_of(sf, ultra),
     }
@@ -1368,8 +1373,9 @@ pub const N_CANDIDATES: usize = 8;
 /// Frames scored after the best candidate before it is tried alone (try_ripe): 2 symbols,
 /// past its peak (a block's score is high over +-1 symbol around its start).
 const EARLY_FRAMES: usize = 8;
-/// [`Detector::look_ahead`]: whose short block, and every how many new frames (0.1 s).
+/// [`Detector::look_ahead`]: whose short blocks, and every how many new frames (0.1 s).
 const AHEAD_SF: u32 = 4;
+const AHEAD_BLOCKS: [Block; 2] = [Block::Short, Block::RoomShort];
 const AHEAD_FRAMES: usize = 50;
 /// The offsets searched, Hz (as today's preamble).
 pub const SEARCH_HZ: f64 = 300.0;
@@ -1595,8 +1601,8 @@ pub struct Detector {
     /// the look ahead of that block ([`Detector::look_ahead`]): the block before it, how many frames were here at the last
     /// look, its best candidate that failed, and the frames of the blocks it decoded
     before: Vec<Vec<f32>>,
-    looked: usize,
-    failed: Option<Candidate>,
+    looked: [usize; AHEAD_BLOCKS.len()],
+    failed: [Option<Candidate>; AHEAD_BLOCKS.len()],
     ahead: Vec<(usize, usize)>,
     /// (a test compares with and without)
     looks_ahead: bool,
@@ -1692,7 +1698,7 @@ impl Detector {
             sf, m, l, hop: l / 4, nu, span: 2 * (m + nu) + 1, cells,
             fft: FftPlanner::new().plan_fft_forward(2 * l),
             work: vec![Complex64::new(0.0, 0.0); 2 * l],
-            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), before: Vec::new(), looked: 0, failed: None, ahead: Vec::new(), looks_ahead: true, track: None, rows: Vec::new(),
+            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), before: Vec::new(), looked: Default::default(), failed: Default::default(), ahead: Vec::new(), looks_ahead: true, track: None, rows: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0; N_BLOCKS],
             pending: Default::default(), quiet_until: 0, early: Default::default(),
@@ -1858,7 +1864,7 @@ impl Detector {
         self.hint_frames(false);
         self.probe_frames(false);
         let mut out = self.score_and_try(false);
-        out.extend(self.look_ahead());
+        for which in 0..AHEAD_BLOCKS.len() { out.extend(self.look_ahead(which)); }
         self.trim();
         out.retain(|f| !f.message.is_empty());
         out
@@ -1923,22 +1929,33 @@ impl Detector {
                     .map(|(&p, &cb)| (p as f64 / f.max(cb).max(floor)) as f32).collect();
                 self.pn.push_back(row);
             }
-            if self.sf == AHEAD_SF { self.before = block; }
+            if self.sf == AHEAD_SF {
+                // (as much as the longest of AHEAD_BLOCKS needs with none of the new frames)
+                self.before.extend(block);
+                let keep = self.blk.max(AHEAD_BLOCKS.iter().map(|&b| self.whole(b)).max().expect("blocks") + 2 * AHEAD_FRAMES);
+                self.before.drain(..self.before.len().saturating_sub(keep));
+            }
         }
     }
 
-    /// fsk16's short block told at once, not up to ~2 s later when its normalising block is full: the two-way link's
+    /// Frames from a block's start until [`Self::look_ahead`] can try it: its symbols, the echo's of a hopping one, and
+    /// EARLY_FRAMES of scores after them, as in try_ripe.
+    fn whole(&self, b: Block) -> usize {
+        4 * (n_symbols(self.sf, b) + if b.hops() { ROOM_GROUPS - 1 } else { 0 }) + EARLY_FRAMES
+    }
+
+    /// fsk16's short blocks told at once, not up to ~2 s later when its normalising block is full: the two-way link's
     /// frames, where every turn waits for one (run 50: 0.3-1.8 s each). The newest frames get the same references from the
-    /// last ~2 s as they stand and are scored for that block alone. It only adds: what is not decoded here comes through
+    /// last ~2 s (the hopping one's 2.8) as they stand and are scored for these blocks alone. It only adds: what is not decoded here comes through
     /// the ordinary way as before, so no sensitivity is lost.
-    fn look_ahead(&mut self) -> Option<Found> {
-        let b = Block::Short;
+    fn look_ahead(&mut self, which: usize) -> Option<Found> {
+        let b = AHEAD_BLOCKS[which];
         let avail = self.next_frame;
-        if self.sf != AHEAD_SF || !self.looks_ahead || self.before.is_empty() || self.raw.is_empty() || avail < self.looked + AHEAD_FRAMES { return None; }
-        // starts whose block has come since the last look (EARLY_FRAMES of scores after them, as in try_ripe)
-        let whole = 4 * n_symbols(self.sf, b) + 8;
-        let (from, to) = ((self.looked.max(whole) - whole).max(self.quiet_until), avail.saturating_sub(whole));
-        self.looked = avail;
+        if self.sf != AHEAD_SF || !self.looks_ahead || self.before.is_empty() || self.raw.is_empty() || avail < self.looked[which] + AHEAD_FRAMES { return None; }
+        // starts whose block has come since the last look
+        let whole = self.whole(b);
+        let (from, to) = ((self.looked[which].max(whole) - whole).max(self.quiet_until), avail.saturating_sub(whole));
+        self.looked[which] = avail;
         let window: Vec<&Vec<f32>> = self.before.iter().chain(&self.raw).collect();
         let base = avail - window.len();
         let window = &window[window.len().saturating_sub(self.blk.max(whole + 2 * AHEAD_FRAMES))..];
@@ -1959,9 +1976,9 @@ impl Detector {
             (score >= THRESHOLD).then_some(Candidate { t, score, energy, o })
         }).max_by(|x, y| x.rank(y))?;
         // (the same start again, a little better or worse with other references: one try is enough, the ordinary way goes on)
-        if self.failed.as_ref().is_some_and(|f| f.t.abs_diff(best.t) < 4 && best.rank(f) != std::cmp::Ordering::Greater) { return None; }
+        if self.failed[which].as_ref().is_some_and(|f| f.t.abs_diff(best.t) < 4 && best.rank(f) != std::cmp::Ordering::Greater) { return None; }
         let found = self.try_frame(best.t, best.score, best.o, b, false);
-        if found.is_none() { self.failed = Some(best); return None; }
+        if found.is_none() { self.failed[which] = Some(best); return None; }
         let (first, end) = (best.t.saturating_sub(4), best.t + 4 * n_symbols(self.sf, b) - 4);
         for p in &mut self.pending { p.retain(|c| !(first..end).contains(&c.t)); }
         self.ahead.push((first, end));
@@ -2559,21 +2576,22 @@ mod tests {
         out
     }
 
-    /// The two-way link's frames (fsk16's short block) are told right after their end, and looking ahead loses none that
-    /// was found without it, near the threshold and with two back to back; nothing is told twice.
+    /// The two-way link's frames (fsk16's short block and room-fsk16's) are told right after their end, and looking ahead
+    /// loses none that was found without it, near the threshold and with two back to back; nothing is told twice.
     #[test]
     fn a_frame_is_told_at_once() {
-        let (n, per) = (8, block_samples(4, Block::Short) as f64);
-        for (snr, blocks) in [(-7.0, 1), (-5.0, 2)] {
+        let n = 8;
+        for (block, snr, blocks) in [(Block::Short, -7.0, 1), (Block::Short, -5.0, 2), (Block::RoomShort, -7.0, 1), (Block::RoomShort, -5.0, 2)] {
+            let per = block_samples(4, block) as f64;
             // (found, the seconds from a block's end until it was told)
             let run = |seed: u64, on: bool| {
                 let msgs: Vec<Vec<u8>> = (0..blocks).map(|i| message(900 + 10 * seed + i)[..RECORD_BYTES].to_vec()).collect();
-                let x = heard(&msgs, 4, 60.0, 2.6 + 0.13 * seed as f64, snr, seed);
+                let x = heard_as(&msgs, Some(block), 4, 60.0, 2.6 + 0.13 * seed as f64, snr, seed);
                 let mut live = Live::new();
                 for d in &mut live.detectors { d.looks_ahead = on; }
                 let mut out: Vec<(Vec<u8>, f64)> = vec![];
                 for (i, piece) in x.chunks(4800).enumerate() {
-                    for f in live.feed(piece) { out.push((f.message, ((i + 1) as f64 * 4800.0 - f.start as f64 - per) / SR)); }
+                    for f in live.feed(piece) { assert_eq!(f.block, block); out.push((f.message, ((i + 1) as f64 * 4800.0 - f.start as f64 - per) / SR)); }
                 }
                 out.extend(live.flush().into_iter().map(|f| (f.message, 9.0)));
                 assert!(out.iter().all(|f| msgs.contains(&f.0)) && out.len() <= msgs.len(), "seed {seed}: {} told of {}", out.len(), msgs.len());
@@ -2593,8 +2611,8 @@ mod tests {
             }
             for l in [&mut late_with, &mut late_without] { l.sort_by(f64::total_cmp); }
             let mid = |l: &[f64]| (l[l.len() / 2], l[l.len() - 1]);
-            println!("SNR {snr}, {blocks} blocks: {with} of {} ahead (told after {:.2?} s), {without} without ({:.2?} s)", n * blocks, mid(&late_with), mid(&late_without));
-            assert!(mid(&late_with).0 < 0.25, "{:?}", mid(&late_with));
+            println!("{block:?}, SNR {snr}, {blocks} blocks: {with} of {} ahead (told after {:.2?} s), {without} without ({:.2?} s)", n * blocks, mid(&late_with), mid(&late_without));
+            assert!(with > 0 && mid(&late_with).0 < 0.25, "{:?}", mid(&late_with));
         }
     }
 

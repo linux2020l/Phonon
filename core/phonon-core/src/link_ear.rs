@@ -171,7 +171,7 @@ impl Ear {
                     self.over(*image_id);
                 }
                 StreamEvent::Rx(Event::Hint { modem, start, end, .. }) => if *start as f64 / SR > self.framed - 0.1 {
-                    let hop = if modem.ends_with(Way::Hop.modem(false)) { Way::Hop.late_s() } else { 0.0 };
+                    let hop = if modem.ends_with(Way::Hop64.modem(false)) { Way::Hop64.late_s() } else { 0.0 };
                     st.busy((*end as f64 / SR + late_s(st.kind()) + hop).min(now + HINT_MAX_S))
                 },
                 // (the end of a transmission before the one being heard: its post-processing gives way to the new header and may be told

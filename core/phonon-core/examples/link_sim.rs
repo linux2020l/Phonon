@@ -65,7 +65,7 @@ fn way_s(way: Way) -> f64 {
 }
 
 fn config(ladder: Vec<Step>, turn_s: f64, burst_s: f64) -> Config {
-    Config { ladders: vec![ladder], ways: vec![[Way::Fsk; 2]], turn_s, lead_s: 0.0, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, margin_db: 2.0 }
+    Config { ladders: vec![ladder], ways: vec![[Way::Fsk; 3]], turn_s, lead_s: 0.0, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, margin_db: 2.0 }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +98,7 @@ const STILL: Path = Path { stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0
 /// What the robust QPSK's frame needs more than M-FSK's of the same transmitter (3 dB of it the lower mean; 3.5 before LINK-3.0,
 /// whose shorter symbols need 1 dB less).
 const QPSK_NEED_DB: f64 = 2.5;
-/// ... and the hopping one (its bench, 2026-12-25: 4 of 4 at -12 dB, 2 of 4 at -14), seen to begin so long after its start.
+/// ... and the hopping one of 64 tones (its bench, 2026-12-25: 4 of 4 at -12 dB, 2 of 4 at -14), seen to begin so long after its start.
 const HOP_NEED_DB: f64 = -5.5;
 const HOP_HINT_S: f64 = 3.0;
 const HOP_HINT_NEED_DB: f64 = -8.0;
@@ -224,7 +224,7 @@ impl World {
             let u = if both.uniform() < p.alike { both.uniform() } else { own.uniform() };
             if u < p.echo && way == Way::Fsk || u >= p.echo && u < p.echo + p.motion && way == Way::Qpsk { return false; }
         }
-        self.passes(snr, FRAME_NEED_DB + match way { Way::Qpsk => QPSK_NEED_DB, Way::Hop => HOP_NEED_DB, Way::Fsk => 0.0 })
+        self.passes(snr, FRAME_NEED_DB + match way { Way::Qpsk => QPSK_NEED_DB, Way::Hop64 => HOP_NEED_DB, Way::Fsk | Way::Hop16 => 0.0 })
     }
     /// 10 % lost at `need`, a steep curve around it
     fn passes(&mut self, snr: f64, need: f64) -> bool {
@@ -412,7 +412,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     let to = 1 - a.from;
                     let now = w.stalls[to].heard(now);
                     let way = if let What::Frame(_, w) | What::Text { way: w, .. } = a.what { w } else { Way::Fsk };
-                    let hop_late = if way == Way::Hop { link::HOP_LATE_S } else { 0.0 };
+                    let hop_late = if way == Way::Hop64 { link::HOP_LATE_S } else { 0.0 };
                     let until = match a.what {
                         What::Data { .. } => a.end + DATA_TOLD_S,
                         // (seen to begin, then its first frame told: it says that another one follows)
@@ -424,7 +424,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     let (start, first) = (a.start, now <= a.start + late + way_s(way));
                     let passes = matches!(w.air[i].what, What::Data { .. }) || (way != Way::Qpsk || !first) && w.frame_passes(to, start, 99.0, way);
                     let a = &w.air[i];
-                    let seen = matches!(a.what, What::Data { .. }) || passes && snr > if now > a.start + late + way_s(way) { FRAME_NEED_DB } else if way == Way::Hop { HOP_HINT_NEED_DB } else { HINT_NEED_DB };
+                    let seen = matches!(a.what, What::Data { .. }) || passes && snr > if now > a.start + late + way_s(way) { FRAME_NEED_DB } else if way == Way::Hop64 { HOP_HINT_NEED_DB } else { HINT_NEED_DB };
                     if seen && !w.air.iter().any(|b| b.from == to && b.end > a.start && b.deaf < now) { w.st[to].busy(until + late); }
                 }
                 _ => { let t = w.stalls[i].heard(now); w.st[i].answer(t) }
@@ -434,7 +434,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
             let (start, end, data) = (w.air[a].start, w.air[a].end, matches!(w.air[a].what, What::Data { .. }));
             let (own, to) = (&w.stalls[w.air[a].from], &w.stalls[1 - w.air[a].from]);
             if w.air[a].last { events.push((own.free(end), 1, a)); }
-            let hop = matches!(w.air[a].what, What::Frame(_, Way::Hop) | What::Text { way: Way::Hop, .. });
+            let hop = matches!(w.air[a].what, What::Frame(_, Way::Hop64) | What::Text { way: Way::Hop64, .. });
             let hop_told = if hop { HOP_TOLD_S * Rng::new(seed ^ (a as u64) << 24 ^ 0x40B).uniform() } else { 0.0 };
             events.push((to.wall(end + late + if data { DATA_TOLD_S } else { FRAME_TOLD_S + hop_told } - 0.01), 2, a));
             if data { events.push((to.wall(start + late + 1.5), 3, a)); } else {
@@ -594,11 +594,11 @@ fn late(n: usize, one: Option<usize>) {
     }
 }
 
-/// The two kinds of frame against one alone, where echo and motion come and go.
+/// The kinds of frame against one alone, where echo and motion come and go.
 fn kinds(n: usize) {
     println!("20 kB from A to B, then a text back: delivered, seconds from the link (median / 90 %), from the call to the link (median / 90 %), transmissions");
     for (name, echo, motion, alike) in [("neither", 0.0, 0.0, 1.0), ("an echo all the time", 1.0, 0.0, 1.0), ("motion all the time", 0.0, 1.0, 1.0), ("half the time echo", 0.5, 0.0, 1.0), ("a third each", 0.33, 0.33, 1.0), ("a third each, every direction its own", 0.33, 0.33, 0.0), ("one echo, the other motion", 0.5, 0.5, 0.0)] {
-        for (label, ways) in [("fsk16", [Way::Fsk; 2]), ("fsk+qpsk", [Way::Fsk, Way::Qpsk]), ("qpsk+hop", [Way::Qpsk, Way::Hop])] {
+        for (label, ways) in [("fsk16", [Way::Fsk; 3]), ("fsk+qpsk", [Way::Fsk, Way::Qpsk, Way::Qpsk]), ("qpsk+64", [Way::Qpsk, Way::Hop64, Way::Hop64]), ("all three", [Way::Qpsk, Way::Hop16, Way::Hop64])] {
             for snr in [20.0, -2.0] {
                 let cfg = Config { ways: vec![ways], ..config(with_fsk16(radio(5, Some("ldpc12"))), 1.0, 45.0) };
                 let path = Path { snr: [snr; 2], echo, motion, alike, spell_s: 30.0, ..STILL };
