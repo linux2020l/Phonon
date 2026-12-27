@@ -44,7 +44,7 @@ class ModemFoldersTest {
         val rfsk = listOf("room-fsk64", "room-fsk256")
         // wide-room (EXPERIMENT) there too, the faster ones above room's
         assertEquals(listOf("wide-room-1024qam" to "1024QAM wide", "wide-room-256qam" to "256QAM wide", "wide-room-64qam" to "64QAM wide", "wide-room-16qam" to "16QAM wide", "wide-room-qpsk" to "QPSK wide",
-            "room-qpsk" to "QPSK", "room-bpsk" to "BPSK"), fs[1].modems.take(7).map { it.id to t.nameInFolder(fs[1], it) })
+            "room-move-qpsk" to "QPSK move", "room-qpsk" to "QPSK", "room-bpsk" to "BPSK", "room-firm-qpsk" to "QPSK firm"), fs[1].modems.take(9).map { it.id to t.nameInFolder(fs[1], it) })
         assertEquals(rfsk, room.takeLast(2))
         // QPSK with every bit repeated (EXPERIMENT; the author, 2026-12-25: set apart as FSK is) before them
         assertEquals(listOf("room-qpsk-x3", "room-qpsk-x6", "room-qpsk-x11", "room-qpsk-x23"), room.dropLast(2).takeLast(4))
@@ -144,6 +144,8 @@ class ModemFoldersTest {
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
         assertEquals("Room", name(mod, "mod:QPSK", "room-qpsk"))
         assertEquals("Wide room", name(mod, "mod:64QAM", "wide-room-64qam"))
+        assertEquals("Room move", name(mod, "mod:QPSK", "room-move-qpsk"))
+        assertEquals("BPSK move", name(ch, "ch:ultra", "ultra-move-bpsk"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))
         assertEquals("Air", name(mod, "mod:Analog", "air-analog"))
         // the slow FSK's raw rate in bit/s (the label's "0.062 kbit/s" would read "0.1")

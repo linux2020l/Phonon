@@ -98,6 +98,10 @@
    "air-bpsk  (13.0 kbit/s, ~10 s/4 kB)"
   ],
   [
+   "room-move-qpsk",
+   "room-move-qpsk  (12.4 kbit/s, ~11 s/4 kB)"
+  ],
+  [
    "room-qpsk",
    "room-qpsk  (9.2 kbit/s, ~12 s/4 kB)"
   ],
@@ -116,6 +120,10 @@
   [
    "room-bpsk",
    "room-bpsk  (4.6 kbit/s, ~22 s/4 kB)"
+  ],
+  [
+   "room-firm-qpsk",
+   "room-firm-qpsk  (4.5 kbit/s, ~22 s/4 kB)"
   ],
   [
    "ultra-room-qpsk",
@@ -148,6 +156,10 @@
   [
    "room-qpsk-x3",
    "room-qpsk-x3  (1.0 kbit/s, ~87 s/4 kB)"
+  ],
+  [
+   "ultra-move-bpsk",
+   "ultra-move-bpsk  (1.1 kbit/s, ~89 s/4 kB)"
   ],
   [
    "ultra-qpsk-x5",
@@ -342,6 +354,11 @@
    "description": "OFDM BPSK (room), 1128 carriers x 6.25 Hz, 800-8000 Hz, prefix 45 ms",
    "info": "OFDM BPSK (room), 1128 carriers x 6.25 Hz, 800-8000 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 4, repair 10%\nthe most robust mode in a reverberant room: the only one that decoded at ~2 m"
   },
+  "room-firm-qpsk": {
+   "analog": false,
+   "description": "OFDM QPSK (room, for movement), 490 carriers x 12.5 Hz, 800-6913 Hz, prefix 30 ms, every 2nd cell a pilot",
+   "info": "OFDM QPSK (room, for movement), 490 carriers x 12.5 Hz, 800-6913 Hz, prefix 30 ms, every 2nd cell a pilot\nFEC by default: ldpc12, air header, depth 4, repair 10%\nEXPERIMENTAL (this build only): for a phone that moves in a hand, or a weak signal: 3 times slower than room-move-qpsk, and hardly anything is lost up to 20 cm/s; measured in simulation only"
+  },
   "room-fsk256": {
    "analog": false,
    "description": "256-FSK hopping over 4 groups of 64 tones (room), 7.8 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync",
@@ -351,6 +368,11 @@
    "analog": false,
    "description": "64-FSK hopping over 4 groups of 16 tones (room), 31.25 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync",
    "info": "64-FSK hopping over 4 groups of 16 tones (room), 31.25 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: speaker -> mic across an echoing room, where fsk64 fails on the echo: uses the echo instead (simulated on measured rooms, DESIGN E74); a block lasts 17 s; not tested live yet"
+  },
+  "room-move-qpsk": {
+   "analog": false,
+   "description": "OFDM QPSK (room, for movement), 1364 carriers x 12.5 Hz, 800-18000 Hz, prefix 30 ms, every 2nd cell a pilot; each codeword in its own part of the band",
+   "info": "OFDM QPSK (room, for movement), 1364 carriers x 12.5 Hz, 800-18000 Hz, prefix 30 ms, every 2nd cell a pilot; each codeword in its own part of the band\nFEC by default: ldpc12, air header, depth 6, repair 30%\nEXPERIMENTAL (this build only): for a phone that moves in a hand: the faster it moves, the more is lost, from the high part of the band down; more repair (30 %) for that; measured in simulation only"
   },
   "room-qpsk": {
    "analog": false,
@@ -421,6 +443,11 @@
    "analog": false,
    "description": "64-FSK (ultra), 31.25 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync",
    "info": "64-FSK (ultra), 31.25 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: near ultrasound, weak signals: ~5 dB more robust than ultra-fsk16 with the phone still (a moving phone loses that), a short text in 4.6 s (simulated, DESIGN E66); not tested live yet"
+  },
+  "ultra-move-bpsk": {
+   "analog": false,
+   "description": "OFDM BPSK (ultra, for movement), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms, every 2nd cell a pilot, no Doppler tone",
+   "info": "OFDM BPSK (ultra, for movement), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms, every 2nd cell a pilot, no Doppler tone\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL (this build only): near ultrasound, for a phone that moves slowly in a hand (6 cm/s); short texts; measured in simulation only"
   },
   "ultra-qpsk": {
    "analog": false,
@@ -508,6 +535,6 @@
    "info": "OFDM QPSK (wide room), 3126 carriers x 6.25 Hz, 300-19988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 24, repair 10%\nEXPERIMENTAL (this build only): air-qpsk's speed at 1-3 m; keep the phone still; measured in simulation only"
   }
  },
- "rx_version": "RX-62",
- "tx_version": "TX-30"
+ "rx_version": "RX-63",
+ "tx_version": "TX-31"
 }

@@ -66,6 +66,7 @@ replaced (text kept at the end).
 | B35 | The ultrasonic tone followed as the likeliest curve | in use (0.7.0) | 2026-12-24 |
 | B36 | A lost block read again without the Doppler pilot's delay | in use (RX-61) | 2026-12-27 |
 | B37 | A lost block decoded in rounds, its data as pilots | in use (RX-61) | 2026-12-27 |
+| B38 | Three settings for a phone that moves: room-move, room-firm, ultra-move | experimental (branch exp/moving), not tried live | 2026-12-27 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -994,6 +995,18 @@ codewords are decoded again, at most 8 times (turbo equalisation, known since th
 **Rejected**: weights solved for every cell (up to 2.8 s a block, no better in simulation); smaller windows for the fit (5 times faster; air-qpsk in a hand at 1 m 72-80 % lost against 61).
 **Not cured**: 16QAM and denser in a hand, wide-room-qpsk in a hand at 1 m.
 **Evidence**: DESIGN E88; `rounds::tests`.
+
+### B38. Three settings for a phone that moves: room-move, room-firm, ultra-move (2026-12-27, experimental, branch exp/moving)
+**Decision** (the author: settings of the room modem for movement, for echo or for speed; test modes into the experimental version): three modems beside the old ones, nothing replaced.
+- **room-move-qpsk**: 80 + 30 ms, 0.8-18 kHz, every 2nd cell a pilot, each codeword in its own part of the band (PROTOCOL 7.3). Movement takes the high part, the low one passes.
+- **room-firm-qpsk**: the same symbol, 0.8-7 kHz only: slow, loses next to nothing in a hand, bears a weak signal.
+- **ultra-move-bpsk**: ultra's symbol, every 2nd cell a pilot, and **no 17.2 kHz tone is sent**: the receiver, finding none, follows nothing.
+**Why**: every echo of a room moves its own way. One common Doppler taken off gives nothing; the channel must be learnt again and again. The share of the signal this costs is at least echo x Doppler spread
+(45 ms, 15 cm/s: 12 % at 3 kHz, 47 % at 12 kHz), so of movement, echo and speed two can be had.
+**Price**: speed (whole 5.1 / 1.6 kbit/s against wide-room-qpsk's 10.7) and the longest echoes: in one of four other measured rooms the 30 ms prefix was too short (room-qpsk whole, room-firm half, room-move nothing).
+**Rejected**: pilots uneven over the band (too few at the bottom); room-firm with 1 pilot in 3 (42 % lost at 20 cm/s against 3); the 7 kHz tone in room-move (no difference); a second reading without the
+tone for ultra-move (more work for the receiver than not sending it).
+**Evidence**: DESIGN E89, `receptions::modems_for_a_phone_that_moves`, simulated only; the simulation agrees with run 65 for the audible modems, in ultrasound it is not checked.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

@@ -1212,7 +1212,7 @@ mod tests {
     fn a_damaged_file_is_not_given_as_received() {
         let (modem, fec) = ("air-16qam", ic::ldpc::name_of("ldpc23").unwrap());
         let layout = Layout { mode: ic::picture::LAYOUT_FILE, width: 2, height: 0, cols: 1, rows: 1 };
-        let size = ic::rx::BlockParams { fec, depth: 1, rv: 0, contents: ic::packet::Contents::NONE }.symbol_size();
+        let size = ic::rx::BlockParams { fec, depth: 1, rv: 0, contents: ic::packet::Contents::NONE, row: 0 }.symbol_size();
         let mut w = ic::filedata::wrap(b"meet at noon", "note.txt", true, false, false);
         w.resize(2 * size, 0); // (two objects of one packet)
         let parts: Vec<&[u8]> = w.chunks(size).collect();

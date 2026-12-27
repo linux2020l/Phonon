@@ -89,6 +89,8 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
 pub fn has_pilot(modem: &str) -> bool {
     let b = modem;
     if crate::slow::is_slow(b) { return b.starts_with("ultra-"); }
+    // (among a room's echoes it leads the receiver astray, DECISIONS B36: the modems for movement have none)
+    if b.starts_with("ultra-move-") { return false; }
     !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("wide-room-") || b.starts_with("ultra-"))
 }
 

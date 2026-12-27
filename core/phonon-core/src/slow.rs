@@ -106,7 +106,7 @@ fn modem_at(ultra: bool, papr_db: Option<f64>) -> OfdmModem {
     let (fft_size, cp) = shape(ultra);
     let p = Profile { name: "slow", band_hz: (500.0, 2500.0), cp, backoff: 480, early_backoff: None, wola: 48, freq_smooth: 1,
                       fft_size, pilot_spacing: PS, min_block_symbols: 0, default_depth: 1, time_smooth: 1,
-                      timing_per_symbol: false, long_time_smooth: None, notch_hz: None };
+                      timing_per_symbol: false, long_time_smooth: None, notch_hz: None, words_by_hz: false };
     OfdmModem::new(p, modulation("qpsk").expect("qpsk exists"), papr_db, None)
 }
 

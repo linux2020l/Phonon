@@ -95,6 +95,9 @@ pub fn vectors() -> Value {
     let cws: Vec<Vec<u8>> = (0..4).map(|i| ldpc78.encode(&m[i * 223..(i + 1) * 223]).unwrap()).collect();
     let refs: Vec<&[u8]> = cws.iter().map(|c| c.as_slice()).collect();
     put("interleaved_block", bytes(&interleave::interleave(&refs)));
+    // the same codewords by frequency (7.3), as in a block of room-move-qpsk
+    let row = ofdm::OfdmModem::by_name("room-move-qpsk").unwrap().words_row();
+    put("interleaved_block_by_hz", bytes(&interleave::interleave_by(&refs, row)));
     put("fountain_repair_symbol",
         bytes(&fountain::encode_symbol(&fountain::split_source(&m, 113), 0xBEEF, 40)));
     // more than MAX_K_BYTES source symbols: coefficients of one bit (2100 symbols of 4 bytes; byte i = fmix32(i) mod 256)
@@ -103,7 +106,8 @@ pub fn vectors() -> Value {
         bytes(&(3000..3008).flat_map(|esi| fountain::encode_symbol(&fountain::split_source(&big, 4), 0xBEEF, esi)).collect::<Vec<u8>>()));
 
     for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]), ("wide-room", &["16qam"][..]),
-                            ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..]), ("ultra-room", &["qpsk"][..])] {
+                            ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..]), ("ultra-room", &["qpsk"][..]),
+                            ("room-move", &["qpsk"][..]), ("room-firm", &["qpsk"][..]), ("ultra-move", &["bpsk"][..])] {
         for md in mods {
             put(&format!("ofdm_{}_{md}", profile.replace('-', "_")), signal(&bare_ofdm(profile, md).modulate_block(&m[..510])));
         }

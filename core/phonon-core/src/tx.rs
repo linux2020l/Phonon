@@ -6,7 +6,7 @@
 use std::f64::consts::PI;
 
 use crate::header::{self, Kind, Layout};
-use crate::interleave::interleave;
+use crate::interleave::interleave_by;
 use crate::packet::{self, MAX_ESI, MAX_K};
 use crate::receiver::{header_kind, n_objects, sync_samples};
 use crate::segment::RxModem;
@@ -44,6 +44,7 @@ fn more_robust_base(base: &str) -> &str {
         "narrow-16qam" => "narrow-qpsk", "narrow-qpsk" => "narrow-bpsk", "narrow-bpsk" => "fsk4",
         "fsk4" => "fsk4",
         "room-qpsk" => "room-bpsk", "room-bpsk" => "room-bpsk",
+        "room-move-qpsk" => "room-firm-qpsk",
         "wide-room-1024qam" => "wide-room-256qam", "wide-room-256qam" => "wide-room-64qam", "wide-room-64qam" => "wide-room-16qam", "wide-room-16qam" => "wide-room-qpsk", "wide-room-qpsk" => "room-qpsk",
         "air-16qam" => "air-qpsk", "air-qpsk" => "air-bpsk", "air-bpsk" => "air-bpsk",
         "air-64qam" => "air-16qam", "air-256qam" => "air-64qam", "air-1024qam" => "air-256qam",
@@ -86,6 +87,8 @@ pub fn default_repair(modem: &str) -> f64 {
     let base = modem;
     if mfsk::is_mfsk(base) {
         0.1
+    } else if base.starts_with("room-move-") {
+        0.3 // (a hand at 10 cm/s takes the codewords of the high part of the band, about 1 in 5)
     } else if base.starts_with("air") || base.starts_with("ultra") { 0.2 } else { 0.1 }
 }
 
@@ -733,7 +736,7 @@ impl PartPlan {
             p.fec_encode(&pkt)
         }).collect();
         let refs: Vec<&[u8]> = codewords.iter().map(|v| v.as_slice()).collect();
-        interleave(&refs)
+        interleave_by(&refs, match p.modem_obj() { RxModem::Ofdm(m) => m.words_row(), RxModem::Fsk(_) => 0 })
     }
 }
 

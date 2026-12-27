@@ -442,7 +442,8 @@ object TxModel {
                 // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room"; "wide-room-qpsk" in Room: "QPSK wide")
                 isRepeated(id) -> "QPSK ×" + id.substringAfter("-x")
                 else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + p.drop(2) +
-                    (when (p[0]) { "ultra room" -> listOf("room"); "wide room" -> listOf("wide"); else -> emptyList() })).joinToString(" ") }
+                    (when (p[0]) { "ultra room" -> listOf("room"); "wide room" -> listOf("wide")
+                        "room move", "ultra move" -> listOf("move"); "room firm" -> listOf("firm"); else -> emptyList() })).joinToString(" ") }
             }
             f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ")
                 else if (isRepeated(id)) (if (id.startsWith("ultra-")) "Ultra ×" else "Room ×") + id.substringAfter("-x") else modemParts(id).let { p ->

@@ -146,14 +146,21 @@ impl Block<'_> {
     /// What each cell held, by the soft bits of the codewords (codeword by codeword).
     fn belief(&self, soft: &[Vec<f32>]) -> Belief {
         let (m, nc) = (self.modulation(), self.modem.carriers.len());
-        let depth = self.p.depth;
+        let (depth, n) = (self.p.depth, self.p.block_bytes() / self.p.depth);
+        // (byte of the block -> its codeword's byte: places, turned round)
+        let from = crate::interleave::places(depth, n, self.p.row).map(|at| {
+            let mut from = vec![(0, 0); at.len()];
+            for (i, &b) in at.iter().enumerate() { from[b] = (i / n, i % n); }
+            from
+        });
         // the probability of a 0 in the stream's bit i (PROTOCOL 7: byte k * depth + c is byte k of codeword c)
         let zero = |i: usize| {
             if i >= self.p.block_bytes() * 8 {
                 return 1.0; // (the last symbol's filling: zeros)
             }
             let (byte, bit) = (i / 8, i % 8);
-            let v = soft[byte % depth][byte / depth * 8 + bit] as f64 * if self.scrambled(i) { -1.0 } else { 1.0 };
+            let (c, k) = from.as_ref().map_or((byte % depth, byte / depth), |f| f[byte]);
+            let v = soft[c][k * 8 + bit] as f64 * if self.scrambled(i) { -1.0 } else { 1.0 };
             1.0 / (1.0 + (-v).exp())
         };
         let mut out = Belief { mean: vec![ZERO; self.cells.y.len()], spread: vec![0.0; self.cells.y.len()] };
@@ -268,7 +275,7 @@ mod tests {
     #[allow(clippy::type_complexity)]
     fn moved(modem: &str, swing_m: f64, seed: u64) -> (Vec<Vec<u8>>, Vec<Option<Vec<u8>>>, Vec<Option<Vec<u8>>>) {
         let m = OfdmModem::by_name(modem).unwrap();
-        let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0, contents: crate::packet::Contents::NONE };
+        let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0, contents: crate::packet::Contents::NONE, row: 0 };
         let code = ldpc::code_of(p.fec).unwrap();
         let mut r = Rng::new(seed);
         let sent: Vec<Vec<u8>> = (0..p.depth).map(|_| (0..p.packet_size()).map(|_| r.next_u64() as u8).collect()).collect();
@@ -309,7 +316,7 @@ mod tests {
     /// Not for modems with several modulations, nor for a repeat's other bits.
     #[test]
     fn what_the_rounds_do_not_take() {
-        let p = BlockParams { fec: "ldpc12", depth: 1, rv: 0, contents: crate::packet::Contents::NONE };
+        let p = BlockParams { fec: "ldpc12", depth: 1, rv: 0, contents: crate::packet::Contents::NONE, row: 0 };
         let cells = || BlockCells { y: vec![ZERO; 1], h: vec![ZERO; 1], error: vec![1.0; 1] };
         assert!(decode(&OfdmModem::by_name("air-1024qam-lo64").unwrap(), cells(), &p, &[None]).is_none());
         assert!(decode(&OfdmModem::by_name("air-qpsk").unwrap(), cells(), &BlockParams { rv: 1, ..p }, &[None]).is_none());

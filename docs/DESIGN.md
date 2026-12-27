@@ -146,6 +146,7 @@ How to read:
 | E86 | 12-23 | Which number shows an M-FSK block's margin | every M-FSK packet was coloured "easily"; the LDPC's iterations (<= 2 / <= 4 / more) tell the margin class right in 73 % for all blocks and paths with one pair of limits, wrong symbols 67 %: a room's echo makes about twice as many of them at the same margin |
 | E87 | 12-23 | The channel estimated cell by cell | a Wiener filter whose likeness is read from the block's own pilots: air-64qam in a moving hand received (4 -> 100 of 128 codewords), air-16qam in a simulated hand 6.5 dB better, still modems 0-2.3 dB; live 412 -> 419 complete, codewords lost in the first pass -59 % (RX-58, B29) |
 | E88 | 12-26/27 | A small movement in a room | among echoes the Doppler pilot's phase turns by itself and spoils what it should mend: a lost block read again without it, then decoded in rounds with its data as pilots. Measured rooms at 1 m, +-0.7 cm: wide-room-qpsk 58 -> 0 % lost, air-qpsk 43 -> 0; 16QAM in a hand stays lost; live little to gain so far (RX-61, B36, B37) |
+| E89 | 12-27 | Modems for a phone that moves | echo x Doppler spread is the least share of the signal that learning the channel costs, so movement, echo, speed: two of three. 80 + 30 ms, every 2nd cell a pilot, each codeword in its own part of the band: 5.1 / 4.4 / 3.0 / 2.0 kbit/s at 0 / 10 / 15 / 20 cm/s where today's QPSK gives nothing from 10 on; the same up to 7 kHz loses 0 % at 15 cm/s, 3 % at 20; ultrasound without its tone passes 6 cm/s (simulated; B38) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6130,3 +6131,43 @@ blocks in vain. A phone is not measured.
 **6. Tried and left.** Weights solved for each cell with its slope inside the symbol: 1-2.8 s a block, no better in simulation. Smaller windows for the likeness:
 5 times faster, but air-qpsk in a hand at 1 m 72-80 % lost instead of 61. Codewords each in its own part of the band: something in place of nothing in
 movement, half of the speed where all would just pass.
+
+### E89 Modems for a phone that moves
+
+2026-12-27, simulated; the audible part checked against run 65. The question (the author): dense modems for small movements, less dense ones for larger, and the resistance to echo not lost.
+
+**1. Live, run 65.** A phone in the middle of a room, 1.5 m, 25 dB over the noise, moved by hand (10-15 cm/s): QPSK and 16QAM of air and wide-room, all 0 codewords. With the sent signal known: one common Doppler
+taken off gives nothing (every echo moves its own way); above ~9 kHz nothing gets through at 1 pilot in 6; up to 5-7 kHz with 1 in 3 QPSK 1/2 should.
+
+**2. The simulation.** The room's response measured from the still recording, each 0.25 ms of it from its own direction (32), the phone moved in three dimensions (a random sum of 0.12-0.7 Hz; the speed is
+the rms of the whole vector), the recording's noise and level, 11 ppm. The receiver shows the same SNR within 1 dB as live (wide-qpsk moved -9.9 / -9.5, air-qpsk -7.7 / -7.4, 16QAM -11.5 / -11.6) and the same
+0 codewords. Not alike: air-16qam still, at its threshold (286 of 552 live, 34 of 528). No live reception in movement that SUCCEEDED exists: that side is unchecked.
+
+**3. The limit.** Echo x Doppler spread = the least share of the signal spent on learning the channel. Echo ~45 ms, 15 cm/s: 3 kHz ~12 %, 7 kHz ~28 %, 12 kHz ~47 %. So of movement, echo and speed two can be had.
+
+**4. Received, kbit/s** (lost words are made up by more of them), 1-4 movements a point:
+
+| | 0 | 10 cm/s | 15 cm/s | 20 cm/s |
+|---|---|---|---|---|
+| wide-room-qpsk | ~10.7 | 0 | 0 | 0 |
+| room-qpsk (5 cm/s: 2.96) | - | 1.40 | 0.52 | 0 |
+| room-bpsk | 1.73 | 1.62 | 1.39 | 0.84 |
+| 80 + 30, 0.8-18 kHz, 1 in 3, words over the whole band | 6.26 | 5.21 | 1.30 | 0.52 |
+| the same, each word in its part of the band | 6.26 | 4.11 | 2.35 | 1.47 |
+| **1 in 2, each word in its part (room-move)** | 5.08 | 4.43 | 3.02 | 2.00 |
+
+The words by frequency cost where the average would just have passed (4.11 for 5.21) and pay beyond it.
+
+**5. room-firm.** 80 + 30, 0.8-7 kHz, six movements a point, lost for good: with 1 pilot in 3 10 % at 15 cm/s and 42 % at 20, with 1 in 2 **0 and 3 %**. (Three movements had shown the first without a loss at 15: too few to choose by.)
+12 dB more noise changes nothing for it.
+
+**6. The echo** (rooms of runs 30 and 31, white noise, 4 seeds, still, lost): 10 dB: room-firm 0 % in three rooms of four, room-move 50-100 % (its power is spread over the wide band), room-qpsk 0 % in the same three. 25 dB: in the
+fourth room, of the longest echo, room-firm 50 %, room-move 100 %, room-qpsk (45 ms prefix) 0 %; in the others all whole. A prefix of 20 ms lost 29 % at 10 dB already at 1 m.
+
+**7. Ultrasound.** Today's ultra modems pass 3 cm/s in part and 6 cm/s not at all. Following the 17.2 kHz tone harms among echoes, as at 7 kHz (B36): without it ultra-room-qpsk at 3 cm/s 16 -> 36 of 48 codewords. With 1 pilot in 2 as well,
+BPSK 40 + 16 ms (ultra-move): 16 of 16 at 3 and at 6 cm/s; at 10 cm/s the header is found, the data once in four. Not checked against a live recording.
+
+**8. Sensitivity**, still (`margin cal`: the SNR in 3 kHz at which the first pass is at its threshold, flat / echo): room-firm 4.5 / 5.75 dB (room-qpsk 5.5 / 6.5, room-bpsk 2.25 / 3.5), room-move 9.0 / 10.0 (wide-room-qpsk 10.5 / 11.0),
+ultra-move -1.75 / -0.5 (ultra-bpsk -1.5 / -0.25).
+
+**Left**: live recordings of all three in movement; the link choosing among them; the older ultra modems' lost blocks read again without the tone (offered to the author).

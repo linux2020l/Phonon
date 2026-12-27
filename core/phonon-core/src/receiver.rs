@@ -143,7 +143,8 @@ impl PartParams {
         let fec = ldpc::name_of(&h.fec)?;
         // (a header's depth is never 0: the transmitter writes the depth it used)
         Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(),
-                          block: BlockParams { fec, depth: (h.depth as usize).max(1), rv: h.rv, contents: h.carried.contents(&h.layout) } })
+                          block: BlockParams { fec, depth: (h.depth as usize).max(1), rv: h.rv, contents: h.carried.contents(&h.layout),
+                                               row: ofdm::OfdmModem::by_name(&h.modem).map_or(0, |m| m.words_row()) } })
     }
 
     /// The header's `carried` again.

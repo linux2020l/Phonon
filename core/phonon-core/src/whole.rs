@@ -441,7 +441,7 @@ mod tests {
     /// ... of a transmission of `n` objects cut evenly from `len` bytes.
     fn params(fec: &str, codec: u8, n: usize, len: usize) -> BlockParams {
         BlockParams { fec: crate::ldpc::name_of(fec).unwrap(), depth: 1, rv: 0,
-                      contents: crate::packet::Contents { codec, first: None, n: n as u16, rest: len as u32 } }
+                      contents: crate::packet::Contents { codec, first: None, n: n as u16, rest: len as u32 }, row: 0 }
     }
 
     fn noise(n: usize, seed: u64) -> Vec<u8> {

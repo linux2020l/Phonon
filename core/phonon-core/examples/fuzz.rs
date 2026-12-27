@@ -183,7 +183,7 @@ fn t_packets(r: &mut Rng, c: &Ctx) {
     use ic::rx::*;
     let fecs = ["ldpc", "ldpc23", "ldpc12", "ldpc-reg", "ldpc12-reg"];
     let mut p = BlockParams { fec: ic::ldpc::name_of(r.pick(&fecs)).unwrap(), depth: 1 + r.below(8), rv: 0,
-                              contents: wild_contents(r) };
+                              contents: wild_contents(r), row: *r.pick(&[0, 1364, 1, 60]) };
     let mut st = RxState::default();
     st.listening = r.chance(0.9);
     st.current_params = Some(ic::receiver::PartParams { modem: "air-16qam".into(), fec: p.fec.into(), block: p });
@@ -496,7 +496,7 @@ fn t_air(r: &mut Rng, c: &Ctx) {
         let Some(fec) = ic::header::FEC_SENT.get(f.v[FEC] as usize).copied() else { continue };
         let Some(m) = ic::ofdm::OfdmModem::by_name(name) else { continue };
         let p = ic::rx::BlockParams { fec: ic::ldpc::name_of(fec).unwrap(), depth: ic::header::DEPTHS[f.v[DEPTH] as usize].min(4) as usize, rv: 0,
-                                      contents: ic::header::decode(&coded, &mut vec![]).map_or(ic::packet::Contents::NONE, |h| h.carried.contents(&h.layout)) };
+                                      contents: ic::header::decode(&coded, &mut vec![]).map_or(ic::packet::Contents::NONE, |h| h.carried.contents(&h.layout)), row: m.words_row() };
         for _ in 0..r.below(4) {
             let cws: Vec<Vec<u8>> = (0..p.depth).map(|_| {
                 let len = match r.below(4) { 0 => 1 + r.below(5) as u32, 1 => r.odd32() & 0xFF_FFFF, _ => r.below(2000) as u32 };
@@ -508,7 +508,7 @@ fn t_air(r: &mut Rng, c: &Ctx) {
                 codeword(fec, &pk)
             }).collect();
             let refs: Vec<&[u8]> = cws.iter().map(|v| v.as_slice()).collect();
-            x.extend(m.modulate_block(&ic::interleave::interleave(&refs)));
+            x.extend(m.modulate_block(&ic::interleave::interleave_by(&refs, p.row)));
         }
         if r.chance(0.5) { let n = r.below(40_000); let a = r.f() * 0.2; x.extend((0..n).map(|_| 0.0).collect::<Vec<f64>>()); for v in x.iter_mut().rev().take(n) { *v = a * (r.f() - 0.5) } }
     }

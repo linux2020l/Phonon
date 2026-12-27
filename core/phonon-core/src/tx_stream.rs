@@ -276,7 +276,7 @@ impl TxStream {
         // modem's at 17.2 kHz; none for M-FSK, audible or ultrasonic (TX-24, PROTOCOL 19.6:
         // E66 measured no gain from it, and it costs ~0.7 dB of peak)
         if p.mfsk_sf().is_none() {
-            s.pilot_hz = if ultra { Some(signals::ULTRA_PILOT_HZ) } else if crate::rx_status::has_pilot(&p.modem) { notch_hz(&p.modem_obj()) } else { None };
+            s.pilot_hz = if !crate::rx_status::has_pilot(&p.modem) { None } else if ultra { Some(signals::ULTRA_PILOT_HZ) } else { notch_hz(&p.modem_obj()) };
         } else if ultra && crate::slow::is_slow(&p.modem) {
             // (EXPERIMENT: coherent, so it needs one)
             s.pilot_hz = Some(signals::ULTRA_PILOT_HZ);

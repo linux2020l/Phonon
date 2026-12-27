@@ -42,6 +42,8 @@ pub struct BlockParams {
     pub rv: u8,
     /// the transmission's objects as its header says them
     pub contents: packet::Contents,
+    /// OfdmModem::words_row: 0, or where the codewords stand by frequency
+    pub row: usize,
 }
 
 impl BlockParams {
@@ -78,9 +80,10 @@ pub fn codeword_llrs(llr: &[f64], p: &BlockParams) -> Vec<f64> {
     // and its 8 soft bits travel with it
     let n_bytes = p.block_bytes() / depth;
     let mut cw_llr = vec![0.0; depth * n_bytes * 8];
+    let at = crate::interleave::places(depth, n_bytes, p.row);
     for c in 0..depth {
         for i in 0..n_bytes {
-            let src = (i * depth + c) * 8;
+            let src = at.as_ref().map_or(i * depth + c, |at| at[c * n_bytes + i]) * 8;
             let dst = (c * n_bytes + i) * 8;
             cw_llr[dst..dst + 8].copy_from_slice(&llr[src..src + 8]);
         }
@@ -812,7 +815,7 @@ mod tests {
     #[test]
     fn margin_classes() {
         // ldpc12: 127-byte packets: <= 2.54 bytes easy, <= 20.32 some margin
-        let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0, contents: packet::Contents::NONE };
+        let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0, contents: packet::Contents::NONE, row: 0 };
         let c: Vec<u8> = [0, 2, 3, 20, 21, 127].iter().map(|&n| margin_class(n, &p)).collect();
         assert_eq!(c, [0, 0, 1, 1, 2, 2]);
         // M-FSK: the LDPC's iterations (DESIGN E86)

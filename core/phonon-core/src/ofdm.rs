@@ -56,6 +56,8 @@ pub struct Profile {
     /// modulation needs a better channel estimate than +-4 symbols give. None: long already.
     pub long_time_smooth: Option<usize>,
     pub notch_hz: Option<(f64, f64)>,
+    /// Each codeword in its own part of the band (crate::interleave::places), not over the whole of it.
+    pub words_by_hz: bool,
 }
 
 impl Profile {
@@ -141,6 +143,7 @@ pub fn profile(name: &str) -> Option<Profile> {
         timing_per_symbol: true,
         long_time_smooth: None,
         notch_hz: Some(PILOT_NOTCH_HZ),
+        words_by_hz: false,
     };
     Some(match name {
         "narrow" => Profile { name: "narrow", band_hz: (400.0, 2600.0), cp: 384, backoff: 192,
@@ -170,6 +173,17 @@ pub fn profile(name: &str) -> Option<Profile> {
         "ultra-room" => Profile { name: "ultra-room", band_hz: (400.0, 3400.0), cp: 2160, backoff: 192,
                                   fft_size: 7680, time_smooth: 2, timing_per_symbol: false, notch_hz: None,
                                   long_time_smooth: Some(8), early_backoff: Some(1080), ..base },
+        // EXPERIMENT (DECISIONS B38, DESIGN E89): settings for a phone that moves. The echoes of a room each move their own
+        // way, so the channel changes and has to be learnt again and again: shorter symbols, more pilots. No Doppler tone in
+        // any of them: among echoes, following it harms (B36).
+        // "room-move": the whole band, each codeword in its part of it: movement takes the high ones, the low ones pass
+        "room-move" => Profile { name: "room-move", band_hz: (800.0, 18000.0), cp: 1440, backoff: 144, fft_size: 3840,
+                                 pilot_spacing: 2, min_block_symbols: 8, words_by_hz: true, ..base },
+        // "room-firm": only the band that bears it
+        "room-firm" => Profile { name: "room-firm", band_hz: (800.0, 7000.0), cp: 1440, backoff: 144, fft_size: 3840,
+                                 pilot_spacing: 2, min_block_symbols: 8, ..base },
+        "ultra-move" => Profile { name: "ultra-move", band_hz: (400.0, 3400.0), cp: 768, backoff: 192, pilot_spacing: 2,
+                                  time_smooth: 4, timing_per_symbol: false, notch_hz: None, ..base },
         _ => return None,
     })
 }
@@ -243,10 +257,10 @@ impl Modulation {
     }
 }
 
-/// "air-16qam" -> ("air", "16qam"); two profiles have a "-" in their own name:
+/// "air-16qam" -> ("air", "16qam"); some profiles have a "-" in their own name:
 /// "ultra-room-qpsk" -> ("ultra-room", "qpsk"), "wide-room-qpsk" -> ("wide-room", "qpsk"). None: no "-" (fsk4).
 pub fn split_name(modem: &str) -> Option<(&str, &str)> {
-    for profile in ["ultra-room", "wide-room"] {
+    for profile in ["ultra-room", "wide-room", "room-move", "room-firm", "ultra-move"] {
         if let Some(m) = modem.strip_prefix(profile).and_then(|m| m.strip_prefix('-')) {
             return Some((profile, m));
         }
@@ -398,6 +412,11 @@ impl OfdmModem {
             prof.default_depth = depth;
         }
         Some(OfdmModem::new(prof, modulation(m)?, default_papr_db(p, m), None))
+    }
+
+    /// crate::interleave::places' `row`: the data bits of a symbol where the codewords go by frequency, else 0.
+    pub fn words_row(&self) -> usize {
+        if self.profile.words_by_hz { self.row_bits[0] } else { 0 }
     }
 
     pub fn uniform(&self) -> bool {
@@ -643,7 +662,8 @@ mod tests {
     fn carrier_counts() {
         // PROTOCOL 6.3: narrow 88, air 1564, ultra 120. EXPERIMENT: ultra-room 480, room 1128 (800 .. 8000 Hz every 6.25 = 1153, less the
         // 25 of the notch), wide-room 3128 (300 .. 20000 = 3153, less 25)
-        for (name, n) in [("narrow", 88), ("room", 1128), ("wide-room", 3128), ("air", 1564), ("ultra", 120), ("ultra-room", 480)] {
+        for (name, n) in [("narrow", 88), ("room", 1128), ("wide-room", 3128), ("air", 1564), ("ultra", 120), ("ultra-room", 480),
+                          ("room-move", 1364), ("room-firm", 490), ("ultra-move", 120)] {
             assert_eq!(profile(name).unwrap().carriers().len(), n, "{name}");
         }
     }

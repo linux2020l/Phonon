@@ -261,6 +261,8 @@
   "narrow-bpsk": "robust",
   "narrow-qpsk": "robust",
   "room-bpsk": "air",
+  "room-firm-qpsk": "air",
+  "room-move-qpsk": "air",
   "room-qpsk": "air",
   "ultra-1024qam": "ultra",
   "ultra-16qam": "ultra",
@@ -268,6 +270,7 @@
   "ultra-4096qam": "ultra",
   "ultra-64qam": "ultra",
   "ultra-bpsk": "ultra",
+  "ultra-move-bpsk": "ultra",
   "ultra-qpsk": "ultra",
   "ultra-room-1024qam": "ultra",
   "ultra-room-16qam": "ultra",
@@ -310,6 +313,11 @@
   "head": "16f5d4b317f6d5b418f7d6b519f8d7b6",
   "len": 1020,
   "sha256": "f75c5425d588d7a7c9e795e004dead8f0f959ae7aa5aeab4c36faaf876500c24"
+ },
+ "interleaved_block_by_hz": {
+  "head": "161718191a1b1c1d1e1f202122232425",
+  "len": 1020,
+  "sha256": "201c088270fb67cf00181cb417428671ea0101dacf099c3117f85076bd0fb8fb"
  },
  "koi8u_upper": {
   "head": "e29480e29482e2948ce29490e29494e2",
@@ -516,6 +524,26 @@
   "len": 71424,
   "sha256": "f570aced572bb213bc4fa31714c9249337305f8a5644cef39f10d245e13f06e3"
  },
+ "ofdm_room_firm_qpsk": {
+  "head": [
+   -0.000020524,
+   0.000066299,
+   0.001101639,
+   0.003659397
+  ],
+  "len": 47520,
+  "sha256": "34c6d771d747b10b32ae1b6c9133e06630ebf04256f999dd1cf089e743b02aea"
+ },
+ "ofdm_room_move_qpsk": {
+  "head": [
+   0.000018143,
+   -0.000671281,
+   -0.001076968,
+   0.003422169
+  ],
+  "len": 15840,
+  "sha256": "cfab0e38355717a33961a3125f10effcbd6cb259dc392cd8b68b34578cebf19e"
+ },
  "ofdm_room_qpsk": {
   "head": [
    0.000026332,
@@ -525,6 +553,16 @@
   ],
   "len": 29520,
   "sha256": "b9361dc083e1f79723268185e8030f18dd3f8cc26f760db73c3cf29b6309553c"
+ },
+ "ofdm_ultra_move_bpsk": {
+  "head": [
+   -0.000071408,
+   -0.000424768,
+   -0.000292265,
+   0.001522124
+  ],
+  "len": 182784,
+  "sha256": "d5bef37c40b87b6e82665e6018cd935d8efe7b94612c9fb8d15184b5112dd1c6"
  },
  "ofdm_ultra_qpsk": {
   "head": [

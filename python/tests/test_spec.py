@@ -430,13 +430,17 @@ def test_fsk_from_spec(header):
 
 PROF = {"narrow": (400, 2600, 1920, 384, None), "room": (800, 8000, 7680, 2160, (6925, 7075)),
         "wide-room": (300, 20000, 7680, 2160, (6925, 7075)), "air": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None),
-        "ultra-room": (400, 3400, 7680, 2160, None)}
+        "ultra-room": (400, 3400, 7680, 2160, None),
+        "room-move": (800, 18000, 3840, 1440, (6925, 7075)), "room-firm": (800, 7000, 3840, 1440, (6925, 7075)),
+        "ultra-move": (400, 3400, 1920, 768, None)}
 BPC = {"bpsk": 1, "qpsk": 2, "16qam": 4, "64qam": 6, "256qam": 8, "1024qam": 10, "4096qam": 12}
 SCALE = {"qpsk": 2, "16qam": 10, "64qam": 42, "256qam": 170, "1024qam": 682, "4096qam": 2730}
 
 
 def _spacing(profile, mod):
     """EXPERIMENT (ofdm.rs, data_profile): which cells are pilots, (carrier + symbol) mod this = 0."""
+    if profile in ("room-move", "room-firm", "ultra-move"):
+        return 2
     return 6 if mod in {"narrow": ("64qam", "256qam", "1024qam", "4096qam"), "room": ("bpsk", "qpsk"), "wide-room": ("bpsk", "qpsk"),
                         "air": ("bpsk", "qpsk")}.get(profile, ()) else 4
 
@@ -525,7 +529,8 @@ def _join(bodies, cp):
     ("narrow", "bpsk"), ("narrow", "qpsk"), ("narrow", "16qam"), ("narrow", "64qam"), ("room", "bpsk"), ("room", "qpsk"),
     ("wide-room", "qpsk"), ("wide-room", "16qam"), ("wide-room", "64qam"), ("air", "bpsk"), ("air", "16qam"), ("air", "1024qam"),
     ("air", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam"),
-    ("ultra-room", "bpsk"), ("ultra-room", "qpsk"), ("ultra-room", "64qam")])
+    ("ultra-room", "bpsk"), ("ultra-room", "qpsk"), ("ultra-room", "64qam"),
+    ("room-move", "qpsk"), ("room-firm", "qpsk"), ("ultra-move", "bpsk")])
 def test_ofdm_block_from_spec(profile, mod):
     rng = random.Random(5)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))
@@ -533,6 +538,27 @@ def test_ofdm_block_from_spec(profile, mod):
     mine = ofdm_block(profile, mod, data)
     assert len(mine) == len(ref)
     assert np.max(np.abs(mine - ref)) < 1e-9
+
+
+def test_interleaving_by_frequency_from_spec():
+    """7.3 "By frequency": the stored block of 4 codewords, each in its own quarter of room-move-qpsk's band."""
+    import hashlib
+    import json
+    from pathlib import Path
+    stored = json.loads((Path(__file__).resolve().parents[2] / "core/phonon-core/tests/vectors.json").read_text())
+    depth, row = 4, 1364
+    m = bytes(range(256)) * 4                                        # the vectors' message (17)
+    words = [core.ldpc_encode(m[r * 223:(r + 1) * 223], "ldpc") for r in range(depth)]
+    plain = bytes(words[i % depth][i // depth] for i in range(255 * depth))
+    assert hashlib.sha256(plain).hexdigest() == stored["interleaved_block"]["sha256"]
+    parts = next((q for q in (4, 3, 2) if depth % q == 0), 1)
+    order = sorted(range(255 * depth), key=lambda b: ((8 * b + 4) % row, b))
+    size, per = 255 * depth // parts, depth // parts
+    mine = bytearray(255 * depth)
+    for q in range(parts):
+        for k, b in enumerate(sorted(order[q * size: (q + 1) * size])):
+            mine[b] = words[q * per + k % per][k // per]
+    assert hashlib.sha256(bytes(mine)).hexdigest() == stored["interleaved_block_by_hz"]["sha256"]
 
 
 def test_uneven_ofdm_block_from_spec():

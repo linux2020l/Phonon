@@ -148,7 +148,7 @@ fn a_slightly_wrong_clock_costs_nothing() {
     let payload: Vec<u8> = (0..4 * p.depth * p.symbol_size()).map(|_| r.next_u64() as u8).collect();
     let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
     let block = BlockParams { fec: ic::ldpc::name_of(&p.fec).unwrap(), depth: p.depth, rv: 0,
-                              contents: ic::packet::Contents { codec: CODEC_WEBP, first: None, n: 1, rest: payload.len() as u32 } };
+                              contents: ic::packet::Contents { codec: CODEC_WEBP, first: None, n: 1, rest: payload.len() as u32 }, row: 0 };
     // a receiver without a clock error; only the estimate it is given is wrong. (32.75 dB: near the
     // threshold. Far above it the channel estimate of RX-58 follows a wrong clock and loses nothing)
     let power = sig[tl[0].start..tl[0].end].iter().map(|v| v * v).sum::<f64>() / (tl[0].end - tl[0].start) as f64;
@@ -239,6 +239,33 @@ fn a_small_movement_in_a_room() {
             take(&mut rx);
             assert!(all >= 72 && all - first > 20, "{modem}: {first} of {all} in the first pass: not the case meant");
             assert_eq!(lost, 0, "{modem}");
+        });
+    });
+}
+
+/// The middle of a room: four sounds of like strength over 26 ms, each from its own side with its own echoes, a phone that
+/// swings. (In `hand_in_a_room` alone the direct sound leads, and room-qpsk stands a swing of 5 cm.)
+fn amid_the_echoes(x: &[f64], swing_m: f64, seed: u64) -> Vec<f64> {
+    let parts: Vec<Vec<f64>> = std::thread::scope(|t| {
+        let all: Vec<_> = [(0.0, 0.5), (9.3, 0.6), (17.1, 0.5), (25.9, 0.38)].into_iter().enumerate().map(|(k, (ms, gain))| t.spawn(move || {
+            let mut y = vec![0.0; (ms * SR as f64 / 1000.0) as usize];
+            y.extend(x.iter().take(x.len() - y.len()).map(|v| v * gain));
+            hand_in_a_room(&y, swing_m, 10 * seed + k as u64)
+        })).collect();
+        all.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    (0..x.len()).map(|i| parts.iter().map(|p| p[i]).sum()).collect()
+}
+
+/// The settings for a phone that moves (DECISIONS B38), in twice a hand's usual swing: room-firm comes whole; of room-move's three
+/// parts of the band the lowest comes whole, not a bit of each codeword and so nothing; room-qpsk, their neighbour, is lost.
+#[test]
+fn modems_for_a_phone_that_moves() {
+    std::thread::scope(|t| for (modem, least, most) in [("room-firm-qpsk", 0.9, 1.0), ("room-move-qpsk", 0.33, 1.0), ("room-qpsk", 0.0, 0.1)] {
+        t.spawn(move || {
+            let (ok, all, _) = hear(&[noisy(&amid_the_echoes(&transmission(modem, 3_000), 2.0 * HAND_SWING_M, 2), LEVEL * LEVEL, 30.0, 93)]);
+            let share = ok as f64 / all.max(1) as f64;
+            assert!(all >= 28 && (least..=most).contains(&share), "{modem}: {ok} of {all} codewords");
         });
     });
 }
