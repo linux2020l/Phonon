@@ -209,7 +209,7 @@ fn head(c: &Content) -> usize {
 
 /// `ultra`: the band of the frames (data have it in their modem).
 fn sound(o: &Order, s: &LinkSettings, ultra: bool, session: u16) -> Result<TxStream> {
-    let frames = if ultra { "ultra-fsk16" } else { "fsk16" };
+    let frames = if ultra { "ultra-room-fsk16" } else { "fsk16" };
     let set = |mut p: TxParams| {
         (p.lead_in_s, p.fm_emphasis_comp, p.end_sound, p.link) = (s.lead_in_s, s.fm_comp, false, Some(session));
         p

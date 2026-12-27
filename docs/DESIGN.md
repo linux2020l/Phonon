@@ -6224,4 +6224,6 @@ x6 as x3, its loss in noise 0.1 dB; x23 0.4 dB, not run moved. A walk (1 m/s) wa
 
 **3. M-FSK data by ultrasound**, at 10 / 20 / 50 cm/s: ultra-fsk64 36, 36, 34 of 36; ultra-room-fsk64 24, 24, 24 of 24; ultra-fsk16 0, 0, 0 of 60, though still it has 9-10 of 10, and at 2 cm/s 0 of 10 (one run).
 
+**4. The room block at SF 4** (16 tones hopping, 8.4 s, 103 bit/s) by ultrasound, taken for ultra-fsk16 (B40): 7 of 7 still; 42 of 42, 42 of 42, 41 of 42 at 10, 50, 100 cm/s; r1 and r2 whole still and at 20 cm/s; r3 3 of 7 and 1 of 7. In white noise (24 blocks a point): 2, 17, 22, 24 at -8.75, -8, -7.25, -6.5 dB; ultra-fsk16 0, 0, 1, 24.
+
 The simulation is not checked against a recording by ultrasound.

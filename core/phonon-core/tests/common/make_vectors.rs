@@ -224,6 +224,8 @@ pub fn vectors() -> Value {
         let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, room).unwrap(), sf, room);
         put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
+    let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, 4, room).unwrap(), 4, room);
+    put("ultra-room-fsk16_symbols", bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     put("room_fsk64_block", signal(&mfsk::modulate_block(&msg, 6, room).unwrap()));
     // the same block as ultra-room-fsk64 sends it: shifted up as 13 says, without the pilot
     put("ultra_room_fsk64_block", signal(&signals::ultra_shift(&mfsk::modulate_block(&msg, 6, room).unwrap(), false)));
@@ -242,9 +244,10 @@ pub fn vectors() -> Value {
         put(&format!("{name}_short_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
     put("fsk16_short_block", signal(&mfsk::modulate_block(&rec, 4, short).unwrap()));
-    // the ultrasonic variant (PROTOCOL 19.6): that block shifted up as 13 says, without
-    // the pilot, as ultra-fsk16 sends it
-    put("ultra_fsk16_short_block", signal(&signals::ultra_shift(&mfsk::modulate_block(&rec, 4, short).unwrap(), false)));
+    // the ultrasonic variant (PROTOCOL 19.6): the short block shifted up as 13 says, without
+    // the pilot, as ultra-fsk64 sends it; and the short room block, as ultra-room-fsk16 does (19.7)
+    put("ultra_fsk64_short_block", signal(&signals::ultra_shift(&mfsk::modulate_block(&rec, 6, short).unwrap(), false)));
+    put("ultra_room_fsk16_short_block", signal(&signals::ultra_shift(&mfsk::modulate_block(&rec, 4, mfsk::Block::RoomShort).unwrap(), false)));
 
     // the slow OFDM (PROTOCOL 20): the same long message, without PAPR reduction; the ultrasonic one in the baseband
     put("mfsk_message_link", bytes(&mfsk::sealed(msg.clone(), 0x1234)));

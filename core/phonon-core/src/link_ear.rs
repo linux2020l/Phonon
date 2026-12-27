@@ -332,7 +332,7 @@ mod tests {
         let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
         let call = Frame::Call { session: 5, kind: KIND_ULTRA, pause: 0, from: "A".into(), to: "b".into() };
         b.hear(&[0.0; 48000]);
-        b.hear(&TxStream::frame(call.to_bytes(), Way::Qpsk, &TxParams::new("ultra-fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+        b.hear(&TxStream::frame(call.to_bytes(), Way::Qpsk, &TxParams::new("ultra-room-fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
         assert_eq!(b.st.state, State::Ringing);
         b.st.answer(b.now);
         assert!(b.st.due() < b.now + 0.6, "{} s", b.st.due() - b.now);

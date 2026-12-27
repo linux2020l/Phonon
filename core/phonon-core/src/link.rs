@@ -220,7 +220,7 @@ impl Way {
 
     /// The modem's name for people.
     pub fn modem(self, ultra: bool) -> &'static str {
-        match (self, ultra) { (Way::Fsk, false) => "fsk16", (Way::Fsk, true) => "ultra-fsk16", (Way::Qpsk, false) => "room-qpsk-x7", (Way::Qpsk, true) => "ultra-qpsk-x7",
+        match (self, ultra) { (Way::Fsk, false) => "fsk16", (Way::Fsk, true) => "ultra-room-fsk16", (Way::Qpsk, false) => "room-qpsk-x7", (Way::Qpsk, true) => "ultra-qpsk-x7",
                                       (Way::Hop16, false) => "room-fsk16", (Way::Hop16, true) => "ultra-room-fsk16", (Way::Hop64, false) => "room-fsk64", (Way::Hop64, true) => "ultra-room-fsk64" }
     }
 

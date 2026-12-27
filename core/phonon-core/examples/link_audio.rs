@@ -67,7 +67,7 @@ fn frame_sound(f: &Frame) -> Vec<f64> {
 }
 
 fn frame_in(f: &Frame, way: Way, ultra: bool) -> Vec<f64> {
-    TxStream::frame(f.to_bytes(), way, &TxParams::new(if ultra { "ultra-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0
+    TxStream::frame(f.to_bytes(), way, &TxParams::new(if ultra { "ultra-room-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0
 }
 
 fn burst(bytes: &[u8], s: &Step, session: u16, first: usize, packets: usize, round: usize) -> TxStream {
@@ -291,7 +291,7 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
                         Do::Text { way, .. } => {
                             bursts += 1;
                             let f: Vec<_> = link::text_frames(side.st.session(), 7, TEXT, 2).unwrap().iter().map(|f| f.to_bytes()).collect();
-                            side.out = Some((TxStream::frames(&f, way, &TxParams::new(if kind == link::KIND_ULTRA { "ultra-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
+                            side.out = Some((TxStream::frames(&f, way, &TxParams::new(if kind == link::KIND_ULTRA { "ultra-room-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0, 0));
                         }
                         // (a session here has one object: nobody has a text to send beside another's)
                         Do::SendText(..) => unreachable!("one object in a session"),

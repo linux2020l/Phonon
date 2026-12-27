@@ -213,7 +213,7 @@ impl MfskListener {
     }
 
     pub fn new(ultra: bool) -> MfskListener {
-        MfskListener { live: mfsk::Live::new(), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
+        MfskListener { live: mfsk::Live::of(ultra), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
                        done_record: Vec::new(), hint_until: 0, repair: None }
     }
 
@@ -346,8 +346,8 @@ impl MfskListener {
                     }
                     return newer(format!("M-FSK record format {v}"), out);
                 }
-                // (no modem sends a text in the records of the link's own frames)
-                Some(Record::Text(_)) if crate::slow::mode(f.sf).is_some() || f.block == Block::RoomShort => return,
+                // (no modem sends a text in the records of the link's own frames; ultra-room-fsk16 has one of them for its short texts)
+                Some(Record::Text(_)) if mfsk::record_block_of(mfsk::modem_name(f.sf, f.block, self.ultra)) != Some(f.block) => return,
                 Some(Record::Text(text)) => {
                     // the record's own CRC-16 (bytes 22-23) as its id: the CRC of the whole
                     // record, its CRC included, would be the same constant for every text
@@ -369,7 +369,7 @@ impl MfskListener {
             self.finish(out);
         }
         if self.session.is_none() {
-            let known = f.block != Block::Short || self.done_record == f.message;
+            let known = !f.block.is_record() || self.done_record == f.message;
             // a block of the transmission just completed, no gap before it (the same gap
             // that would have ended it): its tail, nothing new and nothing to say
             if let Some((id, b, sf, end)) = self.tail.as_mut() {
@@ -388,7 +388,7 @@ impl MfskListener {
             }
             self.start(&sync, f.sf, f.block, h.round, image_id, out);
         }
-        if f.block == Block::Short {
+        if f.block.is_record() {
             self.session.as_mut().unwrap().record = f.message.clone();
         }
         let sess = self.session.as_mut().unwrap();
@@ -419,7 +419,7 @@ impl MfskListener {
             s.tag = s.new_tag(); // (one block = one segment)
             for pkt in pkts {
                 // (a short text's extra symbol, after the first solved it, adds nothing)
-                if s.objects.get(&0).is_some_and(|o| o.complete()) && f.block == Block::Short {
+                if s.objects.get(&0).is_some_and(|o| o.complete()) && f.block.is_record() {
                     break;
                 }
                 s.add_mfsk_packet(pkt, f.iterations, h.block_no as i64);
@@ -565,7 +565,7 @@ impl MfskListener {
             self.done_image = Some((sess.image_id, sess.block));
             self.tail = Some((sess.image_id, sess.block, sess.sf, sess.end));
             self.done_record = sess.record.clone();
-            if sess.block != Block::Short {
+            if !sess.block.is_record() {
                 out.memory.lock().forget(sess.image_id);
             }
         } else {
@@ -887,7 +887,7 @@ mod tests {
         let s = &on[on.len() - tail - crate::tx::end_sound().len()..on.len() - tail];
         let peak = s.iter().fold(0.0f64, |a, v| a.max(v.abs()));
         assert!((peak - crate::tx::AMPLITUDE).abs() < 0.01, "peak {peak}");
-        assert_eq!(build("ultra-fsk16", true).len(), build("ultra-fsk16", false).len());
+        assert_eq!(build("ultra-room-fsk16", true).len(), build("ultra-room-fsk16", false).len());
         let (_, done) = receive(&on);
         assert!(done.len() == 1 && done[0].result.as_ref().unwrap().ok());
     }
@@ -1220,14 +1220,14 @@ mod tests {
         assert!(ok >= 4, "{ok} of 5 at -10.5 dB moving");
     }
 
-    /// A short text on each mode, a long one (too long for a record) on ultra-fsk16, and a
+    /// A short text on each mode, a long one (too long for a record) on ultra-room-fsk16, and a
     /// short one while the phone moves +-5 cm at 1 Hz (0.31 m/s: Doppler up to +-17 Hz).
     #[test]
     fn the_ultrasonic_variant() {
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let long = "Привіт, світ! Як справи у вас?";
-        for (modem, t) in [("ultra-fsk16", "Привіт, світ"), ("ultra-fsk64", "CQ de Phonon"), ("ultra-fsk256", "73!"),
-                           ("ultra-fsk16", long), ("ultra-room-fsk64", "CQ de Phonon")] {
+        for (modem, t) in [("ultra-room-fsk16", "Привіт, світ"), ("ultra-fsk64", "CQ de Phonon"), ("ultra-fsk256", "73!"),
+                           ("ultra-room-fsk16", long), ("ultra-room-fsk64", "CQ de Phonon")] {
             let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
             let x = signal(&[&text], &l, CODEC_FILE, modem);
             // nothing left in the audible M-FSK band: < -40 dB of the whole
@@ -1244,13 +1244,13 @@ mod tests {
             let r = done[0].result.as_ref().unwrap();
             assert!(r.ok(), "{modem}");
             assert_eq!(r.modem, modem);
-            assert_eq!(r.fec, if t == long || mfsk::is_room(modem) { mfsk::FEC } else { SHORT_FEC }, "{modem} {t}");
+            assert_eq!(r.fec, if t == long || mfsk::record_block_of(modem).is_none() { mfsk::FEC } else { SHORT_FEC }, "{modem} {t}");
             assert_eq!(r.objects[&0].as_deref(), Some(text.as_slice()), "{modem}");
             let (_, none) = receive_bands(&x, false);
             assert!(none.is_empty(), "{modem}: heard without the ultra band: {none:?}");
         }
         let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
-        for modem in ["ultra-fsk16", "ultra-fsk64", "ultra-room-fsk64"] {
+        for modem in ["ultra-room-fsk16", "ultra-fsk64", "ultra-room-fsk64"] {
             let x = moving(&signal(&[&text], &l, CODEC_FILE, modem), 0.05, 1.0);
             let (_, done) = receive_bands(&x, true);
             assert_eq!(done.len(), 1, "{modem} moving: {done:?}");

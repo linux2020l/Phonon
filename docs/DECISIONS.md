@@ -68,6 +68,7 @@ replaced (text kept at the end).
 | B37 | A lost block decoded in rounds, its data as pilots | in use (RX-61) | 2026-12-27 |
 | B38 | Three settings for a phone that moves: room-move, room-firm, ultra-move | experimental (branch exp/moving), not tried live | 2026-12-27 |
 | B39 | All the slow OFDM with symbols of 160 ms: a hand may move the phone | experimental | 2026-12-27 |
+| B40 | ultra-room-fsk16, hopping, in ultra-fsk16's place | experimental | 2026-12-27 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1016,6 +1017,14 @@ tone for ultra-move (more work for the receiver than not sending it).
 **Rejected**: 80 + 20 ms: whole at 50 cm/s, but in the room of the longest echo x3 has 0 of 13. **By ultrasound** the x* stay as they are, for devices that lie still: with 40 ms and 1 pilot in 2 x3 holds
 10 cm/s (57 of 60), not 20 (5 of 60); ultra-fsk64 as it is holds 50 cm/s.
 **Evidence**: DESIGN E91, `slow::tests`; simulated only.
+
+### B40. ultra-room-fsk16 in ultra-fsk16's place (2026-12-27, the author)
+**Decision** (TX-35 / RX-67): the ultrasonic fsk16 is a hopping one: the room block of SF 4 (PROTOCOL 19.7), 16 tones in 4 groups, the echo of the next 3 symbols added; a short text in the short room block of 2.5 s.
+ultra-fsk16 (id 203) is gone. The other M-FSK modems stay as they are.
+**Why**: simulated in the author's room ultra-fsk16 has 9-10 blocks of 10 still and none of 60 from 10 cm/s on (0 of 10 at 2 cm/s). The hopping one, 6 movements: 42 of 42 at 10 and 50 cm/s, 41 of 42 at 1 m/s.
+No sensitivity is lost: in white noise (3 kHz, 24 blocks a point) half of the blocks come at about -8.1 dB, ultra-fsk16's at -6.9; all of both from -6.5.
+**Price**, half the speed (103 bit/s for 201; ultra-fsk64 has 73), a short text 2.5 s for 1.4; in the longest echo measured (room r3) 3 of 7 still and 1 of 7 at 20 cm/s, where ultra-room-fsk64 is the one to take.
+**Evidence**: DESIGN E91, `stream_mfsk::tests::the_ultrasonic_variant`; simulated only.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

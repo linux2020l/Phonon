@@ -331,7 +331,7 @@ object TxModel {
     private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", REPEATED, "FSK", "Analog")
 
     /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs), its
-     *  ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 and its room variant room-fsk64 /
+     *  ultrasonic variant ultra-room-fsk16 / ultra-fsk64 / -fsk256 and its room variant room-fsk64 /
      *  -fsk256 (PROTOCOL 19.7). */
     internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
     private val FSK_ID = Regex("(ultra-)?(room-)?fsk\\d+")
@@ -555,7 +555,7 @@ object TxModel {
      *  when the author chose one: 2026-12-20). The screens grey both choices out; the build
      *  sends "auto" whatever was chosen for another modem. */
     fun fecFixed(id: String = modem): Boolean = MFSK_ID.matches(id)
-    private val MFSK_ID = Regex("(ultra-|room-)?fsk(16|64|256)")
+    private val MFSK_ID = Regex("(ultra-)?(room-)?fsk(16|64|256)")
 
     /** The error correction list: "auto" names what it picks for the chosen modem (the
      *  author, 2026-12-20: "auto" alone did not say). */

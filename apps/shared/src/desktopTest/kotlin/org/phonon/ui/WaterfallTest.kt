@@ -136,7 +136,7 @@ class WaterfallTest {
     @Test
     fun onlyAnMfskLastBlockZooms() {
         assertTrue(postambleZooms("fsk256, short192, depth 1, blocks 0-0"))
-        assertTrue(postambleZooms("ultra-fsk16, ldpc12, depth 1, blocks 3-3"))
+        assertTrue(postambleZooms("ultra-room-fsk16, ldpc12, depth 1, blocks 3-3"))
         assertTrue(!postambleZooms("narrow-bpsk, ldpc12, depth 4, blocks 0-3"))
         assertTrue(!postambleZooms("fsk4, ldpc12, depth 1, blocks 0-0"))
         assertTrue(!postambleZooms(null))

@@ -466,8 +466,8 @@ pub fn one_codeword(sizes: &[usize], p: &TxParams) -> bool {
 /// (stream_mfsk), so the apps on both sides see an ordinary text. Every block of the part
 /// (1, or more with a repair fraction or a "send more" round) is then that one record.
 pub fn short_record(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Option<[u8; mfsk::RECORD_BYTES]> {
-    // (the room modems send room blocks only: a short block has no echo defence, E74)
-    if !mfsk::is_mfsk(&p.modem) || mfsk::block_of(&p.modem) != mfsk::Block::Long || l.mode != LAYOUT_FILE || objects.len() != 1 {
+    // (room-fsk* send room blocks only: the short block has no echo defence, E74; ultra-room-fsk16 has a short one that hops)
+    if !mfsk::is_mfsk(&p.modem) || mfsk::record_block_of(&p.modem).is_none() || l.mode != LAYOUT_FILE || objects.len() != 1 {
         return None;
     }
     let f = crate::filedata::unwrap(objects[0], None).ok()?;
@@ -483,7 +483,7 @@ pub fn short_record(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Option<[u8; 
 /// [`short_record`] gives a record.
 pub fn mfsk_block_samples(objects: &[&[u8]], l: &Layout, p: &TxParams) -> usize {
     let sf = p.mfsk_sf().expect("an M-FSK modem");
-    let b = if short_record(objects, l, p).is_some() { mfsk::Block::Short } else { p.mfsk_block() };
+    let b = short_record(objects, l, p).and(mfsk::record_block_of(&p.modem)).unwrap_or(p.mfsk_block());
     mfsk::block_samples(sf, b)
 }
 
@@ -866,7 +866,7 @@ mod tests {
         let p = |m: &str| TxParams::new(m, None, None, None).unwrap();
         let rec = |o: &[u8], m: &str| super::short_record(&[o], &l, &p(m));
         let text = wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
-        for m in ["fsk16", "fsk64", "fsk256", "ultra-fsk16", "ultra-fsk64", "ultra-fsk256"] {
+        for m in ["fsk16", "fsk64", "fsk256", "ultra-room-fsk16", "ultra-fsk64", "ultra-fsk256"] {
             let r = rec(&text, m).unwrap();
             assert_eq!(r[0] & 0x3F, 0x20 | 12, "KOI8-U, 12 letters");
             // the M-FSK family's repair, the ultrasonic ones too (PROTOCOL 19.6)

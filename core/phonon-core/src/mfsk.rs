@@ -7,7 +7,7 @@
 //! second template in the same detector. The transmitter is tx_stream.rs, the stream's
 //! listener stream_mfsk.rs.
 //!
-//! The ultrasonic variant (ultra-fsk16 / -fsk64 / -fsk256, PROTOCOL 19.6): the same signal
+//! The ultrasonic variant (ultra-fsk64 / -fsk256, PROTOCOL 19.6): the same signal
 //! moved into the ultra band as the ultra-* OFDM modems are (PROTOCOL 13: shifted up by
 //! 17 kHz, the 17.2 kHz Doppler pilot added; tones 17.5-19.5 kHz). Nothing in this file
 //! changes for it: the transmitter shifts (tx_stream.rs), the receiver's ultra front end
@@ -108,8 +108,9 @@ pub const SFS: [u32; 3] = [4, 6, 8];
 /// contiguous quarter of the M tones, so the echo of the last 3 symbols lies on tones no
 /// data symbol uses now, and the receiver adds it (DESIGN E74).
 pub const ROOM_GROUPS: usize = 4;
-/// The SFs that have a room block (E74: at SF 4 the 8 ms symbols' echo outlasts 4 symbols).
-pub const ROOM_SFS: [u32; 2] = [6, 8];
+/// The SFs that have a room block. At SF 4 by ultrasound only ([`Detector`], DECISIONS B40: up there the echo is short; the
+/// audible one of 8 ms symbols outlasts 4 of them, E74).
+pub const ROOM_SFS: [u32; 3] = [4, 6, 8];
 /// ... and those of the short room block: the link's frame of 2.5 s, whose strong code bears what of the echo outlasts them
 /// (E90), and the one of 5.5 s.
 pub const ROOM_SHORT_SFS: [u32; 2] = [4, 6];
@@ -348,9 +349,10 @@ pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
 /// names the modem to the apps, from the experimental range 200-254 (header::MODEM_IDS
 /// stays as it is). The ultra-* ones: the ultrasonic variant (PROTOCOL 19.6).
 /// The room-* ones (PROTOCOL 19.7): the room block, for a speaker and a microphone in a room
-/// (its echo); ultra-room-fsk64: that block in the ultrasonic band (DECISIONS B24).
+/// (its echo); ultra-room-fsk64, -fsk16: that block in the ultrasonic band (DECISIONS B24, B40; -fsk16 took the place of
+/// ultra-fsk16, id 203, which the least movement destroyed).
 pub const MODEMS: [(&str, u32, u8); 17] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
-                                          ("ultra-fsk16", 4, 203), ("ultra-fsk64", 6, 204), ("ultra-fsk256", 8, 205),
+                                          ("ultra-room-fsk16", 4, 217), ("ultra-fsk64", 6, 204), ("ultra-fsk256", 8, 205),
                                           ("room-fsk64", 6, 206), ("room-fsk256", 8, 207),
                                           ("ultra-room-fsk64", 6, 208),
                                           // (EXPERIMENT: the slow OFDM, slow.rs; its own codes for the SF)
@@ -371,7 +373,7 @@ pub fn name_of(sf: u32, ultra: bool) -> &'static str {
 pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
     match b {
         // (no modem of its own: a frame of the link alone)
-        Block::RoomShort if sf == 4 => if ultra { "ultra-room-fsk16" } else { "room-fsk16" },
+        Block::RoomShort if sf == 4 && !ultra => "room-fsk16",
         Block::Room | Block::RoomShort => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && m.0.starts_with("ultra-") == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
         _ => name_of(sf, ultra),
     }
@@ -385,6 +387,12 @@ pub fn is_room(modem: &str) -> bool {
 /// The block a modem sends its content in (a text that fits a record: the short block, if this is Long).
 pub fn block_of(modem: &str) -> Block {
     if is_room(modem) { Block::Room } else if crate::slow::is_slow(modem) { Block::Slow } else { Block::Long }
+}
+
+/// ... and the block a short text goes in, as a record; None: in the modem's own block. Of the room modems ultra-room-fsk16 alone has one
+/// (the link's frame of 2.5 s): -fsk64's of 5.5 s has no text of its own, its modem was made for the long block (E74).
+pub fn record_block_of(modem: &str) -> Option<Block> {
+    match block_of(modem) { Block::Long if is_mfsk(modem) => Some(Block::Short), Block::Room if sf_of(modem) == Some(4) => Some(Block::RoomShort), _ => None }
 }
 
 pub fn is_mfsk(modem: &str) -> bool {
@@ -1581,6 +1589,8 @@ impl Candidate {
 ///    it ends), and the other block's candidates inside it go (E65: a strong block lifts the other template to ~7, never to a decode).
 pub struct Detector {
     sf: u32,
+    /// it hears the ultrasonic band, moved down
+    ultra: bool,
     m: usize,
     /// window = one symbol at 4 kHz (2 M), hop = l / 4
     l: usize,
@@ -1683,7 +1693,7 @@ impl LiveRows {
 }
 
 impl Detector {
-    pub fn new(sf: u32) -> Detector {
+    pub fn new(sf: u32, ultra: bool) -> Detector {
         let m = tones(sf);
         let l = 2 * m;
         let nu = (SEARCH_HZ / (BAND_HZ / m as f64 / 2.0)).ceil() as usize;
@@ -1695,7 +1705,7 @@ impl Detector {
             }).collect::<Vec<_>>()
         });
         Detector {
-            sf, m, l, hop: l / 4, nu, span: 2 * (m + nu) + 1, cells,
+            sf, ultra, m, l, hop: l / 4, nu, span: 2 * (m + nu) + 1, cells,
             fft: FftPlanner::new().plan_fft_forward(2 * l),
             work: vec![Complex64::new(0.0, 0.0); 2 * l],
             z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), before: Vec::new(), looked: Default::default(), failed: Default::default(), ahead: Vec::new(), looks_ahead: true, track: None, rows: Vec::new(),
@@ -1706,17 +1716,21 @@ impl Detector {
         }
     }
 
-    /// The blocks this SF has (the room block: ROOM_SFS only).
+    /// The blocks heard at this SF: those it has, at SF 4 by ultrasound only the hopping ones, in the audible band no long one of them.
+    fn hears(sf: u32, ultra: bool, b: Block) -> bool {
+        b.exists(sf) && (sf != 4 || if ultra { b.hops() } else { b != Block::Room })
+    }
+
     fn blocks(&self) -> impl Iterator<Item = Block> + use<> {
-        let sf = self.sf;
-        BLOCKS.into_iter().filter(move |b| b.exists(sf))
+        let (sf, ultra) = (self.sf, self.ultra);
+        BLOCKS.into_iter().filter(move |&b| Self::hears(sf, ultra, b))
     }
 
     /// The order ripe groups are tried in: the short block first (its groups ripen sooner,
     /// half its length after it).
     fn try_order(&self) -> impl Iterator<Item = Block> + use<> {
-        let sf = self.sf;
-        [Block::Short, Block::RoomShort, Block::Long, Block::Room].into_iter().filter(move |b| b.exists(sf))
+        let (sf, ultra) = (self.sf, self.ultra);
+        [Block::Short, Block::RoomShort, Block::Long, Block::Room].into_iter().filter(move |&b| Self::hears(sf, ultra, b))
     }
 
     /// Frames from the first Costas cell to the last of block b. Each template scores a
@@ -1951,7 +1965,7 @@ impl Detector {
     fn look_ahead(&mut self, which: usize) -> Option<Found> {
         let b = AHEAD_BLOCKS[which];
         let avail = self.next_frame;
-        if self.sf != AHEAD_SF || !self.looks_ahead || self.before.is_empty() || self.raw.is_empty() || avail < self.looked[which] + AHEAD_FRAMES { return None; }
+        if self.sf != AHEAD_SF || !Self::hears(self.sf, self.ultra, b) || !self.looks_ahead || self.before.is_empty() || self.raw.is_empty() || avail < self.looked[which] + AHEAD_FRAMES { return None; }
         // starts whose block has come since the last look
         let whole = self.whole(b);
         let (from, to) = ((self.looked[which].max(whole) - whole).max(self.quiet_until), avail.saturating_sub(whole));
@@ -2383,7 +2397,12 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Live {
-        Live { baseband: Baseband::new(), detectors: SFS.iter().map(|&sf| Detector::new(sf)).collect() }
+        Live::of(false)
+    }
+
+    /// The listener of a band.
+    pub fn of(ultra: bool) -> Live {
+        Live { baseband: Baseband::new(), detectors: SFS.iter().map(|&sf| Detector::new(sf, ultra)).collect() }
     }
 
     pub fn feed(&mut self, x: &[f64]) -> Vec<Found> {
@@ -3053,7 +3072,9 @@ mod tests {
             let l = 2.0 * tones(sf) as f64;
             let frame = frame_powers(&z, sf, b, |p| p * l, |_| 0.0);
             let w = echo_profile(&frame, sf, b);
-            assert!(w[1..].iter().all(|&v| v < 0.01), "SF{sf}: {w:?}");
+            // (of 16 tones a data symbol after an array has by chance the tone of a cell before it: 1/28 for each; here two)
+            let most = if sf == 4 { 0.1 } else { 0.01 };
+            assert!(w[1..].iter().all(|&v| v < most), "SF{sf}: {w:?}");
             let (got, _) = decode_powers(&room_powers(&frame, sf, b), sf, b);
             assert_eq!(got.as_deref(), Some(msg.as_slice()), "SF{sf}");
         }

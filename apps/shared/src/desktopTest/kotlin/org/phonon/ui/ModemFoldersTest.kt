@@ -51,10 +51,10 @@ class ModemFoldersTest {
         assertEquals(mapOf("room-qpsk-x3" to "QPSK ×N", "room-fsk64" to "FSK"), t.blockTitles(fs[1]))
         // the ultrasonic FSK in Ultrasound, after its OFDM, the line above them too
         val ultra = fs[3].modems.map { it.id }
-        val ufsk = listOf("ultra-fsk16", "ultra-fsk64", "ultra-room-fsk64", "ultra-fsk256")
+        val ufsk = listOf("ultra-room-fsk16", "ultra-fsk64", "ultra-room-fsk64", "ultra-fsk256")
         assertEquals(ufsk, ultra.takeLast(4))
         assertEquals(listOf("ultra-qpsk-x3", "ultra-qpsk-x5", "ultra-qpsk-x11", "ultra-qpsk-x21"), ultra.dropLast(4).takeLast(4))
-        assertEquals(mapOf("ultra-qpsk-x3" to "QPSK ×N", "ultra-fsk16" to "FSK"), t.blockTitles(fs[3]))
+        assertEquals(mapOf("ultra-qpsk-x3" to "QPSK ×N", "ultra-room-fsk16" to "FSK"), t.blockTitles(fs[3]))
         assertTrue("air-analog" in fs[2].modems.map { it.id } && "air-1024qam-lo64" in fs[2].modems.map { it.id })
         val byMod = t.folders("digital", Settings(groupByModulation = true))!!
         assertEquals("mod:4096QAM", byMod.first().key)      // densest first, as the modes inside
@@ -131,7 +131,10 @@ class ModemFoldersTest {
         assertEquals("FSK256", name(mod, "mod:FSK", "fsk256"))
         assertEquals("FSK64", name(ch, "ch:ultra", "ultra-fsk64"))
         assertEquals("Ultra FSK64", name(mod, "mod:FSK", "ultra-fsk64"))
-        assertEquals("ultra-FSK16", t.modems.first { it.id == "ultra-fsk16" }.listName)
+        assertEquals("ultra-room-FSK16", t.modems.first { it.id == "ultra-room-fsk16" }.listName)
+        // the core takes no other error correction for them: the screens must not offer one
+        for (id in listOf("fsk16", "ultra-fsk64", "room-fsk256", "ultra-room-fsk16", "ultra-room-fsk64")) assertTrue(t.fecFixed(id), id)
+        assertTrue(!t.fecFixed("fsk4") && !t.fecFixed("room-qpsk"))
         assertEquals("FSK64", name(ch, "ch:room", "room-fsk64"))
         assertEquals("Room FSK256", name(mod, "mod:FSK", "room-fsk256"))
         assertEquals("room-FSK64", t.modems.first { it.id == "room-fsk64" }.listName)

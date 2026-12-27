@@ -359,7 +359,7 @@ impl TxStream {
             let q = &self.parts[*part];
             let sf = q.plan.params.mfsk_sf().expect("an M-FSK part");
             let x = match q.short {
-                Some(r) => crate::mfsk::modulate_block(&r, sf, crate::mfsk::Block::Short),
+                Some(r) => crate::mfsk::modulate_block(&r, sf, crate::mfsk::record_block_of(&q.plan.params.modem).expect("a modem of records")),
                 None => crate::mfsk::modulate_block(&self.mfsk_message(q, first + j), sf, q.plan.params.mfsk_block()),
             }.expect("the block's message length");
             debug_assert_eq!(x.len(), q.block_samples);

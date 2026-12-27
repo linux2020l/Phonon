@@ -1198,8 +1198,8 @@ receiver can begin at any block.
 
 The ids 200, 201, 202 name the modems to the apps only: **no id is on air** (the
 symbol length and the Costas arrays name the mode). Band 500-2500 Hz for every SF. The
-ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 (ids 203, 204, 205): 19.6; the room block
-there, ultra-room-fsk64 (id 208): 19.7. The room
+ultrasonic variant ultra-fsk64 / -fsk256 (ids 204, 205): 19.6; the room block
+there, ultra-room-fsk64 / -fsk16 (ids 208, 217): 19.7. The room
 variant room-fsk64 / -fsk256 (ids 206, 207), its data symbols hopping over 4 tone groups for
 a room's echo: 19.7. Not fldigi's MFSK16 / MFSK32 (narrow, other spacing): no compatibility.
 
@@ -1390,15 +1390,15 @@ Locked by the vectors `koi8u_upper` (bytes 0x80..0xFF as UTF-8 text), `mfsk_reco
 KOI8-U), that record's frame for each SF (`fsk16_short_symbols`, ...) and its fsk16 audio
 (`fsk16_short_block`); rebuilt from this text by `python/tests/test_spec.py`.
 
-### 19.6 The ultrasonic variant: ultra-fsk16 / -fsk64 / -fsk256 (normative)
+### 19.6 The ultrasonic variant: ultra-fsk64 / -fsk256 (normative)
 
 The same blocks (19.2, 19.3; the short block 19.5) and the same transmitter policy, built
-in the baseband exactly as fsk16 / 64 / 256 (lead and tail silence included), then moved
+in the baseband exactly as fsk64 / 256 (lead and tail silence included), then moved
 into the ultra band by 13's steps 1-2 (multiplied by `2 cos(2 pi 17000 n / 48000)`, the same
 high-pass) **without the Doppler pilot** (14): it gave M-FSK nothing measurable (DESIGN E66)
 and cost ~0.7 dB of peak. Tones 17.5-19.5 kHz, inside the ultra band 17.4-20.4 kHz. Nothing on air
 names the variant: the band does (a receiver hears it only through its ultra path). Ids
-203, 204, 205 for the apps only. Default repair 10 % as the audible M-FSK (not the
+204, 205 for the apps only. (ultra-fsk16, id 203, until TX-34: replaced by ultra-room-fsk16, 19.7, DECISIONS B40.) Default repair 10 % as the audible M-FSK (not the
 ultra OFDM's 20 %).
 
 Receiver behaviour (reference, since RX-40): the ultra path's front end (13: high-pass, mix
@@ -1408,12 +1408,11 @@ them (17.5 kHz is far outside its low-pass), the ultra one never hears fsk16 / 6
 
 | modem | threshold, 3 kHz (E66: channel `ultrasonic`, 30 ppm, a 10 B text) | phone moving +-5 cm at 1 Hz | a short text on air |
 |---|---|---|---|
-| ultra-fsk16 | -7.0 dB | -7.1 dB | 1.98 s |
 | ultra-fsk64 | -12.1 dB | -8.0 dB | 4.57 s |
 | ultra-fsk256 | -17.1 dB | fails (decodes from ~+20 dB only) | 13.4 s |
 | (ultra-bpsk, with its pilot: ~0.3 dB optimistic, E66) | +1.2 dB | +12.8 dB | 9.36 s |
 
-Locked by the vector `ultra_fsk16_short_block` (the fsk16 short block of 19.5's KOI8-U
+Locked by the vector `ultra_fsk64_short_block` (the fsk64 short block of 19.5's KOI8-U
 record, shifted up, no pilot).
 
 ### 19.7 The room block: room-fsk64 / -fsk256 (normative)
@@ -1432,12 +1431,12 @@ of 19.2 / 19.3, one ldpc12 codeword, with three differences:
   symbol k, MSB first, are a Gray label of SF - 2 bits; its tone is g M / 4 + s with
   gray(s) = the label, g the group of the symbol's frame position. The Costas symbols keep
   their tones of 19.2 (floor((2 c + 1) M / 14), any group);
-- **N = ceil(2040 / (SF - 2)) data symbols** (510 / 340), the interleaver of 19.2 (over
+- **N = ceil(2040 / (SF - 2)) data symbols** (SF 4: 1020, 6: 510, 8: 340), the interleaver of 19.2 (over
   0..2040, the same seed), a quarter after each array as 19.2;
 - **its own 4 Costas arrays**, in frame order (2, 6, 0, 3, 5, 4, 1), (3, 0, 1, 6, 2, 5, 4),
   (6, 4, 1, 5, 0, 3, 2), (5, 3, 4, 0, 2, 1, 6): with the long and short blocks' at most 4
   of 28 cells coincide at any shift (DESIGN E74, E65's method). They tell the receiver
-  which block it hears. SF 4 has no room block (its 8 ms symbols' echo outlasts 4 symbols:
+  which block it hears. In the audible band SF 4 has no room block (its 8 ms symbols' echo outlasts 4 symbols:
   E74), but the two-way link has a short one of it for its frames (LINK 3).
 
 | modem | SF | id | symbols | block | net data rate | threshold, 3 kHz (white, RX-46) |
@@ -1465,9 +1464,14 @@ the room-fsk64 block moved into the ultra band exactly as 19.6 moves the others 
 A room block the ultra listener hears is named so. No ultrasonic room-fsk256: it gains
 nothing over ultra-fsk256 (DESIGN E77).
 
+**ultra-room-fsk16** (normative, TX-35 / RX-67, DECISIONS B40; id 217, for the apps only): the room block of SF 4, 1020 data symbols
+of 2 bits, 1048 symbols of 8 ms = 8.384 s, 103 bit/s, moved up the same way. Up there the echo is short enough for it. A text that fits a
+record (19.5) goes in the **short room block** of SF 4 (LINK 3: 316 symbols, 2.528 s) with record format 0. In the ultrasonic band a receiver
+listens at SF 4 to these two blocks alone, in the audible one to the long, the short and the short room block.
+
 Locked by the vectors `room-fsk64_symbols`, `room-fsk256_symbols` (19.3's vector message
-as a room block's frame) and `room_fsk64_block` (its audio), rebuilt from this text by
-`python/tests/test_spec.py`; `ultra_room_fsk64_block` (that audio shifted up).
+as a room block's frame), `ultra-room-fsk16_symbols` and `room_fsk64_block` (its audio), rebuilt from this text by
+`python/tests/test_spec.py`; `ultra_room_fsk64_block` (that audio shifted up), `ultra_room_fsk16_short_block` (19.5's KOI8-U record).
 
 ## 20. The slow OFDM modems (`slow.rs`; room-qpsk-x3 .. -x23, ultra-qpsk-x3 .. -x21, experimental)
 

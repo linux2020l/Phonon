@@ -731,7 +731,7 @@ def test_mfsk_from_spec():
 
 def test_room_mfsk_from_spec():
     """PROTOCOL 19.7 from its text: 19.3's vector message as a room block for room-fsk64 /
-    -fsk256: the interleaver of 19.2 over 2040 bits, SF - 2 bits a data symbol as a Gray
+    -fsk256 / ultra-room-fsk16: the interleaver of 19.2 over 2040 bits, SF - 2 bits a data symbol as a Gray
     label, its tone in the group of its frame position (p mod 4, a contiguous quarter of the
     M tones), the room block's own arrays, and the room-fsk64 block's audio; compared with
     the core's stored vectors."""
@@ -757,7 +757,7 @@ def test_room_mfsk_from_spec():
         x ^= (x << 5) & M32
         perm[i], perm[x % (i + 1)] = perm[x % (i + 1)], perm[i]
     costas = ((2, 6, 0, 3, 5, 4, 1), (3, 0, 1, 6, 2, 5, 4), (6, 4, 1, 5, 0, 3, 2), (5, 3, 4, 0, 2, 1, 6))
-    for name, sf in (("room-fsk64", 6), ("room-fsk256", 8)):
+    for name, sf in (("room-fsk64", 6), ("room-fsk256", 8), ("ultra-room-fsk16", 4)):
         m, nb = 2 ** sf, sf - 2
         n = -(-2040 // nb)
         tone_of = {s ^ (s >> 1): s for s in range(2 ** nb)}

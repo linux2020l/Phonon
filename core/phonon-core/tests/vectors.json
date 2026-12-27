@@ -674,15 +674,20 @@
   "len": 69120,
   "sha256": "c5890bc17a1971230295a8ace8a7585112a6950426130cd39de031cb37c9c20d"
  },
- "ultra_fsk16_short_block": {
+ "ultra-room-fsk16_symbols": {
+  "head": "0005000e00010008000c000a0003000e",
+  "len": 2096,
+  "sha256": "b46a831cb27f1779b655acc05575b788b38a73f67c248d1c669b962e4ed08f30"
+ },
+ "ultra_fsk64_short_block": {
   "head": [
    4.136e-6,
    -0.059266879,
    0.069697848,
    -0.019493318
   ],
-  "len": 66048,
-  "sha256": "2ef1758f830783ac697546fb1dd1bf45ef96403505b53278bc2a5b096928272f"
+  "len": 190464,
+  "sha256": "dcc7fd1196c5215614b6a95a5abf9f5e9272b1cae42719a3b5a5d4633ab13a9b"
  },
  "ultra_qpsk_x3_block": {
   "head": [
@@ -693,6 +698,16 @@
   ],
   "len": 95040,
   "sha256": "39c9aee232ec71799e5a6f8c12332b36234152b11eb7167a42fde05cf005082a"
+ },
+ "ultra_room_fsk16_short_block": {
+  "head": [
+   -0.000010325,
+   -0.015666717,
+   0.017369198,
+   0.000011072
+  ],
+  "len": 121344,
+  "sha256": "6c05d62b4d02f6ff158b6be76a8ad51cc19e559adfd47177c39cd8b51a7cf033"
  },
  "ultra_room_fsk64_block": {
   "head": [
