@@ -25,7 +25,8 @@
 //!
 //! Blind: `quick` sees nothing after the first pass, no header, no M-FSK detector or tracker, no
 //! motion, no holes. There the recordings and the simulations (stream_regress) are the guard.
-//! A change of the TRANSMITTER moves the signal itself: make a new baseline before and after.
+//! A change of the TRANSMITTER moves the signal itself: make a new baseline before and after. `compare` counts codewords, not their
+//! share: a longer header leaves fewer of them in a quick case's 5 s, which reads as a loss (its lines "heard in A, in B" show it).
 //!
 //! SNR: 3 kHz, average reference (channel.rs); 30 ppm of clock error everywhere.
 
@@ -154,18 +155,27 @@ fn quick_case(modem: &str, kind: &str, snr: f64, set: u64) -> (usize, usize) {
     let payload: Vec<u8> = (0..n).map(|_| r.next_u64() as u8).collect();
     let (mut dry, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
     // it stops inside the last block: no end of the segment, so no second pass (minutes of CPU)
-    if tl.len() > 1 {
-        let last = &tl[tl.len() - 1];
+    let cut = (tl.len() > 1).then(|| &tl[tl.len() - 1]);
+    if let Some(last) = cut {
         dry.truncate((last.start + last.end) / 2);
     }
-    let mut x = vec![0.0; SR / 2];
+    let whole = &tl[..tl.len() - cut.iter().len()];
+    let lead = SR / 2;
+    let mut x = vec![0.0; lead];
     x.extend(match kind {
         "echo" => with_echo(&dry, NEAR_ECHO_S),
         "late" => with_echo(&dry, late_echo_s(modem)),
         "quiet" => dry.iter().map(|v| v / 30.0).collect(),
         _ => dry,
     });
-    let power = active_power(&x);
+    // the SNR refers to the whole data blocks' mean power, as in `db`: the header and the preamble are
+    // louder than dense data, so a longer header read as less sensitivity (2026-12-27, C14's ultra header)
+    let (mut e, mut samples) = (0.0, 0);
+    for b in whole {
+        e += x[lead + b.start..lead + b.end].iter().map(|v| v * v).sum::<f64>();
+        samples += b.end - b.start;
+    }
+    let power = e / samples as f64;
     // (the ultrasonic band comes 1.1 s late, tone_track.rs: without sound after the cut its last whole block is never seen)
     if modem.starts_with("ultra") { x.extend(vec![0.0; 3 * SR / 2]); }
     let (mut ok, mut all, mut run) = (0, 0, 0);
@@ -174,9 +184,12 @@ fn quick_case(modem: &str, kind: &str, snr: f64, set: u64) -> (usize, usize) {
         let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: power, clock_ppm: CLOCK_PPM,
                                              seed: 20 + run + 1000 * set, ..Default::default() }, &x);
         let mut rx = StreamReceiver::new(true, modem.starts_with("ultra"), None);
-        listen(&mut rx, &y, |e| if let StreamEvent::Rx(Event::Block { ok: a, n, .. }) = e {
-            ok += a;
-            all += n;
+        listen(&mut rx, &y, |e| if let StreamEvent::Rx(Event::Block { block, ok: a, n, .. }) = e {
+            // (the cut block is tried too where silence follows it: lost on purpose, not counted)
+            if whole.iter().any(|b| b.block as i64 == block) {
+                ok += a;
+                all += n;
+            }
         });
         run += 1;
     }
