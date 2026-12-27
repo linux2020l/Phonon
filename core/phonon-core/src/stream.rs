@@ -1947,6 +1947,39 @@ mod tests {
         }
     }
 
+    /// The strongest arrival comes 10 ms after the first, less than the pilots see: they turn the phases back, but the window
+    /// still takes in 10 ms of the next symbol. Live (2026-12-27, a phone in the middle of a room, 25 dB over the noise)
+    /// wide-room-16qam lost 1056 of 1056 codewords so; read 10 ms earlier, none (DECISIONS C15).
+    #[test]
+    fn a_burst_timed_by_an_echo_the_pilots_do_see() {
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..12000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let p = TxParams::new("wide-room-16qam", None, None, None).unwrap();
+        let (dry, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        // two rooms where the window left 10 ms late loses 64 and 87 of 96 codewords
+        for seed in [4, 8] {
+            let mut rng = crate::channel::Rng::new(seed);
+            // the first sounds over 10 ms, the strongest, the room's tail after it
+            let mut paths = vec![(480, 1.0)];
+            paths.extend((0..24).map(|k| (20 * k, 0.4 * rng.normal())));
+            paths.extend((1..100).map(|k| (480 + 24 * k, 0.4 * (-(k as f64) / 40.0).exp() * rng.normal())));
+            let mut sig = vec![0.0; dry.len() + SR as usize];
+            for (d, gain) in paths {
+                for (s, v) in sig[d..].iter_mut().zip(&dry) { *s += gain * v; }
+            }
+            let sigma = crate::channel::noise_sigma(crate::channel::active_power(&sig), 25.0);
+            let y: Vec<f64> = sig.iter().map(|v| v + sigma * rng.normal()).collect();
+            let mut rx = StreamReceiver::new(true, false, None);
+            feed_all(&mut rx, &y);
+            rx.flush();
+            let (ok, n) = rx.take_events().into_iter().fold((0, 0), |s, e| match e {
+                StreamEvent::Rx(Event::Block { ok, n, .. }) => (s.0 + ok, s.1 + n),
+                _ => s,
+            });
+            assert!(n == 96 && ok >= 90, "room {seed}: {ok} of {n} codewords in the first pass");
+        }
+    }
+
     /// A segment's first block has no earlier block's channel to lean on: near the threshold
     /// narrow-1024qam lost it (live: 0-2 of 8 codewords, the later ones 7-8) when the channel was
     /// averaged over +-4 symbols only (DECISIONS B25, DESIGN E81; now crate::wiener, B29).

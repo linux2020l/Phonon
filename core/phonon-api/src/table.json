@@ -508,6 +508,6 @@
    "info": "OFDM QPSK (wide room), 3126 carriers x 6.25 Hz, 300-19988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 24, repair 10%\nEXPERIMENTAL (this build only): air-qpsk's speed at 1-3 m; keep the phone still; measured in simulation only"
   }
  },
- "rx_version": "RX-61",
+ "rx_version": "RX-62",
  "tx_version": "TX-30"
 }

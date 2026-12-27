@@ -460,11 +460,6 @@ impl OfdmModem {
         Some(if late > sym as i64 / 2 { late - sym as i64 } else { late })
     }
 
-    /// The least [`OfdmModem::cp_late`] worth a second try: what the pilots cannot see for themselves.
-    pub fn unseen_late(&self) -> i64 {
-        (self.profile.fft_size / self.profile.pilot_spacing / 3) as i64
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn demodulate_inner(&self, samples: &[f64], start: usize, n_bytes: usize,
                         freq_offset_hz: f64, clock_ratio: Option<f64>,

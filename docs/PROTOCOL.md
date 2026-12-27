@@ -974,8 +974,8 @@ Not normative, but what the reference receiver relies on:
 2. Group segments into parts: runs, in time order, of segments with the same image_id, layout
    and settings, each where the one before it says (within 10 ms or 300 ppm); a repeat in the same
    recording is a part of its own (RX-52). Segment j of a part starts
-   at anchor + j x segment length (a preamble timed by an echo, more than the pilots can see: the window is
-   moved to where the symbols' prefixes repeat, `OfdmModem::cp_late`); found preambles give exact positions, lost ones are
+   at anchor + j x segment length (a preamble timed by an echo: a block that lost codewords is tried where the
+   symbols' prefixes repeat, `OfdmModem::cp_late`, from the window's backoff on (RX-62); more codewords there: the segment's window is moved); found preambles give exact positions, lost ones are
    interpolated (this also absorbs the clock drift and recovers blocks before the first
    preamble heard). A segment whose preamble was found but whose header did not decode
    starts with the frequency offset of the part's nearest preamble whose header did; the

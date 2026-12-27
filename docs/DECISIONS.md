@@ -79,7 +79,7 @@ replaced (text kept at the end).
 | C11 | The look back; a header-less preamble's frequency second (RX-33) | active | 2026-12-17 |
 | C13 | The next format: a polar header of 32 bytes that says the objects' lengths; versions counted anew | in use (0.7.0) | 2026-12-24 |
 | C14 | A header of its own for every ultrasonic OFDM modem | in use (0.7.0) | 2026-12-26 |
-| C15 | A block timed by an echo is tried where its prefixes repeat | in use (0.7.0) | 2026-12-25 |
+| C15 | A block timed by an echo is tried where its prefixes repeat | in use (0.7.0; from the window's backoff on since RX-62) | 2026-12-25 |
 | D1 | LDPC with soft decisions, the only packet FEC (RS removed); layered f32 decoder | active | 2026-12-10 |
 | D2 | Fountain code (random linear over GF(2)) | active | |
 | D3 | Interleaving depth by modem | active | 2026-12-12 |
@@ -1212,6 +1212,9 @@ the header supplied by hand 24 of 26 blocks decoded. The new one: 7-8 of 8 in ec
 **Why**: the start is taken from the preamble's strongest arrival, and in a room that can be an echo (run 55: 26 and 32 ms late, 0 of 144 and 110 of 176 codewords, 25-40 dB over the
 quiet). The pilots, 6 carriers apart, see timing only modulo 26.7 ms and called such a window exact. The same recordings now give 120 of 144 and 176 of 176.
 **Price**: one more try of a failed block. **Evidence**: `stream::tests::a_burst_timed_by_an_echo_past_what_the_pilots_see`; `margin quick` unchanged.
+**Since RX-62 (2026-12-27) from the window's own backoff on** (2 ms in air, 3 in room and wide-room, 4 in the rest: less is not late), not from a third of what the pilots can see (13.3 ms with 1 pilot in 4, 8.9 with 1 in 6). That limit mistook seeing for mending: the pilots turn a late
+window's phases back, but it still takes in the next symbol. Run 65, a phone in the middle of a room, 25 dB over the noise, the strongest arrival 10 ms after the first: wide-room-16qam 0 of 1056
+codewords, wide-room-qpsk (the lower limit) whole; now 960 of 960. From 1 ms on, tried first, a clean block lost a codeword to the move. 90 pairs of recording and link (runs 54-64): 43172 -> 43402 codewords, none with fewer. **Evidence**: `stream::tests::a_burst_timed_by_an_echo_the_pilots_do_see` (two rooms, 32 and 9 of 96 before).
 
 ## D. Error protection
 
