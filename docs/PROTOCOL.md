@@ -1,8 +1,8 @@
 # Phonon: protocol specification
 
 Status: **draft, not frozen** (rewritten 2026-12-26 for the format of 0.7.0, which reads nothing of
-0.6.0 and older: DECISIONS C13). Header version 1 (counted anew), packet v4, wrapped file v2, sealed v1,
-signed v2, two-way link version 6. This document describes what is on air, bit by bit, and what a
+0.6.0 and older: DECISIONS C13). Header version 2 (counted anew in 0.7.0), packet v5, wrapped file v2, sealed v1,
+signed v2, two-way link version 2. This document describes what is on air, bit by bit, and what a
 transmitter and a receiver must do so that independent implementations interoperate.
 It was first written from the Python code; the reference is now the Rust core
 (`core/phonon-core/src/`, DECISIONS H1), whose module names the sections give: where
@@ -197,7 +197,7 @@ Packed without gaps, in this order, each most significant bit first:
 
 | bits | field | notes |
 |---|---|---|
-| 3 | version | 1 |
+| 3 | version | 2 |
 | 1 | postamble | this header describes the segment that ends here (3.5) |
 | 7 | modem | the modem's number (16.1) |
 | 2 | fec | 0 ldpc (7/8), 1 ldpc23, 2 ldpc12 (7.2); 3 is garbage |
@@ -239,7 +239,7 @@ on air**.
   first into 32 bytes.
 
 **Receiver validation** (a header failing any rule is garbage): the CRC matches (plain, or with the mask of the
-session this receiver is in), version = 1, fec <= 2, the modem number names a modem (not a retired one), the
+session this receiver is in), version = 2, fec <= 2, the modem number names a modem (not a retired one), the
 kind is in `KINDS`, `first_block + n_blocks <= total_blocks` when total_blocks > 0, the layout and its sizes
 as 16.3 (layouts 4 and 5: strips valid for the height, 10.1, and at least 1 object, but 10.4), an analog or
 neural modem only with layout 1.
@@ -567,7 +567,7 @@ header):
 
 | offset | size | field |
 |---|---|---|
-| 0 | 1 | version = 4 |
+| 0 | 1 | version = 5 |
 | 1 | 1 | codec: the content codec (8.1) |
 | 2 | 2 | image_id |
 | 4 | 1 | obj: object number (10, 11) |
@@ -619,16 +619,22 @@ same commit as its decoder, test vector and DECISIONS record.
 
 ## 9. Fountain code (`fountain.rs`)
 
-Systematic random linear code over GF(2), one per object.
+Systematic random linear code, one per object: over GF(256) for K <= 2048, over GF(2) above (DECISIONS D2).
 
 - Source symbols: the object zero-padded to K x n bytes, cut into K symbols s_0..s_{K-1}.
-- Encoded symbol esi (16 bits): `esi < K`: s_esi itself. `esi >= K`: XOR of the source
-  symbols whose coefficient is 1:
+- Encoded symbol esi (16 bits): `esi < K`: s_esi itself. `esi >= K`: the sum of all source
+  symbols, each times its coefficient, byte by byte. The coefficients come from words:
   `key = ((image_id & 0xFFFF) << 16) | esi`; for word w = 0, 1, ...:
-  `word = fmix32(key + (w + 1) * 0x9E3779B9 mod 2^32)`; bit j (LSB first) is the
-  coefficient of s_{32w + j}. If all K coefficients are 0, coefficient `esi mod K` is 1.
+  `word = fmix32(key + (w + 1) * 0x9E3779B9 mod 2^32)`.
+  - K <= 2048: byte j (j = 0..3, the least significant first) of word w is the coefficient of
+    s_{4w + j}, a number of GF(256): bytes as polynomials over GF(2), bit i the coefficient of
+    x^i, multiplied modulo x^8 + x^4 + x^3 + x^2 + 1 (0x11D); a sum is an XOR.
+  - K > 2048: bit j (LSB first) of word w is the coefficient of s_{32w + j}: the XOR of the
+    symbols whose bit is 1.
+  - If all K coefficients are 0, coefficient `esi mod K` is 1.
 - Any K linearly independent received symbols determine the object; K + m random ones
-  fail with probability < 2^-m. Decoding by Gaussian elimination (receiver's choice).
+  fail with probability about 256^-(m + 1) (K <= 2048) or < 2^-m (above). Decoding by
+  Gaussian elimination (receiver's choice).
 - Transmitter policy: K source symbols then `ceil(K * repair)` repair symbols per object
   (repair default 10 %, air and ultra 20 %; the preview of layouts 2 and 5 100 %, at least 3), the
   total rounded up to whole blocks with more repair symbols of the largest object. Since
@@ -637,7 +643,7 @@ Systematic random linear code over GF(2), one per object.
   fraction: one codeword, half the airtime, measured 0 dB cost (fsk16 +0.7..0.8 dB).
   "Send more" round r sends `ceil(0.3 K)` NEW repair symbols per object (esi values no
   earlier round used), same image_id, so a receiver adds them to what it kept.
-- Test vector: `fountain_repair_symbol` (17); the coefficients from this text:
+- Test vectors: `fountain_repair_symbol` (K <= 2048), `fountain_repair_symbol_bits` (above; 17); the coefficients from this text:
   `tests/test_spec.py::test_fountain_from_spec`.
 
 ## 10. Objects and layouts (pictures, `picture.rs`)
@@ -1051,8 +1057,8 @@ only). M-FSK and slow OFDM blocks carry no modem number: their ids, from 200 on,
 - A change to anything normative bumps the version of its layer (header, packet,
   wrapped, sealed, signed) or, for a modem, needs a NEW modem id.
 - Exception while not frozen (author's decision, 2026-11-26): changes may break old
-  recordings; the reference receiver reads header version 1 of 5.1 only (0.6.0 and older sent another
-  header, v8, which it does not hear as one).
+  recordings; the reference receiver reads header version 2 of 5.1 only (0.7.0 sent 1: its
+  repair packets are another code, 9; 0.6.0 and older another header, v8, which it does not hear as one).
 - A header has no reserved bits: a new meaning is a free value (a modem number, fec 3, `KINDS` 9-15) or a new
   header version.
 - Every change to a normative part must update this document, its test vector, and

@@ -47,13 +47,14 @@ pub const FRAME_FORMAT: u8 = 1;
 /// What both apps must have alike for a link (docs/LINK.md 3-8): the frames, the ladders (a step is told by its number), the
 /// contents, the pause after a call. One more with every change of these, 1-7. It goes in the call and the answer: a
 /// partner with another one is told so, instead of a link that breaks somewhere later (run 52). The count began anew with
-/// v0.7.0 (the author), the first release with the link; the experimental builds before it had 0-7.
-pub const LINK_VERSION: u8 = 1;
+/// v0.7.0 (the author), the first release with the link; the experimental builds before it had 0-7. 2: the contents' packets
+/// are of version 5 (PROTOCOL 9), which 0.7.0 does not read.
+pub const LINK_VERSION: u8 = 2;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 2;
+pub const LINK_REVISION: u8 = 0;
 
-/// "LINK-1.2", beside TX and RX.
+/// "LINK-2.0", beside TX and RX.
 pub fn version() -> String {
     format!("LINK-{LINK_VERSION}.{LINK_REVISION}")
 }
@@ -665,9 +666,9 @@ pub struct Config {
     pub decode_s: f64,
     /// the longest burst of data before a receipt
     pub burst_s: f64,
-    /// packets sent over those missing, as a share of them (any packet replaces any). Whole blocks go out, so there are
-    /// nearly always the 2-4 more that repair packets need (random sums over GF(2): with e over the missing the object
-    /// still lacks something once in 2^e); a minimum of 1-6 on top changed nothing (link_sim talk)
+    /// packets sent over those missing, as a share of them (any packet replaces any; as many as are missing are enough in
+    /// 99.6 %, fountain.rs). They are for the blocks lost: one packet alone was slower on a weak channel (4 kB 123 s
+    /// against 114), faster on a steady one (20 kB 95 s against 99)
     pub extra: f64,
     /// dB in hand when a step is chosen by one frame's SNR; half of it by the blocks' of the data
     pub margin_db: f64,

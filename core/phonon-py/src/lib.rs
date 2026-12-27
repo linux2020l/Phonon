@@ -23,8 +23,15 @@ fn build_packet<'py>(py: Python<'py>, codec: u8, image_id: u16, obj: u8, obj_len
 }
 
 #[pyfunction]
-fn fountain_coefficients(image_id: u16, esi: u16, k: usize) -> Vec<bool> {
-    ic::fountain::coefficients(image_id, esi, k)
+fn fountain_coefficients(image_id: u16, esi: u16, k: usize) -> Vec<u16> {
+    // (u16: a Vec<u8> would come to Python as bytes)
+    ic::fountain::coefficients(image_id, esi, k).into_iter().map(u16::from).collect()
+}
+
+/// Encoded symbol `esi` of a payload cut into symbols of `symbol_size` bytes.
+#[pyfunction]
+fn fountain_symbol<'py>(py: Python<'py>, payload: &[u8], symbol_size: usize, image_id: u16, esi: u16) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &ic::fountain::encode_symbol(&ic::fountain::split_source(payload, symbol_size.max(1)), image_id, esi))
 }
 
 /// LDPC: the edges (check, variable) of H, for comparing with ldpc.parity_check_edges.
@@ -845,6 +852,7 @@ fn probe_analyze<'py>(py: Python<'py>, samples: Vec<f64>) -> PyResult<Bound<'py,
 fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_packet, m)?)?;
     m.add_function(wrap_pyfunction!(fountain_coefficients, m)?)?;
+    m.add_function(wrap_pyfunction!(fountain_symbol, m)?)?;
     m.add_function(wrap_pyfunction!(ldpc_edges, m)?)?;
     m.add_function(wrap_pyfunction!(ldpc_encode, m)?)?;
     m.add_function(wrap_pyfunction!(ldpc_decode, m)?)?;

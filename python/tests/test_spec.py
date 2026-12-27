@@ -107,7 +107,7 @@ def build_h(k, n=2040):
 
 def test_tables_from_spec():
     """The tables of PROTOCOL 5.1 and 7.2 the tests below take their names from."""
-    assert TABLES["header_version"] == 1            # EXPERIMENT (exp/slow-ofdm): the next format counts anew
+    assert TABLES["header_version"] == 2
     # 0: packet RS, retired; 1-3 the regular codes (received only); 4-6 5G NR (DECISIONS D1)
     assert TABLES["fec_ids"] == [None, "ldpc-reg", "ldpc23-reg", "ldpc12-reg", "ldpc", "ldpc23", "ldpc12"]
     assert TABLES["ldpc_n"] == 2040
@@ -263,18 +263,39 @@ def test_ldpc_nr_redundancy_versions_from_spec(name):
 def test_fountain_from_spec():
     rng = random.Random(2)
     for _ in range(200):
-        image_id, k, esi = rng.randrange(65536), rng.randrange(1, 300), rng.randrange(65536)
+        # (objects of up to 2048 symbols: bytes; bigger ones: bits)
+        image_id, k, esi = rng.randrange(65536), rng.choice([rng.randrange(1, 300), 2048, 2049, rng.randrange(1, 8193)]), rng.randrange(65536)
         if esi < k:
-            mine = [i == esi for i in range(k)]
+            mine = [int(i == esi) for i in range(k)]
         else:
+            each, bits = (4, 8) if k <= 2048 else (32, 1)
             key = (image_id << 16) | esi
             mine = []
-            for w in range(math.ceil(k / 32)):
+            for w in range(math.ceil(k / each)):
                 word = fmix32((key + (w + 1) * 0x9E3779B9) & M32)
-                mine += [bool((word >> j) & 1) for j in range(min(32, k - 32 * w))]
+                mine += [word >> bits * j & (1 << bits) - 1 for j in range(min(each, k - each * w))]
             if not any(mine):
-                mine[esi % k] = True
-        assert mine == core.fountain_coefficients(image_id, esi, k)
+                mine[esi % k] = 1
+        assert mine == list(core.fountain_coefficients(image_id, esi, k))
+
+
+def test_fountain_product_from_spec():
+    """Repair symbols made by the product of PROTOCOL 9's text are the core's."""
+    def times(a, b):
+        p = 0
+        for i in range(8):
+            p ^= (a << i) * (b >> i & 1)
+        for i in range(14, 7, -1):
+            p ^= (0x11D << i - 8) * (p >> i & 1)
+        return p
+    rng = random.Random(9)
+    for k, n in [(1, 20), (7, 113), (40, 30), (2049, 2)]:
+        message, image_id, esi = rng.randbytes(k * n), rng.randrange(65536), rng.randrange(k, 65536)
+        symbol = bytearray(n)
+        for j, c in enumerate(core.fountain_coefficients(image_id, esi, k)):
+            for i in range(n):
+                symbol[i] ^= times(c, message[j * n + i])
+        assert bytes(symbol) == core.fountain_symbol(message, n, image_id, esi), f"K {k}"
 
 
 def test_packet_from_spec():
@@ -283,7 +304,7 @@ def test_packet_from_spec():
         codec, iid, obj = rng.randrange(1, 3), rng.randrange(65536), rng.randrange(256)
         olen, esi = rng.randrange(1 << 24), rng.randrange(65536)
         data = bytes(rng.randrange(256) for _ in range(113))
-        body = (bytes([4, codec]) + iid.to_bytes(2, "big") + bytes([obj])
+        body = (bytes([5, codec]) + iid.to_bytes(2, "big") + bytes([obj])
                 + olen.to_bytes(3, "big") + esi.to_bytes(2, "big") + data)
         # EXPERIMENT (packet.rs): on air only object, esi, data and that CRC; the rest is in the header
         assert (bytes([obj]) + esi.to_bytes(2, "big") + data + zlib.crc32(body).to_bytes(4, "big")
@@ -649,7 +670,7 @@ def test_mfsk_from_spec():
     k = 14 % 4
     head = (14).to_bytes(2, "big") + bytes([0x80 | (2 << 4) | 0]) + desc[2 * k:2 * k + 2]
     data = (bytes(range(256)) * 4)[:108]
-    body = (head + bytes([4, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2]) + (5000).to_bytes(3, "big")
+    body = (head + bytes([5, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2]) + (5000).to_bytes(3, "big")
             + (300).to_bytes(2, "big") + data)
     msg = body + zlib.crc32(body).to_bytes(4, "big")
     assert len(msg) == 127 and sha(msg) == stored["mfsk_message"]["sha256"]
@@ -697,7 +718,7 @@ def test_room_mfsk_from_spec():
     k = 14 % 4
     head = (14).to_bytes(2, "big") + bytes([0x80 | (2 << 4) | 0]) + desc[2 * k:2 * k + 2]
     data = (bytes(range(256)) * 4)[:108]
-    body = (head + bytes([4, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2]) + (5000).to_bytes(3, "big")
+    body = (head + bytes([5, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2]) + (5000).to_bytes(3, "big")
             + (300).to_bytes(2, "big") + data)
     msg = body + zlib.crc32(body).to_bytes(4, "big")
     assert sha(msg) == stored["mfsk_message"]["sha256"]
@@ -815,7 +836,7 @@ def _interleaver(n):
 def _long_message():
     """19.3's vector block: number 14, last, round 2, part 2 of its description."""
     desc = bytes([2, (2 << 4) | 3]) + (320).to_bytes(2, "big") + (240).to_bytes(2, "big") + (30).to_bytes(2, "big")
-    body = ((14).to_bytes(2, "big") + bytes([0x80 | 2 << 4]) + desc[4:6] + bytes([4, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2])
+    body = ((14).to_bytes(2, "big") + bytes([0x80 | 2 << 4]) + desc[4:6] + bytes([5, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2])
             + (5000).to_bytes(3, "big") + (300).to_bytes(2, "big") + (bytes(range(256)) * 4)[:108])
     return body + zlib.crc32(body).to_bytes(4, "big")
 
@@ -866,8 +887,8 @@ def test_link_from_spec():
         assert len(r) == 24 and _sha(r) == stored[f"link_frame_{name}"]["sha256"], name
         return r
     text = lambda s, n: s.encode("koi8_u").ljust(n, bytes(1))
-    frame("call", 0, 1, bytes([1 << 4 | 1]) + text("Оля", 9) + text("Петро", 9))
-    frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([1]))
+    frame("call", 0, 2, bytes([1 << 4 | 1]) + text("Оля", 9) + text("Петро", 9))
+    frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([2]))
     frame("ask", 2, 0, two(0xBEEF) + bytes([12]))
     cells = "".join(str(int(all(not 120 <= p < 150 for p in range(c * 200 // 104, (c + 1) * 200 // 104)))) for c in range(104))
     receipt = frame("receipt", 3, 4 | 1, two(0xBEEF) + two(37) + bytes([120, 5]) + int(cells, 2).to_bytes(13, "big"))

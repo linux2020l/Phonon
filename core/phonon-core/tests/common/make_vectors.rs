@@ -97,6 +97,10 @@ pub fn vectors() -> Value {
     put("interleaved_block", bytes(&interleave::interleave(&refs)));
     put("fountain_repair_symbol",
         bytes(&fountain::encode_symbol(&fountain::split_source(&m, 113), 0xBEEF, 40)));
+    // more than MAX_K_BYTES source symbols: coefficients of one bit (2100 symbols of 4 bytes; byte i = fmix32(i) mod 256)
+    let big: Vec<u8> = (0..8400).map(|i| phonon_core::hash::fmix32(i) as u8).collect();
+    put("fountain_repair_symbol_bits",
+        bytes(&(3000..3008).flat_map(|esi| fountain::encode_symbol(&fountain::split_source(&big, 4), 0xBEEF, esi)).collect::<Vec<u8>>()));
 
     for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]), ("wide-room", &["16qam"][..]),
                             ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..]), ("ultra-room", &["qpsk"][..])] {

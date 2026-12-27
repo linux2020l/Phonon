@@ -13,7 +13,7 @@ use crate::packet::{Contents, CODEC_AV1, CODEC_BILEVEL, CODEC_FILE, CODEC_WEBP};
 use crate::polar;
 use crate::signals::{fsk_modulate, FskParams};
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// Bytes on air of a header; of analog's meta frame, in the same kinds (analog.rs).
 pub const CODED_SIZE: usize = polar::N / 8;
 /// The interleaving depths a header can say.
@@ -555,7 +555,7 @@ mod tests {
     fn unknown_values_say_newer() {
         let modem = MODEM_IDS.len() as u32;
         let kind = KINDS.len() as u32;
-        for (at, n, v, want) in [(0, 3, 2, Newer::Version(2)), (4, 7, modem, Newer::ModemId(modem as u8)), (4, 7, 113, Newer::ModemId(113)), (75, 4, kind, Newer::Layout(kind as u8)), (75, 4, 15, Newer::Layout(15))] {
+        for (at, n, v, want) in [(0, 3, VERSION as u32 + 1, Newer::Version(VERSION + 1)), (4, 7, modem, Newer::ModemId(modem as u8)), (4, 7, 113, Newer::ModemId(113)), (75, 4, kind, Newer::Layout(kind as u8)), (75, 4, 15, Newer::Layout(15))] {
             let mut newer = vec![];
             assert_eq!(decode(&changed(&sample(), at, n, v), &mut newer), None);
             assert_eq!(newer, [want]);

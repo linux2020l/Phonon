@@ -354,7 +354,7 @@ mod tests {
         st.sent(now + 1.4);
         let pieces = crate::link::text_frames(9, 5, &"раз два ".repeat(6), TEXT_PARTS).unwrap();
         assert_eq!(pieces.len(), 3);
-        let mut receipt = |st: &mut Station| {
+        let receipt = |st: &mut Station| {
             let t = st.due();
             let Do::Send(Frame::Receipt { missing, map, .. }, _) = st.tick(t).remove(0) else { panic!() };
             st.sent(t + 1.4);

@@ -8,7 +8,7 @@
 //! Whole packet, all integers big-endian, total = packet size:
 //! ```text
 //! offset size field
-//! 0      1    version   4
+//! 0      1    version   5
 //! 1      1    codec     content codec (registry: PROTOCOL 8.1, below)
 //! 2      2    image_id  the transmission
 //! 4      1    obj       object number
@@ -20,7 +20,9 @@
 
 use crate::crc::{crc32, crc32_update};
 
-pub const VERSION: u8 = 4;
+/// (5: the repair packets' coefficients are bytes, fountain.rs. It is under the CRC of the packets without it too, so a
+/// receiver of another version drops them all instead of making a wrong file of them)
+pub const VERSION: u8 = 5;
 /// Content codec registry (PROTOCOL 8.1): 1 WebP picture objects, 2 a
 /// wrapped file, 3 an AV1 picture in strips (layout 4, av1_picture.rs), 4 a black-and-white
 /// picture in strips (layout 4, bilevel_picture.rs); 5-254 reserved for later codecs, 0 and

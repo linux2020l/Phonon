@@ -1298,14 +1298,25 @@ K 256 (~1 dB lost on fm / HF at SF 6); two short codes (postponed: a third patte
 a decode per code for 1-3 s on texts up to 13 bytes). Not a packet code: no FEC id, no
 redundancy versions; the core's code accepts any rate-matched length (`NrCode.n_tx`).
 
-### D2. Fountain code (random linear over GF(2)) on top
-**Decision**: a random linear fountain code over GF(2) per object.
+### D2. Fountain code (random linear) on top
+**Decision**: a random linear fountain code per object; its coefficients are bytes, GF(256), up to 2048 symbols and bits, GF(2), above.
 **Why**: a one-way link always loses some packets; any K (+ a few) packets rebuild an
 object, from any transmission (RxMemory, "send more", beacons).
 **Rejected**: LT codes (30-50 % overhead at our K), RaptorQ (complex, patents history).
 **Cost**: O(K^3) decoding: objects limited to 2048 symbols (files are cut into objects).
 **Evidence** (pitfall): a linear PRNG (xorshift) for the coefficients made the system
 rank-deficient.
+**Bytes in place of bits (TX-30, 2026-12-27, the author)**: with bits as many packets as are missing are enough in 29 % of the
+cases, one more in 58; with bytes in 99.6 and 99.998. Whole one-way transmissions with the usual 10 % of repair packets
+(`fountain_bench`, 4000 each), bits -> bytes: 5 packets with 5 % lost 87.6 -> 95.9 %, 20 packets 70.2 -> 90.7, 40 packets
+72.5 -> 93.5, 170 packets with 8 % lost 63.0 -> 77.8. In the link little: 0-2.4 % of an object's time, for whole blocks go out.
+**Cost**: adding / solving on the PC, symbols of 120 B: K 1000 with a tenth lost 5 / 3 ms (bits 1 / 0.4), K 2048 with a tenth
+24 / 13 ms, with no source symbol at all 0.69 / 0.12 s and 2.9 MB (bits 0.015 / 0.008 s, 1.1 MB); the dearest packet 2.2 ms; a repair
+packet made in 0.1 ms. The phone is not measured. Header version 2, packet v5, LINK-2.0: 0.7.0 would have built wrong files of
+these packets without a word, now it drops them by their CRC and says "update".
+**Rejected**: bytes for any K (64 MB of rows and seconds at 8192, where hundreds of repair packets go out anyway); several blocks
+an object (Mercury's RaptorQ, 16 blocks: 5-17 % more frames); one spare packet in the link in place of a tenth (a weak channel
+loses blocks: 4 kB 114 -> 123 s, while a steady one gains 0-7 %).
 
 ### D3. Interleaving depth by modem
 **Decision**: by profile (`Profile::default_depth`): narrow 8 codewords (since TX-12,

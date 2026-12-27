@@ -261,7 +261,7 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     choice; it always arrives and nobody has to choose. One way with 10 % repair and a modem one step too fast: 0-76 %.
   - **The receipt counts what the fountain decoder lacks (K less its rank), not packets received**: its repair packets are
     random sums over GF(2), and 8 of them for 5 leave an object open in 9 % of the cases (computed by the code itself;
-    sums over GF(256) would leave practically none: a format change, only an idea so far). And whether an object is
+    sums over GF(256) leave practically none: so since TX-30, D2). And whether an object is
     whole the receiver says (its Object and Repeat events, which can come a second after the last block), not a count
     beside it.
   - **Below -2 dB the frames pass and narrow-bpsk's data do not**: at -5 dB 500 bytes arrive in 10 % of the
@@ -503,12 +503,7 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     over each other and names the collisions; (4) in link_sim each rule of whose turn it is broken on purpose: the collisions must come back. Later: (5) an impulse blanker (claps, keys, a door; measure in a
     room, where a click rings on); (6) a step that failed tried again after 60 s, then rarer, a burst nobody answered = one loss; (7) a receipt inside a data burst (format; saves turns by radio).
     Not to repeat (their negative results): a memory of the partner's best step, an early stop of LDPC, timers for the caller only (it would slow a chat).
-  - **GF(256) in place of GF(2) for the repair packets** (the author 2026-12-27: "let's try"; changes on the air are welcome in beta versions). DESIGN, waits for the author's yes. A repair packet = the sum of all
-    source packets, each times a byte from fmix32 (as the bits now); the first K packets, the header and the packets' format stay. One block, not many (Mercury's RaptorQ in 16 blocks cost 5-17 % more frames). Only up to
-    K = 2048 (245 kB by 120 B); above it GF(2) as now: there the tenth to spare is over 200 packets and the rows would take 64 MB.
-    Measured (20,000 trials; a scratch program): 6 lacking and as many sent: whole in 99.6 % (GF(2): 30 %), one more: 100.0 % (58 %). Decoding on this PC, plain code without unsafe, in all / the dearest packet / memory:
-    20 kB 3 ms / 0.1 ms / 0.03 MB; 120 kB 0.2 s / 1.6 ms / 1.1 MB; 240 kB with no source packet heard 1.5 s / 18 ms / 4.2 MB (GF(2): 0.04 s / 1.3 ms / 0.8 MB), a tenth lost 0.03 s. The phone is not measured.
-    Then `extra` in the link can go from "a tenth, at least 1" to 1 packet, and one-way repair is chosen by losses alone. Changes PROTOCOL 9, its vector, DECISIONS D2, the Python copy, header.VERSION or not (C9).
+  - (done 2026-12-27: GF(256) for the repair packets, TX-30 / LINK-2.0, DECISIONS D2. Left: its time on a phone; whether short one-way contents can now do with fewer repair packets.)
   - **Keys and encryption of a chat: design first, after the plain chat works well** (the author, 2026-12-26). The author's: the chat says which it is in both cases, not encrypted (everybody in
     range can read it) and encrypted (by radio with the warning that it is not allowed everywhere); by a key rather than a password. Proposed, not agreed: a key as the base, a password only as a second way
     to make the first acquaintance (a PAKE, so that a short one cannot be guessed from a recording), the state as a lock at the top of the chat, "checked" or "not checked".

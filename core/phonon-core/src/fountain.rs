@@ -1,21 +1,99 @@
-//! Fountain code (PROTOCOL 9): a systematic random linear code
-//! over GF(2). Symbol esi < K is source symbol esi itself; esi >= K is the XOR of a
-//! pseudo-random subset of the source symbols, chosen by [`coefficient_words`]. The
-//! receiver solves for the K source symbols from ANY K (or a few more) received symbols.
+//! Fountain code (PROTOCOL 9): a systematic random linear code. Symbol esi < K is source symbol esi itself; esi >= K is
+//! the sum of all source symbols, each times a pseudo-random coefficient. The receiver solves for the K source symbols
+//! from ANY K received symbols (nearly always; a few more above [`MAX_K_BYTES`]).
 //!
-//! The coefficient rows are bit-packed here (64 coefficients per u64), so the Gaussian
-//! elimination XORs 64 columns at once.
+//! Two fields: GF(256) up to K = [`MAX_K_BYTES`], a byte a coefficient ([`coefficient_bytes`]): K random symbols are enough
+//! in 99.6 %, one more in 99.998 %. Above it GF(2), a bit a coefficient ([`coefficient_words`], packed 64 to a u64, so the
+//! elimination XORs 64 columns at once): 29 %, 58 % ..., which among hundreds of repair symbols is nothing, while bytes
+//! would cost up to 64 MB of rows and seconds of work.
 
 use std::collections::BTreeMap;
 
 use crate::hash::fmix32;
 use crate::packet::MAX_K;
 
+/// Objects of up to this many source symbols have byte coefficients, GF(256); bigger ones bits, GF(2). On air (PROTOCOL 9).
+pub const MAX_K_BYTES: usize = 2048;
+
+/// Products in GF(256) modulo x^8 + x^4 + x^3 + x^2 + 1 (0x11D, the field of the QR codes), and the inverses.
+struct Field {
+    mul: [[u8; 256]; 256],
+    inv: [u8; 256],
+}
+
+const fn product(mut a: u8, mut b: u8) -> u8 {
+    let mut p = 0;
+    while b > 0 {
+        if b & 1 == 1 { p ^= a; }
+        a = (a << 1) ^ (if a & 0x80 != 0 { 0x1D } else { 0 });
+        b >>= 1;
+    }
+    p
+}
+
+/// (made by the compiler: `static` with a `const` block costs nothing at run time)
+static FIELD: Field = {
+    let mut f = Field { mul: [[0; 256]; 256], inv: [0; 256] };
+    let mut a = 1;
+    while a < 256 {
+        let mut b = 1;
+        while b < 256 {
+            let p = product(a as u8, b as u8);
+            f.mul[a][b] = p;
+            if p == 1 { f.inv[a] = b as u8; }
+            b += 1;
+        }
+        a += 1;
+    }
+    f
+};
+
+/// acc += c * x in GF(256), byte by byte. Written as eight shifts and masks without a table look-up, for the compiler then
+/// does 16 or 32 bytes at once (SSE2, NEON); no `unsafe`.
+fn add_times(acc: &mut [u8], c: u8, x: &[u8]) {
+    match c {
+        0 => {}
+        1 => xor_into(acc, x),
+        _ => {
+            let mask: [u8; 8] = std::array::from_fn(|i| if c >> i & 1 == 1 { 0xFF } else { 0 });
+            for (a, &x) in acc.iter_mut().zip(x) {
+                let (mut x, mut p) = (x, 0);
+                for m in mask {
+                    p ^= x & m;
+                    x = (x << 1) ^ (0x1D & ((x as i8 >> 7) as u8)); // times x: the bit shifted out folds back
+                }
+                *a ^= p;
+            }
+        }
+    }
+}
+
 fn bit(row: &[u64], col: usize) -> bool {
     (row[col / 64] >> (col % 64)) & 1 == 1
 }
 
-/// Coefficient row of symbol `esi` as bits: bit j % 64 of word j / 64 = coefficient of
+/// Coefficient row of symbol `esi` for K <= [`MAX_K_BYTES`]: byte j = the coefficient of source symbol j. Specification
+/// (PROTOCOL 9): esi < k: 1 at esi, else 0. esi >= k: the words of [`coefficient_words`], byte j (the lowest first) of word
+/// w = the coefficient of source symbol 4 w + j; all zero -> coefficient (esi mod k) = 1.
+pub fn coefficient_bytes(image_id: u16, esi: u16, k: usize) -> Vec<u8> {
+    let e = esi as usize;
+    let mut row = vec![0u8; k];
+    if e < k {
+        row[e] = 1;
+        return row;
+    }
+    let key = ((image_id as u32) << 16) | esi as u32;
+    for (w, four) in row.chunks_mut(4).enumerate() {
+        let word = fmix32(key.wrapping_add((w as u32 + 1).wrapping_mul(0x9E37_79B9)));
+        four.copy_from_slice(&word.to_le_bytes()[..four.len()]);
+    }
+    if row.iter().all(|&x| x == 0) {
+        row[e % k] = 1;
+    }
+    row
+}
+
+/// Coefficient row of symbol `esi` for K > [`MAX_K_BYTES`], as bits: bit j % 64 of word j / 64 = coefficient of
 /// source symbol j. Specification (PROTOCOL 9, all arithmetic mod 2^32):
 /// - esi < k: only source symbol esi;
 /// - esi >= k: key = (image_id << 16) | esi; 32-bit word w = fmix32(key + (w + 1) *
@@ -46,10 +124,13 @@ pub fn coefficient_words(image_id: u16, esi: u16, k: usize) -> Vec<u64> {
     row
 }
 
-/// The same row as one bool per source symbol.
-pub fn coefficients(image_id: u16, esi: u16, k: usize) -> Vec<bool> {
+/// The coefficients of symbol `esi` whichever the field is, one per source symbol (bits: 0 or 1).
+pub fn coefficients(image_id: u16, esi: u16, k: usize) -> Vec<u8> {
+    if k <= MAX_K_BYTES {
+        return coefficient_bytes(image_id, esi, k);
+    }
     let row = coefficient_words(image_id, esi, k);
-    (0..k).map(|j| bit(&row, j)).collect()
+    (0..k).map(|j| bit(&row, j) as u8).collect()
 }
 
 /// Cut a payload into K source symbols of `symbol_size` bytes (the last one zero-padded).
@@ -66,17 +147,14 @@ pub fn split_source(payload: &[u8], symbol_size: usize) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Encoded symbol number `esi`: the XOR of the selected source symbols.
+/// Encoded symbol number `esi`: the sum of the source symbols, each times its coefficient.
 pub fn encode_symbol(source: &[Vec<u8>], image_id: u16, esi: u16) -> Vec<u8> {
-    let row = coefficient_words(image_id, esi, source.len());
-    let mut out = vec![0u8; source.first().map_or(0, |s| s.len())];
-    for (j, s) in source.iter().enumerate() {
-        if bit(&row, j) {
-            for (o, b) in out.iter_mut().zip(s) {
-                *o ^= b;
-            }
-        }
+    if let Some(s) = source.get(esi as usize) {
+        return s.clone();
     }
+    let mut out = vec![0u8; source.first().map_or(0, |s| s.len())];
+    let row = coefficients(image_id, esi, source.len());
+    source.iter().zip(row).for_each(|(s, c)| add_times(&mut out, c, s));
     out
 }
 
@@ -87,13 +165,20 @@ pub enum DecoderError {
     BadK(usize),
 }
 
-/// A reduced row of the decoder's echelon form: its coefficients from word `from` = c / 64 on
+/// A reduced row of the decoder's echelon form over GF(2): its coefficients from word `from` = c / 64 on
 /// (c = its column, its lowest coefficient: the bits below c are zero, the words before `from` are
 /// not stored) and its reduced data.
 #[derive(Clone)]
 struct Row {
     from: usize,
     words: Vec<u64>,
+    data: Vec<u8>,
+}
+
+/// The same over GF(256): its coefficients from its column c on (the first one is 1).
+#[derive(Clone)]
+struct ByteRow {
+    bytes: Vec<u8>,
     data: Vec<u8>,
 }
 
@@ -128,7 +213,9 @@ pub struct Decoder {
     /// bytes a column: the table is made for K columns at the first packet, whose K the sender
     /// chose (56 bytes a column were 459 kB for a packet of 156, audit a2-12).
     place: Vec<u16>,
+    /// the kept rows: one of the two is used, by K (the code's field)
     rows: Vec<Row>,
+    byte_rows: Vec<ByteRow>,
     rank: usize,
 }
 
@@ -141,7 +228,8 @@ impl Decoder {
         if k == 0 || k > MAX_K {
             return Err(DecoderError::BadK(k));
         }
-        Ok(Decoder { k, symbol_size, image_id, symbols: BTreeMap::new(), place: vec![FREE; k], rows: vec![], rank: 0 })
+        Ok(Decoder { k, symbol_size, image_id, symbols: BTreeMap::new(), place: vec![FREE; k], rows: vec![],
+                     byte_rows: vec![], rank: 0 })
     }
 
     /// Add a received symbol; a duplicate esi is ignored (the first one counts).
@@ -160,10 +248,40 @@ impl Decoder {
             self.symbols.insert(esi, d);
             return;
         }
-        let mut row = coefficient_words(self.image_id, esi, self.k);
         let mut acc = d.clone();
         self.symbols.insert(esi, d);
-        self.reduce_and_keep(&mut row, &mut acc);
+        if self.k <= MAX_K_BYTES {
+            self.reduce_and_keep_bytes(coefficient_bytes(self.image_id, esi, self.k), acc);
+        } else {
+            self.reduce_and_keep(&mut coefficient_words(self.image_id, esi, self.k), &mut acc);
+        }
+    }
+
+    /// [`Decoder::reduce_and_keep`] over GF(256).
+    fn reduce_and_keep_bytes(&mut self, mut row: Vec<u8>, mut data: Vec<u8>) {
+        for c in 0..self.k {
+            let x = row[c];
+            if x == 0 {
+                continue;
+            }
+            match self.place[c] {
+                FREE => {
+                    // divided by x, so that its first coefficient is 1
+                    let by = &FIELD.mul[FIELD.inv[x as usize] as usize];
+                    let scaled = |v: &[u8]| v.iter().map(|&a| by[a as usize]).collect::<Vec<u8>>();
+                    self.place[c] = self.byte_rows.len() as u16;
+                    self.byte_rows.push(ByteRow { bytes: scaled(&row[c..]), data: scaled(&data) });
+                    self.rank += 1;
+                    return;
+                }
+                UNIT => add_times(&mut data, x, &self.symbols[&(c as u16)]), // (column c is not looked at again)
+                i => {
+                    let kept = &self.byte_rows[i as usize];
+                    add_times(&mut row[c..], x, &kept.bytes);
+                    add_times(&mut data, x, &kept.data);
+                }
+            }
+        }
     }
 
     /// Reduce a new row by the kept ones, lowest column first; keep it at its first free
@@ -217,6 +335,7 @@ impl Decoder {
     pub fn bytes(&self) -> usize {
         2 * self.k + self.symbols.len() * (self.symbol_size + 48)
             + self.rows.iter().map(|r| 8 * r.words.len() + r.data.len() + 2 * 48).sum::<usize>()
+            + self.byte_rows.iter().map(|r| r.bytes.len() + r.data.len() + 2 * 48).sum::<usize>()
     }
 
     /// The received symbols by esi (sorted).
@@ -236,6 +355,9 @@ impl Decoder {
     /// (rank = K) has no free column: one XOR of data per coefficient, once.
     pub fn solve(&self) -> (Vec<Vec<u8>>, Vec<bool>) {
         let k = self.k;
+        if k <= MAX_K_BYTES {
+            return self.solve_bytes();
+        }
         let n_words = k.div_ceil(64);
         let mut source = vec![vec![0u8; self.symbol_size]; k];
         let mut known = vec![false; k];
@@ -290,38 +412,83 @@ impl Decoder {
         (source, known)
     }
 
-    /// The full Gaussian elimination from scratch over every received symbol (the solver
-    /// before P3). Kept as the reference that
+    /// [`Decoder::solve`] over GF(256). Of a row that is not determined only its coefficients at the free columns are kept
+    /// (the other ones are cleared by then): an object that lacks a few packets costs hardly more than a whole one.
+    fn solve_bytes(&self) -> (Vec<Vec<u8>>, Vec<bool>) {
+        let k = self.k;
+        let mut source = vec![vec![0u8; self.symbol_size]; k];
+        let mut known = vec![false; k];
+        let free: Vec<usize> = (0..k).filter(|&c| self.place[c] == FREE).collect();
+        // undetermined rows by column: (coefficients at the free columns, reduced data)
+        let mut open: BTreeMap<usize, (Vec<u8>, Vec<u8>)> = BTreeMap::new();
+        for c in (0..k).rev() {
+            match self.place[c] {
+                FREE => {}
+                UNIT => {
+                    source[c] = self.symbols[&(c as u16)].clone();
+                    known[c] = true;
+                }
+                i => {
+                    let ByteRow { bytes, data } = &self.byte_rows[i as usize];
+                    let mut acc = data.clone();
+                    let mut rest: Vec<u8> = free.iter().map(|&f| if f > c { bytes[f - c] } else { 0 }).collect();
+                    for (j, &x) in bytes.iter().enumerate().skip(1).map(|(d, x)| (c + d, x)) {
+                        if x == 0 || self.place[j] == FREE {
+                            continue;
+                        }
+                        if known[j] {
+                            add_times(&mut acc, x, &source[j]);
+                        } else {
+                            let (rj, dj) = &open[&j];
+                            add_times(&mut rest, x, rj);
+                            add_times(&mut acc, x, dj);
+                        }
+                    }
+                    if rest.iter().all(|&x| x == 0) {
+                        source[c] = acc;
+                        known[c] = true;
+                    } else {
+                        open.insert(c, (rest, acc));
+                    }
+                }
+            }
+        }
+        (source, known)
+    }
+
+    /// The full Gaussian elimination from scratch over every received symbol. Kept as the reference that
     /// [`Decoder::solve`] is tested against, and for `examples/fountain_bench.rs`; the
-    /// receiver does not use it.
+    /// receiver does not use it. One elimination for both fields: the bits 0 and 1 are the same numbers in GF(256).
     pub fn solve_from_scratch(&self) -> (Vec<Vec<u8>>, Vec<bool>) {
         let k = self.k;
-        let mut a: Vec<Vec<u64>> =
-            self.symbols.keys().map(|&e| coefficient_words(self.image_id, e, k)).collect();
+        let mut a: Vec<Vec<u8>> = self.symbols.keys().map(|&e| coefficients(self.image_id, e, k)).collect();
         let mut b: Vec<Vec<u8>> = self.symbols.values().cloned().collect();
         let n = a.len();
 
-        // Reduced row echelon form; in GF(2) "subtract a row" = XOR it.
+        // Reduced row echelon form.
         let mut pivot_row_of: Vec<Option<usize>> = vec![None; k];
         let mut row = 0;
         for col in 0..k {
             if row >= n {
                 break;
             }
-            // The first row at or below `row` with a 1 in this column, else next column.
+            // The first row at or below `row` with a coefficient in this column, else next column.
             // (`let ... else` = "if the pattern does not match, run the else block".)
-            let Some(p) = (row..n).find(|&r| bit(&a[r], col)) else { continue };
+            let Some(p) = (row..n).find(|&r| a[r][col] != 0) else { continue };
             a.swap(row, p);
             b.swap(row, p);
+            let by = &FIELD.mul[FIELD.inv[a[row][col] as usize] as usize];
+            a[row].iter_mut().chain(b[row].iter_mut()).for_each(|x| *x = by[*x as usize]);
             // Eliminate this column in every other row. Rust does not allow reading the
             // pivot row while another row of the same Vec is being changed, so the pivot
-            // row is copied once per column (cheap next to the XORs).
+            // row is copied once per column (cheap next to the sums).
             let pa = a[row].clone();
             let pb = b[row].clone();
             for r in 0..n {
-                if r != row && bit(&a[r], col) {
-                    a[r].iter_mut().zip(&pa).for_each(|(x, y)| *x ^= y);
-                    b[r].iter_mut().zip(&pb).for_each(|(x, y)| *x ^= y);
+                let x = a[r][col];
+                if r != row && x != 0 {
+                    add_times(&mut a[r], x, &pa);
+                    add_times(&mut b[r], x, &pb);
                 }
             }
             pivot_row_of[col] = Some(row);
@@ -333,7 +500,7 @@ impl Decoder {
         for (col, r) in pivot_row_of.iter().enumerate() {
             // Determined only if its pivot row has no other unknown left in it.
             if let Some(r) = *r {
-                if a[r].iter().map(|w| w.count_ones()).sum::<u32>() == 1 {
+                if a[r].iter().filter(|&&x| x != 0).count() == 1 {
                     source[col] = b[r].clone();
                     known[col] = true;
                 }
@@ -419,6 +586,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The same above MAX_K_BYTES, where the coefficients are bits (few cases: the reference is slow there).
+    #[test]
+    fn the_same_with_bits() {
+        let mut rng = Rng(0xB175);
+        for (case, lost, more) in [(0, 60, 80), (1, 60, 40), (2, 5, 5)] {
+            let (k, sym, id) = (MAX_K_BYTES + 1 + case * 70, 3, 77 + case as u16);
+            let payload: Vec<u8> = (0..k * sym).map(|_| rng.next() as u8).collect();
+            let src = split_source(&payload, sym);
+            let mut dec = Decoder::new(k, sym, id).unwrap();
+            let gone: Vec<usize> = (0..lost).map(|_| rng.below(k)).collect();
+            for esi in (0..k + more).filter(|e| !gone.contains(e)) {
+                dec.add(esi as u16, &encode_symbol(&src, id, esi as u16));
+            }
+            let (got, known) = dec.solve();
+            assert_eq!((&got, &known), (&dec.solve_from_scratch().0, &dec.solve_from_scratch().1), "case {case}");
+            assert!(known.iter().enumerate().all(|(i, &kn)| !kn || got[i] == src[i]), "case {case}");
+            assert_eq!(dec.rank() == k, more > lost, "case {case}: rank {} of {k}", dec.rank());
+        }
+    }
+
+    /// The field: every number but 0 has its inverse, the product is commutative and spreads over a sum, and the fast
+    /// `add_times` says what the table says.
+    #[test]
+    fn the_field_of_256() {
+        for a in 0..256usize {
+            assert_eq!(FIELD.mul[a][FIELD.inv[a] as usize], (a > 0) as u8, "{a}");
+            let all: Vec<u8> = (0..=255).collect();
+            let mut acc = vec![0x5A; 256];
+            add_times(&mut acc, a as u8, &all);
+            for b in 0..256usize {
+                assert_eq!(acc[b] ^ 0x5A, FIELD.mul[a][b], "{a} * {b}");
+                assert_eq!(FIELD.mul[a][b], FIELD.mul[b][a]);
+                assert_eq!(FIELD.mul[a][b ^ 0x35], FIELD.mul[a][b] ^ FIELD.mul[a][0x35]);
+            }
+        }
+    }
+
+    /// What the bytes are for: with exactly as many packets as are missing the object is whole in over 99 % (bits: 29 %),
+    /// with one more practically always.
+    #[test]
+    fn as_many_as_are_missing_are_enough() {
+        let whole = |spare: usize| (0..2000u16).filter(|&id| {
+            let mut dec = Decoder::new(60, 1, id).unwrap();
+            (6..66 + spare).for_each(|esi| dec.add(esi as u16, &[0]));
+            dec.rank() == 60
+        }).count();
+        let (none, one) = (whole(0), whole(1));
+        assert!((1980..2000).contains(&none), "{none} of 2000 with none to spare");
+        assert!(one >= 1999, "{one} of 2000 with one to spare");
     }
 
     /// K = 8192 (MAX_K) with 10 % of the packets lost: complete, equal to the source, and
