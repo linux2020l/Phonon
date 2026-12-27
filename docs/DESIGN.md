@@ -6306,4 +6306,6 @@ it had been heard, one 0.5 s shorter, one 1.0 longer: that one had been heard. a
 The whole app in that copy, a link with pictures at twice the pace: Direct3D +15.8 MB/s; OpenGL 950-1007 MB (the partner in it) from the 160th to the 370th second, level at the end. The program built with I11, `app_memory.py`: +0.02 and
 -0.07 MB/s; told to use Direct3D, +14.8 and exit code 1. Every picture of the leak fits: 13 minutes at 165 frames a second x 90 kB = 11.6 GB.
 **The lesson**: 2d5e84e measured by `java.exe` and called the leak cured. What is measured is the program that is given to people.
-**Left**: why the driver or Windows does so (not ours); other adapters; the link's dot and the listening lamp make 165 frames a second for a slow blink (ROADMAP).
+**Left**: why the driver or Windows does so (not ours); other adapters.
+**The blinking dot** (listening, on air): an endless animation drew the whole window 165 times a second. Ten steps a second (the author, 2026-12-28): the whole app listening to silence, OpenGL, the Storage screen 28.5 -> 6.2 % of a core,
+the Link screen 30.6 -> 5.3 %. Skiko has no drawing of a part of the window, so fewer frames is the only way.

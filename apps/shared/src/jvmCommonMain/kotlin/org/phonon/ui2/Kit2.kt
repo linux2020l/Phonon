@@ -1,10 +1,6 @@
 package org.phonon.ui2
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -409,6 +405,25 @@ fun SwitchTrack(checked: Boolean) {
     }
 }
 
+private const val BLINK_STEP_MS = 100L
+
+/** 1 -> 0.25 -> 1 in 1.2 s, ten steps a second. Not an endless animation: that one draws the window (on the PC all of it)
+ *  at every frame of the screen, 165 a second, as long as we listen. Each step waits for a frame: a phone's app in the
+ *  background has none, so nothing ticks there. */
+@Composable
+private fun blink(): androidx.compose.runtime.FloatState {
+    val a = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            androidx.compose.animation.core.withInfiniteAnimationFrameMillis { t ->
+                a.floatValue = 0.25f + 0.75f * kotlin.math.abs(t % 1200 - 600) / 600f
+            }
+            kotlinx.coroutines.delay(BLINK_STEP_MS)
+        }
+    }
+    return a
+}
+
 /** The status pill in the top bar: Idle, Listening (green) or On air (orange), blinking. */
 @Composable
 fun StatusPill() {
@@ -423,9 +438,8 @@ fun StatusPill() {
         // the dot blinks only while something happens (read in the draw phase: no recomposition)
         val dot = Modifier.size(8.dp)
         if (onAir || listening) {
-            val a by rememberInfiniteTransition(label = "pill").animateFloat(1f, 0.25f,
-                infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
-            Box(dot.graphicsLayer { alpha = a }.clip(CircleShape).background(c))
+            val a = blink()
+            Box(dot.graphicsLayer { alpha = a.floatValue }.clip(CircleShape).background(c))
         } else Box(dot.clip(CircleShape).background(c))
         Text(label.uppercase(), style = monoStyle(12, FontWeight.SemiBold, c), letterSpacing = 0.7.sp, maxLines = 1,
             softWrap = false)
