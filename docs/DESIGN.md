@@ -145,6 +145,7 @@ How to read:
 | E85 | 12-23 | room-256 / 1024 / 4096qam with blocks of 8 codewords | 4 codewords are 3-4 symbols, no longer than the pilots' period: nothing received in an echo of 13.3 ms, with 8 all of it; thresholds 1.1 / 1.5 / 3.7 dB lower in noise, 0.8 / 2.2 / 8.3 with a short echo; the price is dropouts, 35 -> 28 of 75 (TX-28, D3) |
 | E86 | 12-23 | Which number shows an M-FSK block's margin | every M-FSK packet was coloured "easily"; the LDPC's iterations (<= 2 / <= 4 / more) tell the margin class right in 73 % for all blocks and paths with one pair of limits, wrong symbols 67 %: a room's echo makes about twice as many of them at the same margin |
 | E87 | 12-23 | The channel estimated cell by cell | a Wiener filter whose likeness is read from the block's own pilots: air-64qam in a moving hand received (4 -> 100 of 128 codewords), air-16qam in a simulated hand 6.5 dB better, still modems 0-2.3 dB; live 412 -> 419 complete, codewords lost in the first pass -59 % (RX-58, B29) |
+| E88 | 12-26/27 | A small movement in a room | among echoes the Doppler pilot's phase turns by itself and spoils what it should mend: a lost block read again without it, then decoded in rounds with its data as pilots. Measured rooms at 1 m, +-0.7 cm: wide-room-qpsk 58 -> 0 % lost, air-qpsk 43 -> 0; 16QAM in a hand stays lost; live little to gain so far (RX-61, B36, B37) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6093,3 +6094,39 @@ codewords still lost when it was tried: little, at a tenth to a half of a block'
 
 **7. A wrong clock costs less**: air-1024qam at 36 dB loses nothing up to 118 ppm of error (the plain average: everything
 from 20 ppm on): the estimate follows the turning phases. Near the threshold it still costs, so the clock is still sought.
+
+### E88 A small movement in a room
+
+2026-12-26 / 27. The receiver only (RX-61). What it does: DECISIONS B36, B37, PROTOCOL 15 point 3. The question (the author):
+wide-room takes air's place, so in a moving hand it must be no worse.
+
+**1. The shape is not to blame.** With the channel known, a symbol of 160 + 45 ms stands a hand nearly as well as air's 80 + 20
+(the bound 22.9 dB against 24.7, the phone touching the speaker). What lacks is the estimate: the pilots are too few for a channel that changes so fast.
+
+**2. The pilot that harms.** At 1 m the direct sound is weak, the 7 kHz tone fades by the echoes and its phase turns; the delay read from it
+moves the whole band. Without the tracker air-qpsk lost 0 % where it had lost 25 (+-0.3 cm). But close by the pilot is needed: run 44's
+air-64qam in a hand, 99 of 128 codewords with it, none without. So: with it first, a lost block again without.
+
+**3. Before and after.** The rooms of runs 30 and 31 (measured responses), white noise 40 dB in 3 kHz, 6 movements a point (once a second,
+"hand" = +-1.35 cm), codewords lost by the whole receiver, RX-59 -> RX-61:
+
+| | 1 m, 0.3 cm | 1 m, 0.7 cm | 1 m, hand | 2-3 m, 0.3 cm | 2-3 m, 0.7 cm | 2-3 m, hand |
+|---|---|---|---|---|---|---|
+| air-qpsk | 25 -> **0 %** | 43 -> **0** | 97 -> 61 | 0 -> 0 | 0 -> 0 | 12 -> **0** |
+| wide-room-qpsk | 17 -> **0** | 58 -> **0** | 100 -> 100 | 0 -> 0 | 0 -> 0 | 63 -> 14 |
+| wide-room-16qam | 98 -> 94 | 100 -> 100 | 100 -> 100 | 37 -> **0** | 100 -> 100 | 100 -> 100 |
+
+In the simpler room of `channel::hand_in_a_room` at 34 dB (4 modems, 9 cases of 2-13.5 mm, 6 movements each) RX-60 lost codewords in 8 of 54
+receptions, RX-61 in none. So a hand at 1 m is not cured, nor anything denser than QPSK beyond the smallest movements.
+
+**4. Live there is little to show yet.** 56 pairs of recording and link (runs 59-63), RX-59 -> RX-61: 14271 -> 14274 codewords, one block
+fewer to hear (its picture was whole a block earlier), nowhere a codeword less: next to nothing was lost there by movement. The two walks of run 63 and two receptions of run 64: no difference. Run 44's hand
+(the format of 0.6.0, 30-50 cm): 99 -> 104 of 128, not enough to complete it. **A recording of a hand in a room with today's modems is missing.**
+
+**5. What it costs.** Nothing where all decodes. A dense burst with losses (58 s of sound): 6.9 -> 9.1 s of processor on the PC, never more than
+0.13 s behind. Every block lost (2 dB, the simulation's own time in it): 16.1 -> 17.8 s and 12.0 -> 13.4, for the rounds are given up after two
+blocks in vain. A phone is not measured.
+
+**6. Tried and left.** Weights solved for each cell with its slope inside the symbol: 1-2.8 s a block, no better in simulation. Smaller windows for the likeness:
+5 times faster, but air-qpsk in a hand at 1 m 72-80 % lost instead of 61. Codewords each in its own part of the band: something in place of nothing in
+movement, half of the speed where all would just pass.

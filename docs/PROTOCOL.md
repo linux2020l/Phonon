@@ -1002,7 +1002,11 @@ Not normative, but what the reference receiver relies on:
    (over +-16 symbols for narrow, ultra and ultra-room, +-12 for the others: RX-51, DECISIONS B25,
    DESIGN E81), of which only the lost codewords are taken (RX-58). A block that fails is retried with the channel of the
    segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
-   with the channel estimate of all the segment's blocks. Still lost (RX-9, DESIGN E26):
+   with the channel estimate of all the segment's blocks. Still lost, a modem with a Doppler pilot, and the pilot's
+   delay over the block is no straight line: the block's audio is read once more from the input, with the nearest
+   straight line for a delay, then with one still delay (RX-61, DECISIONS B36). Still lost, a block of one
+   modulation: in rounds, at most 8, every cell a pilot as sure as the soft bits after the LDPC decoder make it
+   (RX-61, DECISIONS B37); no more in the segment after 2 blocks it did not help. Still lost (RX-9, DESIGN E26):
    the room's echo beyond the usable prefix is subtracted from a copy of the audio (the
    transmitted audio rebuilt from the receiver's decisions through `modulate_block`, the
    impulse response estimated from it; twice, deciding again in between), and the lost

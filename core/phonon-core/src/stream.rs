@@ -400,6 +400,10 @@ impl BandReceiver {
         self.buf.data.extend_from_slice(&y);
         self.process(sh, results);
         self.trim_live();
+        let kept = self.buf.base;
+        if let Some(d) = self.front.dewarper() {
+            d.forget_track(kept);
+        }
         y
     }
 
@@ -1108,10 +1112,18 @@ impl BandReceiver {
         let base = self.buf.base;
         let sess = self.session.as_mut().unwrap();
         let (seg_from, n_blocks) = (sess.seg_from, sess.n_blocks);
-        let Some(job) = dec.second_pass_job(&self.buf.data) else {
+        let Some(mut job) = dec.second_pass_job(&self.buf.data) else {
             Self::segment_done(sess, dec, None, base, seg_from, n_blocks, sh);
             return;
         };
+        let has_pilot = sess.part.as_ref().is_some_and(|p| crate::rx_status::has_pilot(&p.params.modem));
+        if let (true, Some(d)) = (has_pilot, self.front.dewarper()) {
+            let spans: Vec<(i64, i64)> = job.lost().iter().map(|s| (s.0 + base, s.1 + base)).collect();
+            if let Some(mut again) = d.again(&spans, |a, n| Self::raw_from(sh, a, n)) {
+                again.count_from(base);
+                job.with_again(again);
+            }
+        }
         match std::thread::Builder::new().name("phonon-second".into()).spawn(move || job.run()) {
             Ok(run) => sess.second = Some(SecondRun { dec, run, base, seg_from, n_blocks }),
             Err(_) => Self::segment_done(sess, dec, None, base, seg_from, n_blocks, sh), // (no thread: no 2nd pass)

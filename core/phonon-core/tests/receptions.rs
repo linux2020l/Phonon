@@ -212,3 +212,33 @@ fn a_phone_in_a_hand() {
     }
     assert!(all > 150 && 100 * ok > 75 * all, "{ok} of {all} codewords");
 }
+
+/// A block that was lost is read once more without the 7 kHz pilot's delay, then decoded in rounds: among echoes the
+/// pilot's phase turns more than the band moves (DECISIONS B36, B37). Before, 61 of 96 and 23 of 72 words were lost here.
+#[test]
+fn a_small_movement_in_a_room() {
+    std::thread::scope(|t| for (modem, swing_m) in [("wide-room-16qam", 0.005), ("air-16qam", 0.006)] {
+        t.spawn(move || {
+            let x = noisy(&hand_in_a_room(&transmission(modem, 8_000), swing_m, 2), LEVEL * LEVEL, 34.0, 92);
+            let mut rx = StreamReceiver::new(true, false, None);
+            rx.set_wait(true);
+            let (mut first, mut all, mut lost) = (0, 0, 0);
+            let mut take = |rx: &mut StreamReceiver| for e in rx.take_events() {
+                match e {
+                    StreamEvent::Rx(Event::Block { ok, n, .. }) => (first, all) = (first + ok, all + n),
+                    StreamEvent::Rx(Event::CodewordFailed { .. }) => lost += 1,
+                    _ => {}
+                }
+            };
+            for piece in x.chunks(SR / 5) {
+                rx.feed(piece);
+                rx.settle();
+                take(&mut rx);
+            }
+            rx.flush();
+            take(&mut rx);
+            assert!(all >= 72 && all - first > 20, "{modem}: {first} of {all} in the first pass: not the case meant");
+            assert_eq!(lost, 0, "{modem}");
+        });
+    });
+}

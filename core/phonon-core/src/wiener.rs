@@ -45,6 +45,11 @@ const WINDOWS: usize = 16;
 const WINDOW_CARRIERS: usize = 12;
 /// ... and up to 2 x this + 1 symbols long: a slow change shows only over a long time.
 const WINDOW_SYMBOLS: usize = 10;
+/// (windows, carriers, symbols to a side)
+type Size = (usize, usize, usize);
+const SPARSE: Size = (WINDOWS, WINDOW_CARRIERS, WINDOW_SYMBOLS);
+/// ... where most cells are known
+const DENSE: Size = (4, 6, 5);
 /// Fewer pilots than this in a window say nothing about each other.
 const MIN_WINDOW_PILOTS: usize = 6;
 /// Rounds over the seven numbers, one step at a time.
@@ -65,7 +70,7 @@ const VALUES: [&[f64]; 7] = [
     &[0.3, 1.0, 2.5],
     &[5.0, 12.0, 25.0],
 ];
-const START: [usize; 7] = [4, 2, 2, 2, 2, 1, 1];
+pub(crate) const START: [usize; 7] = [4, 2, 2, 2, 2, 1, 1];
 /// The noise tried where the pilots may be weak (Reach::weak): the four values before VALUES[0]'s.
 const WEAK: usize = 4;
 const WEAK_NOISE: [f64; WEAK] = [300.0, 100.0, 30.0, 10.0];
@@ -83,9 +88,9 @@ fn value(i: usize, step: usize, weak: bool) -> Option<f64> {
 /// the table) and in the room's tail; in each the energy falls exponentially with the delay, and
 /// each forgets its past at its own rate: the tail's paths come from all sides, so a moving phone
 /// changes them against each other, while the Doppler pilot has already stilled the direct one.
-struct Likeness {
+pub(crate) struct Likeness {
     /// a pilot's noise, as a share of the channel's mean power
-    noise: f64,
+    pub(crate) noise: f64,
     /// how fast the early cluster and the tail change, radians a symbol
     early_rate: f64,
     tail_rate: f64,
@@ -127,6 +132,16 @@ impl Likeness {
             a[i * n + i] += self.noise;
         }
         a
+    }
+
+    /// The weights of cells at `places` (symbols, carriers side by side) for the channel of the cell at
+    /// (0, 0), and the share of the channel's power they leave unknown.
+    pub(crate) fn weights(&self, places: &[(i32, i32)], fft_size: usize) -> (Vec<Complex64>, f64) {
+        let to_own: Vec<Complex64> = places.iter().map(|p| self.at(p.0 as f64, p.1 as f64, fft_size)).collect();
+        let mut w = to_own.clone();
+        solve(&mut self.matrix(places, fft_size), places.len(), &mut w, 1);
+        let known: f64 = to_own.iter().zip(&w).map(|(a, b)| (a.conj() * b).re).sum();
+        (w.iter().map(|v| v.conj()).collect(), (1.0 - known).max(0.0))
     }
 }
 
@@ -204,13 +219,13 @@ fn misfit(x: &[Complex64], windows: &Windows, like: &Likeness, fft_size: usize) 
 }
 
 /// The windows of the band of carriers b0..b1 to judge the likeness on, spread over the block.
-fn windows_of(seen: &[bool], n_sym: usize, bins: &[usize], (b0, b1): (usize, usize)) -> Windows {
+fn windows_of(seen: &[bool], n_sym: usize, bins: &[usize], (b0, b1): (usize, usize), size: Size) -> Windows {
     let nc = bins.len();
-    let width = WINDOW_CARRIERS.min(b1 - b0);
-    let height = n_sym.min(2 * WINDOW_SYMBOLS + 1);
+    let width = size.1.min(b1 - b0);
+    let height = n_sym.min(2 * size.2 + 1);
     let (across, along) = ((b1 - b0) / width, n_sym / height);
     let all = across * along;
-    let taken = all.min(WINDOWS);
+    let taken = all.min(size.0);
     let mut windows = Windows::new();
     for t in 0..taken {
         let g = t * all / taken;
@@ -262,6 +277,17 @@ fn fit(x: &[Complex64], windows: &Windows, step: &mut [usize; 7], fft_size: usiz
     best.1
 }
 
+/// The likeness of the carriers `band` where most cells are `seen`, not only pilots (rounds.rs), and the
+/// channel's mean power. Small windows: the work grows with the cube of the cells in one.
+/// `search` false: `step` as it is, only the power is judged.
+pub(crate) fn likeness(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], band: (usize, usize),
+                       step: &mut [usize; 7], fft_size: usize, search: bool) -> (Likeness, f64) {
+    let windows = windows_of(seen, n_sym, bins, band, DENSE);
+    let power = if search { fit(x, &windows, step, fft_size, false) }
+                else { misfit(x, &windows, &Likeness::of(step, false), fft_size).1 };
+    (Likeness::of(step, false), power.max(1e-30))
+}
+
 /// What [`estimate`] says of every cell (symbol by symbol, carriers ascending).
 pub struct Cells {
     pub h: Vec<Complex64>,
@@ -288,7 +314,7 @@ pub fn estimate_with(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize
     if r.weak { step[0] += WEAK; }
     for b0 in (0..nc).step_by(width.max(1)) {
         let b1 = (b0 + width).min(nc);
-        let power = fit(x, &windows_of(seen, n_sym, bins, (b0, b1)), &mut step, fft_size, r.weak);
+        let power = fit(x, &windows_of(seen, n_sym, bins, (b0, b1), SPARSE), &mut step, fft_size, r.weak);
         let like = Likeness::of(&step, r.weak);
         // Cells with the same pattern of pilots around them have the same weights: solved once.
         let mut solved: HashMap<Vec<(i32, i32)>, (Vec<Complex64>, Vec<f64>)> = HashMap::new();

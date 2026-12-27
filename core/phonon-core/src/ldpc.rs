@@ -314,6 +314,47 @@ impl Code {
         })
     }
 
+    /// As [`decode_many`](Self::decode_many) with all threads, and the soft bits after decoding, also of a codeword that
+    /// failed: they are better than those that came in (rounds.rs). At most `iterations`.
+    pub fn soft_many(&self, llr: &[f64], iterations: u32) -> Vec<(Option<Vec<u8>>, Vec<f32>)> {
+        let w = self.sent.len();
+        let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+        let groups = (llr.len() / w).div_ceil(LANES);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = llr.chunks(groups.div_ceil(threads).max(1) * LANES * w)
+                .map(|part| s.spawn(move || part.chunks(LANES * w).flat_map(|g| self.soft_lanes::<LANES>(g, iterations)).collect::<Vec<_>>()))
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().expect("LDPC thread panicked")).collect()
+        })
+    }
+
+    /// Up to L codewords, side by side as in decode_lanes, all to the end of the slowest.
+    fn soft_lanes<const L: usize>(&self, llr: &[f64], iterations: u32) -> Vec<(Option<Vec<u8>>, Vec<f32>)> {
+        let _p = crate::profile::span(crate::profile::Stage::Ldpc);
+        let w = self.sent.len();
+        let mut total = vec![[0.0f32; L]; self.n];
+        let mut r = vec![[0.0f32; L]; self.chk.len()];
+        for &col in &self.known {
+            total[col as usize] = [KNOWN_LLR; L];
+        }
+        for (l, c) in llr.chunks(w).enumerate() {
+            for (&col, &x) in self.sent.iter().zip(c) {
+                total[col as usize][l] = x as f32;
+            }
+        }
+        let n = llr.len() / w;
+        let holds = |total: &[[f32; L]]| (0..n).map(|l| self.lane_unsatisfied(total, l) == 0).collect::<Vec<bool>>();
+        let mut ok = holds(&total);
+        for _ in 0..iterations {
+            if ok.iter().all(|&o| o) {
+                break;
+            }
+            self.iterate(&mut total, &mut r);
+            ok = holds(&total);
+        }
+        (0..n).map(|l| (ok[l].then(|| self.lane_message(&total, l)), self.sent.iter().map(|&c| total[c as usize][l]).collect())).collect()
+    }
+
     /// The decoder: layered (row-by-row) normalized min-sum, L codewords side by side.
     ///
     /// Layered: the checks are processed one after the other, and each one updates the

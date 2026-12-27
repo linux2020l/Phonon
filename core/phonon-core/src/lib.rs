@@ -48,6 +48,7 @@ pub mod probe;
 pub mod profile;
 pub mod receiver;
 pub mod resample;
+pub mod rounds;
 pub mod rs;
 pub mod rx;
 pub mod rx_status;

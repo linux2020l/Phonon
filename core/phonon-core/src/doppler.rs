@@ -9,6 +9,7 @@
 //! filters every 48 kHz sample and then keeps every 24th; here only the kept ones are
 //! computed (the same sums).
 
+use std::collections::VecDeque;
 use std::f64::consts::PI;
 
 use rustfft::num_complex::Complex64;
@@ -268,11 +269,90 @@ pub struct Dewarper {
     x: Vec<f64>,
     base: i64,
     s: i64,
+    /// (output sample, its delay) every TRACK_STEP samples: what [`Dewarper::again`] needs. The
+    /// owner drops what is behind the audio it keeps (`forget_track`).
+    track: VecDeque<(i64, f64)>,
+}
+
+/// A point of the kept track every 10 ms: a hand moves a phone at a few Hz.
+const TRACK_STEP: i64 = 480;
+/// A track nearer than this to a straight line, in samples, is one: 1/7 of a turn at 18 kHz is 0.4, and
+/// a phone lying still is within 0.1.
+const STRAIGHT: f64 = 0.1;
+
+/// A stretch of a [`Dewarper`]'s output that can be read once more from the input, with another
+/// delay (DECISIONS B36).
+pub struct Again {
+    /// the input there; output sample `s` with the delay d is x[s + d - base]
+    x: Vec<f64>,
+    base: i64,
+    track: Vec<(i64, f64)>,
+}
+
+impl Again {
+    /// The output samples `from..to` with the delay a straight line, the nearest to the track there (a small
+    /// movement is not followed), or with one delay, the line's middle (`still`: the line's slope is as
+    /// wrong as the track where that slipped by whole turns). None: the track is straight itself (the
+    /// samples would be nearly the same), or not known there.
+    pub fn read(&self, from: i64, to: i64, still: bool) -> Option<Vec<f64>> {
+        let (at, slope) = straight_line(&self.track, from, to)?;
+        let (at, slope) = if still { (at + slope * (to - from) as f64 / 2.0, 0.0) } else { (at, slope) };
+        let pos: Vec<f64> = (from..to).map(|s| s as f64 + at + slope * (s - from) as f64 - self.base as f64).collect();
+        if pos[0] < HALF as f64 || *pos.last()? > (self.x.len() as i64 - HALF - 1) as f64 {
+            return None;
+        }
+        let mut out = vec![0.0; pos.len()];
+        read_sinc(&self.x, &pos, &SINC_WIN, &mut out);
+        Some(out)
+    }
+
+    /// Output samples counted from `zero` on from now on.
+    pub fn count_from(&mut self, zero: i64) {
+        self.base -= zero;
+        self.track.iter_mut().for_each(|p| p.0 -= zero);
+    }
+}
+
+/// The least-squares line through the track's points in `from..to`: (the delay at `from`, its slope); None:
+/// fewer than 3 points, or none of them further than STRAIGHT from the line.
+fn straight_line(track: &[(i64, f64)], from: i64, to: i64) -> Option<(f64, f64)> {
+    let p: Vec<(f64, f64)> = track.iter().filter(|p| (from..to).contains(&p.0)).map(|p| ((p.0 - from) as f64, p.1)).collect();
+    if p.len() < 3 {
+        return None;
+    }
+    let n = p.len() as f64;
+    let (mx, my) = (p.iter().map(|p| p.0).sum::<f64>() / n, p.iter().map(|p| p.1).sum::<f64>() / n);
+    let slope = p.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>() / p.iter().map(|p| (p.0 - mx).powi(2)).sum::<f64>();
+    let at = my - slope * mx;
+    p.iter().any(|p| (p.1 - at - slope * p.0).abs() > STRAIGHT).then_some((at, slope))
 }
 
 impl Dewarper {
     pub fn new(hz: f64) -> Dewarper {
-        Dewarper { tracker: PilotTracker::new(hz, false), x: vec![], base: 0, s: 0 }
+        Dewarper { tracker: PilotTracker::new(hz, false), x: vec![], base: 0, s: 0, track: VecDeque::new() }
+    }
+
+    /// The track before output sample `s` is no longer needed.
+    pub fn forget_track(&mut self, s: i64) {
+        while self.track.front().is_some_and(|p| p.0 < s) {
+            self.track.pop_front();
+        }
+    }
+
+    /// The output stretches `spans`, to be read again with a straight delay; None when it is straight in
+    /// all of them, or the input is not kept any more. `read(a, n)` = the n input samples from a on.
+    pub fn again(&self, spans: &[(i64, i64)], read: impl FnOnce(i64, usize) -> Option<Vec<f64>>) -> Option<Again> {
+        let (from, to) = (spans.iter().map(|s| s.0).min()?, spans.iter().map(|s| s.1).max()?);
+        let track: Vec<(i64, f64)> = self.track.iter().copied().filter(|p| (from..to).contains(&p.0)).collect();
+        if !spans.iter().any(|s| straight_line(&track, s.0, s.1).is_some()) {
+            return None;
+        }
+        let (low, high) = track.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        // (a straight line leaves the track's own range by less than that range)
+        let room = (high - low).ceil() as i64 + 2 * HALF;
+        let base = from + low.floor() as i64 - room;
+        let x = read(base, usize::try_from(to + high.ceil() as i64 + room - base).ok()?)?;
+        Some(Again { x, base, track })
     }
 
     pub fn process(&mut self, x: &[f64]) -> Vec<f64> {
@@ -294,6 +374,7 @@ impl Dewarper {
             (s.iter().map(|&i| self.x[(i - self.base) as usize]).collect(), 0.0)
         } else {
             let d: Vec<f64> = s.iter().map(|&i| interp(i as f64, dt, dd)).collect();
+            self.track.extend(s.iter().zip(&d).filter(|p| p.0 % TRACK_STEP == 0).map(|(&i, &d)| (i, d)));
             let pos: Vec<f64> = s.iter().zip(&d).map(|(&i, &dv)| i as f64 + dv - self.base as f64).collect();
             let mut out = vec![0.0; s.len()];
             read_sinc(&self.x, &pos, &SINC_WIN, &mut out);
@@ -348,6 +429,9 @@ impl Dewarper {
         tr.raw_d.fill(d);
         (tr.dt, tr.dd) = (vec![-1e9, *tr.dt.last().unwrap()], vec![d, d]);
         (self.base, self.x) = (base, x);
+        while self.track.back().is_some_and(|p| p.0 >= from) {
+            self.track.pop_back(); // (read with another delay now)
+        }
         Some(out)
     }
 
@@ -396,6 +480,49 @@ mod tests {
             // (0.4 %: the interpolator's gain)
             assert!((y[s] - x[(s as i64 + shift) as usize]).abs() < 2e-3, "sample {s}");
         }
+    }
+
+    /// The pilot's phase swings, the band beside it does not (what echoes do to it): the band is made to swing. Read
+    /// again it is the input itself; a pilot that stands is not read again.
+    #[test]
+    fn read_again_without_the_swing() {
+        let secs = 4;
+        let make = |swing: f64| -> Vec<f64> { (0..secs * FS as usize).map(|i| {
+            let t = i as f64 / FS;
+            PILOT_AMPLITUDE * (2.0 * PI * AIR_PILOT_HZ * t + swing * (2.0 * PI * 2.0 * t).sin()).cos() + 0.3 * (2.0 * PI * 3000.0 * t).sin()
+        }).collect() };
+        let (from, to) = (FS as i64, 3 * FS as i64);
+        // how far `y`, that begins at the input's sample `from` + a constant, is from a pure 3 kHz tone
+        let unlike = |y: &[f64]| {
+            let turn = |i: usize| Complex64::from_polar(1.0, -2.0 * PI * 3000.0 * i as f64 / FS);
+            let whole = y.iter().enumerate().map(|(i, v)| turn(i) * v).sum::<Complex64>() * 2.0 / y.len() as f64;
+            1.0 - whole.norm() / 0.3
+        };
+        let x = make(1.5);
+        let mut d = Dewarper::new(AIR_PILOT_HZ);
+        let y: Vec<f64> = x.chunks(4800).flat_map(|c| d.process(c)).collect();
+        assert!(unlike(&y[from as usize..to as usize]) > 0.02, "the band does not swing: {}", unlike(&y[from as usize..to as usize]));
+        let read = |a: i64, n: usize| Some(x[a as usize..a as usize + n].to_vec());
+        let mut again = d.again(&[(from, to)], read).unwrap();
+        for still in [false, true] {
+            let z = again.read(from, to, still).unwrap();
+            assert_eq!(z.len() as i64, to - from);
+            assert!(unlike(&z).abs() < 5e-3, "still {still}: {}", unlike(&z));
+        }
+        // counted from another sample it is the same audio
+        let z = again.read(from, to, true).unwrap();
+        again.count_from(1000);
+        let shifted = again.read(from - 1000, to - 1000, true).unwrap();
+        assert!(shifted.len() == z.len() && shifted.iter().zip(&z).all(|(a, b)| (a - b).abs() < 1e-9));
+        // the audio is not kept any more, or the track is not
+        assert!(d.again(&[(from, to)], |_, _| None).is_none());
+        d.forget_track(to);
+        assert!(d.again(&[(from, to)], read).is_none());
+        // a pilot that stands: straight already
+        let x = make(0.0);
+        let mut d = Dewarper::new(AIR_PILOT_HZ);
+        x.chunks(4800).for_each(|c| { d.process(c); });
+        assert!(d.again(&[(from, to)], |a, n| Some(x[a as usize..a as usize + n].to_vec())).is_none());
     }
 
     /// The air pilot (15 dB in 3 kHz, the receiver's clock 30 ppm fast) muted for 20 ms

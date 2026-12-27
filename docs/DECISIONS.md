@@ -64,6 +64,8 @@ replaced (text kept at the end).
 | B33 | A room's symbol of 160 + 45 ms: room, wide-room, ultra-room; room-16qam and denser retired | in use (0.7.0) | 2026-12-24 / 26 |
 | B34 | 256QAM and 1024QAM for wide-room and ultra-room | experimental (0.7.0), not tried live | 2026-12-26 |
 | B35 | The ultrasonic tone followed as the likeliest curve | in use (0.7.0) | 2026-12-24 |
+| B36 | A lost block read again without the Doppler pilot's delay | in use (RX-61) | 2026-12-27 |
+| B37 | A lost block decoded in rounds, its data as pilots | in use (RX-61) | 2026-12-27 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -975,6 +977,23 @@ is chosen by hand only until it has passed live. ultra-room-1024qam has depth 5:
 **Why**: the tone was lost below ~10 dB, and a moving phone's data with it. Simulated, 10 % of the codewords lost, the phone moving: ultra-room-qpsk 14.1 -> 2.2 dB,
 ultra-qpsk 12.0 -> 2.1, ultra-bpsk 12.0 -> 0.7; still and in an echo the same.
 **Price**: the ultrasonic band is decoded 1.1 s later; in a trembling hand 0.2-0.35 dB.
+
+### B36. A lost block read again without the Doppler pilot's delay (receiver only, 2026-12-27)
+**Decision** (the author's yes, 2026-12-26): a block still lost after the second pass is read again from the raw audio, first with the straight line nearest to the
+pilot's track, then with one still delay (`doppler::Again`). Only for modems with a pilot, and only when the track is no straight line there.
+**Why**: among echoes the pilot's own phase turns and the track slips by whole turns, so a small movement was made into a large one. Without the pilot altogether is worse: close by, and in a
+larger movement, it is needed (run 44's hand: 99 of 128 codewords with it, 0 without).
+**Why both**: neither alone saves what the two do. The line's slope is as wrong as the track where that slipped. **Price**: none for what decodes; two more decodings for a block that is lost.
+**Evidence**: DESIGN E88; `a_small_movement_in_a_room`, `read_again_without_the_swing`.
+
+### B37. A lost block decoded in rounds, its data as pilots (receiver only, 2026-12-27)
+**Decision** (the author's yes, 2026-12-26): `rounds.rs`. The soft bits after the LDPC decoder say what each cell held, and how surely; the channel is estimated again from all the cells and the
+codewords are decoded again, at most 8 times (turbo equalisation, known since the 1990s). After B36, before the echo canceller. Given up for the segment after 2 blocks in vain.
+**Why**: a moving phone changes the channel faster than 1 pilot in 4 or 6 can tell; with the channel known a room's symbol stands a hand as well as air's does.
+**How it stays cheap**: one set of weights a band (~1.2 kHz), the cells that are not sure filled with the round before, a cell never tells about itself; the likeness fitted in the first 3 rounds only.
+**Rejected**: weights solved for every cell (up to 2.8 s a block, no better in simulation); smaller windows for the fit (5 times faster; air-qpsk in a hand at 1 m 72-80 % lost against 61).
+**Not cured**: 16QAM and denser in a hand, wide-room-qpsk in a hand at 1 m.
+**Evidence**: DESIGN E88; `rounds::tests`.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

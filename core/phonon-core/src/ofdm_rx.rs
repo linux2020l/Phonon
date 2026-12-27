@@ -272,7 +272,7 @@ fn choose_freq_smooth(x: &[Complex64], w: &[f64], rows: usize, cols: usize, max_
 
 /// Per-carrier mean of total / count over +-half carriers,
 /// floored at NOISE_FLOOR x its median.
-fn smooth_carriers(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
+pub(crate) fn smooth_carriers(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
     let n = total.len();
     let win = |v: &[f64], j: usize| v[j.saturating_sub(half)..(j + half + 1).min(n)].iter().sum::<f64>();
     let num: Vec<f64> = (0..n).map(|j| win(total, j)).collect();
@@ -313,6 +313,15 @@ fn noise_beside_tones(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
 }
 
 /// The receiver's errors.
+/// A block's cells, symbol by symbol, carriers ascending, with its timing and phases taken out: what was
+/// received, the channel, and the squared error to expect (1e30: nothing is known). For rounds.rs.
+#[derive(Default)]
+pub struct BlockCells {
+    pub y: Vec<Complex64>,
+    pub h: Vec<Complex64>,
+    pub error: Vec<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DemodError {
     TooShort,
@@ -324,7 +333,15 @@ impl OfdmModem {
                             freq_offset_hz: f64, clock_ratio: Option<f64>,
                             channel_prior: Option<(&[Complex64], &[f64])>)
                             -> Result<DemodResult, DemodError> {
-        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, channel_prior, None)
+        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, channel_prior, None, None)
+    }
+
+    /// The same block's cells (`error` empty: this modem's channel is no estimate of each cell).
+    pub fn demodulate_cells(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64,
+                            clock_ratio: Option<f64>) -> Result<BlockCells, DemodError> {
+        let mut cells = BlockCells::default();
+        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, None, Some(&mut cells))?;
+        Ok(cells)
     }
 
     /// The analog modem's reading (analog.AnalogOfdm.demodulate_values): the block's
@@ -333,7 +350,7 @@ impl OfdmModem {
     pub fn demodulate_values(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64,
                              clock_ratio: Option<f64>) -> Result<(Vec<Complex64>, Vec<f64>, f64), DemodError> {
         let mut cap = (vec![], vec![]);
-        let r = self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, Some(&mut cap))?;
+        let r = self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, Some(&mut cap), None)?;
         Ok((cap.0, cap.1, r.timing_offset))
     }
 
@@ -452,7 +469,8 @@ impl OfdmModem {
     fn demodulate_inner(&self, samples: &[f64], start: usize, n_bytes: usize,
                         freq_offset_hz: f64, clock_ratio: Option<f64>,
                         channel_prior: Option<(&[Complex64], &[f64])>,
-                        capture: Option<&mut (Vec<Complex64>, Vec<f64>)>)
+                        capture: Option<&mut (Vec<Complex64>, Vec<f64>)>,
+                        block_cells: Option<&mut BlockCells>)
                         -> Result<DemodResult, DemodError> {
         let p = &self.profile;
         let n = p.fft_size;
@@ -708,6 +726,15 @@ impl OfdmModem {
             }).collect();
             cell_error = Some((0..n_sym * nc).map(|i| cells.error[i] * carrier[i % nc] * symbol[i / nc]).collect());
             h = cells.h;
+        }
+        if let (Some(out), Some(e)) = (block_cells, &cell_error) {
+            out.y = (0..n_sym * nc).map(|i| y[i] * derot(i / nc, i % nc) * spin[i / nc] * cis(-cpe[i / nc])).collect();
+            out.h = h.clone();
+            out.error = (0..n_sym * nc).map(|i| match i / nc {
+                s if hole[s] => e[i] * sym_noise[s].max(1.0),
+                s if good[s] => e[i],
+                _ => 1e30,
+            }).collect();
         }
         // put the phases back: h * exp(j cpe) * conj(derot * spin)
         for s in 0..n_sym {
