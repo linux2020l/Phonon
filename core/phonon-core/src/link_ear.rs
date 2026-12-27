@@ -25,6 +25,8 @@ const HINT_MAX_S: f64 = 6.0;
 /// A burst being heard.
 struct Hearing {
     id: u16,
+    /// where its first header heard begins (samples)
+    from: i64,
     last_block: i64,
     blocks: Blocks,
 }
@@ -142,7 +144,7 @@ impl Ear {
                     self.told = None;
                     let at = st.ladder().iter().position(|s| s.modem == h.modem);
                     if ours && self.hearing.as_ref().is_none_or(|b| b.id != h.image_id) {
-                        self.hearing = Some(Hearing { id: h.image_id, last_block: last, blocks: Blocks::default() });
+                        self.hearing = Some(Hearing { id: h.image_id, from: *start, last_block: last, blocks: Blocks::default() });
                         (self.ended, self.closed) = (false, false);
                     }
                     if let Some(b) = self.hearing.as_mut().filter(|b| b.id == h.image_id && ours) {
@@ -169,6 +171,10 @@ impl Ear {
                     self.over(*image_id);
                 }
                 StreamEvent::Rx(Event::Hint { start, end, .. }) => if *start as f64 / SR > self.framed - 0.1 { st.busy((*end as f64 / SR + late_s(st.kind())).min(now + HINT_MAX_S)) },
+                // (the end of a transmission before the one being heard: its post-processing gives way to the new header and may be told
+                // after it. Taken for the new one's end, a receipt goes out over the partner's burst: that is how run 64's log
+                // reads, though a replay of its recording did not show it)
+                StreamEvent::Done(d) if self.hearing.as_ref().is_some_and(|b| d.head_at < b.from) => {}
                 StreamEvent::Done(_) => {
                     (self.ended, self.closed) = (true, true);
                     if self.hearing.as_ref().is_some_and(|b| !self.whole.contains(&b.id)) { st.quiet(now); }
@@ -247,7 +253,7 @@ impl Ear {
 
     /// A burst of `id` that needs no more waiting.
     fn over(&mut self, id: u16) {
-        if self.hearing.as_ref().is_none_or(|b| b.id != id) { self.hearing = Some(Hearing { id, last_block: 0, blocks: Blocks::default() }); }
+        if self.hearing.as_ref().is_none_or(|b| b.id != id) { self.hearing = Some(Hearing { id, from: i64::MIN, last_block: 0, blocks: Blocks::default() }); }
         self.ended = true;
     }
 }
@@ -446,6 +452,39 @@ mod tests {
         talk(&mut b, &x, &mut says);
         assert!(matches!(says[..], [(_, Frame::Receipt { missing: 0, .. })]), "{says:?}");
         assert_eq!(b.ear.hears(), None);
+    }
+
+    /// A burst that lost blocks is still being post-processed when the partner's next one begins: its end, told after the new
+    /// header, is not the new one's, or a receipt goes out over that. (Read from run 64's log; its recording, replayed, does not
+    /// show it.)
+    #[test]
+    fn the_end_of_the_burst_before_is_not_this_ones() {
+        let l = ladders();
+        let s = l[KIND_AIR as usize][4].clone();
+        let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+        let (mut ear, memory, mut st) = (Ear::default(), Locked::new(RxMemory::default()), Station::new("B", cfg, 1));
+        let link = |frame: Frame, at: f64| StreamEvent::Rx(Event::Link { frame, way: Way::Qpsk, snr_db: Some(9.0), start: (at * SR) as i64 });
+        ear.hear(2.0, &[link(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }, 0.6)], &memory, &mut st);
+        st.answer(2.0);
+        let t = st.due();
+        st.tick(t);
+        st.sent(t + 1.4);
+        ear.hear(8.0, &[link(Frame::Ask { session: 5, id: 9, silent: 0 }, 6.6)], &memory, &mut st);
+        let t = st.due();
+        st.tick(t);
+        st.sent(t + 1.4);
+        let at = |s: f64| (s * SR) as i64;
+        let header = |start: f64, postamble: bool| StreamEvent::Rx(Event::Preamble { start: at(start), score: 1.0, freq_offset_hz: 0.0, newer: None, fast_header: None, header: Some(crate::header::Header {
+            modem: s.modem.clone(), fec: s.fec.clone(), depth: 1, n_blocks: 5, first_block: 0, image_id: 7, layout: Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 },
+            total_blocks: 5, postamble, round: 0, rv: 0, carried: Default::default(), link: Some(5) }) });
+        let done = |head: f64| StreamEvent::Done(crate::stream::Done { result: None, reason: String::new(), batch: false, post: Default::default(), head_at: at(head) });
+        ear.hear(33.0, &[header(31.0, false), done(20.0)], &memory, &mut st);
+        assert!(ear.hears() == Some(7) && ear.heard.is_none());
+        assert!(st.due() > 34.0, "not into its sending: {}", st.due());
+        // its own
+        ear.hear(45.0, &[header(43.0, true), done(43.0)], &memory, &mut st);
+        assert_eq!((ear.hears(), ear.heard.take().map(|h| h.id)), (None, Some(7)));
+        assert!(matches!(st.tick(46.0)[..], [Do::Send(Frame::Receipt { id: 7, .. }, _)]));
     }
 
     /// A burst whose first header was lost: what came before the next one (or before the postamble) is decoded from the kept

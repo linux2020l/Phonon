@@ -498,6 +498,14 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   after the goodbyes, a link broken amid a photo and called again. Mended by LINK-2.3: 256QAM came only with the fifth photo; an app started again sent the beginning of a photo once more; after a walk the link stayed at room-fsk64 for good.
   - **A walk stays the link's weak place** (run 47, 63): no OFDM comes through, room-fsk64 carries 6 B/s: words arrive, a photo waits until the person stands. With the work on Doppler.
   - From others' protocols (notes/related-projects.md 9): by radio the partner tells how long a VOX tone it heard (ARDOP); a step that failed is tried again after a time, not after bursts (Mercury): simulate.
+  - **From Mercury** (studied 2026-12-27 after run 64, notes/related-projects.md 9; ideas only, its code is GPL-3.0). Agreed: (1) the age of a decoded frame: late ones are data and get no
+    reply, nothing is said while heard sound still waits; the wait for a reply counts room-fsk64's decoding (~2.5 s); the log says what the decoding thread did when it was over 1 s late; a few packets that brought
+    nothing new are not a failed modem. Offered, no word yet: (2) the start of a frame that is heard keeps us silent to its end (room-qpsk-x7 is noticed only when decoded); (3) a tool that lays two stations' logs
+    over each other and names the collisions; (4) in link_sim each rule of whose turn it is broken on purpose: the collisions must come back. Later: (5) an impulse blanker (claps, keys, a door; measure in a
+    room, where a click rings on); (6) a step that failed tried again after 60 s, then rarer, a burst nobody answered = one loss; (7) a receipt inside a data burst (format; saves turns by radio).
+    Not to repeat (their negative results): a memory of the partner's best step, an early stop of LDPC, timers for the caller only (it would slow a chat).
+  - **GF(256) in place of GF(2) for the repair packets** (the author 2026-12-27: "let's try"; changes on the air are welcome in beta versions): design first, with the largest K, memory and time on a phone; ONE block, not
+    many (Mercury's RaptorQ in 16 blocks cost 5-17 % more frames). Now 1 packet lacking and 2 sent: whole in 77 %, 6 and 7: 58 %; with GF(256) over 99.9 % (computed from theory, not run).
   - **Keys and encryption of a chat: design first, after the plain chat works well** (the author, 2026-12-26). The author's: the chat says which it is in both cases, not encrypted (everybody in
     range can read it) and encrypted (by radio with the warning that it is not allowed everywhere); by a key rather than a password. Proposed, not agreed: a key as the base, a password only as a second way
     to make the first acquaintance (a PAKE, so that a short one cannot be guessed from a recording), the state as a lock at the top of the chat, "checked" or "not checked".

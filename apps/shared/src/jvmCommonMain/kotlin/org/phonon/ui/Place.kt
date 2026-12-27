@@ -18,6 +18,9 @@ data class Place(val lat: Double, val lon: Double, val error: Int? = null) {
     val words: String get() = "geo:$degrees" + (error?.let { ";u=$it" } ?: "")
     val degrees: String get() = String.format(Locale.US, "%.5f,%.5f", lat, lon)
 
+    /** Where a browser shows it: for a device without a map program. The site learns the place, so only by a tap. */
+    val page: String get() = degrees.split(",").let { (a, b) -> "https://www.openstreetmap.org/?mlat=$a&mlon=$b#map=16/$a/$b" }
+
     /** Metres from here to [to], the earth being a ball (0.5 % off at most). */
     fun metres(to: Place): Double {
         val (a, b) = lat * RAD to to.lat * RAD

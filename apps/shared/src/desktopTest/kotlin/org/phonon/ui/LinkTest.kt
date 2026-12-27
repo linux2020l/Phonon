@@ -405,11 +405,13 @@ class LinkTest : RxRig() {
         val rows = RxModel.waterfall.version
         p.rx.linkEnd()
         // (our confirmation of the link, their goodbye, and ours that says we have heard it)
-        val t = talk(p, "goodbye") { LinkModel.view.state == "idle" && !RxModel.listening }
-        assertTrue(t < 11.0, "$t s")
-        // (here a block is 0.1 s: at most 10 changes a second)
+        val t = talk(p, "goodbye") { LinkModel.view.state == "idle" }
+        // (here a block is 0.1 s: at most 10 changes a second. Counted to the goodbye's end: the stop after it takes 0.2-0.4 s of
+        // the clock, 10-20 blocks of this test's sound that nobody records)
         val moved = RxModel.waterfall.version - rows
         assertTrue(moved > 8 * t, "no screen here, the waterfall goes on all the same: $moved in $t s")
+        val whole = t + talk(p, "the listening ends") { !RxModel.listening }
+        assertTrue(whole < 11.0, "$whole s")
         talk(p, "they know that we know") { p.view.state == "idle" }
         until("the talk's screen closed") { LinkModel.open == null }
         assertEquals(listOf(trf("You called %s: linked", "Ivan"), trf("%s ended the link", "Ivan")), Talks.with("Ivan").lines.filter { it.kind == "note" }.map { it.text })
@@ -503,6 +505,44 @@ class LinkTest : RxRig() {
         user { LinkModel.remove(v) }
         Talks.written()
         assertTrue(Talks.all.isEmpty() && !v.dir.exists())
+        p.rx.close()
+    }
+
+    /** Run 64: a call given up is silent at once, the screen free at once, and the card there goes out; and one given up here
+     *  leaves a line instead of a link with nobody. */
+    @Test
+    fun aCallGivenUp() {
+        SettingsStore.update { it.copy(linkWay = LinkModel.AIR) }
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        user { LinkModel.end() }
+        val s = talk(p, "the card goes out", 8.0) { p.view.state == "idle" }
+        assertTrue(s < 5.0, "$s s")
+        assertEquals("missed", p.news.last())
+        assertTrue(LinkModel.view.state == "idle" && "ending" !in log().joinToString("\n"), log().joinToString("\n"))
+        // amid the sound of a call: that is cut
+        talk(p, "the goodbye is over", 5.0) { !LinkModel.sending }
+        user { LinkModel.call("Ivan") }
+        talk(p, "the next call sounds") { LinkModel.view.state == "calling" && LinkModel.sending && speaker.framesPlayed > 24000 }
+        val call = speaker
+        user { LinkModel.end() }
+        talk(p, "cut", 1.0) { LinkModel.view.state == "idle" && speaker !== call || !LinkModel.sending }
+        assertTrue(call.framesPlayed < 60000, "${call.framesPlayed}")
+        talk(p, "its goodbye", 10.0) { speaker !== call && !LinkModel.sending && RxModel.listening }
+        // the other way round, and our user has answered already: no link, and that is said
+        val t = RxModel.recordedS
+        talk(p, "quiet", 12.0) { p.view.state == "idle" && RxModel.recordedS > t + 2.0 }
+        p.rx.linkCall("оля", LinkModel.AIR)
+        talk(p, "a call here") { LinkModel.view.state == "ringing" }
+        p.rx.linkEnd()
+        user { LinkModel.answer() }
+        talk(p, "answering", 5.0) { LinkModel.view.state != "ringing" }
+        assertTrue(!LinkModel.linked)
+        talk(p, "nobody there", 60.0) { LinkModel.view.state == "idle" && LinkModel.said.isNotEmpty() }
+        assertTrue("Ivan" in LinkModel.said && Talks.all.isEmpty(), LinkModel.said)
+        assertEquals("", LinkModel.error)
         p.rx.close()
     }
 

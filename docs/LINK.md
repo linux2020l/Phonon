@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-1.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-1.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7 and do not link with it.
@@ -147,6 +147,7 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
    once, in the call's kind of frame; a later one after the next call.
 5. The caller confirms an answer by its data or by an answer of its own. Until then the called one does not count the link as made.
 6. After a goodbye nobody sends data. A goodbye may be answered by a goodbye (9); that one is not answered.
+7. A goodbye in the session of a call that is not a link yet ends the call, whoever says it. (LINK-1.0 does not heed it while its card is shown; that goes out by itself.)
 
 ## 9. States and times
 
@@ -156,16 +157,24 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
     |                             | 8 calls: "does not answer"    |                 |
     |  a call is heard            v                               | an object       | whole at the partner's
     +---------> Ringing         Idle                              v                 |
-                   |  our user answers: Linked                 Sending -------------+
+                   |  our user answers: Linked (*)             Sending -------------+
                    |  40 s without a call: Idle                   | 8 asks, or 6 receipts with nothing new: lost
                    v                                              v
 ```
 
+(*) No link yet: the user sees "Connecting" until the caller is heard, and "does not answer" when 3 answers were not confirmed.
+
+**A call given up** (while calling, or after our answer and before the caller has confirmed it): idle at once, the sound on air is cut, and one goodbye goes out; nobody waits for a reply to it. A
+partner that goes on with that session (its answer, its call, a question) is told again, 3 times at the most. The card there goes out and leaves "Missed call"; whoever had answered it reads
+that the caller has stopped. A new call of the same partner takes the place of the card of its last one.
+
+**A frame without a reply** is said again: in the first kind of frame once more, then in the second, then by turns. Where the partner is heard only in the second kind, once in the first is enough (10).
+
 A goodbye, the user's or the partner's, leads from any state to Idle. The partner's is answered by our own, and heard again, answered again. After our
-user's we wait for the partner's: heard, both stop listening; not heard, ours is said twice more, by turns in the two kinds of frame, and the link is over.
+user's we wait for the partner's: heard, both stop listening; not heard, ours is said twice more, the last time in the second kind of frame, and the link is over.
 
 **Silence does not end a link** through the air or by ultrasound: after 10 minutes the caller **asks** for object 0, which nobody has; the receipt "nothing" says that the partner
-is there. (The called one asks 30 s later if the caller did not.) With no reply: at once in the other kind of frame, then four times a minute apart, and the link is lost. By radio nothing goes out
+is there. (The called one asks 30 s later if the caller did not.) With no reply: twice more at once, the third time in the second kind of frame, then four times a minute apart, and the link is lost. By radio nothing goes out
 unattended: the link closes after 15 minutes. After 2 minutes in which the partner was not heard an object is asked for before it is sent, and the choice of speed begins anew.
 Both users see it: a line of the chat, "Beacon: NAME is there" with the time of the last one (a new line only after other messages), and beside "Listening" how long it is until the link ends if the
 partner is not heard (`Station::closes_at`, about 15 minutes; by radio only that). After an exchange of goodbyes the chat closes on both sides.
@@ -188,7 +197,7 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | receipts one after another with nothing new before "lost" | 6 | `STALLS` |
 | nothing heard of the partner: the object is asked for first | 120 s | `IDLE_S` |
 | silence after which the partner is asked whether it is there | 600 s, the called one 630 | `CHECK_S`, `CHECK_LATER_S` |
-| such asks without a reply before "lost" | 6: two at once, then a minute apart | `CHECK_TRIES`, `CHECK_GAP_S` |
+| such asks without a reply before "lost" | 7: three at once, then a minute apart | `CHECK_TRIES`, `CHECKS_AT_ONCE`, `CHECK_GAP_S` |
 | radio: silence after which the link closes; a new object begins with a new call | 900 s; 60 s before that | `CLOSE_S`, `CLOSING_S` |
 | a goodbye said again to a partner that goes on | 3 times | `GOODBYES` |
 | a goodbye nobody answered said again | 2 times | `GOODBYE_AGAIN` |
@@ -200,7 +209,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 
 | what is lost | what happens |
 |---|---|
-| a call | the next one, by turns in the two kinds of frame (through the air, by ultrasound) |
+| a call | the next one: twice in the first kind of frame, then by turns in the two (through the air, by ultrasound) |
 | the partner is heard only in the slow kind of frame | our exchanges begin in it too, every third in the first; a receipt in the first kind after which its data simply go on was heard: the first kind from then on (run 62) |
 | an answer | the called one says it again, 3 times; or the next call comes |
 | a piece of a short text | the receipt says which pieces came; the others go again |
@@ -209,7 +218,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
-| an ask or its reply | the ask again in the other kind of frame, 8 at the most |
+| an ask or its reply | the ask again, twice in the first kind of frame, then by turns, 8 at the most; the receipt that was not heard likewise |
 | the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest, also after its app was started again |
 | the goodbye, or its answer | the goodbye again, twice; a partner that goes on is told again |
 

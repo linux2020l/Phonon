@@ -402,7 +402,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     received.push((who, w.session, *n));
                 }
                 Tell::Lacks { missing, of, .. } => if missing > of { w.out.fault = Some(format!("{missing} of {of} missing")); },
-                Tell::Ended | Tell::Goodbye | Tell::Parted | Tell::Beacon | Tell::OtherVersion(_) => {}
+                Tell::Ended | Tell::Missed(..) | Tell::Goodbye | Tell::Parted | Tell::Beacon | Tell::OtherVersion(_) => {}
             }
         }
     }

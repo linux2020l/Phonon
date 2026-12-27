@@ -158,6 +158,8 @@ struct Session {
     rescan_fixed: bool,
     /// where the open segment's preamble starts (also a guessed one's)
     seg_from: i64,
+    /// where its last header heard starts, the postamble's too
+    head_at: i64,
     /// [start, end) of the segments the live pass decoded whole, every codeword good: the
     /// post-processing has nothing to win there and skips windows made only of them
     clean: Vec<(i64, i64)>,
@@ -190,6 +192,8 @@ pub struct Done {
     pub batch: bool,
     /// what the post-processing cost (stability plan 5.3b: measured before it is sliced)
     pub post: PostStats,
+    /// where the last header of it that was heard begins (samples): a newer transmission may be heard before this is told
+    pub head_at: i64,
 }
 
 /// The post-processing of one transmission: windows decoded / skipped (decoded whole
@@ -468,8 +472,9 @@ impl BandReceiver {
                 // (the end of the input: a neural decoder running is waited for)
                 if !self.receive_analog(sh, results, true) {
                     // the body was cut off
+                    let head_at = self.analog.as_ref().map_or(0, |a| a.s.start);
                     let d = Done { result: None, reason: "analog picture cut off".into(), batch: false,
-                                   post: PostStats::default() };
+                                   post: PostStats::default(), head_at };
                     report(d, sh, results);
                     // (a header heard after its signal, still waiting for analog_cut_off to know)
                     self.searched_to = self.analog.take().map_or(self.searched_to, |a| a.cut_searched);
@@ -848,7 +853,7 @@ impl BandReceiver {
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
-            rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
+            rescan_from: None, cut_searched: 0, seg_from: s.start, head_at: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
             back: None, header_fo: s.freq_offset_hz, link: h.link,
         });
         if !self.start_part(s, h, timing) {
@@ -1008,7 +1013,7 @@ impl BandReceiver {
         } else {
             "analog meta frame lost".to_string()
         };
-        let d = Done { result: r, reason, batch: false, post: PostStats::default() };
+        let d = Done { result: r, reason, batch: false, post: PostStats::default(), head_at: start };
         report(d, sh, results);
         self.searched_to = start + self.pre_len;
         self.last_search_end = i64::MIN / 2;
@@ -1043,7 +1048,8 @@ impl BandReceiver {
                 }
                 Some(false) => {}
             }
-            let d = Done { result: None, reason: "analog picture cut off".into(), batch: false, post: PostStats::default() };
+            let head_at = self.analog.as_ref().unwrap().s.start;
+            let d = Done { result: None, reason: "analog picture cut off".into(), batch: false, post: PostStats::default(), head_at };
             report(d, sh, results);
             self.analog = None;
             self.searched_to = s.start; // (idle reads it again and begins its reception)
@@ -1264,6 +1270,7 @@ impl BandReceiver {
                     self.finalize(Some(s.start), sh, results);
                     return true;
                 }
+                sess.head_at = s.start;
                 if h.postamble {
                     sess.rescan_from = Some(s.start + sync_samples(blip_kind(&s)));
                     sess.rescan_fixed = true;
@@ -1555,7 +1562,7 @@ impl BandReceiver {
             (None, Some(c)) => crate::packet::unknown_codec_text(c),
             (None, None) => "no valid packet".to_string(),
         };
-        let d = Done { result, reason, batch, post };
+        let d = Done { result, reason, batch, post, head_at: sess.head_at };
         report(d, sh, results);
     }
 }

@@ -190,13 +190,13 @@ private fun TalkHead(t: Talk, wide: Boolean) {
         if (!wide) Back { LinkModel.open(null) }
         Column(Modifier.weight(1f)) {
             Text(t.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (with && v.state == "linked") liveWords() else if (with && v.state == "calling") tr("calling") else if (with) tr("Saying goodbye…")
+            Text(if (with && v.state == "linked") liveWords() else if (with && v.state == "calling") tr("calling") else if (with && v.state == "answering") tr("Connecting…") else if (with) tr("Saying goodbye…")
                 else wayWords(t.way),
                 style = monoStyle(12, color = if (!with) tok().muted else if (v.sending) tok().air else tok().ok), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
             with && v.state == "ending" || with && wide -> {}
-            with -> Btn2(if (v.state == "calling") tr("Stop calling") else tr("End the link"), { LinkModel.end() }, small = true)
+            with -> Btn2(when (v.state) { "calling" -> tr("Stop calling"); "answering" -> tr("Cancel"); else -> tr("End the link") }, { LinkModel.end() }, small = true)
             v.state == "idle" -> {
                 Btn2(tr("Call"), { LinkModel.call(t.name, t.way ?: LinkModel.AIR) }, kind = BtnKind.Primary, small = true,
                     enabled = SettingsStore.current.linkName.isNotBlank() && !RxModel.stopping)
@@ -300,7 +300,8 @@ fun RingingCard(modifier: Modifier = Modifier) {
 private fun Ptt() {
     val s = SettingsStore.current
     val v = LinkModel.view
-    if (s.linkWay != LinkModel.RADIO || !s.linkHand || !LinkModel.active) return
+    // (a call given up: no link any more, and one goodbye to say)
+    if (s.linkWay != LinkModel.RADIO || !s.linkHand || !LinkModel.active && !v.ptt) return
     val t = tok()
     val shape = RoundedCornerShape(14.dp)
     Box(Modifier.fillMaxWidth().height(76.dp).clip(shape).background(if (v.ptt) t.air else t.surface)
@@ -322,6 +323,11 @@ private fun NowCard() {
             "calling" -> {
                 Text(if (v.partner.isEmpty()) tr("Calling anybody…") else trf("Calling %s…", v.partner), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Btn2(tr("Stop calling"), { LinkModel.end() }, Modifier.fillMaxWidth(), BtnKind.Stop)
+            }
+            // (our answer is not a link yet: the caller may have given up, run 64)
+            "answering" -> {
+                Text(trf("Connecting to %s…", v.partner.ifEmpty { "?" }), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Btn2(tr("Cancel"), { LinkModel.end() }, Modifier.fillMaxWidth(), BtnKind.Stop)
             }
             "linked" -> Row(Modifier.clickable { LinkModel.talk?.let { LinkModel.open(it) } }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -516,6 +522,9 @@ private fun Said(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
 /** So far a message is pulled to be answered. */
 private val SWIPE = 56.dp
 
+/** A picture or a file of the partner's that is here. */
+private fun canSave(l: LinkLine) = !l.mine && l.file.isNotEmpty() && l.state.isEmpty()
+
 /** There is something to answer: not a part of a message. */
 private fun canAnswer(l: LinkLine) = l.state != "coming" && l.state != "stopped"
 
@@ -530,6 +539,7 @@ private fun LineMenu(l: LinkLine, open: Boolean, onDelete: () -> Unit, away: () 
             // (another program can hold the clipboard: no reason to fall)
             runCatching { clip.setText(AnnotatedString(l.text)) }.onFailure { LinkModel.trouble(tr("Not copied: the clipboard is busy")) }
         }
+        if (canSave(l)) item(tr("Save as…"), Ico.Save) { LinkModel.saveAs(l) }
         if (LinkModel.canChange(l)) item(tr("Edit"), Ico.Pen) { LinkModel.change(l) }
         when {
             l.state == "coming" -> {}
@@ -582,6 +592,7 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
                 "picture" -> Head(Ico.Img, l.text.ifEmpty { tr("Picture") })
                 else -> Head(Ico.File, l.text.ifEmpty { tr("A message or a file is coming") })
             }
+            if (l.kind == "file" && canSave(l)) Btn2(tr("Save as…"), { LinkModel.saveAs(l) }, Modifier.fillMaxWidth())
             var how by remember { mutableStateOf(false) }
             if (l.state == "coming" || l.state == "sending" && l.of > 0) Packets(l)
             else if (how) HowItCame(l)

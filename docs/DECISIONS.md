@@ -127,6 +127,8 @@ replaced (text kept at the end).
 | J6 | The link has a specification and a version of its own | experimental (0.7.0) | 2026-12-26 |
 | J7 | Messages that wait go together | experimental (0.7.0) | 2026-12-26 |
 | J8 | Silence does not end a link | experimental (0.7.0) | 2026-12-26 |
+| J9 | A call given up is told; no link before the caller confirms | experimental | 2026-12-27 |
+| J10 | A frame without a reply: the short kind once more, then the long one | experimental | 2026-12-27 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
@@ -2231,6 +2233,23 @@ lost. By radio nothing is sent without a user: the link closes after 15 minutes.
 **Price**: the microphone listens as long as the link is there: the phone's battery.
 **Seen by the user** (the author, 2026-12-26, LINK-2.2): the check is a "beacon" in the chat, one line whose time moves on, a new one only after other messages; above, the time to the link's end; the chat
 closes when both have said goodbye (without the partner's it stays, with the words why).
+
+### J9. A call given up is told (2026-12-27, the author)
+**Decision** (LINK-1.1): who ends a call before there is a link is idle at once: the sound is cut, one goodbye goes out, nobody waits for its answer. The card there goes out at it. Whoever answers sees
+"connecting" until the caller is heard, not "linked".
+**Why**: run 64. A caller gave up in silence; the card stayed, was answered 10 s later, said "linked" with nobody there, and the goodbye took 48 s of three tries with no button to close it. A call given up
+amid a slow frame sounded on for 6 s.
+**Price**: 2 s of sound after a call given up. If that goodbye is lost, the card stays its 40 s, and an answer is told again that nobody is there.
+**Rejected**: silence and only a sooner end at the one who answered (its user would still answer a dead call).
+
+### J10. The short kind of frame once more, then the long one (2026-12-27, the author)
+**Decision** (LINK-1.1): a call, an answer, a question, a receipt or a goodbye without a reply is said again in the first kind; the third time in the second kind; then by turns. Where the partner was last heard
+in the second kind, one try in the first is enough.
+**Why**: run 64, 20 dB over the noise: what was lost met the other side's sound, and the repeat took 6 s for 2.
+**Price**, taken knowingly by the author, for every frame, the call too: where only the long kind passes, it comes a try later. In `link_sim kinds 3000` a call amid a walk that never stops takes
+48 s (31 before), amid an echo 40 (22); one side in an echo and the other walking, 95.4 % of the pictures arrive (97.3). Where nothing disturbs, nothing changes.
+**Rejected for now**: one try in the short kind for the call only, two within a link.
+**Evidence**: `link_sim kinds` and `stress`: VERSIONS, LINK-1.1.
 
 ## Superseded
 

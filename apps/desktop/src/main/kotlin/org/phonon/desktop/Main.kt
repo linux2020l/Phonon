@@ -154,6 +154,7 @@ fun main() {
     // voice messages: played by the system's player (Java has no Opus); recording them on the
     // PC needs an Opus encoder (later), so voiceStart stays "cannot"
     UiHooks.playAudio = { path -> runCatching { java.awt.Desktop.getDesktop().open(java.io.File(path)) } }
+    UiHooks.showPlace = { p -> runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(p.page)) }.onFailure { AppLog.error("the map", it) }.isSuccess }
     // by this class's loader: the UI thread's context loader is not the app's in the packaged app
     // Windows draws the title bar: in the app's colours (the surface of the dark or light
     // theme) through the core's window_caption (DWM); the window may not exist yet on the

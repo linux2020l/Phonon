@@ -79,7 +79,7 @@ pub struct LinkItem {
 /// The link as the app shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkView {
-    /// "idle", "calling", "ringing", "linked", "ending" (our user has ended it, goodbye is not said yet)
+    /// "idle", "calling", "ringing", "answering" (our user has answered, the caller was not heard since), "linked", "ending" (our user has ended it, goodbye is not said yet)
     pub state: &'static str,
     /// the partner's name, or whom we call ("": anybody)
     pub partner: String,
@@ -106,7 +106,7 @@ pub struct LinkView {
 /// What a station's user is told once.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkNews {
-    /// "ringing", "linked", "no_answer", "other_version", "delivered", "received", "cancelled" (`id` of the partner's will not come), "lost", "ended" (nothing was said for long),
+    /// "ringing", "linked", "no_answer", "missed" (a call here ended without a link; `id` 1: our user had answered), "other_version", "delivered", "received", "cancelled" (`id` of the partner's will not come), "lost", "ended" (nothing was said for long),
     /// "goodbye" (the partner's user has ended it), "parted" (ours has, and the partner's goodbye was heard after ours),
     /// "beacon" (the partner is there: a silent link was checked)
     pub what: &'static str,
@@ -399,6 +399,7 @@ impl LinkApp {
             // (1: the call was ours)
             Tell::Linked(n) => ("linked", n, self.st.caller() as u16),
             Tell::NoAnswer => ("no_answer", self.st.partner().to_string(), 0),
+            Tell::Missed(n, answered) => ("missed", n, answered as u16),
             Tell::OtherVersion(n) => ("other_version", n, 0),
             Tell::Lost => ("lost", self.st.partner().to_string(), 0),
             Tell::Ended => ("ended", self.st.partner().to_string(), 0),
@@ -451,6 +452,7 @@ impl LinkApp {
             State::Idle => "idle",
             State::Calling => "calling",
             State::Ringing => "ringing",
+            State::Linked if self.st.answering() => "answering",
             State::Linked | State::Sending => "linked",
         };
         let soon = self.st.sends_next().is_some_and(|t| t - now <= self.settings.pause_s + 0.05);
@@ -604,7 +606,8 @@ impl Receiver {
         }).map(|v| v.1)
     }
 
-    /// Say goodbye (calling: stop calling).
+    /// Say goodbye. Before there is a link (calling, answering) the station is idle at once and says one short goodbye beside that: the
+    /// caller of this cuts the sound on air.
     pub fn link_end(&self) -> Result<LinkView> {
         self.link(|l, now| {
             l.log.push((now, "our user ends it".into()));
@@ -805,6 +808,26 @@ mod tests {
         assert_eq!(told(&two[1]).iter().filter(|w| **w == "goodbye").count(), 0);
         assert!(two.iter().all(|a| a.ptt.contains(&true) && a.ptt.contains(&false)));
         assert!(!told(&two[0]).contains(&"received") || two[0].texts.len() == 2, "nobody hears itself: {:?}", two[0].texts);
+    }
+
+    /// Run 64: a call given up is told: the card goes out there; and to one who has answered it already there was no link.
+    #[test]
+    fn a_call_given_up() {
+        let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(13));
+        two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
+        talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
+        assert_eq!(two[0].rx.link_end().unwrap().state, "idle", "at once");
+        let s = talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"missed"));
+        assert!(s < 5.0, "{s} s");
+        assert_eq!((two[1].rx.link_view().unwrap().state, two[1].news.last().map(|n| (n.name.as_str(), n.id))), ("idle", Some(("Olha", 0))));
+        talk(&mut two, &mut r, 3.0, |_| false);
+        two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
+        talk(&mut two, &mut r, 20.0, |a| told(&a[1]).iter().filter(|w| **w == "ringing").count() == 2);
+        two[0].rx.link_end().unwrap();
+        assert_eq!(two[1].rx.link_answer().unwrap().state, "answering");
+        talk(&mut two, &mut r, 60.0, |a| told(&a[1]).iter().filter(|w| **w == "missed").count() == 2 && a.iter().all(|a| !a.playing));
+        assert_eq!(two[1].news.last().map(|n| (n.what, n.id)), Some(("missed", 1)));
+        assert!(two.iter().all(|a| !told(a).contains(&"linked")));
     }
 
     /// Messages that wait go together, with one receipt: a few words in frames, more as an object. One taken away in time

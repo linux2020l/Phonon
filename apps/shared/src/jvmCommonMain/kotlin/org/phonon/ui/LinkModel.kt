@@ -180,7 +180,7 @@ object LinkModel {
     var said by mutableStateOf("")
         private set
     /** From the call or the answer until goodbye is said: the speaker is the link's. */
-    val active: Boolean get() = view.state == "calling" || view.state == "linked" || view.state == "ending"
+    val active: Boolean get() = view.state in setOf("calling", "answering", "linked", "ending")
     val linked: Boolean get() = view.state == "linked"
     /** What our sound now on air goes with. */
     var onAir by mutableStateOf("")
@@ -213,13 +213,31 @@ object LinkModel {
     fun ignore() = ask { show(it.linkIgnore()) }
 
     /** Say goodbye, or stop calling. A burst that would sound for long yet is cut (what is left of it goes on at the
-     *  next link); a frame is let out. */
+     *  next link); a frame is let out. Before there is a link all of it is cut: nobody needs it, and the screen is free at once
+     *  (run 64: a call given up sounded on for 6 s). */
     fun end() {
         if (linked) { note(tr("You ended the link")); saidLinked = false }
         ask {
-            show(it.linkEnd())
-            player?.takeIf { p -> sending && data && soundS - p.framesPlayed / SAMPLE_RATE.toDouble() > CUT_S }?.stop()
+            val before = state
+            val v = it.linkEnd()
+            show(v)
+            val noLink = before != "idle" && v.state == "idle"
+            player?.takeIf { p -> sending && (noLink || data && soundS - p.framesPlayed / SAMPLE_RATE.toDouble() > CUT_S) }?.stop()
         }
+    }
+
+    /** A picture or a file that came, to where the user chooses. */
+    fun saveAs(l: LinkLine) {
+        val f = File(l.file)
+        if (!Jobs.submit("link-save-as") {
+            val bytes = runCatching { f.readBytes() }.onFailure { AppLog.error("link: save as", it) }
+            RxModel.post {
+                val b = bytes.getOrNull() ?: return@post notKept(bytes.exceptionOrNull()?.message ?: "?")
+                val mime = java.net.URLConnection.guessContentTypeFromName(f.name) ?: "application/octet-stream"
+                // (the system's window has said that it is saved, or was closed: only a failure is news)
+                UiHooks.saveFile(f.name, mime, b) { said -> if (said.startsWith("Not saved: ")) RxModel.post { notKept(said.removePrefix("Not saved: ")) } }
+            }
+        }) error = tr("Busy, try again")
     }
 
     /** Ours to the open talk: at once if it is linked, else when it will be. */
@@ -515,6 +533,7 @@ object LinkModel {
         asked.clear()
         // (the next listening's station is a new one: not in that link, nothing put off for it)
         busy = false
+        state = "idle"
         folder = null
         up = false
         old = false
@@ -547,7 +566,8 @@ object LinkModel {
         show(r.linkOpen(s.linkName, if (radio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
             if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp))
     }
-    @Volatile private var busy = false                   // the station is not idle
+    @Volatile private var busy = false                   // the station is not idle, or speaks yet
+    @Volatile private var state = "idle"                 // the core's last word (LinkView.state)
     /** When the listening ends by itself, on [fed]'s clock: both have said goodbye, or nobody answered ours (the core says when:
      *  "ending" is over). */
     @Volatile private var stopAt = Double.POSITIVE_INFINITY
@@ -575,7 +595,9 @@ object LinkModel {
     }
 
     private fun show(v: LinkView) {
-        busy = v.state != "idle"
+        state = v.state
+        // (a call given up: idle, and its goodbye sounds for 2 s; new settings wait for its end)
+        busy = v.state != "idle" || v.sending
         if (busy) stopAt = Double.POSITIVE_INFINITY else if (ending) stopAt = fed
         ending = v.state == "ending"
         up = v.state == "linked"
@@ -649,6 +671,11 @@ object LinkModel {
                     val t = Talks.find(e.name)
                     if (t == null) said = words else add(t, "note", words, LinkLine(0, "", false, "", 0))
                 }
+                "missed" -> {
+                    val words = trf(if (e.id == 1) "%s has stopped calling" else "Missed call from %s", e.name.ifEmpty { "?" })
+                    val t = Talks.find(e.name)
+                    if (t == null) said = words else add(t, "note", words, LinkLine(0, "", false, "", 0))
+                }
                 "cancelled" -> talk?.let { t -> theirs(t, e.id).let { i -> if (i >= 0) Talks.remove(t, t.lines[i]) } }
                 "delivered" -> talk?.let { t ->
                     // (that our message was changed or taken away: said, and needed no more)
@@ -665,7 +692,7 @@ object LinkModel {
                 "beacon" -> talk?.let(::beacon)
                 "parted" -> part()
                 "lost" -> { saidLinked = false; note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name)) }
-                // (after our own end nothing more; and a call that nobody answered here was no link)
+                // (after our own end nothing more)
                 "ended", "goodbye" -> if (saidLinked) {
                     saidLinked = false
                     leaves = e.what == "goodbye"

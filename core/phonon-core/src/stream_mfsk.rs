@@ -121,6 +121,8 @@ struct Session {
     n_before: usize,
     /// where the last block heard ends (samples of the audio fed)
     end: i64,
+    /// ... and where its start was told to be
+    head_at: i64,
 }
 
 /// A transmission complete before its last block: is its next (repair) block there? Its
@@ -399,6 +401,7 @@ impl MfskListener {
         let sess = self.session.as_mut().unwrap();
         sess.blocks += 1;
         sess.end = sess.end.max(f.start + len);
+        sess.head_at = sync.start;
         let modem = mfsk::modem_name(f.sf, f.block, self.ultra).to_string();
         let fec = fec_of(f.block);
         let header = Header {
@@ -518,7 +521,7 @@ impl MfskListener {
         };
         self.repair = None;     // (what waited was this transmission's hint, or nothing)
         self.session = Some(Session { image_id, sf, block, record: Vec::new(), round, st, desc: Description::default(), layout: None, newer: None, held: vec![],
-                                      anchor: s.clone(), blocks: 0, n_before, end: s.start });
+                                      anchor: s.clone(), blocks: 0, n_before, end: s.start, head_at: s.start });
     }
 
     /// The open transmission's result and "done".
@@ -568,7 +571,7 @@ impl MfskListener {
         } else {
             self.tail = None;
         }
-        out.done(Done { result, reason, batch: false, post: PostStats::default() });
+        out.done(Done { result, reason, batch: false, post: PostStats::default(), head_at: sess.head_at });
     }
 }
 

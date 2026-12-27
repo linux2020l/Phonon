@@ -350,6 +350,8 @@ class LinkScreenTest : RxRig() {
         shot("3_ringing", screen = Screen.Receive) { onNodeWithText(tr("Answer")).assertIsEnabled() }
         LinkModel.view = LinkView("calling", "Ivan", LinkModel.RADIO, "fsk16", sending = true, ptt = true)
         shot("4_calling") { onNodeWithText(tr("Stop calling")).assertIsEnabled() }
+        LinkModel.view = LinkView("answering", "Ivan", LinkModel.AIR)
+        shot("4_answering") { onNodeWithText(trf("Connecting to %s…", "Ivan")).assertExists(); onNodeWithText(tr("Cancel")).assertIsEnabled() }
         talk()
         Talks.with("Olena").lines += LinkLine(31, "picture", false, "Дача", at(9, 41) - 3 * 86_400_000L, picture = lines.first { it.picture != null }.picture, size = listOf(640, 480))
         // the talks, the newest first; Storage has each as one entry, and it opens there
@@ -414,6 +416,18 @@ class LinkScreenTest : RxRig() {
             shot("22_their_place") { onNodeWithText(tr("On the map")).assertExists(); onNodeWithText("805 " + tr("m") + ", " + tr("NE") + " (35°) · ±8 " + tr("m")).assertExists() }
             lines.removeAt(lines.size - 1)
         } finally { UiHooks.place = null; UiHooks.showPlace = null }
+        // a file that came is saved where the user chooses, by the button on it (run 64: there was no way)
+        val got = File(f.parentFile, "got.zip").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        lines += LinkLine(25, "file", false, "got.zip", at(14, 9), 15, file = got.path, modem = "wide-room-256qam")
+        val before = UiHooks.saveFile
+        var saved: Pair<String, List<Byte>>? = null
+        UiHooks.saveFile = { name, _, bytes, done -> saved = name to bytes.toList(); done("Not saved") }
+        try {
+            shot("23_their_file") { onNodeWithText(tr("Save as…")).performClick() }
+            until("saved") { saved != null }
+            assertEquals("got.zip" to listOf<Byte>(1, 2, 3), saved)
+            assertEquals("", LinkModel.error)
+        } finally { UiHooks.saveFile = before; lines.removeAt(lines.size - 1); got.delete() }
         LinkModel.view = linked(false).copy(speed = 400.0)
         LinkModel.attach(f.readBytes(), "p.png")
         until("encoded") { LinkModel.draft!!.length > 0 }

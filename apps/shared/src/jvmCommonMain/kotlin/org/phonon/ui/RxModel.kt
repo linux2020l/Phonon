@@ -95,7 +95,7 @@ object UiHooks {
     /** Where the device is, asked once (the user is asked for the permission first): the place, or why there is none.
      *  null: this device cannot tell (the PC). */
     var place: ((done: (Place?, why: String) -> Unit) -> Unit)? = null
-    /** Show a place in the device's map program; false: it has none. null: it cannot (the PC). */
+    /** Show a place in the device's map program, on the PC in the browser ([Place.page]); false: it has none. */
     var showPlace: ((Place) -> Boolean)? = null
     /** A newer version is out (UpdateCheck): a system notification whose click opens [url]
      *  (always under UpdateCheck.RELEASES). Returns whether it could be shown (Android

@@ -9,6 +9,7 @@ class PlaceTest {
         for (p in listOf(Place(50.4501, 30.5234, 12), Place(-33.85678, -151.21529, 1), Place(0.0, 180.0), Place(90.0, -0.5, 30)))
             assertEquals(p, Place.of(p.words), p.words)
         assertEquals("geo:50.45010,30.52340;u=12", Place(50.4501, 30.5234, 12).words)
+        assertEquals("https://www.openstreetmap.org/?mlat=50.45010&mlon=30.52340#map=16/50.45010/30.52340", Place(50.4501, 30.5234, 12).page)
         // another program's: an error with a fraction, fewer decimals
         assertEquals(Place(50.0, 30.5, 7), Place.of(" geo:50,30.5;u=7.5 "))
     }
