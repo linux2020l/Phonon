@@ -518,7 +518,8 @@ fn compare_quick(ra: &Map<String, Value>, rb: &Map<String, Value>) -> Vec<String
     }
     let mut bad = vec![];
     for (k, [x, y, worse, better]) in &sums {
-        let change = *y as f64 / (*x).max(1) as f64 - 1.0;
+        // (0 -> 0 is no change: 0 / 1 read as a loss of 100 %)
+        let change = if x == y { 0.0 } else { *y as f64 / (*x).max(1) as f64 - 1.0 };
         let all = k.starts_with("ALL");
         if x != y || all {
             println!("  {k:<18} {x:>5} -> {y:>5} codewords ({:+.1} %), cases worse {worse}, better {better}", 100.0 * change);
