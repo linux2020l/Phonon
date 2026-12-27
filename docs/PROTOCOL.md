@@ -83,7 +83,7 @@ with its own body; it shares the preamble and the segment header.
 
 Names (informative, not on air; README "Names", DECISIONS A6): the layers from "objects"
 to "FEC" are **AFT** (Acoustic Fountain Transport). The modems are grouped in **PHY
-profiles**: ADP-1 (air-\*, wide-room-\*), AHP-1 (fsk4, narrow-\*, room-\*), AQP-1 (ultra-\*), AAP-1
+profiles**: ADP-1 (air-\*), AHP-1 (fsk4, narrow-\*, room-\*), AQP-1 (ultra-\*), AAP-1
 (air-analog), AXP-1 (reserved: cable). The modem id (5, 16) implies the PHY
 profile; the preamble and the segment header are shared by all of them.
 
@@ -256,7 +256,7 @@ until 0.6.0 (24 bytes, RS(40, 24), hard bits) it is read 1.6-5 dB lower and a fi
   128 symbols = **2.05 s**. Band 1000-1937.5 Hz.
 - **Fast header**: the 32 bytes as one block of the OFDM modem `narrow-bpsk` (6.3, without
   the carrier turn), scrambler included: 4 symbols = **0.19 s**, band 400-2600 Hz.
-- **Air header**: `air-bpsk` with pilots 1 in 4 (6.3, without the carrier turn), one block of 8 symbols = 1173
+- **Air header**: BPSK of the profile air80 with pilots 1 in 4 (6.3, without the carrier turn), one block of 8 symbols = 1173
   bytes: the 32 bytes repeated 36 times (copy k = bytes 32k..32k+31 of the block), then 21 zero bytes;
   scrambler, pilots and prefix (20 ms) as any air block. **0.80 s**, band 300 Hz - 20 kHz. It is read with
   frequency offset 0 (the pilot's dewarping, 14, removes the clock error and the Doppler; the preamble's own
@@ -269,7 +269,7 @@ until 0.6.0 (24 bytes, RS(40, 24), hard bits) it is read 1.6-5 dB lower and a fi
 - The receiver adds the copies' soft bits (reference; any combining is allowed).
 - **Which**: `receiver::header_kind(modem)` (normative, the receiver checks it):
   1. every ultrasonic OFDM modem (`ultra-*`, `ultra-room-*`): ultra;
-  2. every `air-*`, `room-*` and `wide-room-*` modem: air;
+  2. every `air-*` and `room-*` modem: air;
   3. the other modems whose modulation is 16QAM or denser: fast, unless their carriers are fewer than the fast
      header's 88 (narrow @0.9, @1.5): robust;
   4. otherwise robust.
@@ -305,8 +305,8 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 |---|---|---|---|---|---|---|---|---|
 | narrow | 400-2600 | 1920 | 25 Hz | 384 (8 ms) | 48 ms | 192 | 88 (bins 16..103) | radio (FM, SSB, HF) |
 | room | 800-8000, notch 6925-7075 | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 144 | 1128 (128..1280 minus the notch) | speaker -> mic across a room |
-| wide-room | 300-20000, notch 6925-7075 | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 144 | 3128 (48..3200 minus the notch; 3126 with ps = 6) | the same, fast, the phone lying still |
-| air | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch; 1560 with ps = 6) | close acoustics, cable |
+| air | 300-20000, notch 6925-7075 | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 144 | 3128 (48..3200 minus the notch; 3126 with ps = 6) | the same, fast, the phone lying still; cable |
+| air80 (no modem's name: the air header, analog, neural, air-4096qam, air-1024qam-lo64) | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch; 1560 with ps = 6) | air's shape until TX-35 (B41): close acoustics, cable |
 | ultra | 400-3400 (baseband, 13) | 1920 | 25 Hz | 768 (16 ms) | 56 ms | 192 | 120 (16..135) | near ultrasound |
 | ultra-room | 400-3400 (baseband, 13) | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 192 | 480 (64..543) | near ultrasound, a long echo |
 | room-move (exp.) | 800-18000, notch 6925-7075 | 3840 | 12.5 Hz | 1440 (30 ms) | 110 ms | 144 | 1364 (64..1440 minus the notch) | speaker -> mic across a room, the phone moving in a hand |
@@ -317,7 +317,7 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 per-symbol timing) are receiver behaviour; band, fft, prefix and the notch are normative.
 
 **Pilots 1 in 6** (normative, `ofdm::data_profile`, DECISIONS B30): narrow from 64QAM on and the BPSK and
-QPSK of room, wide-room and air have a pilot in every 6th cell, all other modems, every header (5.2) and
+QPSK of room and air have a pilot in every 6th cell, all other modems, every header (5.2) and
 the analog pictures in every 4th; room-move, room-firm and ultra-move (DECISIONS B38) in every 2nd. `ps` below is that 6, 4 or 2. A narrow modem with ps = 6 has the band
 400-2625 Hz, so 90 carriers (16..105).
 
@@ -336,8 +336,8 @@ are then these bins, everything else as narrow. All hold the preamble and the ro
 | @6.0 | 16 | 240 | 400-6375 Hz | 24 |
 
 **Notch**: every audible profile has the Doppler pilot's notch 6925-7075 Hz; it removes carriers
-only where the band contains it (room, wide-room, air).
-wide-room and air also send the 7 kHz pilot (14); room leaves its notch empty (at 1 m the tone cost BPSK
+only where the band contains it (room, air, air80).
+The air modems also send the 7 kHz pilot (14); room leaves its notch empty (at 1 m the tone cost BPSK
 2 dB), and so does room-move. ultra-move sends no 17.2 kHz pilot (13).
 
 **Carriers**: bins `ceil(lo / spacing) .. floor(hi / spacing)`, minus bins whose
@@ -405,7 +405,7 @@ and scale. Data cells are filled in the same order, each taking ITS carrier's nu
 bits, so the bits per symbol depend on the pilot row (s mod 4): a block has the fewest
 symbols whose data cells hold all its bits, the bytes are zero-padded to those cells
 (rounded up to whole bytes) before scrambling. Rules by modulation (default FEC, header
-kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below 2700 Hz
+kind, display) take the main modulation. `air-1024qam-lo64`: air80, 1024QAM, below 2700 Hz
 64QAM (192 of 1564 carriers), 111540 bit/s raw.
 
 ### 6.5 Modem list (ids are on air)
@@ -420,18 +420,13 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 | 64-112 | narrow at another width: 64 + 7 (w - 1) + m, w = the width's row in 6.3's table (1 = @0.9 .. 7 = @6.0), m = 0 bpsk, 1 qpsk, 2 16qam, 3 64qam, 4 256qam, 5 1024qam, 6 4096qam (exp.) | x carriers / 88 (90) | as narrow | 6.3 | 10 % | as narrow; @0.9, @1.5: robust |
 | 10 | room-bpsk | 4585 | ldpc12 | 4 | 10 % | air |
 | 11 | room-qpsk | 9171 | ldpc12 | 8 | 10 % | air |
-| 45 | wide-room-qpsk | 25415 | ldpc12 | 24 | 10 % | air |
-| 46 | wide-room-16qam | 45776 | ldpc23 | 48 | 10 % | air |
-| 47 | wide-room-64qam | 68663 | ldpc23 | 64 | 10 % | air |
-| 49, 50 | wide-room-256qam / 1024qam (exp.) | 91551 / 114439 | ldpc23 | 64 | 10 % | air |
-| 13 | air-bpsk | 13000 | ldpc12 | 6 | 20 % | air |
-| 14 | air-qpsk | 26000 | ldpc12 | 12 | 20 % | air |
-| 15 | air-16qam | 46920 | ldpc23 | 24 | 20 % | air |
-| 17 | air-64qam (exp.) | 70380 | ldpc23 | 32 | 20 % | air |
-| 20 | air-256qam (exp.) | 93840 | ldpc23 | 48 | 20 % | air |
-| 21 | air-1024qam (exp.) | 117300 | ldpc23 | 48 | 20 % | air |
-| 22 | air-4096qam (exp.) | 140760 | ldpc23 | 64 | 20 % | air |
-| 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | air |
+| 13 | air-bpsk | 12707 | ldpc12 | 12 | 10 % | air |
+| 45 | air-qpsk | 25415 | ldpc12 | 24 | 10 % | air |
+| 46 | air-16qam | 45776 | ldpc23 | 48 | 10 % | air |
+| 47 | air-64qam | 68663 | ldpc23 | 64 | 10 % | air |
+| 49, 50 | air-256qam / 1024qam (exp.) | 91551 / 114439 | ldpc23 | 64 | 10 % | air |
+| 22 | air-4096qam (exp., air80) | 140760 | ldpc23 | 64 | 20 % | air |
+| 29 | air-1024qam-lo64 (exp., air80, uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | air |
 | 28 | air-analog (exp., 12) | - | none | - | - | air |
 | 30, 31 | air-jscc-c16-ml, air-jscc-h16-ml (exp., neural, 12.2) | - | none | - | - | air |
 | 23, 24 | ultra-bpsk / qpsk (exp.) | 1607 / 3214 | ldpc12 | 4 | 20 % | ultra |
@@ -442,11 +437,11 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 | 53 | room-move-qpsk (exp.) | 12400 | ldpc12 | 6 | 30 % | air |
 | 54 | room-firm-qpsk (exp.) | 4455 | ldpc12 | 4 | 10 % | air |
 | 55 | ultra-move-bpsk (exp.) | 1071 | ldpc12 | 4 | 20 % | ultra |
-| 4-9, 12, 16, 18, 19, 36-39 | retired (acoustic-*, wide-*, room-16qam .. -4096qam: wide-room took their place, wide-64qam, narrow-analog, the DCT air-analog) | | | | | |
+| 4-9, 12, 14-21, 36-39 | retired (acoustic-*, wide-*, room-16qam .. -4096qam: air has them, air-qpsk .. -1024qam of the old shape (B41), wide-64qam, narrow-analog, the DCT air-analog) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice, a depth of `DEPTHS`, 5.1). Default
 depth: the profile's `default_depth` (narrow 8, its widths by 6.3's table; the others 4), or for a profile with
-`min_block_symbols` (air, room, wide-room, room-move, room-firm: 8) the smallest of 4, 6, 8, 12, 16, 24, 32, 48, 64 whose block has
+`min_block_symbols` (air, air80, room, room-move, room-firm: 8) the smallest of 4, 6, 8, 12, 16, 24, 32, 48, 64 whose block has
 at least that many OFDM symbols; ultra-room-1024qam 5 (as many symbols as 4 take).
 Short content on fsk4 and narrow-\*: when all its packets (source + repair, at
 least 2; on fsk4 1 for a one-packet content, 9) fit into a shallower block than
@@ -962,7 +957,7 @@ A plain tone through the whole signal (lead and tail included): `0.12 cos(2 pi P
 48000)`, n counted from the first sample of the transmission, before `AMPLITUDE` (~-11 dB of
 the OFDM power), with fades (4) of r = min(960, n_total // 2) samples at both ends:
 
-- every air-* and wide-room-* modem, air-analog:
+- every air-* modem, air-analog:
   **7000 Hz**, in the notch 6925-7075 Hz (6.3);
 - every ultra-* and ultra-room-* OFDM modem but ultra-move-*, which sends none (DECISIONS B38): **17 200 Hz** (on air, below the band); the slow OFDM's
   ultrasonic modems (20) the same tone at amplitude 0.19; no M-FSK modem.
@@ -1055,15 +1050,15 @@ Not normative, but what the reference receiver relies on:
 ```
 0 fsk4, 1 narrow-bpsk, 2 narrow-qpsk, 3 narrow-16qam, 4-6 retired (acoustic-*),
 7-9 retired (wide-*), 10 room-bpsk, 11 room-qpsk, 12 retired (room-16qam), 13 air-bpsk,
-14 air-qpsk, 15 air-16qam, 16 retired (wide-64qam), 17 air-64qam,
-18-19 retired (narrow-analog, the DCT air-analog), 20 air-256qam, 21 air-1024qam,
+14-15, 17, 20-21 retired (air-qpsk, -16qam, -64qam, -256qam, -1024qam of the old shape: now 45-47, 49, 50),
+16 retired (wide-64qam), 18-19 retired (narrow-analog, the DCT air-analog),
 22 air-4096qam, 23 ultra-bpsk, 24 ultra-qpsk, 25 ultra-16qam, 26 ultra-64qam,
 27 ultra-256qam, 28 air-analog, 29 air-1024qam-lo64, 30 air-jscc-c16-ml,
 31 air-jscc-h16-ml, 32 narrow-64qam, 33 narrow-256qam, 34 narrow-1024qam,
 35 narrow-4096qam, 36-39 retired (room-64qam .. -4096qam), 40 ultra-1024qam,
 41 ultra-4096qam, 42 ultra-room-bpsk, 43 ultra-room-qpsk, 44 ultra-room-16qam,
-45 wide-room-qpsk, 46 wide-room-16qam, 47 wide-room-64qam, 48 ultra-room-64qam,
-49 wide-room-256qam, 50 wide-room-1024qam, 51 ultra-room-256qam, 52 ultra-room-1024qam,
+45 air-qpsk, 46 air-16qam, 47 air-64qam, 48 ultra-room-64qam,
+49 air-256qam, 50 air-1024qam, 51 ultra-room-256qam, 52 ultra-room-1024qam,
 53 room-move-qpsk, 54 room-firm-qpsk, 55 ultra-move-bpsk, 56-63 free, 64-112 narrow at the widths of 6.3 (6.5), 113-127 free
 ```
 
@@ -1139,7 +1134,7 @@ All computed by running the reference code (the Rust core), never typed in:
   checked by `cargo test -p phonon-core --test vectors`):
   a whole packet, the image_id of two objects (8), header (with postamble bit, round and rv 2), the same in a two-way
   link's session (LINK.md 6), the six LDPC codewords (5G NR and regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
-  room QPSK, wide-room 16QAM, air 16QAM / 1024QAM, ultra and ultra-room QPSK, room-move and room-firm QPSK, ultra-move BPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
+  room QPSK, air 16QAM, air80 1024QAM, ultra and ultra-room QPSK, room-move and room-firm QPSK, ultra-move BPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
   signal, the air and the ultra header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
   decoded Y / U / V planes of each strip), the header of the same picture with a preview

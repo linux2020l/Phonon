@@ -86,7 +86,7 @@ class LinkScreenTest : RxRig() {
             LinkLine(1, "note", false, trf("You called %s: linked", "Ivan"), at(14, 2)),
             LinkLine(2, "text", true, "Привіт! Чуєш мене?", at(14, 2), 5, "delivered"),
             LinkLine(3, "text", false, "Так, чую добре. Надішли, будь ласка, фото антени.", at(14, 3)),
-            LinkLine(4, "picture", true, "", at(14, 4), 6, "sending", missing = 30, of = 120, picture = card, modem = "wide-room-16qam", size = listOf(320, 240)),
+            LinkLine(4, "picture", true, "", at(14, 4), 6, "sending", missing = 30, of = 120, picture = card, modem = "air-16qam", size = listOf(320, 240)),
             LinkLine(5, "file", true, "file.pdf", at(14, 4), 7, "waiting"),
             LinkLine(6, "text", true, "Не дійшло", at(13, 10), 8, "failed", why = tr("not sent")))
     }
@@ -214,7 +214,7 @@ class LinkScreenTest : RxRig() {
             RxModel.listening = true
             RxModel.levelDb = -18.0
             RxModel.status = org.phonon.app.RxStatusView(snrDb = 17.4, needDb = 11.0)
-            RxModel.constellation = listOf(org.phonon.app.ConstellationView("wide-room-16qam", 4, 17.4,
+            RxModel.constellation = listOf(org.phonon.app.ConstellationView("air-16qam", 4, 17.4,
                 List(800) { ((noise.nextInt(4) * 2 - 3) * 333 + noise.nextGaussian() * 60).toInt() }))
             repeat(80) { RxModel.waterfall.push(pcm(3000), SettingsStore.current) }
             assertEquals(0, RxModel.pointsSeen)
@@ -371,15 +371,15 @@ class LinkScreenTest : RxRig() {
         LinkModel.view = linked(false)
         shot("6_linked_listens") { onNodeWithText(tr("Release the PTT: listening")).assertExists() }
         // a picture comes: its place, then the preview with the rows that are here, the packets under it
-        val l = LinkLine(7, "picture", false, "", at(14, 5), 9, "coming", modem = "wide-room-qpsk", size = listOf(640, 480))
-        LinkModel.view = linked(false).copy(incoming = LinkItem(9, "", 0, 0, "", "wide-room-qpsk", "picture", listOf(640, 480)))
+        val l = LinkLine(7, "picture", false, "", at(14, 5), 9, "coming", modem = "air-qpsk", size = listOf(640, 480))
+        LinkModel.view = linked(false).copy(incoming = LinkItem(9, "", 0, 0, "", "air-qpsk", "picture", listOf(640, 480)))
         lines.add(l)
         shot("9_coming_place") { onNodeWithText(tr("A picture is coming")).assertExists() }
         RxModel.showKept(RxEvent.parse("memory", """{"packets":70,"cells":[${(0 until 70).joinToString(",") { "[0,$it]" }}],"rows":[[0,"picture",120]]}""") as RxEvent.Memory)
         RxModel.fronts = mapOf(-1 to PictureFront(-1, listOf(0, 0, 640, 480), 210, 640, 480, fixed = true))
         lines[lines.size - 1] = l.copy(missing = 50, of = 120, picture = lines.first { it.picture != null }.picture)
-        LinkModel.view = LinkModel.view.copy(incoming = LinkItem(9, "", 50, 120, "", "wide-room-qpsk", "picture", listOf(640, 480)))
-        shot("10_coming_rows") { onNodeWithText("14:05 · wide-room-qpsk · 58 %").assertExists() }
+        LinkModel.view = LinkModel.view.copy(incoming = LinkItem(9, "", 50, 120, "", "air-qpsk", "picture", listOf(640, 480)))
+        shot("10_coming_rows") { onNodeWithText("14:05 · air-qpsk · 58 %").assertExists() }
         lines.removeAt(lines.size - 1)
         RxModel.mapRows.clear(); RxModel.mapCells.clear(); RxModel.fronts = emptyMap()
         // pictures as in Telegram: ours and theirs equally large, a caption under them, a tap opens the file
@@ -387,8 +387,8 @@ class LinkScreenTest : RxRig() {
         val f = File(home, "p.png").apply { writeBytes(File("../../samples/test_card.png").readBytes()) }
         lines.clear()
         lines += listOf(
-            LinkLine(21, "picture", false, "", at(14, 6), 11, picture = cats, modem = "wide-room-qpsk", size = listOf(640, 480), file = f.path),
-            LinkLine(22, "picture", true, "Антена на даху, вид зі сходу", at(14, 7), 12, "delivered", picture = cats, modem = "wide-room-16qam", size = listOf(320, 240), file = f.path,
+            LinkLine(21, "picture", false, "", at(14, 6), 11, picture = cats, modem = "air-qpsk", size = listOf(640, 480), file = f.path),
+            LinkLine(22, "picture", true, "Антена на даху, вид зі сходу", at(14, 7), 12, "delivered", picture = cats, modem = "air-16qam", size = listOf(320, 240), file = f.path,
                 of = 120, map = "1".repeat(40) + "2".repeat(9) + "1".repeat(55)),
             LinkLine(23, "picture", true, "", at(14, 8), 13, "waiting", picture = cats, size = listOf(240, 427)))
         shot("11_pictures") { onNodeWithText("Антена на даху, вид зі сходу").assertExists() }
@@ -396,7 +396,7 @@ class LinkScreenTest : RxRig() {
         shot("19_how_it_came") {
             val how = trf("Packets: %d", 120) + " · " + tr("orange: by a repeat")
             onNodeWithText(how, useUnmergedTree = true).assertDoesNotExist()
-            onNodeWithText("wide-room-16qam", substring = true, useUnmergedTree = true).performClick()
+            onNodeWithText("air-16qam", substring = true, useUnmergedTree = true).performClick()
             waitForIdle()
             onNodeWithText(how, useUnmergedTree = true).assertExists()
         }
@@ -418,7 +418,7 @@ class LinkScreenTest : RxRig() {
         } finally { UiHooks.place = null; UiHooks.showPlace = null }
         // a file that came is saved where the user chooses, by the button on it (run 64: there was no way)
         val got = File(f.parentFile, "got.zip").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        lines += LinkLine(25, "file", false, "got.zip", at(14, 9), 15, file = got.path, modem = "wide-room-256qam")
+        lines += LinkLine(25, "file", false, "got.zip", at(14, 9), 15, file = got.path, modem = "air-256qam")
         val before = UiHooks.saveFile
         var saved: Pair<String, List<Byte>>? = null
         UiHooks.saveFile = { name, _, bytes, done -> saved = name to bytes.toList(); done("Not saved") }

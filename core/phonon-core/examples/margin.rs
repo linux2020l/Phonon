@@ -95,8 +95,8 @@ const NEAR_ECHO_S: f64 = 0.0025;
 /// A later echo, still inside the prefix of the modem's profile. Not a round part of a symbol:
 /// an echo of exactly 20 or 40 ms puts whole symbols' pilots into a notch (audit a5).
 fn late_echo_s(modem: &str) -> f64 {
-    let profile = modem.rsplit_once('-').map_or(modem, |(p, _)| p);
-    match profile { "narrow" => 0.0037, "ultra" => 0.0073, "ultra-room" => 0.0177, "room" | "wide-room" => 0.0133, "room-move" | "room-firm" => 0.01, "ultra-move" => 0.0073, _ => 0.0087 }
+    let profile = phonon_core::ofdm::split_name(modem).map_or(modem, |(p, _)| p);
+    match profile { "narrow" => 0.0037, "ultra" => 0.0073, "ultra-room" => 0.0177, "room" | "air" => 0.0133, "room-move" | "room-firm" => 0.01, "ultra-move" => 0.0073, _ => 0.0087 }
 }
 
 fn with_echo(x: &[f64], delay_s: f64) -> Vec<f64> {

@@ -33,11 +33,11 @@ pub const MODEM_IDS: [Option<&str>; 56] = [
     Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
     None, None, None, // acoustic-* (retired)
     None, None, None, // wide-* (retired)
-    Some("room-bpsk"), Some("room-qpsk"), None, // room-16qam (retired 2026-12-24 with the denser ones: wide-room)
-    Some("air-bpsk"), Some("air-qpsk"), Some("air-16qam"),
-    None, Some("air-64qam"),
+    Some("room-bpsk"), Some("room-qpsk"), None, // room-16qam (retired 2026-12-24 with the denser ones: air has them)
+    Some("air-bpsk"), None, None, // air-qpsk, air-16qam with the old shape (retired 2026-12-27, DECISIONS B41: 45-50 below)
+    None, None, // air-64qam (the same)
     None, None, // narrow-analog, the DCT air-analog (retired; the name now = the line scan, 2026-11-29)
-    Some("air-256qam"), Some("air-1024qam"),
+    None, None, // air-256qam, air-1024qam (the same)
     Some("air-4096qam"),
     Some("ultra-bpsk"), Some("ultra-qpsk"), Some("ultra-16qam"),
     Some("ultra-64qam"), Some("ultra-256qam"),
@@ -51,10 +51,10 @@ pub const MODEM_IDS: [Option<&str>; 56] = [
     Some("ultra-1024qam"), Some("ultra-4096qam"),
     // ultra for a room's long echo (DECISIONS B24, 2026-12-22)
     Some("ultra-room-bpsk"), Some("ultra-room-qpsk"), Some("ultra-room-16qam"),
-    // EXPERIMENT: room's symbol in air's band (2026-12-24)
-    Some("wide-room-qpsk"), Some("wide-room-16qam"), Some("wide-room-64qam"),
+    // room's symbol in air's band (2026-12-24, until 2026-12-27 named air-*)
+    Some("air-qpsk"), Some("air-16qam"), Some("air-64qam"),
     Some("ultra-room-64qam"), // 2026-12-26
-    Some("wide-room-256qam"), Some("wide-room-1024qam"), Some("ultra-room-256qam"), Some("ultra-room-1024qam"),
+    Some("air-256qam"), Some("air-1024qam"), Some("ultra-room-256qam"), Some("ultra-room-1024qam"),
     // EXPERIMENT: for a phone that moves (DECISIONS B38, 2026-12-27)
     Some("room-move-qpsk"), Some("room-firm-qpsk"), Some("ultra-move-bpsk"),
 ];
@@ -384,7 +384,7 @@ pub enum Kind {
     Robust,
     /// narrow-bpsk, 4 OFDM symbols (0.19 s)
     Fast,
-    /// air-bpsk, 8 symbols, the 32 bytes 36 times (0.8 s)
+    /// BPSK of the old air shape (ofdm::profile's "air80"), 8 symbols, the 32 bytes 36 times (0.8 s)
     Air,
     /// ultra-room-bpsk, 3 symbols, the 32 bytes as often as they fit (0.62 s): every ultrasonic OFDM modem. Run 58: the fast
     /// one, with its prefix of 8 ms, was lost in a room's echo 5 times of 6 where the data after it would have decoded; the
@@ -397,7 +397,7 @@ pub const ULTRA_HEADER_SYMBOLS: usize = 3;
 
 /// (modem, block bytes) of the air and the ultra kind; the frame goes as many times as it fits.
 fn repeated(kind: Kind) -> (OfdmModem, usize) {
-    let (name, symbols) = if kind == Kind::Ultra { ("ultra-room-bpsk", ULTRA_HEADER_SYMBOLS) } else { ("air-bpsk", AIR_HEADER_SYMBOLS) };
+    let (name, symbols) = if kind == Kind::Ultra { ("ultra-room-bpsk", ULTRA_HEADER_SYMBOLS) } else { ("air80-bpsk", AIR_HEADER_SYMBOLS) };
     let m = OfdmModem::by_name(name).expect("a modem").unturned();
     let n_bytes = symbols * m.row_bits[0] / 8;
     (m, n_bytes)

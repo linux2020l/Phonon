@@ -209,39 +209,39 @@
   "sha256": "d5b62699fe5f62edc12e93ee52fa0043c6cdf53c7a58c0c5943abdcb2be005d4"
  },
  "header": {
-  "head": "0e11995b61e3d3344424ed4ac6019db2",
+  "head": "bc38c84162afae6ffbc843a08ccffbd6",
   "len": 32,
-  "sha256": "d0ceabdd3464048d607ba0e6c341b2b808e395c23a7aa0bd228f1402dd614977"
+  "sha256": "a01877dac757441deb8825dfb2052ae869d44335ab0edf857c0cfa5c87cfdf4f"
  },
  "header_air": {
   "head": [
-   0.000166573,
-   -0.001371523,
-   -0.002649452,
-   0.005316691
+   -0.000022976,
+   -0.000581513,
+   0.000117965,
+   -0.001394015
   ],
   "len": 38400,
-  "sha256": "7903fbf5dbcd923c57b8ba322ac99d5b6172f77709b0900a3d0f0bd5054a9a4a"
+  "sha256": "114c224c46c5ae1ef1df26417bc60b19c74819c66d4d41b6171dc342b75e75d3"
  },
  "header_air_block": {
-  "head": "0e11995b61e3d3344424ed4ac6019db2",
+  "head": "bc38c84162afae6ffbc843a08ccffbd6",
   "len": 1173,
-  "sha256": "2b25daed6b63fc12d430cfdda89d09f1de2e64a0acb63d33840cee8ebbefbe7b"
+  "sha256": "a17ed14c11f477c92878309b24690be57773ce763ae554d8d1217578553e2598"
  },
  "header_coded_link": {
-  "head": "9e004ac22f0782e5b44e2cb4a8665b4f",
+  "head": "2c291bd82c4bffbe0ba2825ee2a83d2b",
   "len": 32,
-  "sha256": "a6aaa7f6606daa633d9e6da75f5130ccde5cf5fc084f9a16cb8782a729680326"
+  "sha256": "4025f85461c6fa5c30cc7804277ad1b28fb2f9b9051691ac84ba3d7610fd9da0"
  },
  "header_fsk4": {
   "head": [
    0.0,
-   0.000277076,
-   0.001636955,
-   0.00480368
+   0.000473487,
+   0.002713661,
+   0.007622031
   ],
   "len": 98304,
-  "sha256": "999d14f319aa069d20d90c85317ee65302c5f3c39462034cd1b64dedf243e3d9"
+  "sha256": "27cc36624ceddaffdba0206da9951f80f37a0b284e9303acc8f8678d0a4fcbe9"
  },
  "header_kind": {
   "air-1024qam": "air",
@@ -277,32 +277,27 @@
   "ultra-room-256qam": "ultra",
   "ultra-room-64qam": "ultra",
   "ultra-room-bpsk": "ultra",
-  "ultra-room-qpsk": "ultra",
-  "wide-room-1024qam": "air",
-  "wide-room-16qam": "air",
-  "wide-room-256qam": "air",
-  "wide-room-64qam": "air",
-  "wide-room-qpsk": "air"
+  "ultra-room-qpsk": "ultra"
  },
  "header_stream_preview": {
-  "head": "5c60a59aa4afa4ad6af8baa11c2db83c",
+  "head": "ee49f480a7e3d9f6d514144b56e3de58",
   "len": 32,
-  "sha256": "281f0205513f4f048905a37dd25d940d575b9cba4c0263388697e0555d639948"
+  "sha256": "9bec1c8203dcfbd9fd9e02ab0a241217cb81b9a0e7c7c000565e0edebd9989d6"
  },
  "header_ultra": {
   "head": [
-   -0.000051478,
-   -0.000568262,
-   -0.001712106,
-   -0.003236368
+   0.000084782,
+   0.000780345,
+   0.002120601,
+   0.00400562
   ],
   "len": 29520,
-  "sha256": "99d7040bb0f74d15c12c1907024d7cb9bf5870cfd342ecc2d04408dfe996330e"
+  "sha256": "8317532ab6a6597bae56143a0fe5a4988f03c4dde6d7f43c3daea65a103c3c36"
  },
  "header_ultra_block": {
-  "head": "0e11995b61e3d3344424ed4ac6019db2",
+  "head": "bc38c84162afae6ffbc843a08ccffbd6",
   "len": 135,
-  "sha256": "0318054547eeff3d9e847bcfe42157bb6afc6645505f95867d3eb9f17978a20d"
+  "sha256": "70cfd4d530e294c12baacdadeb367beee8bc7f3b8769924e3f6e90724457c8d1"
  },
  "image_id": {
   "head": "d8c8",
@@ -469,7 +464,7 @@
   "len": 24,
   "sha256": "ed268d708b4da98cd89a240dab80cc53991cd3c57dfb6fe07213d403ea4e5ce6"
  },
- "ofdm_air_1024qam": {
+ "ofdm_air80_1024qam": {
   "head": [
    -0.000082162,
    -0.000363136,
@@ -479,7 +474,7 @@
   "len": 4800,
   "sha256": "6dba5c2a4d776b46ca720199ba05d1b794238018d3f2c84e8de3acddbbaba3cd"
  },
- "ofdm_air_1024qam_lo64": {
+ "ofdm_air80_1024qam_lo64": {
   "head": [
    -0.000032363,
    -0.000277591,
@@ -491,13 +486,13 @@
  },
  "ofdm_air_16qam": {
   "head": [
-   -0.000029209,
-   -0.000923986,
-   -0.001891817,
-   -0.003835256
+   0.000105853,
+   0.00085686,
+   -0.00272706,
+   0.003979021
   ],
-  "len": 4800,
-  "sha256": "c03775e3ba890db5202fe03b9bb2b4acef6d7f625155c2069f1e5668abd1ccf8"
+  "len": 9840,
+  "sha256": "5e4f2e22a811c6e3fd26444e001eebe4d108ecec301c69fa9c3e35aaa0631a50"
  },
  "ofdm_narrow_16qam": {
   "head": [
@@ -588,16 +583,6 @@
   ],
   "len": 59040,
   "sha256": "26b88c175975e245c16577442be2a946299e475b1c425cae4fe55719a0f6bec9"
- },
- "ofdm_wide_room_16qam": {
-  "head": [
-   0.000105853,
-   0.00085686,
-   -0.00272706,
-   0.003979021
-  ],
-  "len": 9840,
-  "sha256": "5e4f2e22a811c6e3fd26444e001eebe4d108ecec301c69fa9c3e35aaa0631a50"
  },
  "packet": {
   "head": "02012c000102030405060708090a0b0c",

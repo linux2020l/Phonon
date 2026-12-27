@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.7.0** (2026-12-26, a pre-release: TX-29 / RX-59: a new format that reads nothing of v0.6.0 and older, the two-way link, wide-room, narrow in eight widths; v0.6.0 2026-12-23: TX-27 / RX-54: M-FSK modems for weak signals and for a room, short texts two to three times shorter, black-and-white documents, the Storage tab, one UI, the fixes of the audit's steps 1-4; v0.5.0 2026-12-15: AV1 pictures with a preview first by default (TX-16 / RX-30), the modem section and Transmit / Listen redone on the phone, Send more on the packet strip; v0.4.1 2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **2 of the new count** (since TX-30 / RX-60; 1: 0.7.0; v8 until 0.6.0), packet v5 | `header.VERSION`, sent in every header |
-| transmitter | **TX-35** | `TX_VERSION` |
-| receiver | **RX-67** | `RX_VERSION` |
+| transmitter | **TX-36** | `TX_VERSION` |
+| receiver | **RX-68** | `RX_VERSION` |
 | two-way link | **LINK-3.0** | `LINK_VERSION`.`LINK_REVISION` in `link.rs`; [LINK.md](LINK.md) 2 |
 | baselines | `margin_rx61.json` (3602 OFDM, 222 M-FSK; its points and the way it takes the noise are new since 2026-12-27: not comparable with any file before). **No live, `sim_` or `db_` baseline yet for the new format** (it reads no recording of the old one: live runs 47-58 are to be cut into a new set). For v0.6.0 and older, RX-58 / TX-28, 2026-12-24: `out/regress/live_rx58.json` (290 recordings, 419 transmissions complete), `sim_rx58.json` (240 complete; `sim ... 60 2`), `margin_rx58.json` (3305 OFDM, 222 M-FSK), `db_rx58_narrow.json`, `_air`, `_room`, `_ultra` (thresholds in dB of every OFDM modem, "hand" for air and ultra; fsk4: `db_rx56.json`). Before: `live_rx55.json`, `sim_rx55.json`, `margin_tx28.json`, `db_tx28.json`, `db_rx55.json`, `db_rx51.json`; `margin_rx55.json` (TX-27), `live_rx54.json`, `sim_rx52.json`, `margin_rx52.json`; `live_rx52.json` (RX-52 and RX-53; 3 transmissions of one recording have 8-16 packets less), the same names with `rx51` (`live_rx51b.json`: equal in complete and codewords), `live_rx51.json` (the old corpus alone, equal to the codeword), `sim_rx35.json` (other cases: not comparable). A change of the transmitter needs new `sim_`, `margin_` and `db_` files | `stream_regress`, `margin` |
 
-Both apps show it as **Phonon v0.7.0 · TX-35 · RX-67 · LINK-3.0 · Rust core**. Full name of a setup:
+Both apps show it as **Phonon v0.7.0 · TX-36 · RX-68 · LINK-3.0 · Rust core**. Full name of a setup:
 **Phonon TX-28 / RX-58 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
@@ -94,6 +94,7 @@ Waiting: a checkpoint for TX-10 / RX-20 after the live room tests with the next 
 | TX-33 | branch exp/moving, 2026-12-27 | 2, packet v5 | the two-way link has a third kind of frame, the short room block of SF 4 (room-fsk16, DECISIONS J13, LINK 3); every other sound the same | the vectors: one new, none changed; `test_spec.py` from LINK's text; simulated only (DESIGN E90) |
 | TX-34 | branch exp/moving, 2026-12-27 | 2, packet v5 | room-qpsk-x3 .. -x23: symbols of 160 + 20 ms for 320 + 20 (DECISIONS B39, PROTOCOL 20); every other sound the same | the vectors: `room_qpsk_x3_block` changed, no other; `test_spec.py` from PROTOCOL's text; simulated only (DESIGN E91) |
 | TX-35 | branch exp/moving, 2026-12-27 | 2, packet v5 | ultra-room-fsk16 in ultra-fsk16's place (DECISIONS B40, PROTOCOL 19.7); every other sound the same | the vectors: `ultra-room-fsk16_symbols`, `ultra_room_fsk16_short_block`, `ultra_fsk64_short_block` new, `ultra_fsk16_short_block` gone, no other changed; `test_spec.py` from PROTOCOL's text; simulated only (DESIGN E91) |
+| TX-36 | branch exp/moving, 2026-12-27 | 2, packet v5 | air-qpsk .. -1024qam are wide-room's modems under air's name (their sound and ids unchanged), air-bpsk has the same symbol; the old air-qpsk .. -1024qam are gone (DECISIONS B41); every other sound the same | the vectors: `ofdm_air_16qam` is what `ofdm_wide_room_16qam` was, `ofdm_air80_*` what `ofdm_air_*` were, no other sound changed (the header's bytes: the modem's number); `test_spec.py` from PROTOCOL's text |
 
 ## Receiver
 
@@ -169,6 +170,7 @@ Results of RX-1 .. RX-10 are `live_regress.py` runs of the Python receiver; from
 | RX-65 | branch exp/moving, 2026-12-27 | reads TX-33's short room block of SF 4, and tells of it as soon as it ends; nothing else is changed | `margin quick` against RX-64: 3717 = 3717 and 222 = 222 codewords; `a_frame_is_told_at_once`: 8 of 8 at -7 dB, told 0.1 s after the end; simulated only (DESIGN E90) |
 | RX-66 | branch exp/moving, 2026-12-27 | reads TX-34's room-qpsk-x* (not the former ones); nothing else is changed | `margin quick` against RX-65: 3717 = 3717 and 222 = 222 codewords (it has no slow OFDM; that one's thresholds: B39); simulated only (DESIGN E91) |
 | RX-67 | branch exp/moving, 2026-12-27 | reads TX-35's ultra-room-fsk16, no ultra-fsk16 any more; nothing else is changed | `margin quick` against RX-66: 3717 = 3717 and 222 = 222 codewords; simulated only (DESIGN E91) |
+| RX-68 | branch exp/moving, 2026-12-27 | reads TX-36: no air-qpsk .. -1024qam of the old shape any more | `margin quick` against RX-67 row by row, wide-room-* read as air-*: 106 rows, 3194 = 3194 codewords, none different; air-bpsk with its new symbol: -0 / +0.5 / 0 dB (an echo / none / a late echo) against the old |
 
 ## The two-way link
 

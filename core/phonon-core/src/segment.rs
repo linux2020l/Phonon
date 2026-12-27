@@ -534,7 +534,7 @@ impl SegmentDecoder {
     /// taken ([`crate::ofdm::OfdmModem::cp_late`]); more codewords there: the rest of the segment moves too.
     /// Less than the profile's `backoff` is not late: the window is taken that much before the prefix's end, and moved for one
     /// codeword of a clean block it cost another (tests/receptions.rs, a_slightly_wrong_clock_costs_nothing).
-    /// (Until RX-62 only from a third of what the pilots can see, 13.3 ms in wide-room-16qam. But the pilots only turn a
+    /// (Until RX-62 only from a third of what the pilots can see, 13.3 ms in air-16qam. But the pilots only turn a
     /// late window's phases back, they do not move it: 10 ms late it lost 1056 of 1056 codewords, live, 2026-12-27.)
     fn fix_start(&mut self, samples: &[f64], ratio: Option<f64>, d: DemodResult,
                  results: Vec<(Option<Vec<u8>>, i64)>) -> (DemodResult, Vec<(Option<Vec<u8>>, i64)>) {

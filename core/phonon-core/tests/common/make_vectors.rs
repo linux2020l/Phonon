@@ -105,8 +105,8 @@ pub fn vectors() -> Value {
     put("fountain_repair_symbol_bits",
         bytes(&(3000..3008).flat_map(|esi| fountain::encode_symbol(&fountain::split_source(&big, 4), 0xBEEF, esi)).collect::<Vec<u8>>()));
 
-    for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]), ("wide-room", &["16qam"][..]),
-                            ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..]), ("ultra-room", &["qpsk"][..]),
+    for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]), ("air", &["16qam"][..]),
+                            ("air80", &["1024qam"][..]), ("ultra", &["qpsk"][..]), ("ultra-room", &["qpsk"][..]),
                             ("room-move", &["qpsk"][..]), ("room-firm", &["qpsk"][..]), ("ultra-move", &["bpsk"][..])] {
         for md in mods {
             put(&format!("ofdm_{}_{md}", profile.replace('-', "_")), signal(&bare_ofdm(profile, md).modulate_block(&m[..510])));
@@ -114,14 +114,14 @@ pub fn vectors() -> Value {
     }
     // the uneven modem with its default PAPR setting (1024QAM: none)
     let lo64 = ofdm::OfdmModem::by_name("air-1024qam-lo64").unwrap();
-    put("ofdm_air_1024qam_lo64", signal(&lo64.modulate_block(&m[..510])));
+    put("ofdm_air80_1024qam_lo64", signal(&lo64.modulate_block(&m[..510])));
 
     put("fsk4_block", signal(&signals::fsk_modulate_blocks(&[m[..64].to_vec()], &signals::FskParams::data())));
     put("header_fsk4", signal(&header::modulate(&h, Kind::Robust).unwrap()));
-    // the air header: its block (copies + zeros), and that block as air BPSK (unturned)
+    // the air header: its block (copies + zeros), and that block as BPSK of the old air shape (unturned)
     let air_block = header::repeated_block(&coded, Kind::Air);
     put("header_air_block", bytes(&air_block));
-    put("header_air", signal(&bare_ofdm("air", "bpsk").unturned().modulate_block(&air_block)));
+    put("header_air", signal(&bare_ofdm("air80", "bpsk").unturned().modulate_block(&air_block)));
     let ultra_block = header::repeated_block(&coded, Kind::Ultra);
     put("header_ultra_block", bytes(&ultra_block));
     put("header_ultra", signal(&bare_ofdm("ultra-room", "bpsk").unturned().modulate_block(&ultra_block)));

@@ -786,7 +786,8 @@ mod tests {
         let modems = |a: &App, what: &str| a.news.iter().filter(|n| n.what == what).map(|n| n.modem.clone()).collect::<Vec<_>>();
         assert_eq!((modems(&two[0], "received"), modems(&two[0], "delivered")), (modems(&two[1], "delivered"), modems(&two[1], "received")));
         assert_eq!(modems(&two[0], "received")[0], "room-qpsk-x7");
-        assert!(modems(&two[0], "received")[1].contains("room"));
+        let audible = |m: &str| m.starts_with("room-") || m.starts_with("air-"); // (the ladder of this kind)
+        assert!(audible(&modems(&two[0], "received")[1]));
         // (some noise: the bytes of several blocks)
         let rgb: Vec<u8> = (0..320 * 240 * 3).map(|i| ((i / 960 + i % 960 / 3) as f64 * 0.4 + 60.0 + 12.0 * r.normal()) as u8).collect();
         two[0].tx.set_picture_av1(&rgb, 320, 240, 40.0, 4, true).unwrap();
@@ -803,7 +804,7 @@ mod tests {
         // from the first block on all of it shows: the exact rows and under them the preview (front: Some)
         let d = &two[1].drawn;
         assert!(d.iter().all(|d| d.0) && matches!(d[0].1, Some(1..240)) && d.last().unwrap().1.is_none(), "{d:?}");
-        assert!(two[1].seen.iter().any(|i| i.kind == "picture" && i.size == [320, 240] && i.modem.contains("room")), "{:?}", two[1].seen);
+        assert!(two[1].seen.iter().any(|i| i.kind == "picture" && i.size == [320, 240] && audible(&i.modem)), "{:?}", two[1].seen);
         // sent once more: asked for first, and it is there: no data
         two[0].rx.link_content(&two[0].tx, "again", "Оце кіт", false).unwrap();
         let s = talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);

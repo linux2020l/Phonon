@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn the_data_help_where_the_pilots_are_too_few() {
         for (swing_m, ordinary) in [(0.003, 1..20), (0.004, 0..1)] {
-            let (sent, first, after) = moved("wide-room-16qam", swing_m, 3);
+            let (sent, first, after) = moved("air-16qam", swing_m, 3);
             assert!(ordinary.contains(&first.iter().flatten().count()), "{swing_m}: not the case meant");
             assert!(after.iter().zip(&sent).all(|(a, s)| a.as_ref() == Some(s)), "{swing_m}: {} words", after.iter().flatten().count());
         }
@@ -308,7 +308,7 @@ mod tests {
     /// Too much movement: nothing, and no word that was not sent.
     #[test]
     fn nothing_is_made_up() {
-        let (sent, first, after) = moved("wide-room-16qam", 0.0065, 3);
+        let (sent, first, after) = moved("air-16qam", 0.0065, 3);
         assert_eq!(first.iter().flatten().count(), 0, "not the case meant");
         assert!(after.iter().zip(&sent).all(|(a, s)| a.as_ref().is_none_or(|a| a == s)));
     }

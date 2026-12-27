@@ -69,6 +69,7 @@ replaced (text kept at the end).
 | B38 | Three settings for a phone that moves: room-move, room-firm, ultra-move | experimental (branch exp/moving), not tried live | 2026-12-27 |
 | B39 | All the slow OFDM with symbols of 160 ms: a hand may move the phone | experimental | 2026-12-27 |
 | B40 | ultra-room-fsk16, hopping, in ultra-fsk16's place | experimental | 2026-12-27 |
+| B41 | air is what wide-room was; air's old shape inside the densest modems only | experimental | 2026-12-27 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1025,6 +1026,14 @@ ultra-fsk16 (id 203) is gone. The other M-FSK modems stay as they are.
 No sensitivity is lost: in white noise (3 kHz, 24 blocks a point) half of the blocks come at about -8.1 dB, ultra-fsk16's at -6.9; all of both from -6.5.
 **Price**, half the speed (103 bit/s for 201; ultra-fsk64 has 73), a short text 2.5 s for 1.4; in the longest echo measured (room r3) 3 of 7 still and 1 of 7 at 20 cm/s, where ultra-room-fsk64 is the one to take.
 **Evidence**: DESIGN E91, `stream_mfsk::tests::the_ultrasonic_variant`; simulated only.
+
+### B41. air is what wide-room was; its old shape stays inside the densest modems only (2026-12-27, the author)
+**Decision** (TX-36 / RX-68): `air-qpsk`, `-16qam`, `-64qam`, `-256qam`, `-1024qam` are wide-room's modems (B33, B34: symbols of 160 + 45 ms, ids 45-47, 49, 50, repair 10 %) under air's name;
+air-bpsk (id 13) has that symbol too. The names wide-room-* and the ids 14, 15, 17, 20, 21 are gone. The old shape (80 + 20 ms; `air80` in the code) stays where the new one has no measured twin:
+air-4096qam, air-1024qam-lo64, the analog and the neural pictures; and in the air header, whose sound is unchanged.
+**Why**: nearly the same speed and 1-5 dB better at 1-3 m; live (runs 54, 57) wide-room-16qam came where air-16qam lost everything. One family less to choose from.
+**Price**: a phone in a hand, 1-9 dB worse (B33). Here, 34 dB: 16QAM gets 162 of 288 codewords at once, 75 % and more before; the files still came whole, 3 of 3. QPSK 215 of 216. For movement: room-move, room-firm (B38).
+**Evidence**: DESIGN's entries of B33 and B34; `receptions.rs` (`a_late_echo_in_the_room_modems`, `a_phone_in_a_hand`). air-bpsk with the new symbol is only simulated.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

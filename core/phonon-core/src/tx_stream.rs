@@ -272,7 +272,7 @@ impl TxStream {
                 None => s.fm_peak_scale()?,
             });
         }
-        // the Doppler pilot (PROTOCOL 14): air's and wide-room's in the notch, every ultra OFDM
+        // the Doppler pilot (PROTOCOL 14): air's in the notch, every ultra OFDM
         // modem's at 17.2 kHz; none for M-FSK, audible or ultrasonic (TX-24, PROTOCOL 19.6:
         // E66 measured no gain from it, and it costs ~0.7 dB of peak)
         if p.mfsk_sf().is_none() {
@@ -651,7 +651,7 @@ mod tests {
             }
             assert!(both(&[&data], &picture(64, 48), &p).is_ok(), "{modem}");
         }
-        let deep = |d| both(&[&data], &file(1), &TxParams::new("wide-room-16qam", None, Some(d), None).unwrap()).err();
+        let deep = |d| both(&[&data], &file(1), &TxParams::new("air-16qam", None, Some(d), None).unwrap()).err();
         assert_eq!((deep(64), deep(63), deep(256)), (None, Some(TxError::Depth(63)), Some(TxError::Depth(256))));
     }
 

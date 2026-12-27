@@ -1907,13 +1907,13 @@ mod tests {
         dense_echo("room-bpsk", 600, 1920, 1920.0);
     }
 
-    /// The same inside air's 20 ms prefix (15 ms, decay 20 ms): the strongest arrival, where
+    /// The same inside the 20 ms prefix of air's old shape (15 ms, decay 20 ms): the strongest arrival, where
     /// the preamble is found, is not the first, the window reaches into the next symbol and
-    /// air-64qam loses the blocks and the air header; the window in the middle of the
+    /// air-1024qam-lo64 loses the blocks and the air header; the window in the middle of the
     /// prefix reads them (OfdmModem::other_window, DECISIONS B23, DESIGN E79).
     #[test]
     fn a_strongest_arrival_after_the_first_moves_the_window() {
-        dense_echo("air-64qam", 6000, 720, 960.0);
+        dense_echo("air-1024qam-lo64", 6000, 720, 960.0);
     }
 
     /// The preamble is timed by its strongest arrival: here an echo 28 ms behind a first sound a little weaker (run 55, a
@@ -1923,7 +1923,7 @@ mod tests {
     fn a_burst_timed_by_an_echo_past_what_the_pilots_see() {
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
-        for modem in ["room-bpsk", "room-qpsk", "wide-room-16qam"] {
+        for modem in ["room-bpsk", "room-qpsk", "air-16qam"] {
             let p = TxParams::new(modem, None, None, None).unwrap();
             let (dry, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
             let late = 28 * SR as usize / 1000;
@@ -1949,12 +1949,12 @@ mod tests {
 
     /// The strongest arrival comes 10 ms after the first, less than the pilots see: they turn the phases back, but the window
     /// still takes in 10 ms of the next symbol. Live (2026-12-27, a phone in the middle of a room, 25 dB over the noise)
-    /// wide-room-16qam lost 1056 of 1056 codewords so; read 10 ms earlier, none (DECISIONS C15).
+    /// air-16qam lost 1056 of 1056 codewords so; read 10 ms earlier, none (DECISIONS C15).
     #[test]
     fn a_burst_timed_by_an_echo_the_pilots_do_see() {
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..12000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let p = TxParams::new("wide-room-16qam", None, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let (dry, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
         // two rooms where the window left 10 ms late loses 64 and 87 of 96 codewords
         for seed in [4, 8] {

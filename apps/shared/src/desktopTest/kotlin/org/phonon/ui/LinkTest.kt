@@ -254,7 +254,7 @@ class LinkTest : RxRig() {
         }
         assertEquals(listOf("place", "rows", "here"), seen)
         assertEquals(3, theirs().size)
-        assertTrue(theirs().last().let { it.size == listOf(640, 480) && "room" in it.modem && it.missing == 0 }, "${theirs().last().copy(picture = null)}")
+        assertTrue(theirs().last().let { it.size == listOf(640, 480) && (it.modem.startsWith("room-") || it.modem.startsWith("air-")) && it.missing == 0 }, "${theirs().last().copy(picture = null)}")
 
         until("saved") { theirs().last().file.isNotEmpty() }
         assertEquals("Моя картка", theirs().last().text)

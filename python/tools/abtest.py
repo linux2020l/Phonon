@@ -132,7 +132,7 @@ CARD_SMALL, CARD_FULL = (320, 240), (640, 480)
 NEURAL = "air-jscc-h16-ml"     # the newer neural modem (V2, E27); its networks' limit is 480p
 NEURAL_SIZE = (854, 480)
 _FAST = ["air-16qam", "air-64qam", "air-256qam", "air-1024qam", "air-1024qam-lo64"]
-_MEDIUM = ["air-qpsk", "air-bpsk", "wide-room-16qam", "room-qpsk", "narrow-16qam",
+_MEDIUM = ["air-qpsk", "air-bpsk", "air-16qam", "room-qpsk", "narrow-16qam",
            "ultra-16qam", "ultra-64qam", "ultra-256qam"]
 _SLOW = ["fsk4", "narrow-bpsk", "ultra-bpsk", "room-bpsk", "narrow-qpsk", "ultra-qpsk"]
 

@@ -529,7 +529,7 @@ mod tests {
         std::thread::scope(|t| {
             let one = &one;
             let two = t.spawn(move || one("room-bpsk", 24, 1));
-            let only = t.spawn(move || one("wide-room-qpsk", 6, 1));
+            let only = t.spawn(move || one("air-qpsk", 6, 1));
             assert_eq!((two.join().unwrap() >= 2, only.join().unwrap()), (true, 1));
         });
     }

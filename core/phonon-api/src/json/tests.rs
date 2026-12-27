@@ -38,7 +38,7 @@ fn file_build_and_signal_by_name() {
     let b = obj(call(&s, "build", serde_json::json!(["air-16qam", "auto", 0, -1.0, false, "", false, 0.0]), &[]));
     assert_eq!(keys(&b), ["airtime", "blocks", "depth", "rows", "text"]);
     // "auto" resolved: air-16qam's block needs >= 8 OFDM symbols (PROTOCOL 6.5)
-    assert_eq!(b["depth"], 24);
+    assert_eq!(b["depth"], 48);
     assert!((b["airtime"].as_f64().unwrap() - airtime).abs() < 1e-3);
     // the airtime with the build's own choices equals that build's airtime (the transmit
     // list shows the chosen modem's time with them)

@@ -561,7 +561,7 @@ impl Step {
     }
 }
 
-/// The ladders a session can use, by the call's `kind`: through a radio (narrow), through the air (room, wide-room), through the air
+/// The ladders a session can use, by the call's `kind`: through a radio (narrow), through the air (room, air), through the air
 /// in the ultrasonic band. One
 /// code for all of a ladder, so its packets add up; under it M-FSK's long blocks (packets of their own size), for the
 /// frames pass deeper than the slowest OFDM's data: fsk16 by radio, room-fsk64 through the air (the author, after run 55:
@@ -593,8 +593,8 @@ pub fn late_s(kind: u8) -> f64 {
 type Row = (&'static str, f64, f64, f64, f64);
 const RADIO: [Row; 6] = [("fsk16", -6.6, 0.0, 0.0, f64::INFINITY), ("narrow-bpsk", -2.4, -2.9, 0.0, 12.3), ("narrow-qpsk", 0.6, -2.9, 0.0, 12.6), ("narrow-16qam", 5.4, -5.3, 0.0, 21.7),
                          ("narrow-64qam", 10.3, -5.4, 0.0, 21.8), ("narrow-256qam", 14.6, -6.2, 0.0, 25.6)];
-const AIR: [Row; 8] = [("room-fsk64", -12.0, 0.0, 0.0, f64::INFINITY), ("room-qpsk-x3", -1.0, -3.0, 0.8, 10.65), ("room-bpsk", 2.5, -2.8, 4.4, 10.8), ("room-qpsk", 5.8, -2.9, 4.4, 10.8), ("wide-room-qpsk", 10.7, -2.2, 9.0, 13.3),
-                       ("wide-room-16qam", 15.4, -4.2, 10.4, 19.6), ("wide-room-64qam", 19.8, -5.0, 10.6, 23.2), ("wide-room-256qam", 24.3, -5.8, 9.1, 27.5)];
+const AIR: [Row; 8] = [("room-fsk64", -12.0, 0.0, 0.0, f64::INFINITY), ("room-qpsk-x3", -1.0, -3.0, 0.8, 10.65), ("room-bpsk", 2.5, -2.8, 4.4, 10.8), ("room-qpsk", 5.8, -2.9, 4.4, 10.8), ("air-qpsk", 10.7, -2.2, 9.0, 13.3),
+                       ("air-16qam", 15.4, -4.2, 10.4, 19.6), ("air-64qam", 19.8, -5.0, 10.6, 23.2), ("air-256qam", 24.3, -5.8, 9.1, 27.5)];
 /// Measured the same way (the frames: ultra-qpsk-x7 is heard from -8 dB, at a walk of 1 m/s and in echoes; ultra-room-fsk64 from -12, in
 /// echoes, up to 0.3 m/s). The ultra-room modems, for the frames pass where the others' data would not (run 58: in a room's
 /// echo ultra-64qam never came).
@@ -2242,7 +2242,7 @@ mod tests {
                 at = next as usize;
             }
         }
-        // (told of room-qpsk at 10 dB in 3 kHz of white noise, and of wide-room-qpsk at 15)
+        // (told of room-qpsk at 10 dB in 3 kHz of white noise, and of air-qpsk at 15)
         let l = &ladders()[KIND_AIR as usize];
         assert!((l[3].on_frames_scale(4.5) - 12.9).abs() < 1.0 && (l[4].on_frames_scale(5.3) - 17.2).abs() < 1.0);
     }
@@ -2441,7 +2441,7 @@ mod tests {
         assert_eq!(told(&[(4, &first), (6, &[29.7, 32.0, 35.3])]), 6, "one of three would be lost at 256QAM");
         assert_eq!(told(&[(4, &first), (6, &[29.7, 32.0, 35.3]), (6, &[36.8, 38.6, 38.6, 39.2])]), 7, "it was 6");
         // blocks under their modem's ceiling told the channel itself, and stay; so do those at the ceiling when the denser one hears less
-        // (ten blocks at 20 dB and two at 38 bring the most by wide-room-qpsk; not slower than what has just come whole: 64QAM)
+        // (ten blocks at 20 dB and two at 38 bring the most by air-qpsk; not slower than what has just come whole: 64QAM)
         assert_eq!(told(&[(4, &[20.0; 10]), (6, &[38.6, 38.6])]), 6);
         assert_eq!(told(&[(4, &first), (5, &[24.0; 3])]), 6);
     }

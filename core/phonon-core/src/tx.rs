@@ -45,8 +45,7 @@ fn more_robust_base(base: &str) -> &str {
         "fsk4" => "fsk4",
         "room-qpsk" => "room-bpsk", "room-bpsk" => "room-bpsk",
         "room-move-qpsk" => "room-firm-qpsk",
-        "wide-room-1024qam" => "wide-room-256qam", "wide-room-256qam" => "wide-room-64qam", "wide-room-64qam" => "wide-room-16qam", "wide-room-16qam" => "wide-room-qpsk", "wide-room-qpsk" => "room-qpsk",
-        "air-16qam" => "air-qpsk", "air-qpsk" => "air-bpsk", "air-bpsk" => "air-bpsk",
+        "air-16qam" => "air-qpsk", "air-qpsk" => "room-qpsk", "air-bpsk" => "room-bpsk",
         "air-64qam" => "air-16qam", "air-256qam" => "air-64qam", "air-1024qam" => "air-256qam",
         "air-4096qam" => "air-1024qam", "air-1024qam-lo64" => "air-256qam",
         "ultra-4096qam" => "ultra-1024qam", "ultra-1024qam" => "ultra-256qam",
@@ -89,7 +88,7 @@ pub fn default_repair(modem: &str) -> f64 {
         0.1
     } else if base.starts_with("room-move-") {
         0.3 // (a hand at 10 cm/s takes the codewords of the high part of the band, about 1 in 5)
-    } else if base.starts_with("air") || base.starts_with("ultra") { 0.2 } else { 0.1 }
+    } else if ofdm::DENSEST.contains(&base) || base.starts_with("ultra") { 0.2 } else { 0.1 }
 }
 
 /// The transmission settings.
@@ -233,9 +232,9 @@ impl TxParams {
         header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
     }
 
-    /// ... and in a burst of the two-way link: room and wide-room too (a lost block costs its own time only).
+    /// ... and in a burst of the two-way link: room and air too (a lost block costs its own time only).
     pub fn link_depths(&self) -> Vec<usize> {
-        if !["narrow-", "room-", "wide-room-"].iter().any(|f| self.modem.starts_with(f)) || mfsk::is_mfsk(&self.modem) { return vec![]; }
+        if !["narrow-", "room-", "air-"].iter().any(|f| self.modem.starts_with(f)) || ofdm::DENSEST.contains(&self.modem.as_str()) || mfsk::is_mfsk(&self.modem) { return vec![]; }
         header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
     }
 
@@ -251,7 +250,7 @@ impl TxParams {
 
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
     /// profile's default_depth (narrow 8, others 4; FSK 4), or the smallest DEPTH_STEPS value whose
-    /// block lasts min_block_symbols symbols when the profile has one (air, room, wide-room). ultra-room-1024qam: 5, as
+    /// block lasts min_block_symbols symbols when the profile has one (air, room). ultra-room-1024qam: 5, as
     /// many symbols as 4 take, so a quarter faster (with 4 it was no faster than 256QAM).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
@@ -787,7 +786,7 @@ mod tests {
     use super::TxParams;
 
     /// Transmitter policy, PROTOCOL 6.5 / DECISIONS D3: the default depth by profile
-    /// (narrow 8 since TX-12; ultra / FSK 4; air, room and wide-room by their symbol count: 8 at
+    /// (narrow 8 since TX-12; ultra / FSK 4; air, room and air by their symbol count: 8 at
     /// least), and a depth the caller gives always wins.
     #[test]
     fn default_depth_by_profile() {
@@ -798,10 +797,10 @@ mod tests {
         for m in ["ultra-16qam", "ultra-4096qam", "fsk4"] {
             assert_eq!(d(m), 4, "{m}");
         }
-        assert_eq!(d("air-16qam"), 24);
+        assert_eq!(d("air-1024qam-lo64"), 48); // (air's old shape)
         // the least step of at least 7 symbols and a bit (codewords of 2040 bits; data cells x bits a symbol):
-        // room 940, 1880; wide-room 5210, 9384, 14076
-        for (m, bits) in [("room-bpsk", 940), ("room-qpsk", 1880), ("wide-room-qpsk", 5210), ("wide-room-16qam", 9384), ("wide-room-64qam", 14076)] {
+        // room 940, 1880; air 5210, 9384, 14076
+        for (m, bits) in [("room-bpsk", 940), ("room-qpsk", 1880), ("air-qpsk", 5210), ("air-16qam", 9384), ("air-64qam", 14076)] {
             let least = super::DEPTH_STEPS.into_iter().find(|&k| (k * 2040usize).div_ceil(bits) >= 8).unwrap();
             assert_eq!(d(m), least, "{m}");
         }
@@ -832,7 +831,7 @@ mod tests {
         assert_eq!(sent("narrow-4096qam", None, 35), (4, 1)); // (3 would be 7 symbols)
         assert_eq!(sent("narrow-bpsk", None, 2000).0, 8);
         assert_eq!(sent("narrow-bpsk", Some(8), 35), (8, 1));
-        for m in ["room-qpsk", "air-16qam", "wide-room-16qam"] {
+        for m in ["room-qpsk", "air-16qam", "air-16qam"] {
             assert_eq!(sent(m, None, 35).0, TxParams::new(m, None, None, None).unwrap().depth, "{m}: its default");
         }
     }

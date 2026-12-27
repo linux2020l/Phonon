@@ -108,7 +108,7 @@ fn a_whistle_inside_narrow() {
 /// the five symbols were erased, at any SNR. (Until 2026-12-24 room-64qam's default block.)
 #[test]
 fn a_short_block_in_an_echo() {
-    let name = "wide-room-64qam";
+    let name = "air-64qam";
     let RxModem::Ofdm(m) = RxModem::by_name(name).unwrap() else { unreachable!() };
     let depth = 32;
     assert_eq!(m.n_symbols(depth * ic::ldpc::CODEWORD_BYTES), 5, "the test needs 5");
@@ -117,9 +117,8 @@ fn a_short_block_in_an_echo() {
     assert!(complete && ok == all, "{ok} of {all} codewords");
 }
 
-/// Room and wide-room in the echo they are made for: 40 ms late, inside their 45 ms prefix and
-/// outside air's 20 ms (air-64qam, wide-room-64qam's speed, does not decode it even at 40 dB; air-16qam does
-/// only once the receiver has taken the echo out, not in the first pass).
+/// Room and air in the echo they are made for: 40 ms late, inside their 45 ms prefix and outside the 20 ms of air's
+/// old shape (its 1024QAM needs 32 dB with no echo, and does not decode this one even at 40).
 #[test]
 fn a_late_echo_in_the_room_modems() {
     let run = |modem: &str, snr: f64| {
@@ -127,13 +126,13 @@ fn a_late_echo_in_the_room_modems() {
         hear(&[noisy(&x, LEVEL * LEVEL * 1.36, snr, 96)])
     };
     std::thread::scope(|s| {
-        for (modem, snr) in [("room-bpsk", 6.0), ("room-qpsk", 10.0), ("wide-room-qpsk", 16.0), ("wide-room-16qam", 25.0), ("wide-room-64qam", 32.0)] {
+        for (modem, snr) in [("room-bpsk", 6.0), ("room-qpsk", 10.0), ("air-qpsk", 16.0), ("air-16qam", 25.0), ("air-64qam", 32.0)] {
             s.spawn(move || {
                 let (ok, all, complete) = run(modem, snr);
                 assert!(complete && 100 * ok > 90 * all, "{modem}: {ok} of {all} codewords");
             });
         }
-        s.spawn(|| assert!(!run("air-64qam", 40.0).2, "air-64qam received it: the test shows nothing"));
+        s.spawn(|| assert!(!run("air-1024qam-lo64", 40.0).2, "air-1024qam-lo64 received it: the test shows nothing"));
     });
 }
 
@@ -201,23 +200,25 @@ fn a_foreign_tone_near_the_pilot() {
 
 /// A phone in a hand: the room's echoes change against each other within 0.1 - 0.2 s above ~10 kHz. Averaged
 /// over +-1.2 s their channel was wrong; crate::wiener reads from the pilots how fast it changes (DECISIONS B29).
+/// Without that estimate 144 of the 216 come. (Until 2026-12-27 air-16qam at half the swing: with symbols of 160 ms it gets
+/// 162 of 288 there, DECISIONS B41.)
 #[test]
 fn a_phone_in_a_hand() {
-    let x = transmission("air-16qam", 8_000);
+    let x = transmission("air-qpsk", 8_000);
     let (mut ok, mut all) = (0, 0);
     for seed in 1..=3 {
-        let (o, n, _) = hear(&[noisy(&hand_in_a_room(&x, HAND_SWING_M, seed), LEVEL * LEVEL, 34.0, 90 + seed)]);
+        let (o, n, _) = hear(&[noisy(&hand_in_a_room(&x, 2.0 * HAND_SWING_M, seed), LEVEL * LEVEL, 34.0, 90 + seed)]);
         println!("room {seed}: {o} of {n} codewords");
         (ok, all) = (ok + o, all + n);
     }
-    assert!(all > 150 && 100 * ok > 75 * all, "{ok} of {all} codewords");
+    assert!(all > 150 && 100 * ok > 95 * all, "{ok} of {all} codewords");
 }
 
 /// A block that was lost is read once more without the 7 kHz pilot's delay, then decoded in rounds: among echoes the
 /// pilot's phase turns more than the band moves (DECISIONS B36, B37). Before, 61 of 96 and 23 of 72 words were lost here.
 #[test]
 fn a_small_movement_in_a_room() {
-    std::thread::scope(|t| for (modem, swing_m) in [("wide-room-16qam", 0.005), ("air-16qam", 0.006)] {
+    std::thread::scope(|t| for (modem, swing_m) in [("air-16qam", 0.005)] {
         t.spawn(move || {
             let x = noisy(&hand_in_a_room(&transmission(modem, 8_000), swing_m, 2), LEVEL * LEVEL, 34.0, 92);
             let mut rx = StreamReceiver::new(true, false, None);

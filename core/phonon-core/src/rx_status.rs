@@ -82,7 +82,7 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
     }
 }
 
-/// The transmission carries a Doppler pilot: the profiles air and wide-room have it in their carrier
+/// The transmission carries a Doppler pilot: the air modems have it in their carrier
 /// notch (room has the notch, left empty: ofdm.rs), the ultra OFDM modems always, no M-FSK modem
 /// (tx_stream; PROTOCOL 19.6). Without one the display joins the pilot lamp to the input lamp while
 /// such a transmission is received (the author, 2026-12-02).
@@ -91,7 +91,7 @@ pub fn has_pilot(modem: &str) -> bool {
     if crate::slow::is_slow(b) { return b.starts_with("ultra-"); }
     // (among a room's echoes it leads the receiver astray, DECISIONS B36: the modems for movement have none)
     if b.starts_with("ultra-move-") { return false; }
-    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("wide-room-") || b.starts_with("ultra-"))
+    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("ultra-"))
 }
 
 /// ok / warn / bad by the share of decoded codewords.

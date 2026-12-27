@@ -125,10 +125,10 @@ no such texts shows the words.
 | 1 | narrow-bpsk | room-qpsk-x3 | ultra-qpsk-x3 |
 | 2 | narrow-qpsk | room-bpsk | ultra-room-bpsk |
 | 3 | narrow-16qam | room-qpsk | ultra-room-qpsk |
-| 4 | narrow-64qam | wide-room-qpsk | ultra-room-16qam |
-| 5 | narrow-256qam | wide-room-16qam | ultra-room-64qam |
-| 6 | - | wide-room-64qam | ultra-room-256qam |
-| 7 | - | wide-room-256qam | - |
+| 4 | narrow-64qam | air-qpsk | ultra-room-16qam |
+| 5 | narrow-256qam | air-16qam | ultra-room-64qam |
+| 6 | - | air-64qam | ultra-room-256qam |
+| 7 | - | air-256qam | - |
 
 The sender may go slower than it was told (its bursts that brought nothing; one block of a few words, when a sturdier step takes at most 2 s more), never needs to say so: the headers do. Packets of one
 size only add up (108 bytes at the M-FSK and x3 steps, 120 at the others): a receipt counts packets of `symbol` bytes.
@@ -144,7 +144,7 @@ secret (65536 sessions are soon tried): it keeps two pairs, and a stranger's pic
 
 A burst is an ordinary transmission of n packets of one object. Each says its esi, and the receiver takes any in any order; ours go in
 order, source symbols, then repair symbols, a lost one not again but a new one in its place (exception: 10). Its header's `round` (P 19.3's too) counts the object's bursts: two in a row differ in it. n = whole blocks of the
-step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room, wide-room).
+step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room, air).
 
 ## 8. What the partner counts on
 

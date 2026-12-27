@@ -429,7 +429,7 @@ def test_fsk_from_spec(header):
 # --- 6.3 OFDM ---------------------------------------------------------------------------------
 
 PROF = {"narrow": (400, 2600, 1920, 384, None), "room": (800, 8000, 7680, 2160, (6925, 7075)),
-        "wide-room": (300, 20000, 7680, 2160, (6925, 7075)), "air": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None),
+        "air": (300, 20000, 7680, 2160, (6925, 7075)), "air80": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None),
         "ultra-room": (400, 3400, 7680, 2160, None),
         "room-move": (800, 18000, 3840, 1440, (6925, 7075)), "room-firm": (800, 7000, 3840, 1440, (6925, 7075)),
         "ultra-move": (400, 3400, 1920, 768, None)}
@@ -441,7 +441,7 @@ def _spacing(profile, mod):
     """EXPERIMENT (ofdm.rs, data_profile): which cells are pilots, (carrier + symbol) mod this = 0."""
     if profile in ("room-move", "room-firm", "ultra-move"):
         return 2
-    return 6 if mod in {"narrow": ("64qam", "256qam", "1024qam", "4096qam"), "room": ("bpsk", "qpsk"), "wide-room": ("bpsk", "qpsk"),
+    return 6 if mod in {"narrow": ("64qam", "256qam", "1024qam", "4096qam"), "room": ("bpsk", "qpsk"),
                         "air": ("bpsk", "qpsk")}.get(profile, ()) else 4
 
 
@@ -527,8 +527,8 @@ def _join(bodies, cp):
 
 @pytest.mark.parametrize("profile,mod", [
     ("narrow", "bpsk"), ("narrow", "qpsk"), ("narrow", "16qam"), ("narrow", "64qam"), ("room", "bpsk"), ("room", "qpsk"),
-    ("wide-room", "qpsk"), ("wide-room", "16qam"), ("wide-room", "64qam"), ("air", "bpsk"), ("air", "16qam"), ("air", "1024qam"),
-    ("air", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam"),
+    ("air", "bpsk"), ("air", "qpsk"), ("air", "16qam"), ("air", "64qam"), ("air", "1024qam"),
+    ("air80", "1024qam"), ("air80", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam"),
     ("ultra-room", "bpsk"), ("ultra-room", "qpsk"), ("ultra-room", "64qam"),
     ("room-move", "qpsk"), ("room-firm", "qpsk"), ("ultra-move", "bpsk")])
 def test_ofdm_block_from_spec(profile, mod):
@@ -563,11 +563,11 @@ def test_interleaving_by_frequency_from_spec():
 
 def test_uneven_ofdm_block_from_spec():
     """air-1024qam-lo64 (6.3, uneven): the carriers below 2700 Hz carry 64QAM."""
-    assert TABLES["uneven"] == {"air-1024qam-lo64": ("air", "1024qam", "64qam", 2700.0)}
+    assert TABLES["uneven"] == {"air-1024qam-lo64": ("air80", "1024qam", "64qam", 2700.0)}
     rng = random.Random(6)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))
     ref = np.array(core.ofdm_modulate_block("air-1024qam-lo64", data))   # 1024QAM: no PAPR reduction
-    mine = ofdm_block("air", "1024qam", data, low=("64qam", 2700))
+    mine = ofdm_block("air80", "1024qam", data, low=("64qam", 2700))
     assert len(mine) == len(ref)
     assert np.max(np.abs(mine - ref)) < 1e-9
 

@@ -34,8 +34,8 @@ abstract class RxRig {
         home.deleteRecursively()
     }
 
-    protected fun sent(modem: String, sign: Boolean = false): ByteArray {
-        tx.build(BuildOptions(modem, sign = sign))
+    protected fun sent(modem: String, sign: Boolean = false, depth: Int = 0): ByteArray {
+        tx.build(BuildOptions(modem, depth = depth, sign = sign))
         val s = tx.signalPcm16("both", 0.5, false)
         val m = ByteArray(s.size / 2)
         for (i in 0 until s.size / 4) { m[2 * i] = s[4 * i]; m[2 * i + 1] = s[4 * i + 1] }
@@ -52,11 +52,11 @@ abstract class RxRig {
         return sent("air-16qam")
     }
 
-    /** [parts] x [parts] pieces (1: whole). */
-    protected fun picture(w: Int = 160, h: Int = 120, parts: Int = 1): ByteArray {
+    /** [parts] x [parts] pieces (1: whole). [depth]: codewords a block (0: the modem's), for a picture of several blocks. */
+    protected fun picture(w: Int = 160, h: Int = 120, parts: Int = 1, depth: Int = 0): ByteArray {
         val card = File("../../samples/test_card.png").readBytes()      // (the tests run in apps/shared)
         Pictures.encodePicture(tx, card, if (parts == 1) "whole" else "tiles", parts, parts, w, h, 40, false, "air-16qam")
-        return sent("air-16qam")
+        return sent("air-16qam", depth = depth)
     }
 
     protected fun quiet(s: Double) = ByteArray((s * 48000).toInt() * 2)

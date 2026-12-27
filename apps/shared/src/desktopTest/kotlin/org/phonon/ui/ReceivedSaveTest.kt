@@ -84,7 +84,7 @@ class ReceivedSaveTest : RxRig() {
     /** A transmission cut off: the card is not green and the file's name says "partial" (audit a5-8). */
     @Test
     fun anIncompletePictureIsNotShownAsComplete() {
-        val s = picture(320, 240, parts = 2)
+        val s = picture(320, 240, parts = 2, depth = 24)
         decode(recording("cut.wav", s.copyOf(s.size * 6 / 10 / 2 * 2)))
         val r = assertNotNull(RxModel.result)
         assertTrue(!r.ok, r.toString())
@@ -97,7 +97,7 @@ class ReceivedSaveTest : RxRig() {
     /** Audit S13: a beacon heard badly saved a copy of the same partial picture each round. */
     @Test
     fun theSamePartialPictureIsSavedOnce() {
-        val s = picture(320, 240, parts = 2)
+        val s = picture(320, 240, parts = 2, depth = 24)
         fun part(share: Int) = recording("part$share.wav", s.copyOf(s.size * share / 100 / 2 * 2))
         repeat(3) { i ->
             decode(part(45))
