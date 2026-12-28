@@ -168,7 +168,9 @@ object TxModel {
     }
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)
-    private var modemState by mutableStateOf("air-16qam")
+    // before the first choice: the fastest that bears somebody walking between the devices (the author, 2026-12-28;
+    // run 66: 94 of 96 codewords, air-16qam 0 of 144)
+    private var modemState by mutableStateOf("air-qpsk")
     var modem: String
         get() = modemState
         set(v) {
@@ -176,7 +178,7 @@ object TxModel {
             if (!picturesOnly(v)) lastDataModem = v
         }
     // the last chosen modem that carries any content (see content)
-    private var lastDataModem = "air-16qam"
+    private var lastDataModem = "air-qpsk"
     var family by mutableStateOf("digital")         // digital | analog | sstv | fav
     var encrypt by mutableStateOf(false)
     var passphrase by mutableStateOf("")
@@ -324,7 +326,7 @@ object TxModel {
     // the channel folders in their order, and the modem each one starts with before the user
     // chose one in it (the author, 2026-12-10)
     private val channelFolders = listOf("radio" to "Radio", "room" to "Room", "close" to "Close range", "ultra" to "Ultrasound")
-    private val channelDefaults = mapOf("ch:radio" to "narrow-bpsk", "ch:room" to "room-qpsk",
+    private val channelDefaults = mapOf("ch:radio" to "narrow-bpsk", "ch:room" to "air-qpsk",
         "ch:close" to "air-16qam", "ch:ultra" to "ultra-bpsk")
     // by modulation: the densest (fastest) first, as the modes inside (the author,
     // 2026-12-10), the analog line scan last
@@ -358,12 +360,37 @@ object TxModel {
         else -> id.uppercase()
     }
 
+    /** One modem in several settings (the author, 2026-12-28): one row of the list, a switch under it. The first is the
+     *  usual one, the fastest, which bears a small movement; the others are slower and bear more. [name]: the row's
+     *  name in a folder by channel and by modulation. On air and in the settings each stays the modem it is. */
+    class ModeGroup(val byChannel: String, val byModulation: String, val modes: List<Pair<String, String>>)
+    internal val modeGroups = listOf(
+        ModeGroup("QPSK", "Room", listOf("air-qpsk" to "Usual", "room-move-qpsk" to "Movement", "room-qpsk" to "Echo", "room-firm-qpsk" to "Sturdy")),
+        ModeGroup("BPSK room", "Ultra room", listOf("ultra-room-bpsk" to "Usual", "ultra-move-bpsk" to "Movement")))
+    private fun groupOf(id: String): ModeGroup? = modeGroups.firstOrNull { g -> g.modes.any { it.first == id } }
+
+    /** A row of an open folder: the modem it shows and picks, and the settings to switch between (id -> title; empty: only one). */
+    class ModemRow(val modem: ModemChoice, val modes: List<Pair<String, String>>)
+
+    /** The rows of an open folder: a group's modems in one, at the place of its fastest. It shows the chosen one, else
+     *  the folder's last choice, else the usual one. One hidden in Settings is not in the switch. */
+    fun rows(f: ModemFolder): List<ModemRow> {
+        val done = HashSet<ModeGroup>()
+        return f.modems.mapNotNull { m ->
+            val g = groupOf(m.id) ?: return@mapNotNull ModemRow(m, emptyList())
+            if (!done.add(g)) return@mapNotNull null
+            val modes = g.modes.filter { (id, _) -> f.modems.any { it.id == id } }
+            val id = listOf(modem, f.chosen.id).firstOrNull { x -> modes.any { it.first == x } } ?: modes.first().first
+            ModemRow(f.modems.first { it.id == id }, if (modes.size > 1) modes else emptyList())
+        }
+    }
+
     /** The channel folder of a Phonon modem: every audible FSK and narrow = Radio, every
-     *  ultra (its FSK too) = Ultrasound, every room (its FSK too, room-fsk*) = Room, air (with
+     *  ultra (its FSK too) = Ultrasound, every room (its FSK too, room-fsk*) and air-qpsk = Room, the rest of air (with
      *  lo64 and the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
-        id.startsWith("room-") -> "room"
+        id.startsWith("room-") || id == "air-qpsk" -> "room"
         isFsk(id) || id.startsWith("narrow-") -> "radio"
         else -> "close"
     }
@@ -398,7 +425,8 @@ object TxModel {
             val inIt = visible.filter { key in folderKeys(it) }
             if (inIt.isEmpty()) return@mapNotNull null
             val want = s.folderModems[key] ?: channelDefaults[key]
-            ModemFolder(key, title, inIt, inIt.firstOrNull { it.id == want } ?: inIt.first())
+            // (a last choice that has moved to another folder: this one's default again)
+            ModemFolder(key, title, inIt, inIt.firstOrNull { it.id == want } ?: inIt.firstOrNull { it.id == channelDefaults[key] } ?: inIt.first())
         }
     }
 
@@ -435,15 +463,18 @@ object TxModel {
      *  modulation the profile, in an SSTV family the mode ("PD" -> "120"). */
     fun nameInFolder(f: ModemFolder, m: ModemChoice): String {
         val id = m.id
+        groupOf(id)?.takeIf { !f.key.startsWith("sstv:") }?.let { g ->
+            val base = if (f.key.startsWith("ch:")) g.byChannel else g.byModulation
+            return if (id == g.modes[0].first) base else base + " · " + tr(g.modes.first { it.first == id }.second)
+        }
         return when {
             f.key.startsWith("ch:") -> when {
                 isFsk(id) -> fskName(id, prefix = "")
                 id.endsWith("-analog") -> tr("Analog")
-                // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room"; "room-move-qpsk" in Room: "QPSK move")
+                // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room")
                 isRepeated(id) -> "QPSK ×" + id.substringAfter("-x")
                 else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + p.drop(2) +
-                    (when (p[0]) { "ultra room" -> listOf("room")
-                        "room move", "ultra move" -> listOf("move"); "room firm" -> listOf("firm"); else -> emptyList() })).joinToString(" ") }
+                    (if (p[0] == "ultra room") listOf("room") else emptyList())).joinToString(" ") }
             }
             f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ")
                 else if (isRepeated(id)) (if (id.startsWith("ultra-")) "Ultra ×" else "Room ×") + id.substringAfter("-x") else modemParts(id).let { p ->

@@ -513,10 +513,22 @@ private fun FamilyList(fam: String, s: Settings, pulse: () -> Float, picked: () 
             key(f.key) { PhoneFolderRow(f, f.key == open, pulse) }
             if (f.key == open) {
                 val titles = t.blockTitles(f)
-                f.modems.forEach { m -> key(m.id) { titles[m.id]?.let { BlockLine(it, 12.dp) }; PhoneModemRow(m, pulse, picked) } }
+                t.rows(f).forEach { r -> val m = r.modem
+                    key(r.modes.firstOrNull()?.first ?: m.id) {
+                        titles[m.id]?.let { BlockLine(it, 12.dp) }; PhoneModemRow(m, pulse, picked)
+                        if (r.modes.isNotEmpty()) ModeSwitch(r, Modifier.padding(start = 36.dp, end = 4.dp, bottom = 4.dp), picked = picked)
+                    } }
             }
         }
     }
+}
+
+/** The settings of one modem (TxModel.modeGroups) under its row; a tap picks that one. Phone and PC. */
+@Composable
+internal fun ModeSwitch(r: TxModel.ModemRow, modifier: Modifier, height: androidx.compose.ui.unit.Dp = 32.dp, picked: () -> Unit = {}) {
+    val ok = TxModel.canCarry(r.modem.id)
+    org.phonon.ui2.Seg2(r.modes.map { (id, title) -> id to tr(title) }, r.modem.id, { if (ok) { TxModel.pick(it); picked() } },
+        modifier.alpha(if (ok) 1f else 0.38f), small = true, height = height)
 }
 
 /** The line "FSK ———" or "QPSK ×N ———" above such modes in an open folder (TxModel.blockTitles; the

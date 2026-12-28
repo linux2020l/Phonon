@@ -360,16 +360,16 @@ internal fun Modifier.shrinkToFit(): Modifier = layout { m, c ->
 /** One of a few (.seg): a raised track, the chosen one lifted onto the surface. */
 @Composable
 fun <T> Seg2(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier,
-             small: Boolean = false) {
+             small: Boolean = false, height: androidx.compose.ui.unit.Dp = 42.dp) {
     val t = tok()
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(t.raised).border(1.dp, t.line, RoundedCornerShape(12.dp))
         .padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         options.forEach { (v, label) ->
             val on = v == selected
             val shape = RoundedCornerShape(9.dp)
-            Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(shape)
+            Box(Modifier.weight(1f).heightIn(min = height).clip(shape)
                 .then(if (on) Modifier.background(t.surface).border(1.dp, t.line, shape) else Modifier)
-                .clickable { onSelect(v) }.padding(horizontal = if (small) 2.dp else 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                .clickable { onSelect(v) }.padding(horizontal = if (small) 2.dp else 6.dp, vertical = if (height < 42.dp) 2.dp else 8.dp), contentAlignment = Alignment.Center) {
                 // small: the Storage tabs (four on a phone: "Recordings" was cut to "Recordi…" at 15 sp)
                 Text(label, Modifier.shrinkToFit(), color = if (on) t.fg else t.muted, fontWeight = FontWeight.Medium, maxLines = 1,
                     fontSize = if (small) 13.sp else TextUnit.Unspecified, overflow = TextOverflow.Ellipsis)

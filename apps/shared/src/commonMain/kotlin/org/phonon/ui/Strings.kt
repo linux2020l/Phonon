@@ -609,6 +609,10 @@ val UK: Map<String, String> = mapOf(
     "%d of %d shown · tap to choose" to "показано %d з %d · торкніться, щоб вибрати",
     "Room" to "Кімната",
     "Close range" to "Поруч",
+    "Usual" to "Звичайний",
+    "Movement" to "Рух",
+    "Echo" to "Луна",
+    "Sturdy" to "Міцний",
     "Ultrasound" to "Ультразвук",
     "Group Phonon by modulation" to "Групувати Phonon за модуляцією",
     "folders BPSK, QPSK, 16QAM, ... instead of Radio / Room / Close range / Ultrasound" to

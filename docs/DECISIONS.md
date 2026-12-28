@@ -2259,6 +2259,13 @@ hole, and a pause makes none shorter. Ordinary focus (`GAIN`): notifications sti
 **Rejected**: Skiko's drawing by the processor (64 frames/s and less); the NVIDIA adapter by `skiko.gpu.priority` (no leak, but it keeps a laptop's second adapter awake and most computers have one).
 **Evidence**: DESIGN E94; `python/tools/app_memory.py` asks the built program (`.claude/rules/memory.md`).
 
+### I12. One modem in several settings is one row with a switch (2026-12-28, the author)
+**Decision**: in the transmit list air-qpsk, room-move-qpsk, room-qpsk and room-firm-qpsk are one row, QPSK, with a switch under it: Usual, Movement, Echo, Sturdy; ultra-room-bpsk and ultra-move-bpsk the same (`TxModel.modeGroups`).
+The usual one is the fastest that bears somebody walking between the devices; the others are slower and bear more. air-qpsk moves for it from Close range to Room, and is the app's modem before the first choice (air-16qam was).
+**Why** (the author): the settings are a choice within a modem, not modems of their own. Run 66, somebody walking: air-qpsk 94 of 96 codewords, room-qpsk 48 of 48, air-16qam 0 of 144.
+**What does not change**: the names and ids on air, in the settings, the favourites and the recent row. 16QAM and denser have no such settings: none is made yet.
+**Evidence**: `ModemFoldersTest.theSettingsOfAModemAreOneRow`, `ModeSwitchTest`.
+
 ## J. The two-way link (2026-12-25, experimental)
 
 ### J1. A layer above the one-way modems (2026-12-25, the author)

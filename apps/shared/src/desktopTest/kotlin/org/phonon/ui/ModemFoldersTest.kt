@@ -30,7 +30,7 @@ class ModemFoldersTest {
     fun channelFoldersInTheAgreedOrderWithTheirDefaults() {
         val fs = t.folders("digital", Settings())!!
         assertEquals(listOf("ch:radio", "ch:room", "ch:close", "ch:ultra"), fs.map { it.key })
-        assertEquals(listOf("narrow-bpsk", "room-qpsk", "air-16qam", "ultra-bpsk"), fs.map { it.chosen.id })
+        assertEquals(listOf("narrow-bpsk", "air-qpsk", "air-16qam", "ultra-bpsk"), fs.map { it.chosen.id })
         val radio = fs[0].modems.map { it.id }
         assertEquals("narrow-4096qam", radio.first())          // fastest first
         // every FSK in Radio (the author, 2026-12-17), slower than its OFDM: one block at the end,
@@ -42,7 +42,8 @@ class ModemFoldersTest {
         // the room FSK (PROTOCOL 19.7) in Room, after its OFDM, the line above them
         val room = fs[1].modems.map { it.id }
         val rfsk = listOf("room-fsk64", "room-fsk256")
-        assertEquals(listOf("room-move-qpsk" to "QPSK move", "room-qpsk" to "QPSK", "room-bpsk" to "BPSK", "room-firm-qpsk" to "QPSK firm"), fs[1].modems.take(4).map { it.id to t.nameInFolder(fs[1], it) })
+        assertEquals(listOf("air-qpsk" to "QPSK", "room-move-qpsk" to "QPSK · Movement", "room-qpsk" to "QPSK · Echo", "room-bpsk" to "BPSK",
+            "room-firm-qpsk" to "QPSK · Sturdy"), fs[1].modems.take(5).map { it.id to t.nameInFolder(fs[1], it) })
         assertEquals(rfsk, room.takeLast(2))
         // QPSK with every bit repeated (EXPERIMENT; the author, 2026-12-25: set apart as FSK is) before them
         assertEquals(listOf("room-qpsk-x3", "room-qpsk-x6", "room-qpsk-x11", "room-qpsk-x23"), room.dropLast(2).takeLast(4))
@@ -114,6 +115,36 @@ class ModemFoldersTest {
         }
     }
 
+    /** One modem in several settings is one row with a switch (the author, 2026-12-28). */
+    @Test
+    fun theSettingsOfAModemAreOneRow() {
+        val modem = t.modem
+        try {
+            t.modem = "air-16qam"
+            fun room(s: Settings = Settings()) = t.folders("digital", s)!!.first { it.key == "ch:room" }
+            val r = t.rows(room())
+            // the usual one shown, the fastest; the others in the switch and in no row of their own
+            assertEquals("air-qpsk", r[0].modem.id)
+            assertEquals(listOf("air-qpsk", "room-move-qpsk", "room-qpsk", "room-firm-qpsk"), r[0].modes.map { it.first })
+            assertEquals("room-bpsk", r[1].modem.id)
+            assertTrue(r.drop(1).none { x -> x.modes.isNotEmpty() || r[0].modes.any { it.first == x.modem.id } })
+            // no modem is lost: every one of the folder is a row or in a switch
+            assertEquals(room().modems.map { it.id }.toSet(), r.flatMap { x -> x.modes.map { it.first } + x.modem.id }.toSet())
+            // the chosen setting is the one shown; else the folder's last one
+            t.modem = "room-firm-qpsk"
+            assertEquals("room-firm-qpsk", t.rows(room())[0].modem.id)
+            t.modem = "air-16qam"
+            assertEquals("room-qpsk", t.rows(room(Settings(folderModems = mapOf("ch:room" to "room-qpsk"))))[0].modem.id)
+            // hidden ones leave the switch; one alone needs none
+            val one = t.rows(room(Settings(hidden = setOf("air-qpsk", "room-move-qpsk", "room-qpsk")))).first { it.modem.id == "room-firm-qpsk" }
+            assertTrue(one.modes.isEmpty())
+            val ultra = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:ultra" }).single { it.modes.isNotEmpty() }
+            assertEquals(listOf("ultra-room-bpsk", "ultra-move-bpsk"), ultra.modes.map { it.first })
+            // the folder a modem has left: its default, not its densest
+            assertEquals("air-16qam", t.folders("digital", Settings(folderModems = mapOf("ch:close" to "air-qpsk")))!!.first { it.key == "ch:close" }.chosen.id)
+        } finally { t.modem = modem }
+    }
+
     @Test
     fun aFolderRowSaysOnlyWhatItsTitleDoesNot() {
         val ch = t.folders("digital", Settings())!!
@@ -143,10 +174,11 @@ class ModemFoldersTest {
         assertEquals("QPSK room", name(ch, "ch:ultra", "ultra-room-qpsk"))
         assertEquals("Ultra room", name(mod, "mod:QPSK", "ultra-room-qpsk"))
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
-        assertEquals("Room", name(mod, "mod:QPSK", "room-qpsk"))
+        assertEquals("Room · Echo", name(mod, "mod:QPSK", "room-qpsk"))
+        assertEquals("Room", name(mod, "mod:QPSK", "air-qpsk"))
         assertEquals("Air", name(mod, "mod:64QAM", "air-64qam"))
-        assertEquals("Room move", name(mod, "mod:QPSK", "room-move-qpsk"))
-        assertEquals("BPSK move", name(ch, "ch:ultra", "ultra-move-bpsk"))
+        assertEquals("Room · Movement", name(mod, "mod:QPSK", "room-move-qpsk"))
+        assertEquals("BPSK room · Movement", name(ch, "ch:ultra", "ultra-move-bpsk"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))
         assertEquals("Air", name(mod, "mod:Analog", "air-analog"))
         // the slow FSK's raw rate in bit/s (the label's "0.062 kbit/s" would read "0.1")
