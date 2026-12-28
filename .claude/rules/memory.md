@@ -24,7 +24,10 @@ The PC app once held 11.4 GB after an evening and starved the machine; the Java 
 **Checking** (say the numbers; "it should be fine" is not a check)
 - The way the window is drawn (Skiko or JVM options, the Compose version, an endless animation, the launcher): build it, then
   `& $py tools/app_memory.py` (from `python/`, 1 min). Only the BUILT program shows the driver's leaks: `gradlew run`,
-  tests and `java.exe` do not.
+  tests and `java.exe` do not. `verify` does it (the row `window`) when the PC app's code changes.
+- The link, its screen's model, a picture's way: `LinkTest.aLongTalkKeepsTheMemoryLevel` (in the Kotlin suite) sees ~5 MB and more
+  lost for a picture each way. A smaller leak, the drawing and a list that grows slowly it does not see: measure those yourself.
+- A new memory test is shown a planted leak first: one that stays green then is worth nothing.
 - A receiver, the link, a cache: the same input for longer. Memory is flat in time, not only small
   (`PHONON_HEAP=1`, docs/RULES.md 2).
 - Look at the process's private memory, not at the Java heap alone.

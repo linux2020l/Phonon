@@ -23,6 +23,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/** [LinkTest.aLongTalkKeepsTheMemoryLevel]: the first pictures fill what is kept on purpose (decoders, the last pictures shown);
+ *  then ~2 MB for a picture each way is healthy, a draft's transmitter never closed made 25. */
+private const val WARM = 4
+private const val LONG = 6
+private const val MOST_MB_A_ROUND = 6.0
+
 /**
  * The app's two-way link against another station, over an "air" of the test's own: no speaker, no microphone. The
  * app is the real one (RxModel, LinkModel, SignalPlayback, the core); the other station is a receiver and a
@@ -278,6 +284,52 @@ class LinkTest : RxRig() {
         for (w in listOf("heard call ", "our user answers", "say answer ", "send ", "the speaker is quiet at ", "heard receipt ", "delivered ", "heard a burst of ", "received ", "our user ends it"))
             assertTrue(log.any { it.startsWith(w) }, "\"$w\" is not in the log: $log")
         assertTrue(log.none { "Ivan" in it || "Оля" in it || "Привіт" in it || "a.bin" in it }, "no names, no contents: $log")
+        assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** What is alive with the garbage gone, MB: the memory outside Java (the core's, the pictures') and Java's objects. Java's
+     *  own reserve is left out: it goes up and down by tens of MB. The least of a few looks: memory is given back a moment later. */
+    private fun aliveMb(): Pair<Double, Double> {
+        val os = java.lang.management.ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
+        val m = java.lang.management.ManagementFactory.getMemoryMXBean()
+        val looks = (1..4).map {
+            System.gc(); Thread.sleep(300)
+            val mb = 1048576.0
+            (os.committedVirtualMemorySize - m.heapMemoryUsage.committed - m.nonHeapMemoryUsage.committed) / mb to m.heapMemoryUsage.used / mb
+        }
+        return looks.minOf { it.first } to looks.minOf { it.second }
+    }
+
+    /** A large picture each way, again and again: what a talk leaves in memory is a small picture a message, no more (DESIGN E94). */
+    @Test
+    fun aLongTalkKeepsTheMemoryLevel() {
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        val card = org.phonon.app.PlatformImages.run { png(Pictures.scale(decode(File("../../samples/test_card.png").readBytes())!!, 2880, 2160)) }
+        // (large and coarse: megabytes in memory, seconds on the air)
+        user { LinkModel.draftForm { it.copy(size = "2160p", quality = 5) } }
+        fun round(i: Int) {
+            user { LinkModel.attach(card, "c$i.png") }
+            until("encoded $i") { (LinkModel.draft?.length ?: 0) > 0 }
+            user { LinkModel.sendDraft("ours $i") }
+            talk(p, "our picture $i", 120.0) { mine().last().let { it.text == "ours $i" && it.state == "delivered" } }
+            Pictures.encodePicture(p.tx, card, "av1-8p", 0, 0, 1440, 1080, 5 + i, false, "")      // (each another content)
+            p.rx.linkContent(p.tx, "card", "theirs $i")
+            talk(p, "their picture $i", 120.0) { theirs().lastOrNull()?.let { it.text == "theirs $i" && it.state == "" && it.file.isNotEmpty() } == true }
+        }
+        repeat(WARM) { round(it) }
+        val alive = (0..LONG).map { n -> if (n > 0) round(WARM + n - 1); aliveMb().let { it.first + it.second } }
+        // (the median of the slopes between any two looks: one look at a bad moment is 20 MB off and moves it little)
+        val slopes = alive.indices.flatMap { a -> (a + 1..alive.lastIndex).map { b -> (alive[b] - alive[a]) / (b - a) } }.sorted()
+        val each = slopes[slopes.size / 2]
+        val said = "%.1f MB more for a picture each way; alive, MB: ".format(java.util.Locale.US, each) + alive.joinToString(" ") { "%.0f".format(java.util.Locale.US, it) }
+        println("MEMORY of a talk: $said")
+        assertTrue(each < MOST_MB_A_ROUND, said)
         assertEquals("", LinkModel.error)
         p.rx.close()
     }

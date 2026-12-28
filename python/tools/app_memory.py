@@ -13,6 +13,7 @@ differently, and a leak of 14.6 MB/s was seen only there (DESIGN E94). --java: m
 import argparse
 import os
 import pathlib
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ import time
 
 BUILT = pathlib.Path(__file__).parents[2] / "apps/desktop/build/compose/binaries/main/app/Phonon/Phonon.exe"
 WARM_S = 25          # the start, the first collections of Java
-MOST_MB_S = 1.0      # Java's own heap still moves by some tens of MB; a leak at every frame was 14.6 MB/s
+MOST_MB_S = 1.0      # a leak at every frame was 14.6 MB/s
 
 
 def private_mb(exe: pathlib.Path):
@@ -64,12 +65,11 @@ def main() -> int:
         finally:
             subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
             time.sleep(1)
-    # the least of the first and of the last third: Java's heap goes up and down between its collections
-    n = max(1, len(seen) // 3)
-    (ta, a0), (tb, b0) = (min(part, key=lambda x: x[1]) for part in (seen[:n], seen[-n:]))
-    rate = (b0 - a0) / max(tb - ta, 1.0)
+    # the median of the steps from look to look: a frame's leak is in every step, while Java gives tens or hundreds of MB
+    # back in one (the two ends compared would hide a leak behind it, or see one that is not there)
+    rate = statistics.median((b - a) / (tb - ta) for (ta, a), (tb, b) in zip(seen, seen[1:]))
     ok = rate < MOST_MB_S
-    print(f"private memory {a0:.0f} -> {b0:.0f} MB, {rate:+.2f} MB/s: " + ("OK" if ok else "FAIL, the window's frames leave memory behind"))
+    print(f"private memory {seen[0][1]:.0f} -> {seen[-1][1]:.0f} MB, usually {rate:+.2f} MB/s: " + ("OK" if ok else "FAIL, the window's frames leave memory behind"))
     return 0 if ok else 1
 
 

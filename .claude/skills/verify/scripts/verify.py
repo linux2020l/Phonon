@@ -13,10 +13,12 @@ Which checks follow from which paths (docs/RULES.md 2):
   core/phonon-jni                 -> cargo test of jni, Kotlin
   core/phonon-py                  -> maturin into the main venv, pytest
   apps/                           -> Kotlin: desktopTest + both shells compiled
+  apps/desktop, apps/shared (not tests, not Android's part), the Gradle files
+                                  -> the window's memory: the PC app built ("Phonon dev") and measured
   python/                         -> pytest
   docs/ and the rest              -> nothing to run
 
-Two lanes run at the same time: Gradle (it builds the jni DLL itself) and the rest in order
+Two lanes run at the same time: Gradle (it builds the jni DLL itself; then the window's memory) and the rest in order
 (cargo tests, maturin, pytest, margin, regression). Each check's full output goes to
 out/verify/<check>.log; the summary shows the numbers that decide pass / fail.
 Exit code: 0 all passed, 1 something failed or the regression differs from the baseline.
@@ -38,7 +40,12 @@ VENV_PY = Path(os.environ["USERPROFILE"]) / ".venvs" / "imgsound" / "Scripts" / 
 MATURIN = VENV_PY.with_name("maturin.exe")
 
 # expected minutes, said before the run (CLAUDE.md: say how long a command takes)
-MINUTES = {"cargo": "1-3", "kotlin": "5-7", "maturin": "1", "pytest": "2", "margin": "1", "regress": "5-15"}
+MINUTES = {"cargo": "1-3", "kotlin": "7-9", "window": "2-3", "maturin": "1", "pytest": "2", "margin": "1", "regress": "5-15"}
+
+
+# what the PC app is built of: a change there can make its window leave memory behind
+PC_APP = ("apps/desktop/", "apps/shared/src/commonMain/", "apps/shared/src/jvmCommonMain/", "apps/shared/src/desktopMain/",
+          "apps/shared/build.gradle.kts", "apps/build.gradle.kts", "apps/gradle", "apps/settings.gradle.kts")
 
 
 def git(*args: str) -> str:
@@ -76,6 +83,8 @@ def plan_for(paths: list[str], everything: bool, regress: bool) -> list[str]:
         checks.append("cargo")
     if core or jni or apps:
         checks.append("kotlin")
+    if everything or any(p.startswith(PC_APP) or p == "python/tools/app_memory.py" for p in paths):
+        checks.append("window")
     if core or pyext:
         checks.append("maturin")
     if core or pyext or python:
@@ -123,6 +132,16 @@ def kotlin() -> dict:
     if rc != 0 and "BUILD FAILED" in out:
         text += "; BUILD FAILED (see out/verify/kotlin.log)"
     return {"ok": rc == 0 and n["failures"] + n["errors"] == 0, "s": s, "text": text}
+
+
+def window() -> dict:
+    """The built PC app draws its window at every frame: does its memory stay level (DESIGN E94)? Silent."""
+    rc, _, s = run("window_build", ["cmd", "/c", str(ROOT / "apps" / "gradlew.bat"), ":desktop:createDistributable", "-Pdev",
+                                    "--console=plain"], ROOT / "apps")
+    if rc != 0:
+        return {"ok": False, "s": s, "text": "the build failed (see out/verify/window_build.log)"}
+    rc, out, s2 = run("window", [str(VENV_PY), "tools/app_memory.py"], ROOT / "python")
+    return {"ok": rc == 0, "s": s + s2, "text": (out.strip().split("\n") or ["?"])[-1]}
 
 
 def maturin() -> dict:
@@ -197,16 +216,17 @@ def main() -> int:
         print("nothing to run for these paths (docs or other files only)" if paths else
               "nothing changed vs HEAD: use --since COMMIT or --all")
         return 0
-    lane_b = [c for c in checks if c == "kotlin"]
-    lane_a = [c for c in checks if c != "kotlin"]
+    lane_b = [c for c in checks if c in ("kotlin", "window")]      # (one Gradle at a time)
+    lane_a = [c for c in checks if c not in lane_b]
     est = " + ".join(f"{c} ~{MINUTES[c]} min" for c in lane_a)
-    print(f"plan: [{est or '-'}] in parallel with [{'kotlin ~' + MINUTES['kotlin'] + ' min' if lane_b else '-'}]")
+    est_b = " + ".join(f"{c} ~{MINUTES[c]} min" for c in lane_b)
+    print(f"plan: [{est or '-'}] in parallel with [{est_b or '-'}]")
     if a.plan:
         return 0
 
     LOGS.mkdir(parents=True, exist_ok=True)
     only_jni = not a.all and not any(p.startswith(("core/phonon-core/", "core/Cargo.")) for p in paths)
-    jobs = {"cargo": lambda: cargo_tests(only_jni), "kotlin": kotlin, "maturin": maturin,
+    jobs = {"cargo": lambda: cargo_tests(only_jni), "kotlin": kotlin, "window": window, "maturin": maturin,
             "pytest": pytest, "margin": margin, "regress": regress}
     results: dict[str, dict] = {}
 

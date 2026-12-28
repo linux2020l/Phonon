@@ -6309,3 +6309,6 @@ The whole app in that copy, a link with pictures at twice the pace: Direct3D +15
 **Left**: why the driver or Windows does so (not ours); other adapters.
 **The blinking dot** (listening, on air): an endless animation drew the whole window 165 times a second. Ten steps a second (the author, 2026-12-28): the whole app listening to silence, OpenGL, the Storage screen 28.5 -> 6.2 % of a core,
 the Link screen 30.6 -> 5.3 %. Skiko has no drawing of a part of the window, so fewer frames is the only way.
+**A talk's memory** (`LinkTest.aLongTalkKeepsTheMemoryLevel`): 24 pictures of 2880 x 2160 out and 24 of 1440 x 1080 in, two stations in one process: alive outside Java 401 MB after the 6th, 409 after the 16th, 419 after the 24th (12 small
+pictures of each talk are kept on purpose), Java 9 MB. With a planted leak (a draft's transmitter never closed) 503, 705, 852. The first form of the test, a small picture and the whole of the process's memory, did not see that leak;
+its second, one look before and one after, failed a healthy program once (6.6 MB a picture for a limit of 6). Now the median of the slopes over 7 looks: 2.1 healthy, 25.4 with the leak. `app_memory.py` the same: the median step.

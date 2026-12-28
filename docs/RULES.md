@@ -72,13 +72,13 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | memory | `PHONON_HEAP=1` with `run` or `sim` (every step over 64 MB printed); `PHONON_NO_RX=1` for the transmitter's and channel's own share | as the run | no new large step; flat in time |
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length | longest feed well under a second |
 | long transmissions | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min | complete, bytes right, memory flat |
-| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `apps/`) | ~5-7 min | green |
+| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `apps/`) | ~7-9 min | green |
 | UI hunt (a UI change) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (from `apps/`; steps in `build/reports/monkey`) | ~3 min | OK in both windows |
 | Python on the core | `& $py -m pytest tests/test_core_checks.py tests/test_spec.py tests/test_measure.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~30 s | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
 | Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~2 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
 | dav1d updated (DECISIONS E8) | port `keep-partial.patch`, `& $py core/third_party/dav1d/build.py`, then `cargo test --release -p phonon-core --test av1` (README there) | ~3 min | the guard `keep_partial_patch_is_in` green: never ship dav1d without the patch |
-| the window's memory (a change of how it is drawn: Skiko / JVM options, Compose version, endless animation) | `& $py tools/app_memory.py` (from `python/`, after `createDistributable`) | ~1 min | OK: it does not grow |
+| the window's memory (a change of how it is drawn: Skiko / JVM options, Compose version, endless animation) | `& $py tools/app_memory.py` (from `python/`, after `createDistributable`; `verify` does both) | ~1 min | OK: it does not grow |
 | PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable -Pdev` then `& $py ../python/tools/make_shortcut.py --dev` (from `apps/`; "Phonon dev") | ~2 min | the installed app is the new one |
 
 The `verify` skill (`.claude/skills/verify`) picks and runs the rows a change needs (cargo,
