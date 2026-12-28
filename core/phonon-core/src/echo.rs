@@ -76,9 +76,11 @@ fn analytic(planner: &mut FftPlanner<f64>, x: &[f64]) -> Vec<Complex64> {
 /// With a frequency offset, each block is shifted on its own (its analytic signal, with
 /// ANALYTIC_PAD on both sides, times the offset's phase on the timeline).
 pub fn rebuild(modem: &OfdmModem, blocks: &[EchoBlock], n_out: usize, offset: i64, df: f64) -> Vec<f64> {
-    let mut x_hat = vec![0.0; n_out];
-    let mut planner = FftPlanner::new();
-    for b in blocks {
+    // each block's share (its first sample, the samples), several blocks at a time; added in the blocks' order, so that
+    // the rounding does not depend on the threads
+    let all: Vec<usize> = (0..blocks.len()).collect();
+    let shares = crate::segment::each_block(&all, |i, _| {
+        let b = &blocks[i];
         let x = modem.modulate_block(b.data);
         let r = b.ratio.unwrap_or(1.0);
         let c = x.len() as f64 / 2.0;
@@ -87,16 +89,13 @@ pub fn rebuild(modem: &OfdmModem, blocks: &[EchoBlock], n_out: usize, offset: i6
         let lo = ((t0 + c - c * r).floor() as i64 - 16).max(0);
         let hi = ((t0 + c + c * r).ceil() as i64 + 16).min(n_out as i64);
         if hi <= lo {
-            continue;
+            return (0, vec![]);
         }
         let pos: Vec<f64> = (lo..hi).map(|t| c + (t as f64 - t0 - c) / r).collect();
         let mut out = vec![0.0; pos.len()];
         read_sinc(&x, &pos, &SINC_WIN, &mut out);
         if df == 0.0 {
-            for (i, v) in out.into_iter().enumerate() {
-                x_hat[lo as usize + i] += v;
-            }
-            continue;
+            return (lo as usize, out);
         }
         // the recording still has the frequency offset the demodulator removes: this
         // block shifted by it, its analytic signal with room for its tails
@@ -105,12 +104,15 @@ pub fn rebuild(modem: &OfdmModem, blocks: &[EchoBlock], n_out: usize, offset: i6
         padded[(lo - lo_p) as usize..(hi - lo_p) as usize].copy_from_slice(&out);
         let n = padded.len().next_power_of_two();
         padded.resize(n, 0.0);
-        let a = analytic(&mut planner, &padded);
-        for (i, v) in a.iter().take((hi_p - lo_p) as usize).enumerate() {
-            let t = lo_p as usize + i;
-            let ph = 2.0 * PI * df * t as f64 / FS;
-            x_hat[t] += (v * Complex64::new(ph.cos(), ph.sin())).re;
-        }
+        let a = analytic(&mut FftPlanner::new(), &padded);
+        (lo_p as usize, a.iter().take((hi_p - lo_p) as usize).enumerate().map(|(i, v)| {
+            let ph = 2.0 * PI * df * (lo_p as usize + i) as f64 / FS;
+            (v * Complex64::new(ph.cos(), ph.sin())).re
+        }).collect())
+    });
+    let mut x_hat = vec![0.0; n_out];
+    for (at, share) in shares {
+        x_hat[at..].iter_mut().zip(&share).for_each(|(x, v)| *x += v);
     }
     x_hat
 }

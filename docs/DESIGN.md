@@ -152,6 +152,7 @@ How to read:
 | E92 | 12-27 | Can the receiver tell a movement, and what the link gains by it | the channel's speed of change in radians a second: no still block of 157 over 1.4, 67 of 68 from 10 cm/s on; the frames tell it too, less surely; with steps for movement 20 kB in 77 s for 164 (J15). An echo is not told |
 | E93 | 12-27 | The link when nothing comes of a burst, and its first step | a phone swung all the time: 21 kB in 572-601 s, before in hours or never; both sounding at once 1.3-1.6 times a session before, 0-0.03 now; air-qpsk from 9.9 dB on (J16) |
 | E94 | 12-28 | Where the PC app's 11.4 GB were | the window's Direct3D drawing, ~90 kB a frame, only in the program without a console; by OpenGL flat; the core flat at ~200 MB
+| E95 | 12-28 | Where the minutes of Stop go | the second pass over lost dense transmissions, block by block on one core; 4 at a time: 20.2 -> 11.6 s, results the same |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6312,3 +6313,19 @@ the Link screen 30.6 -> 5.3 %. Skiko has no drawing of a part of the window, so 
 **A talk's memory** (`LinkTest.aLongTalkKeepsTheMemoryLevel`): 24 pictures of 2880 x 2160 out and 24 of 1440 x 1080 in, two stations in one process: alive outside Java 401 MB after the 6th, 409 after the 16th, 419 after the 24th (12 small
 pictures of each talk are kept on purpose), Java 9 MB. With a planted leak (a draft's transmitter never closed) 503, 705, 852. The first form of the test, a small picture and the whole of the process's memory, did not see that leak;
 its second, one look before and one after, failed a healthy program once (6.6 MB a picture for a limit of 6). Now the median of the slopes over 7 looks: 2.1 healthy, 25.4 with the leak. `app_memory.py` the same: the median step.
+
+### E95 Where the minutes of Stop go
+
+2026-12-28. Run 65, the phone, 09:51:49 -> 09:53:51: Stop waited two minutes. The same recording (369 s, four dense transmissions lost whole, one in part) through that day's receiver (RX-61) on the PC, one recording at a time
+(`PHONON_PROFILE=1`): 91.7 s in all, **56.8 of them in 11 second passes**, none in the post-processing's windows (declined: too much was missing). README of the run named the thread "phonon-post"; not explained.
+Of a pass (15 blocks lost of 15): the channel prior 0.15 s, the audio without the pilot's delay 0.7, the rounds 0.3, the echo canceller twice 0.4-0.6 and the tries after it 0.3-0.6, each block by block on one core, with only the LDPC on all of them.
+The lost blocks do not need each other: now half of the cores and at most 4 take them (`segment::each_block`), the canceller's rebuild too; what they found is put together in the old order.
+
+| second passes, 4 of them, the present format | s |
+|---|---|
+| RX-69 before | 20.2 |
+| the tries side by side | 12.7 |
+| the canceller's rebuild too | **11.6** |
+
+Not 4 times: a demodulation takes 37 ms beside three others for 26 alone (memory), and the rounds go one by one, since two in vain end them. The results are the same, bit for bit in the counters: runs 65 and 66, 55 of 55. Not measured on a phone. Heap at most 142 MB
+in use, as before (a step 80 MB on top for 52).

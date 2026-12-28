@@ -6,6 +6,7 @@
 //! python-reference-last, python/phonon/pipeline.py, have the longer story).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use rustfft::num_complex::Complex64;
@@ -791,36 +792,77 @@ impl Rescue {
     }
 }
 
-/// Retry the given blocks (indices into done) on `audio` (index 0 = recording sample
-/// `offset`) with each channel prior in `tries`; codewords still lost are rescued.
-#[allow(clippy::too_many_arguments)]
-fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
-         tries: &[Option<&(Vec<Complex64>, Vec<f64>)>], df: f64, modem: &RxModem, p: &BlockParams,
-         image_id: u16, first_block: i64, rescue: &mut Rescue, clock_guess: Option<f64>) {
-    let _p = crate::profile::span(crate::profile::Stage::Retry);
-    for &i in which {
-        let x = &mut done[i];
-        if x.oks.iter().all(|&o| o) {
-            continue;
-        }
-        let ratio = x.ratio.or(clock_guess);
+/// `work` for each of the blocks `which`, several at a time, their results in the order of `which`. The lost blocks of a
+/// second pass do not need each other, and one after another a lost dense transmission held Stop for minutes on a phone
+/// (run 65). Half of the cores and at most 4: the sound, the screen and the live receiver want theirs. `work` is also
+/// given the threads its LDPC may use: all when the blocks go one by one.
+pub(crate) fn each_block<T: Send>(which: &[usize], work: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get() / 2).clamp(1, 4).min(which.len());
+    if threads < 2 {
+        return which.iter().map(|&i| work(i, 0)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
+        let run = || {
+            let mut mine = Vec::new();
+            while let Some((k, &i)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|k| Some((k, which.get(k)?))) {
+                mine.push((k, work(i, 1)));
+            }
+            mine
+        };
+        let hands: Vec<_> = (0..threads).map(|_| s.spawn(run)).collect();
+        hands.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    out.sort_by_key(|(k, _)| *k);
+    out.into_iter().map(|(_, t)| t).collect()
+}
+
+/// What the tries read of a pass, the same for all its blocks.
+struct Pass<'a> {
+    modem: &'a RxModem,
+    p: &'a BlockParams,
+    image_id: u16,
+    first_block: i64,
+}
+
+impl Pass<'_> {
+    /// Block `i` of done, `x`, on `audio` (index 0 = recording sample `offset`) with each channel prior in `tries`; the
+    /// codewords still lost (`oks`, marked as they come) into the rescue.
+    #[allow(clippy::too_many_arguments)]
+    fn retry(&self, audio: &[f64], offset: i64, i: usize, x: &DoneBlock, oks: &mut [bool], tries: &[Option<&(Vec<Complex64>, Vec<f64>)>],
+             df: f64, ratio: Option<f64>, rescue: &mut Rescue, threads: usize) {
+        let _p = crate::profile::span(crate::profile::Stage::Retry);
         for prior in tries {
-            let Ok(d) = modem.demodulate(audio, x.start - offset, p.block_bytes(), df, ratio, *prior) else { break };
-            let results = fec_decode_block(&d.llr, p, 0);
-            let b = first_block + x.blk as i64;
-            if n_ok(&results) > x.oks.iter().filter(|&&o| o).count() {
-                rescue.raw.push((b, d.data.clone()));
+            if oks.iter().all(|&o| o) {
+                break;
+            }
+            let Ok(d) = self.modem.demodulate(audio, x.start - offset, self.p.block_bytes(), df, ratio, *prior) else { break };
+            let results = fec_decode_block(&d.llr, self.p, threads);
+            if n_ok(&results) > oks.iter().filter(|&&o| o).count() {
+                rescue.raw.push((self.first_block + x.blk as i64, d.data.clone()));
             }
             // only codewords still lost are added: a try never replaces one that decoded
             for (j, (message, n_fixed)) in results.into_iter().enumerate() {
-                if !x.oks[j] && RxState::codeword_usable(message.as_deref(), p, image_id) {
-                    x.oks[j] = true;
+                if !oks[j] && RxState::codeword_usable(message.as_deref(), self.p, self.image_id) {
+                    oks[j] = true;
                     rescue.codewords.push((i, j, message.unwrap(), n_fixed));
                 }
             }
-            if x.oks.iter().all(|&o| o) {
-                break;
-            }
+        }
+    }
+
+    /// `tries` for each of the blocks `which` (several at a time), then their results into done and the rescue in order.
+    fn blocks(&self, done: &mut [DoneBlock], which: &[usize], rescue: &mut Rescue,
+              tries: impl Fn(usize, &DoneBlock, &mut Vec<bool>, &mut Rescue, usize) + Sync) {
+        let found = each_block(which, |i, threads| {
+            let (mut oks, mut mine) = (done[i].oks.clone(), Rescue::default());
+            tries(i, &done[i], &mut oks, &mut mine, threads);
+            (oks, mine)
+        });
+        for (&i, (oks, mine)) in which.iter().zip(found) {
+            done[i].oks = oks;
+            rescue.codewords.extend(mine.codewords);
+            rescue.raw.extend(mine.raw);
         }
     }
 }
@@ -863,24 +905,27 @@ pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block:
     let tries: Vec<Option<&(Vec<Complex64>, Vec<f64>)>> =
         if residual.abs() >= MIN_RESIDUAL_HZ { vec![None, Some(&prior)] } else { vec![Some(&prior)] };
     let dfr = df + residual;
-    retry(samples, 0, done, &failed, &tries, dfr, modem, p, image_id, first_block, &mut rescue, clock_guess);
+    let pass = Pass { modem, p, image_id, first_block };
+    pass.blocks(done, &failed, &mut rescue, |i, x, oks, out, threads|
+        pass.retry(samples, 0, i, x, oks, &tries, dfr, x.ratio.or(clock_guess), out, threads));
     failed.retain(|&i| !all_ok(&done[i]));
     // Still lost: the block's audio with a straight delay, then with a still one, instead of the pilot's
     // (DECISIONS B36). In a room the echoes turn the pilot's phase too, and the delay read from it moves
     // the whole band by what only 7 kHz saw. The channel prior and the block's clock are of the audio
     // as it was: not used.
     if let Some(again) = again {
-        for &i in &failed {
-            let from = done[i].start - AROUND_BLOCK;
-            let to = done[i].start + block_samples as i64 + AROUND_BLOCK;
-            let ratio = done[i].ratio.take();
+        pass.blocks(done, &failed, &mut rescue, |i, x, oks, out, threads| {
+            let from = x.start - AROUND_BLOCK;
+            let to = x.start + block_samples as i64 + AROUND_BLOCK;
             for still in [false, true] {
-                if let (false, Some(x)) = (all_ok(&done[i]), again.read(from, to, still)) {
-                    retry(&x, from, done, &[i], &[None], df, modem, p, image_id, first_block, &mut rescue, None);
+                if oks.iter().all(|&o| o) {
+                    break;
+                }
+                if let Some(audio) = again.read(from, to, still) {
+                    pass.retry(&audio, from, i, x, oks, &[None], df, None, out, threads);
                 }
             }
-            done[i].ratio = ratio;
-        }
+        });
         failed.retain(|&i| !all_ok(&done[i]));
     }
     let RxModem::Ofdm(ofdm) = modem else { return rescue };
@@ -930,15 +975,18 @@ pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block:
         let eb: Vec<EchoBlock> = blocks.iter()
             .map(|(s, r, d, t)| EchoBlock { start: *s, ratio: *r, data: d, timing_offset: *t }).collect();
         let Some((off, audio)) = echo::cancel(samples, &eb, ofdm, block_samples, df) else { break };
-        retry(&audio, off, done, &failed, &tries2, dfr, modem, p, image_id, first_block, &mut rescue, clock_guess);
+        pass.blocks(done, &failed, &mut rescue, |i, x, oks, out, threads|
+            pass.retry(&audio, off, i, x, oks, &tries2, dfr, x.ratio.or(clock_guess), out, threads));
         failed.retain(|&i| !all_ok(&done[i]));
         if failed.is_empty() || it == ECHO_ITERATIONS - 1 {
             break;
         }
-        for b in blocks.iter_mut() {
-            if let Ok(d) = modem.demodulate(&audio, b.0 - off, p.block_bytes(), dfr, b.1, None) {
-                (b.2, b.3) = (d.data, d.timing_offset);
-            }
+        let all: Vec<usize> = (0..blocks.len()).collect();
+        let read = each_block(&all, |k, _| {
+            modem.demodulate(&audio, blocks[k].0 - off, p.block_bytes(), dfr, blocks[k].1, None).ok().map(|d| (d.data, d.timing_offset))
+        });
+        for (b, d) in blocks.iter_mut().zip(read) {
+            if let Some(d) = d { (b.2, b.3) = d; }
         }
     }
     rescue
@@ -950,6 +998,19 @@ mod tests {
     use crate::channel::{Channel, ChannelParams, Rng};
     use crate::packet::CODEC_WEBP;
     use crate::tx::{transmit_objects, TxParams};
+
+    /// The blocks of a second pass come back in their order whatever thread took them, each once.
+    #[test]
+    fn blocks_side_by_side_keep_their_order() {
+        for n in [0, 1, 3, 40] {
+            let which: Vec<usize> = (0..n).map(|i| 7 * i).collect();
+            let out = each_block(&which, |i, _| {
+                std::thread::sleep(std::time::Duration::from_micros((i * 37 % 11) as u64 * 100));
+                i
+            });
+            assert_eq!(out, which);
+        }
+    }
 
     /// Two blocks whose timing a room moved by 6 samples say 126 ppm. Without a clock error the third block is read
     /// without them; with a real one of 126 ppm (the same two points) it is read with them.
