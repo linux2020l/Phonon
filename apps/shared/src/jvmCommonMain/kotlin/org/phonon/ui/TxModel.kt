@@ -309,7 +309,7 @@ object TxModel {
 
     /** Not in the lists, though the core sends and receives them (the author, 2026-12-28; DECISIONS I13): the ultra-room ones
      *  are faster and pass a room's echo where these lose everything; ultra-move-bpsk is slower than ultra-bpsk and bears less. */
-    internal val NOT_OFFERED = setOf("ultra-64qam", "ultra-256qam", "ultra-1024qam", "ultra-move-bpsk")
+    internal val NOT_OFFERED = setOf("ultra-64qam", "ultra-256qam", "ultra-1024qam", "ultra-4096qam", "ultra-move-bpsk")
 
     /** Our modems (by raw bit rate, fastest first) and the 40 SSTV modes, by family. */
     val modems: List<ModemChoice> by lazy {

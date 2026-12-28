@@ -47,7 +47,7 @@ and the radio makes reception much more reliable and the whole thing easier to u
 
 ## Highlights
 
-- **Fast.** Up to 141 kbit/s raw (`air-4096qam`); ~53 kbit/s measured live from a laptop
+- **Fast.** Up to 137 kbit/s raw (`air-4096qam`); ~53 kbit/s measured live from a laptop
   speaker to a phone. A 640x480 picture takes about 7 s on `air-64qam`.
 - **Robust.** Own OFDM and FSK modems, LDPC with soft decisions, interleaving and a fountain
   code: any large enough share of the packets rebuilds the picture, lost pieces do not
@@ -80,7 +80,7 @@ and the radio makes reception much more reliable and the whole thing easier to u
 |---|---|---|---|
 | radio / distance | `fsk4`, `narrow-bpsk` / `qpsk` / `16qam` | 0.5 - 5.5 kbit/s | FM / SSB radios, noise, a phone far away |
 | room | `room-bpsk` / `qpsk` / `16qam` | 2.5 - 10 kbit/s | speaker -> microphone across a room with echoes |
-| air | `air-bpsk` ... `air-4096qam` | 12 - 141 kbit/s | the phone next to the speaker |
+| air | `air-bpsk` ... `air-4096qam` | 12 - 137 kbit/s | the phone next to the speaker |
 | ultra | `ultra-bpsk` ... `ultra-256qam` | 1.6 - 13 kbit/s | 17.4 - 20.4 kHz, nearly inaudible, short range |
 
 Plus an analog picture mode that degrades gracefully like SSTV, and experimental neural

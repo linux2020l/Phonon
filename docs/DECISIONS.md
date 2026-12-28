@@ -70,6 +70,7 @@ replaced (text kept at the end).
 | B39 | All the slow OFDM with symbols of 160 ms: a hand may move the phone | experimental | 2026-12-27 |
 | B40 | ultra-room-fsk16, hopping, in ultra-fsk16's place | experimental | 2026-12-27 |
 | B41 | air is what wide-room was; air's old shape inside the densest modems only | experimental | 2026-12-27 |
+| B42 | 4096QAM with the long symbol: air-4096qam, ultra-room-4096qam | experimental | 2026-12-28 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1034,6 +1035,15 @@ air-4096qam, air-1024qam-lo64, the analog and the neural pictures; and in the ai
 **Why**: nearly the same speed and 1-5 dB better at 1-3 m; live (runs 54, 57) wide-room-16qam came where air-16qam lost everything. One family less to choose from.
 **Price**: a phone in a hand, 1-9 dB worse (B33). Here, 34 dB: 16QAM gets 162 of 288 codewords at once, 75 % and more before; the files still came whole, 3 of 3. QPSK 215 of 216. For movement: room-move, room-firm (B38).
 **Evidence**: DESIGN's entries of B33 and B34; `receptions.rs` (`a_late_echo_in_the_room_modems`, `a_phone_in_a_hand`). air-bpsk with the new symbol is only simulated.
+
+### B42. 4096QAM with the long symbol (2026-12-28, the author)
+**Decision** (TX-37 / RX-70): air-4096qam takes air's shape (160 + 45 ms; id 22 stays, no compatibility); a new ultra-room-4096qam (id 56) with blocks of 16 codewords; ultra-4096qam leaves the app's lists (I13), the core keeps it.
+Of air's old shape only air-1024qam-lo64 is left among the modems (not measured), and the analog and neural pictures and the air header.
+**Why** (DESIGN E97, simulated): in six rooms with echoes, at rest, the short symbol lost everything at 42 dB (air 96 % even at 50); the long one 18 % (air) and 17 % (ultra): 4 and 5 rooms of 6 without a loss.
+**Price**: air 0.25 dB without an echo and 2 % of speed; ultra none, and 9 % faster.
+**Blocks of 16**: 4, ultra's default, are 2 symbols of this shape: at the same speed three rooms of 4 lost most, with 16 (8 symbols, air's rule) one. An error burst costs a longer block (1.6 s for 0.4).
+**Rejected**: a switch Usual / Echo: the old shape wins nowhere by more than that 0.25 dB.
+**Open**: live. air needs ~38 dB; room-4096qam was dropped once, no room gave it. Half a millimetre of movement is too much for either.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
@@ -2269,7 +2279,7 @@ The usual one is the fastest that bears somebody walking between the devices; th
 
 ### I13. The ultrasonic list: the long symbol, and the short one as "Movement" (2026-12-28, the author)
 **Decision**: ultra-64qam, -256qam and -1024qam leave the app's lists for their ultra-room twins; 16QAM, QPSK and BPSK are a row each with a switch, Usual (ultra-room) and Movement (plain ultra); ultra-move-bpsk leaves them too.
-ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam stays: it has no twin.
+ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam left the same day, for ultra-room-4096qam (B42).
 **Why** (DESIGN E96, simulated): in a room's echoes plain 256 and 1024QAM lose everything even at rest, the room ones 0 and 5 %; at 16QAM and below a hand's movement takes more from the long symbol. ultra-move-bpsk lost more in movement than ultra-bpsk, and is a third slower.
 **Cost**: without an echo the room ones need 0.4 dB more at 64QAM, 1.4 at 256, 1.3 at 1024; 9 % faster.
 **What does not change**: ids, the core, the link (it had the room ones already): a transmission of any of them is received. Only `TxModel.NOT_OFFERED` hides them.

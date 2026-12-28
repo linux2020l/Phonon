@@ -275,6 +275,7 @@
   "ultra-room-1024qam": "ultra",
   "ultra-room-16qam": "ultra",
   "ultra-room-256qam": "ultra",
+  "ultra-room-4096qam": "ultra",
   "ultra-room-64qam": "ultra",
   "ultra-room-bpsk": "ultra",
   "ultra-room-qpsk": "ultra"

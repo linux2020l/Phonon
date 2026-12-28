@@ -141,7 +141,7 @@ class ModemFoldersTest {
             // ultrasound: the long symbol for the echo, the short one for movement; the denser ones have one kind
             val ultra = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:ultra" })
             assertEquals(listOf("16qam", "qpsk", "bpsk").map { listOf("ultra-room-$it", "ultra-$it") }, ultra.filter { it.modes.isNotEmpty() }.map { x -> x.modes.map { it.first } })
-            val dense = listOf("ultra-room-1024qam", "ultra-room-256qam", "ultra-room-64qam")
+            val dense = listOf("ultra-room-4096qam", "ultra-room-1024qam", "ultra-room-256qam", "ultra-room-64qam")
             assertEquals(dense, ultra.map { it.modem.id }.filter { it in dense })
             assertTrue(t.modems.none { it.id in t.NOT_OFFERED })
             // (they are the core's still: another device may send them)

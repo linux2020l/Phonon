@@ -227,7 +227,7 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
      To compare: ldpc12, more pilots or shorter symbols, a better receiver, air-qpsk as the default.
   3. A modem for a swung phone (0.2-0.4 m/s) between room-qpsk-x3 (50 bytes/s) and steps 8, 9 of the link (they do not pass it): a low band, since the shift grows with the frequency.
   4. The strip's colours: by something an echo does not spoil (the decoder's iterations?).
-  5. Plain ultra OFDM replaced by the ultra-room modems in the lists: done for 64QAM and denser; 16QAM and below keep it as "Movement", ultra-move-bpsk is out (DECISIONS I13). Live check left.
+  5. Plain ultra OFDM replaced by the ultra-room modems in the lists: done for 64QAM and denser; 16QAM and below keep it as "Movement", ultra-move-bpsk is out (DECISIONS I13). Live check left. Next to measure: longer blocks for ultra-room-256qam and -1024qam, which 4096qam gained much by (DESIGN E97); air-1024qam-lo64 with the long symbol.
   6. A frame "wait, still decoding, N s", for slow devices (the author): only as the answer to an ask, when the partner surely listens (the author: at the edge of the SNR a lost one must not set both talking).
   7. The PC app held 11.4 GB after a link: found and cured (DECISIONS I11, DESIGN E94); the blinking dot draws 10 times a second, not 165. Left: the processor's load of it on the phone, and the window by OpenGL seen by eye.
   8. A picture in the link that lost packets showed nothing new until it was whole: it grows on now (DECISIONS J17, LINK-4.2; live check left). Low: the Receive screen names the modem late when they change fast.
@@ -528,7 +528,7 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   passes. If wide-room is as good as air at every density, air-* goes and its tab is joined with "close range".
   - **Movement breaks them all** (open, the author: separately): an even speed stretches the whole sound, and the receiver could measure that within a block and take it
     back (no change on air): first. Paths that move differently cannot be put right so: denser pilots or a shorter symbol, both cost speed.
-  - Peaks: 4096qam needs more than our clipping leaves (33 dB); no room passed it: dropped.
+  - Peaks: 4096qam needs more than our clipping leaves (33 dB); no room passed it: dropped. Back since 2026-12-28 in air and ultra-room (DECISIONS B42), to be tried live.
   - To check with it: the single blocks lost in runs 56 and 57.
 
   **Added to the link 2026-12-26** (the author's wishes of the day before; to be tried live):

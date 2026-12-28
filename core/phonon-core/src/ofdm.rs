@@ -162,7 +162,7 @@ pub fn profile(name: &str) -> Option<Profile> {
         // name and place, DECISIONS B41): the old shape's speed, and 1-5 dB better than it at 1-3 m; in a hand 1-9 dB worse
         "air" => Profile { name: "air", band_hz: (300.0, 20000.0), cp: 2160, backoff: 144,
                            fft_size: 7680, min_block_symbols: 8, ..base },
-        // air's old shape: the air header, the analog and neural pictures and the densest modems (DENSEST), which have no
+        // air's old shape: the air header, the analog and neural pictures and the uneven modem (DENSEST), which has no
         // measured twin of the new one
         "air80" => Profile { name: "air80", band_hz: (300.0, 20000.0), cp: 960, backoff: 96,
                            fft_size: 3840, min_block_symbols: 8, early_backoff: Some(480), ..base },
@@ -260,10 +260,10 @@ impl Modulation {
 }
 
 /// The air modems of air's old shape (DECISIONS B41).
-pub const DENSEST: [&str; 2] = ["air-4096qam", "air-1024qam-lo64"];
+pub const DENSEST: [&str; 1] = ["air-1024qam-lo64"];
 
 /// "air-16qam" -> ("air", "16qam"); some profiles have a "-" in their own name:
-/// "ultra-room-qpsk" -> ("ultra-room", "qpsk"), the densest air modems keep its old shape: "air-4096qam" -> ("air80", "4096qam"). None: no "-" (fsk4).
+/// "ultra-room-qpsk" -> ("ultra-room", "qpsk"), DENSEST keeps air's old shape: "air-1024qam-lo64" -> "air80". None: no "-" (fsk4).
 pub fn split_name(modem: &str) -> Option<(&str, &str)> {
     if DENSEST.contains(&modem) {
         return Some(("air80", &modem["air-".len()..]));

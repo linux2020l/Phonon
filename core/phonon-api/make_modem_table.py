@@ -29,7 +29,7 @@ DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'r
            'ultra-1024qam', 'ultra-4096qam',
            'fsk16', 'fsk64', 'fsk256', 'ultra-room-fsk16', 'ultra-fsk64', 'ultra-fsk256',
            'room-fsk64', 'room-fsk256', 'ultra-room-fsk64',
-           'ultra-room-bpsk', 'ultra-room-qpsk', 'ultra-room-16qam', 'ultra-room-64qam', 'ultra-room-256qam', 'ultra-room-1024qam',
+           'ultra-room-bpsk', 'ultra-room-qpsk', 'ultra-room-16qam', 'ultra-room-64qam', 'ultra-room-256qam', 'ultra-room-1024qam', 'ultra-room-4096qam',
            'room-qpsk-x23', 'room-qpsk-x11', 'room-qpsk-x6', 'room-qpsk-x3', 'ultra-qpsk-x21', 'ultra-qpsk-x11', 'ultra-qpsk-x5', 'ultra-qpsk-x3']
 ANALOG = ['air-analog']
 DESCRIPTIONS = {
@@ -57,6 +57,7 @@ DESCRIPTIONS = {
     'ultra-room-64qam': 'OFDM 64QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
     'ultra-room-256qam': 'OFDM 256QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
     'ultra-room-1024qam': 'OFDM 1024QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
+    'ultra-room-4096qam': 'OFDM 4096QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms',
     'room-move-qpsk': 'OFDM QPSK (room, for movement), 1364 carriers x 12.5 Hz, 800-18000 Hz, prefix 30 ms, every 2nd cell a pilot; each codeword in its own part of the band',
     'room-firm-qpsk': 'OFDM QPSK (room, for movement), 490 carriers x 12.5 Hz, 800-6913 Hz, prefix 30 ms, every 2nd cell a pilot',
     'ultra-move-bpsk': 'OFDM BPSK (ultra, for movement), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms, every 2nd cell a pilot, no Doppler tone',
@@ -71,7 +72,7 @@ DESCRIPTIONS = {
     'air-64qam': 'OFDM 64QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
     'air-256qam': 'OFDM 256QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
     'air-1024qam': 'OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
-    'air-4096qam': 'OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-4096qam': 'OFDM 4096QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
     'ultra-bpsk': 'OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
     'ultra-qpsk': 'OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
     'ultra-16qam': 'OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
@@ -97,7 +98,7 @@ HINTS = {
     'ultra-qpsk-x11': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~100 bit/s of a file; a block lasts 8 s; the devices must not move (walking: FSK)',
     'ultra-qpsk-x5': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~200 bit/s of a file; a block lasts 4 s; the devices must not move (walking: FSK)',
     'ultra-qpsk-x3': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~400 bit/s of a file; a block lasts 2 s; the devices must not move (walking: FSK)',
-    'air-4096qam': 'EXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, with a raw BER of 1 % from the DAC limit alone: cable first',
+    'air-4096qam': "EXPERIMENTAL: the fastest, needs ~38 dB (~40 with an echo): the phone at the speaker or a cable, both still, half a millimetre is too much; this shape measured in simulation only",
     'air-1024qam-lo64': "EXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): 5 % slower, with the shorter symbol air had until 2026-12-27; not tested live yet",
     'air-bpsk': 'EXPERIMENTAL: 2.7 times the speed of room-bpsk at 1-3 m; keep the phone still; measured in simulation only',
     'air-qpsk': "EXPERIMENTAL (this build only): 2.7 times room-qpsk's speed at 1-3 m; keep the phone still; measured in simulation only",
@@ -128,6 +129,7 @@ HINTS = {
     'ultra-room-64qam': "EXPERIMENTAL: the fastest near ultrasound in a room at 2-3 m; hold the phone still (simulated on measured rooms); not tested live yet",
     'ultra-room-256qam': "EXPERIMENTAL: near ultrasound, 1.3 times ultra-room-64qam's speed for 4.5 dB more; close, both still; measured in simulation only",
     'ultra-room-1024qam': "EXPERIMENTAL: near ultrasound, 1.7 times ultra-room-64qam's speed for 8 dB more; the phone at the speaker, both still; measured in simulation only",
+    'ultra-room-4096qam': "EXPERIMENTAL: the fastest near ultrasound, needs ~30 dB at 19 kHz, passes a room's echo; both still; measured in simulation only",
     'ultra-bpsk': 'EXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram',
     'ultra-qpsk': "EXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed",
     'ultra-16qam': 'EXPERIMENTAL: near ultrasound, close range, hold the phone still',

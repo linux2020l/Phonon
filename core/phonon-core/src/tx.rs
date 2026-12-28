@@ -51,7 +51,7 @@ fn more_robust_base(base: &str) -> &str {
         "ultra-4096qam" => "ultra-1024qam", "ultra-1024qam" => "ultra-256qam",
         "ultra-256qam" => "ultra-64qam", "ultra-64qam" => "ultra-16qam", "ultra-16qam" => "ultra-qpsk",
         "ultra-qpsk" => "ultra-bpsk", "ultra-bpsk" => "ultra-bpsk",
-        "ultra-room-1024qam" => "ultra-room-256qam", "ultra-room-256qam" => "ultra-room-64qam", "ultra-room-64qam" => "ultra-room-16qam", "ultra-room-16qam" => "ultra-room-qpsk", "ultra-room-qpsk" => "ultra-room-bpsk",
+        "ultra-room-4096qam" => "ultra-room-1024qam", "ultra-room-1024qam" => "ultra-room-256qam", "ultra-room-256qam" => "ultra-room-64qam", "ultra-room-64qam" => "ultra-room-16qam", "ultra-room-16qam" => "ultra-room-qpsk", "ultra-room-qpsk" => "ultra-room-bpsk",
         "ultra-room-bpsk" => "ultra-room-bpsk",
         other => other,
     }
@@ -88,7 +88,7 @@ pub fn default_repair(modem: &str) -> f64 {
         0.1
     } else if base.starts_with("room-move-") {
         0.3 // (a hand at 10 cm/s takes the codewords of the high part of the band, about 1 in 5)
-    } else if ofdm::DENSEST.contains(&base) || base.starts_with("ultra") { 0.2 } else { 0.1 }
+    } else if ofdm::DENSEST.contains(&base) || base == "air-4096qam" || base.starts_with("ultra") { 0.2 } else { 0.1 }
 }
 
 /// The transmission settings.
@@ -251,12 +251,16 @@ impl TxParams {
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
     /// profile's default_depth (narrow 8, others 4; FSK 4), or the smallest DEPTH_STEPS value whose
     /// block lasts min_block_symbols symbols when the profile has one (air, room). ultra-room-1024qam: 5, as
-    /// many symbols as 4 take, so a quarter faster (with 4 it was no faster than 256QAM).
+    /// many symbols as 4 take, so a quarter faster (with 4 it was no faster than 256QAM); ultra-room-4096qam: 16, a block of 8
+    /// symbols as air's (with 4, 2 symbols, it lost three rooms with an echo of 4 where it loses one: DESIGN E97).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
         let need = m.profile.min_block_symbols;
         if self.modem == "ultra-room-1024qam" {
             return 5;
+        }
+        if self.modem == "ultra-room-4096qam" {
+            return 16;
         }
         if need == 0 {
             return m.profile.default_depth;
@@ -798,6 +802,15 @@ mod tests {
             assert_eq!(d(m), 4, "{m}");
         }
         assert_eq!(d("air-1024qam-lo64"), 48); // (air's old shape)
+        assert_eq!(d("ultra-room-1024qam"), 5);
+        for m in ["air-4096qam", "ultra-room-4096qam"] {
+            let p = TxParams::new(m, None, None, None).unwrap();
+            let super::RxModem::Ofdm(o) = p.modem_obj() else { panic!("{m}") };
+            assert_eq!(o.profile.fft_size, 7680, "{m}: the long symbol (DECISIONS B42)");
+            // (air's bits of 8 symbols do not fit the largest depth there is)
+            assert!(p.depth == 64 || p.block_samples() >= 8 * o.profile.symbol(), "{m}");
+            assert_eq!(p.repair_fraction, 0.2, "{m}");
+        }
         // the least step of at least 7 symbols and a bit (codewords of 2040 bits; data cells x bits a symbol):
         // room 940, 1880; air 5210, 9384, 14076
         for (m, bits) in [("room-bpsk", 940), ("room-qpsk", 1880), ("air-qpsk", 5210), ("air-16qam", 9384), ("air-64qam", 14076)] {

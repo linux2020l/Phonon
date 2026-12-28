@@ -154,6 +154,7 @@ How to read:
 | E94 | 12-28 | Where the PC app's 11.4 GB were | the window's Direct3D drawing, ~90 kB a frame, only in the program without a console; by OpenGL flat; the core flat at ~200 MB
 | E95 | 12-28 | Where the minutes of Stop go | the second pass over lost dense transmissions, block by block on one core; 4 at a time: 20.2 -> 11.6 s, results the same |
 | E96 | 12-28 | ultra against ultra-room, by density | dense: only the long symbol passes a room's echo; 16QAM and below: the short one bears movement better |
+| E97 | 12-28 | 4096QAM with the long symbol | passes most rooms with an echo at rest, where the short one passes none; blocks of 16 codewords for ultra |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6353,3 +6354,22 @@ in use, as before (a step 80 MB on top for 52).
 
 ultra-move-bpsk: 0 at 7 mm, 7 at 13.5, 21 at 3 cm, where ultra-bpsk and ultra-room-bpsk lost nothing. The difference at qpsk is one room of six.
 Until this day `hand_rooms` had its receiver without the ultrasonic band and showed 100 % for every ultra modem, and a block that was never found counted for nothing.
+
+### E97 4096QAM with the long symbol
+
+2026-12-28. The question (the author): is it worth it for the echo? `margin db`, 10 % of the codewords lost, dB in 3 kHz; `hand_rooms`, 6 rooms, codewords lost:
+
+| | air, 80 + 20 ms | air, 160 + 45 | ultra, 40 + 16 | ultra, 160 + 45, blocks of 4 | the same, of 16 |
+|---|---|---|---|---|---|
+| still | 37.3 | 37.5 | 28.7 | 29.7 | **28.75** |
+| one near echo | 39.7 | 39.6 | 30.7 | 31.9 | **30.3** |
+| rooms, 36 dB | 100 % | 100 % | 100 % | 48 % | **17 %** |
+| rooms, 42 dB | 100 | **18** | 100 | 40 | **17** |
+| rooms, 50 dB | 96 | **16** | 100 | 38 | |
+| bit/s in the blocks | 83456 | 81420 | 11643 | 12722 | 12722 |
+
+The 17 % of ultra are one room, lost whole at every SNR; the others lose nothing from 33 dB on. air needs 40-42 dB in a room.
+Swinging by 0.5 mm: air 42 % at 45 dB, ultra 72 % at 42; by 1 mm 54 and 100 %. For devices that lie still.
+
+The block (ultra, 5 rooms, 31 / 33 / 36 dB): 6 codewords 55 / 45 / 21 %, 12: 47 / 28 / 14, 16: 21 / 20 / 20; in 4 rooms 4: 100 / 83 / 72, 8: 56 / 25 / 25. The same speed but for 5, whose third symbol is half empty.
+The other dense ultra-room modems keep blocks of 4 and 5 (2-4 symbols): not measured with more.

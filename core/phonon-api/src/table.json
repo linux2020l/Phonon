@@ -7,7 +7,7 @@
   ],
   [
    "air-4096qam",
-   "air-4096qam  (140.8 kbit/s, ~4 s/4 kB)"
+   "air-4096qam  (137.3 kbit/s, ~4 s/4 kB)"
   ],
   [
    "air-1024qam",
@@ -28,6 +28,10 @@
   [
    "narrow-4096qam",
    "narrow-4096qam  (18.8 kbit/s, ~5 s/4 kB)"
+  ],
+  [
+   "ultra-room-4096qam",
+   "ultra-room-4096qam  (21.1 kbit/s, ~6 s/4 kB)"
   ],
   [
    "narrow-1024qam",
@@ -241,8 +245,8 @@
   },
   "air-4096qam": {
    "analog": false,
-   "description": "OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 64, repair 20%\nEXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, with a raw BER of 1 % from the DAC limit alone: cable first"
+   "description": "OFDM 4096QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
+   "info": "OFDM 4096QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 20%\nEXPERIMENTAL: the fastest, needs ~38 dB (~40 with an echo): the phone at the speaker or a cable, both still, half a millimetre is too much; this shape measured in simulation only"
   },
   "air-64qam": {
    "analog": false,
@@ -464,6 +468,11 @@
    "description": "OFDM 256QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
    "info": "OFDM 256QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc23, ultra header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, 1.3 times ultra-room-64qam's speed for 4.5 dB more; close, both still; measured in simulation only"
   },
+  "ultra-room-4096qam": {
+   "analog": false,
+   "description": "OFDM 4096QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
+   "info": "OFDM 4096QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc23, ultra header, depth 16, repair 20%\nEXPERIMENTAL: the fastest near ultrasound, needs ~30 dB at 19 kHz, passes a room's echo; both still; measured in simulation only"
+  },
   "ultra-room-64qam": {
    "analog": false,
    "description": "OFDM 64QAM (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms",
@@ -490,6 +499,6 @@
    "info": "OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
   }
  },
- "rx_version": "RX-69",
- "tx_version": "TX-36"
+ "rx_version": "RX-70",
+ "tx_version": "TX-37"
 }
