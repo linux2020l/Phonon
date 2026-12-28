@@ -117,7 +117,7 @@ private fun ChannelVerdict() {
     val sig = LocalSignal.current
     val t = TxModel
     val order = t.modems.map { it.id }
-    val modems = r.modems.map { Triple(it.id, it.margin, it.eff) }
+    val modems = r.modems.filter { it.id !in t.NOT_OFFERED }.map { Triple(it.id, it.margin, it.eff) }
     // fastest = the highest net data rate (overhead aside: a small picture's airtime is all
     // preamble and header); the rates come with the report, so the list is never re-sorted
     fun speed(id: String) = ChannelModel.rates[id]?.let { -it } ?: (1e9 + order.indexOf(id).let { i -> if (i < 0) 999 else i })

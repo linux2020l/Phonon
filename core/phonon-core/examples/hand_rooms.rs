@@ -10,7 +10,8 @@ use ic::tx::{transmit_objects, TxParams};
 const SR: usize = 48_000;
 const LEVEL: f64 = 0.03;
 
-fn transmission(modem: &str, bytes: usize) -> Vec<f64> {
+/// The sound, and the codewords in it (a block that nobody finds is lost too).
+fn transmission(modem: &str, bytes: usize) -> (Vec<f64>, usize) {
     let raw = Layout { mode: ic::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
     let p = TxParams::new(modem, None, None, Some(0.0)).unwrap();
     let mut r = Rng::new(7);
@@ -21,11 +22,11 @@ fn transmission(modem: &str, bytes: usize) -> Vec<f64> {
     let mut x = vec![0.0; SR];
     x.extend(sig.iter().map(|v| v * g));
     x.extend(vec![0.0; 2 * SR]);
-    x
+    (x, tl.len() * p.depth)
 }
 
 fn hear(x: &[f64]) -> (usize, usize) {
-    let mut rx = StreamReceiver::new(true, false, None);
+    let mut rx = StreamReceiver::new(true, true, None);
     rx.set_wait(true);
     let (mut ok, mut all) = (0, 0);
     let mut take = |rx: &mut StreamReceiver| for e in rx.take_events() {
@@ -46,14 +47,14 @@ fn main() {
     let (rooms, swing): (u64, f64) = (a[0].parse().unwrap(), a[1].parse::<f64>().unwrap() / 100.0);
     for m in a[2..].chunks(2) {
         // (about 10 s of blocks)
-        let x = &transmission(&m[0], if m[0].starts_with("narrow") { 1_500 } else if m[0].contains("16qam") { 8_000 } else { 4_000 });
+        let (x, sent) = &transmission(&m[0], if m[0].starts_with("narrow") { 1_500 } else if m[0].contains("16qam") { 8_000 } else { 4_000 });
         for snr in m[1].split(',').map(|v| v.parse::<f64>().unwrap()) {
             let lost: Vec<f64> = std::thread::scope(|s| {
                 let t: Vec<_> = (1..=rooms).map(|seed| s.spawn(move || {
                     let h = hand_in_a_room(x, swing, seed);
                     let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: LEVEL * LEVEL, clock_ppm: 30.0, seed: 90 + seed, ..Default::default() }, &h);
                     let (ok, all) = hear(&y);
-                    100.0 * (1.0 - ok as f64 / all.max(1) as f64)
+                    100.0 * (1.0 - ok as f64 / (*sent).max(all) as f64)
                 })).collect();
                 t.into_iter().map(|t| t.join().unwrap()).collect()
             });

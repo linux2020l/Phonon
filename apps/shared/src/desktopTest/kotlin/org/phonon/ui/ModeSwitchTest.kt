@@ -10,8 +10,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -32,7 +34,14 @@ class ModeSwitchTest {
                 img.encodeToData()!!.use { File(dir, "$name$i.png").writeBytes(it.bytes) } }
     }
 
-    private fun check(name: String, w: Int, h: Int, open: ComposeUiTest.() -> Unit, screen: @Composable () -> Unit) = runComposeUiTest {
+    /** The first switch of the list (ultrasound has three), which can be below the edge of it. */
+    private fun ComposeUiTest.press(mode: String) {
+        val n = onAllNodesWithText(mode)[0]
+        n.performScrollTo()
+        n.performClick()
+    }
+
+    private fun check(name: String, w: Int, h: Int, open: ComposeUiTest.() -> Unit, opened: String = "ch:room", usual: String = "air-qpsk", move: String = "room-move-qpsk", screen: @Composable () -> Unit) = runComposeUiTest {
         val t = TxModel
         val (modem, family, folder) = Triple(t.modem, t.family, t.openedFolder)
         val lang = Lang.code
@@ -40,22 +49,22 @@ class ModeSwitchTest {
             Lang.code = "uk"
             t.content = "text"
             t.family = "digital"
-            t.modem = "air-qpsk"
-            t.openedFolder = "ch:room"
+            t.modem = usual
+            t.openedFolder = opened
             setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 Box(Modifier.size(w.dp, h.dp)) { PhononTheme(true) { screen() } } } }
             waitForIdle()
             open()
             waitForIdle()
             shot(name + "_usual")
-            onNodeWithText("Рух").performClick()
+            press("Рух")
             waitForIdle()
-            assertEquals("room-move-qpsk", t.modem)
-            if (name == "pc") {
+            assertEquals(move, t.modem)
+            if (name != "phone") {
                 shot(name + "_move")
-                onNodeWithText("Звичайний").performClick()
+                press("Звичайний")
                 waitForIdle()
-                assertEquals("air-qpsk", t.modem)
+                assertEquals(usual, t.modem)
             }
         } finally {
             t.modem = modem; t.family = family; t.openedFolder = folder; t.content = "picture"
@@ -64,6 +73,8 @@ class ModeSwitchTest {
     }
 
     @Test fun pc() = check("pc", 1400, 900, {}) { TransmitDesktop() }
+
+    @Test fun ultrasound() = check("ultra", 1400, 900, {}, "ch:ultra", "ultra-room-16qam", "ultra-16qam") { TransmitDesktop() }
 
     @Test fun phone() = check("phone", 412, 900, { onNodeWithText("МОДЕМ").performClick() }) { CompactUi { TransmitPhone() } }
 }

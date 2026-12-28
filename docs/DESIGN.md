@@ -153,6 +153,7 @@ How to read:
 | E93 | 12-27 | The link when nothing comes of a burst, and its first step | a phone swung all the time: 21 kB in 572-601 s, before in hours or never; both sounding at once 1.3-1.6 times a session before, 0-0.03 now; air-qpsk from 9.9 dB on (J16) |
 | E94 | 12-28 | Where the PC app's 11.4 GB were | the window's Direct3D drawing, ~90 kB a frame, only in the program without a console; by OpenGL flat; the core flat at ~200 MB
 | E95 | 12-28 | Where the minutes of Stop go | the second pass over lost dense transmissions, block by block on one core; 4 at a time: 20.2 -> 11.6 s, results the same |
+| E96 | 12-28 | ultra against ultra-room, by density | dense: only the long symbol passes a room's echo; 16QAM and below: the short one bears movement better |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6329,3 +6330,26 @@ The lost blocks do not need each other: now half of the cores and at most 4 take
 
 Not 4 times: a demodulation takes 37 ms beside three others for 26 alone (memory), and the rounds go one by one, since two in vain end them. The results are the same, bit for bit in the counters: runs 65 and 66, 55 of 55. Not measured on a phone. Heap at most 142 MB
 in use, as before (a step 80 MB on top for 52).
+
+### E96 ultra against ultra-room, by density
+
+2026-12-28. TX-36, RX-69. `margin db`, 10 % of the codewords lost, dB in 3 kHz, ultra / ultra-room:
+
+| | 16qam | 64qam | 256qam | 1024qam |
+|---|---|---|---|---|
+| still | 9.8 / 9.9 | 15.1 / 15.5 | 19.4 / 20.8 | 23.9 / 25.2 |
+| one near echo | 11.6 / 11.7 | 17.2 / 17.3 | 21.4 / 23.0 | 25.8 / 26.8 |
+
+`hand_rooms`: the rooms of `channel::hand_in_a_room`, the phone swinging once a second by so much, codewords lost in % (4 rooms, in the last two columns 6; 34 dB, 1024qam 40, qpsk 20, bpsk 15), ultra / ultra-room:
+
+| | 0 | 1 mm | 3 mm | 7 mm | 13.5 mm |
+|---|---|---|---|---|---|
+| bpsk | | | | 0 / 2 | 0 / 0 |
+| qpsk | | | | 2 / 15 | 0 / 8 |
+| 16qam | 0 / 0 | 0 / 0 | 0 / 0 | 17 / 62 | 33 / 97 |
+| 64qam | 0 / 0 | 1 / 0 | 35 / 21 | | |
+| 256qam | 96 / 0 | 100 / 21 | 100 / 96 | | |
+| 1024qam | 100 / 5 | 100 / 61 | 100 / 100 | | |
+
+ultra-move-bpsk: 0 at 7 mm, 7 at 13.5, 21 at 3 cm, where ultra-bpsk and ultra-room-bpsk lost nothing. The difference at qpsk is one room of six.
+Until this day `hand_rooms` had its receiver without the ultrasonic band and showed 100 % for every ultra modem, and a block that was never found counted for nothing.

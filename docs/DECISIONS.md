@@ -2265,6 +2265,15 @@ The usual one is the fastest that bears somebody walking between the devices; th
 **Why** (the author): the settings are a choice within a modem, not modems of their own. Run 66, somebody walking: air-qpsk 94 of 96 codewords, room-qpsk 48 of 48, air-16qam 0 of 144.
 **What does not change**: the names and ids on air, in the settings, the favourites and the recent row. 16QAM and denser have no such settings: none is made yet.
 **Evidence**: `ModemFoldersTest.theSettingsOfAModemAreOneRow`, `ModeSwitchTest`.
+**2026-12-28**: ultra-move-bpsk is no longer a setting: I13.
+
+### I13. The ultrasonic list: the long symbol, and the short one as "Movement" (2026-12-28, the author)
+**Decision**: ultra-64qam, -256qam and -1024qam leave the app's lists for their ultra-room twins; 16QAM, QPSK and BPSK are a row each with a switch, Usual (ultra-room) and Movement (plain ultra); ultra-move-bpsk leaves them too.
+ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam stays: it has no twin.
+**Why** (DESIGN E96, simulated): in a room's echoes plain 256 and 1024QAM lose everything even at rest, the room ones 0 and 5 %; at 16QAM and below a hand's movement takes more from the long symbol. ultra-move-bpsk lost more in movement than ultra-bpsk, and is a third slower.
+**Cost**: without an echo the room ones need 0.4 dB more at 64QAM, 1.4 at 256, 1.3 at 1024; 9 % faster.
+**What does not change**: ids, the core, the link (it had the room ones already): a transmission of any of them is received. Only `TxModel.NOT_OFFERED` hides them.
+**Evidence**: `ModemFoldersTest`, `ModeSwitchTest.ultrasound`. Not tried live.
 
 ## J. The two-way link (2026-12-25, experimental)
 

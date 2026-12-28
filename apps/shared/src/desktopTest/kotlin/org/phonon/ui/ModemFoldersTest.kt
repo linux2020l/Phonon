@@ -30,7 +30,7 @@ class ModemFoldersTest {
     fun channelFoldersInTheAgreedOrderWithTheirDefaults() {
         val fs = t.folders("digital", Settings())!!
         assertEquals(listOf("ch:radio", "ch:room", "ch:close", "ch:ultra"), fs.map { it.key })
-        assertEquals(listOf("narrow-bpsk", "air-qpsk", "air-16qam", "ultra-bpsk"), fs.map { it.chosen.id })
+        assertEquals(listOf("narrow-bpsk", "air-qpsk", "air-16qam", "ultra-room-bpsk"), fs.map { it.chosen.id })
         val radio = fs[0].modems.map { it.id }
         assertEquals("narrow-4096qam", radio.first())          // fastest first
         // every FSK in Radio (the author, 2026-12-17), slower than its OFDM: one block at the end,
@@ -138,8 +138,14 @@ class ModemFoldersTest {
             // hidden ones leave the switch; one alone needs none
             val one = t.rows(room(Settings(hidden = setOf("air-qpsk", "room-move-qpsk", "room-qpsk")))).first { it.modem.id == "room-firm-qpsk" }
             assertTrue(one.modes.isEmpty())
-            val ultra = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:ultra" }).single { it.modes.isNotEmpty() }
-            assertEquals(listOf("ultra-room-bpsk", "ultra-move-bpsk"), ultra.modes.map { it.first })
+            // ultrasound: the long symbol for the echo, the short one for movement; the denser ones have one kind
+            val ultra = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:ultra" })
+            assertEquals(listOf("16qam", "qpsk", "bpsk").map { listOf("ultra-room-$it", "ultra-$it") }, ultra.filter { it.modes.isNotEmpty() }.map { x -> x.modes.map { it.first } })
+            val dense = listOf("ultra-room-1024qam", "ultra-room-256qam", "ultra-room-64qam")
+            assertEquals(dense, ultra.map { it.modem.id }.filter { it in dense })
+            assertTrue(t.modems.none { it.id in t.NOT_OFFERED })
+            // (they are the core's still: another device may send them)
+            assertTrue(org.phonon.app.CoreModems.choices().map { it.first }.containsAll(t.NOT_OFFERED))
             // the folder a modem has left: its default, not its densest
             assertEquals("air-16qam", t.folders("digital", Settings(folderModems = mapOf("ch:close" to "air-qpsk")))!!.first { it.key == "ch:close" }.chosen.id)
         } finally { t.modem = modem }
@@ -171,14 +177,15 @@ class ModemFoldersTest {
         assertEquals("Room FSK64", name(ch, "ch:ultra", "ultra-room-fsk64"))
         assertEquals("Ultra room FSK64", name(mod, "mod:FSK", "ultra-room-fsk64"))
         assertEquals("ultra-room-FSK64", t.modems.first { it.id == "ultra-room-fsk64" }.listName)
-        assertEquals("QPSK room", name(ch, "ch:ultra", "ultra-room-qpsk"))
-        assertEquals("Ultra room", name(mod, "mod:QPSK", "ultra-room-qpsk"))
+        assertEquals("QPSK", name(ch, "ch:ultra", "ultra-room-qpsk"))
+        assertEquals("Ultra", name(mod, "mod:QPSK", "ultra-room-qpsk"))
+        assertEquals("Ultra", name(mod, "mod:64QAM", "ultra-room-64qam"))
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
         assertEquals("Room · Echo", name(mod, "mod:QPSK", "room-qpsk"))
         assertEquals("Room", name(mod, "mod:QPSK", "air-qpsk"))
         assertEquals("Air", name(mod, "mod:64QAM", "air-64qam"))
         assertEquals("Room · Movement", name(mod, "mod:QPSK", "room-move-qpsk"))
-        assertEquals("BPSK room · Movement", name(ch, "ch:ultra", "ultra-move-bpsk"))
+        assertEquals("BPSK · Movement", name(ch, "ch:ultra", "ultra-bpsk"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))
         assertEquals("Air", name(mod, "mod:Analog", "air-analog"))
         // the slow FSK's raw rate in bit/s (the label's "0.062 kbit/s" would read "0.1")
