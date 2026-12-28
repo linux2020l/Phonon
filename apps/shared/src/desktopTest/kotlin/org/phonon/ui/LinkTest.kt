@@ -607,7 +607,10 @@ class LinkTest : RxRig() {
         repeat(60) { mic.give(ByteArray(2 * TICK)) }
         until("the call") { LinkModel.sending }
         // (a line: the clock, the seconds of sound heard, the words)
-        val said = File(home, "links").listFiles()!!.single().readLines().first { "say call" in it }.split(Regex("\\s+"))[1].toDouble()
+        // (written after `sending` is set: waited for, the test read an empty log now and then)
+        fun line() = File(home, "links").listFiles().orEmpty().singleOrNull()?.readLines()?.firstOrNull { "say call" in it }
+        until("its line") { line() != null }
+        val said = line()!!.split(Regex("\\s+"))[1].toDouble()
         assertTrue(said > 5.0, "$said s")
     }
 

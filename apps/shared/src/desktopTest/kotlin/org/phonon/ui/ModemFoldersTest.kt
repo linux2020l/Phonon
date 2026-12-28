@@ -162,7 +162,7 @@ class ModemFoldersTest {
         assertEquals("Ultra FSK64", name(mod, "mod:FSK", "ultra-fsk64"))
         assertEquals("ultra-room-FSK16", t.modems.first { it.id == "ultra-room-fsk16" }.listName)
         // the core takes no other error correction for them: the screens must not offer one
-        for (id in listOf("fsk16", "ultra-fsk64", "room-fsk256", "ultra-room-fsk16", "ultra-room-fsk64")) assertTrue(t.fecFixed(id), id)
+        for (id in listOf("fsk16", "ultra-fsk64", "room-fsk256", "ultra-room-fsk16", "ultra-room-fsk64", "room-qpsk-x3", "ultra-qpsk-x21")) assertTrue(t.fecFixed(id), id)
         assertTrue(!t.fecFixed("fsk4") && !t.fecFixed("room-qpsk"))
         assertEquals("FSK64", name(ch, "ch:room", "room-fsk64"))
         assertEquals("Room FSK256", name(mod, "mod:FSK", "room-fsk256"))

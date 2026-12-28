@@ -585,8 +585,7 @@ object TxModel {
      *  1/2) and block length, and the core refuses any other (it said "unknown modem or FEC"
      *  when the author chose one: 2026-12-20). The screens grey both choices out; the build
      *  sends "auto" whatever was chosen for another modem. */
-    fun fecFixed(id: String = modem): Boolean = MFSK_ID.matches(id)
-    private val MFSK_ID = Regex("(ultra-)?(room-)?fsk(16|64|256)")
+    fun fecFixed(id: String = modem): Boolean = isRepeated(id) || id != "fsk4" && isFsk(id)
 
     /** The error correction list: "auto" names what it picks for the chosen modem (the
      *  author, 2026-12-20: "auto" alone did not say). */

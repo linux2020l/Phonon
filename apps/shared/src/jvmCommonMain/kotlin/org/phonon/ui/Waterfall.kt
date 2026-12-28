@@ -43,9 +43,9 @@ const val FAILED_HOLD_NS = 20_000_000_000L
  *  last block (its header says "last") comes BEFORE the transmission's end, and a short
  *  text is a single such block, so its band counts; OFDM's postamble is the header repeated
  *  AFTER the end and must not zoom again. M-FSK = the header's modem (its summary starts
- *  with the name) is fsk16 / fsk64 / fsk256, or their ultra-* and room-* variants. */
+ *  with the name) is fsk16 / fsk64 / fsk256, or their ultra-* and room-* variants; QPSK ×N comes in such blocks too. */
 fun postambleZooms(header: String?): Boolean =
-    header?.substringBefore(',')?.trim()?.matches(Regex("(ultra-)?((room-)?fsk(16|64|256)|slow\\d+)")) == true
+    header?.substringBefore(',')?.trim()?.let { TxModel.isRepeated(it) || it != "fsk4" && TxModel.isFsk(it) } == true
 
 /**
  * The waterfall (ROADMAP 21): the spectrum of what the input hears, newest row on top,
