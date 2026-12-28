@@ -604,7 +604,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   and better data (snapshot 23); a model trained down to 0 dB; neural modems' live test and
   speed on the phone; a "repeats" setting (2-4x, +3 dB per doubling).
 - **air-hi / eXtreme**: bit loading by the measured band, 16384QAM in 5-12 kHz (snapshot 18);
-  earlier and simpler: air-4096qam with sparser edges.
+  earlier and simpler: air-4096qam with sparser edges. Agreed (the author, 2026-12-28): an experimental modem for an
+  ideal channel (the microphone at the speaker, a cable). Run 67 there: SNR 40-50 dB up to 14 kHz, 33-37 at 17-20, the
+  echo -31 dB after 10 ms; 84 kbit/s with 4096QAM ldpc(7/8); 150-180 looks possible (an estimate).
+- **The second pass at once, block by block** (agreed, the author, 2026-12-28; a timing on the phone first): it saves most of
+  what movement breaks, but runs at the end of a transmission; a block's soft rounds take 0.03-0.17 s on the PC.
+- **The two-way link's steps by the shown SNR** (B44): its thresholds measured again on the new scale.
 - **Try harder** after Stop (moved out of 1.0 by the author 2026-12-04): deep
   post-processing of the saved audio on request or automatically. A plain batch pass over
   the saved audio wins nothing over the live receiver (measured 2026-11-29, 20 live

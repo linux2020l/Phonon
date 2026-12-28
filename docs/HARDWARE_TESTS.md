@@ -352,6 +352,26 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 67 (2026-12-28 20:00-22:08): dense modems near, room-move-16qam, a hand and what is behind the microphone (TX-38 / RX-71)
+
+The laptop's left speaker -> the S23+. Files, recordings, scripts: `out/hwtest/run67/` (not in git).
+
+| | what | result |
+|---|---|---|
+| A | the phone on the laptop, 50 % | 9 of 9, air-4096qam 3 of 3; noise in hand 12 dB (4096QAM), 18 (1024QAM, lo64) |
+| D, E | the microphone at the speaker, 20 and 50 % | 9 of 9; the fastest: 4096QAM with ldpc(7/8), 84 kbit/s |
+| B, H | the far corner, lying, nobody walks | air-qpsk, air-16qam whole; room-move-16qam half its codewords (B) |
+| F | the same, somebody walks fast | air-qpsk whole by the last pass only, the rest lost |
+| G | the same, a gentle walk | air-qpsk, room-qpsk, room-move-qpsk whole; air-16qam lost |
+| I | 1 m, in a hand, the microphone to the BODY | air-qpsk, air-16qam (by the second pass) whole; room-move-16qam lost |
+| L | the same signal, the microphone to the LAPTOP | 6 of 6, no codeword lost |
+| J, K | as I; air-qpsk with a pilot in every 6th, 4th, 3rd cell | all whole; 1 in 3 against 1 in 6: +0.02, -0.03, +0.06 of information a bit (K): 1 in 6 stays |
+
+1. **Where the microphone points matters more than the modem.** In I the known signal shows two arrivals (`paths.py`): the direct sound, still, and ~0.5 ms later, 9 cm behind the phone, the body's reflection, as strong or stronger, moving with the breath. Together they make fades every ~2 kHz that wander: the moving stripes on the waterfall. In L the reflection is not seen, the level is 4-6 dB higher.
+2. The LDPC works at its limit: 2/3 needs 0.70-0.71 of information a bit and got 0.715-0.736 in the far corner. What looked like a margin was the SNR shown, blind to the fades (DECISIONS B44).
+3. What saves air-qpsk in F is the second pass and its soft rounds (92 of 96 codewords lost at first, then 21, then 0). They run only at the end of a transmission.
+4. Open: air-qpsk's points are 5-6 dB worse than air-16qam's in the same channel. Its stronger clipping explains about 4 at rest; in the moving hand some 5 dB have no explanation.
+
 ### Run 66 (2026-12-27 20:35-22:01): a room; still, held, somebody walking, the phone swung; the first link of LINK-4.0 (TX-36 / RX-68)
 
 The laptop's left speaker -> the S23+, the far end of the room if not said otherwise. Files, recordings, scripts: `out/hwtest/run66/` (not in git). Codewords received of sent:

@@ -259,6 +259,9 @@ pub struct ConstellationView {
     pub bpc: usize,
     pub snr_db: Option<f64>,
     pub points: Vec<i16>,
+    /// how much the decoder trusts each point, 0 .. 255 (base64 in JSON): the view draws the weak ones pale
+    #[serde(serialize_with = "b64")]
+    pub trust: Vec<u8>,
     /// an M-FSK block's symbol map (no points then); None for the other modems
     pub symbols: Option<SymbolMapView>,
 }
@@ -928,7 +931,7 @@ impl RxApp {
                         self.live_map = None;
                         let symbols = view.symbols.map(|m| SymbolMapView { tones: m.tones, symbols: m.sent.len(), levels: m.levels, sent: m.sent,
                                                                                picked: m.picked, arrays: m.arrays });
-                        self.constellation = ConstellationView { modem, bpc: view.bpc, snr_db, points: view.points, symbols };
+                        self.constellation = ConstellationView { modem, bpc: view.bpc, snr_db: view.snr_db.or(snr_db), points: view.points, trust: view.trust, symbols };
                         RxEvent::Block {}
                     }
                 }

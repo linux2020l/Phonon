@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.border
@@ -87,6 +88,20 @@ internal fun PointsPanel(modifier: Modifier, colours: String) {
     Constellation(RxModel.constellation, modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, LocalSignal.current.scopeLine, RoundedCornerShape(10.dp)), colours)
 }
 
+/** Point numbers by how bright they are drawn, faintest first (a few draw calls a block, not one a point). */
+internal const val SHADES = 5
+
+/**
+ * The [n] points of a block sorted into [SHADES] by the decoder's trust in them: a carrier in an
+ * echo's fade throws its points far out, and drawn like the others they hid the grid the decoder
+ * reads well (the author, 2026-12-28). No [trust] given: all bright.
+ */
+internal fun shades(n: Int, trust: ByteArray): List<List<Int>> {
+    val by = List(SHADES) { ArrayList<Int>() }
+    for (i in 0 until n) by[trust.getOrNull(i)?.let { (it.toInt() and 255) * SHADES / 256 } ?: (SHADES - 1)] += i
+    return by
+}
+
 /** The ideal grid, the block before (pale) and the newest one (bright). */
 @Composable
 private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, colours: String) {
@@ -99,6 +114,8 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, c
                 Modifier.align(Alignment.Center), fontSize = 12.sp, color = sig.scopeFg, textAlign = TextAlign.Center)
             return@Box
         }
+        // (sorted once a block, not at every drawing)
+        val sorted = remember(blocks) { blocks.map { shades(it.points.size / 2, it.trustBytes()) } }
         Canvas(Modifier.fillMaxSize()) {
             val levels = 1 shl maxOf(1, c.bpc / 2)
             val half = minOf(size.width, size.height) / 2
@@ -118,8 +135,10 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, c
             }
             for ((i, b) in blocks.withIndex().reversed()) {
                 val p = b.points
-                drawPoints(List(p.size / 2) { at(p[2 * it].toFloat(), p[2 * it + 1].toFloat()) }, PointMode.Points,
-                    sig.phosphor, 1.5.dp.toPx(), StrokeCap.Round, alpha = if (i == 0) 0.9f else 0.25f)
+                for ((shade, of) in sorted[i].withIndex()) if (of.isNotEmpty())
+                    drawPoints(of.map { at(p[2 * it].toFloat(), p[2 * it + 1].toFloat()) }, PointMode.Points,
+                        sig.phosphor, 1.5.dp.toPx(), StrokeCap.Round,
+                        alpha = (if (i == 0) 0.9f else 0.25f) * (0.1f + 0.9f * shade / (SHADES - 1)))
             }
         }
         Text(modulationOf(c.modem) + (c.snrDb?.let { String.format(Locale.US, "\n%.1f dB", it) } ?: ""),

@@ -181,6 +181,7 @@ class CoreContractTest {
         // the last block's points
         val points = txAnswer(ConstellationView.serializer(), signed.points, ConstellationView())
         assertTrue(points.modem == "air-16qam" && points.bpc == 4 && points.points.size in 2..4096, points.toString())
+        assertEquals(points.points.size / 2, points.trustBytes().size, "a trust for every point")
 
         // the file card: complete + signed, locked, wrong passphrase
         val fileKeys = mutableSetOf<String>()

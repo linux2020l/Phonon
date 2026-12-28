@@ -38,6 +38,14 @@ class ConstellationTest {
         assertEquals(emptyList(), withNewest(two, ConstellationView("fsk4")))
     }
 
+    /** The points the decoder hardly trusts are the faint ones; with no trust told all are bright. */
+    @Test
+    fun weakPointsAreFaint() {
+        assertEquals(listOf(listOf(0), emptyList(), listOf(2), emptyList(), listOf(1, 3)),
+            shades(4, byteArrayOf(0, 255.toByte(), 128.toByte(), 210.toByte())))
+        assertEquals(listOf(0, 1, 2), shades(3, ByteArray(0)).last())
+    }
+
     /** A small M-FSK block: 16 symbols of 16 tones, an array at 0, two symbols picked wrong. */
     private fun mfskView(): ConstellationView {
         val n = 16; val m = 16

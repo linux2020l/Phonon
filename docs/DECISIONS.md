@@ -1055,7 +1055,14 @@ Of air's old shape only air-1024qam-lo64 is left among the modems (until B43), a
 **Why**: (1) at rest in rooms with echoes 24 dB 21 -> 3 % lost, 28 dB 22 -> 6 %, the same speed or 3 % more. (2) at rest 38 dB 63 -> 0 %, for 2.4 % of the speed. (3) 40 % faster than air-qpsk in the blocks, about 20 with its 30 % of repair, and nothing lost up to 7 mm of swing.
 **Price**: (1) in movement a little more is lost (0.1 cm at 34 dB 36 -> 47 %). (3) at 3 cm it loses 28 % where air-qpsk loses 8: for a hand, not for a walk. (4) one more try for a block that failed.
 **Rejected**: room-move-16qam with ldpc12: air-qpsk's speed and strength, for a stronger signal.
-**Open**: live. If room-move-16qam does not beat air-qpsk there, it goes (the author).
+**Live** (run 67): room-move-16qam did not beat air-qpsk far away, still or walked past, nor air-16qam in a hand at 1 m. It stays (the author): the case where it alone passes is not found yet.
+
+### B44. The SNR shown counts the fades (2026-12-28, the author)
+**Decision** (RX-72): the screen's SNR and the constellation's are those of an EVEN channel that would bring the decoder as much (`ofdm_rx::even_snr_db`): the noise found from the points themselves, then the exponential mean over them (EESM). The mark of what a modem needs has its own table on this scale (`rx_status::shown_need_db`). A point is drawn as bright as the decoder trusts it. Uneven modems (lo64) have their measured SNR limited by the points' scatter too, as the even ones always had.
+**Why**: the number was the middle carrier's by the pilots' plain average. In an echo it said 13 dB where the code had 10; with a phone in a hand -5 where it had 8; for lo64 265 dB. Checked against the points really sent (run 67, 110 blocks): within about 1 dB (1.3 at the most), the old one up to 14 off. At 8.2-8.6 dB (16QAM needs 8.6) 29-81 % of air-16qam's codewords passed, at 8.8-9.2 94-100 %.
+**Price**: some milliseconds a block. The number is lower than before in a room: it is not a loss.
+**Rejected**: the mean SNR (a few strong carriers hide the faded ones).
+**Open**: the receiver's own choices and the two-way link's steps keep the old `snr_db`: their thresholds were measured with it. In a moving hand it is far too low there, so the link can choose too slow a modem.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

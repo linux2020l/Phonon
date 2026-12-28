@@ -105,19 +105,29 @@ pub struct Constellation {
     /// re, im, re, im ...; 1000 = the outermost ideal point, so the ideal grid is
     /// 2^(bpc / 2) even steps from -1000 to 1000 on both axes (BPSK: +-1000, 0)
     pub points: Vec<i16>,
+    /// how much the decoder trusts each point: 255 = at least the block's middle one, less in a fade
+    pub trust: Vec<u8>,
+    /// the SNR of an even channel that would carry as much ([`even_snr_db`]): the number to show. The receiver and
+    /// the two-way link keep [`DemodResult::snr_db`], which their thresholds were measured with
+    pub snr_db: Option<f64>,
     /// an M-FSK block's symbol map instead of points (mfsk::SymbolMap)
     pub symbols: Option<crate::mfsk::SymbolMap>,
 }
 
 impl Constellation {
-    /// Evenly picked points of modulation `m`; `which`: their indices in `z`.
-    fn of(m: &Modulation, z: &[Complex64], which: &[usize]) -> Constellation {
+    /// Evenly picked points of modulation `m`; `which`: their indices in `z` and in the soft bits' `weights`.
+    fn of(m: &Modulation, z: &[Complex64], weights: &[f64], which: &[usize]) -> Constellation {
         let outer = m.scale * m.pam.as_ref().map_or(1.0, |(l, _)| l.len() as f64 - 1.0);
         let n = which.len().min(VIEW_POINTS);
         // (a float -> i16 cast saturates: a wild point lands on the edge, NaN on 0)
         let milli = |v: f64| (v / outer * 1000.0) as i16;
-        let points = (0..n).map(|i| z[which[i * which.len() / n]]).flat_map(|c| [milli(c.re), milli(c.im)]).collect();
-        Constellation { bpc: m.bpc, points, symbols: None }
+        let picked: Vec<usize> = (0..n).map(|i| which[i * which.len() / n]).collect();
+        let points = picked.iter().map(|&i| z[i]).flat_map(|c| [milli(c.re), milli(c.im)]).collect();
+        let w: Vec<f64> = picked.iter().map(|&i| weights[i]).collect();
+        let middle = median(&w).max(1e-30);
+        let u: Vec<f64> = w.iter().map(|v| v / middle).collect();
+        let zs: Vec<Complex64> = picked.iter().map(|&i| z[i] / m.scale).collect();
+        Constellation { bpc: m.bpc, points, trust: u.iter().map(|v| (v * 255.0) as u8).collect(), snr_db: even_snr_db(m, &zs, &u), symbols: None }
     }
 }
 
@@ -796,6 +806,20 @@ impl OfdmModem {
                 snr_db = Some(snr.min(dd_snr_db(m, &zu, &cu, nc)));
             }
         } else {
+            // The same limit as above, each carrier against its own points: with two pilots a carrier in a block the
+            // channel passes through both, nothing is left over, and the pilots alone said 265 dB (run 67).
+            if let Some(snr) = snr_db {
+                let mut per: Vec<f64> = Vec::new();
+                for (c, m) in self.classes.iter().enumerate() {
+                    let used: Vec<usize> = (0..z.len()).filter(|&i| weights[i] > 0.0 && self.carrier_class[pos_car[i]] == c).collect();
+                    let zu: Vec<Complex64> = used.iter().map(|&i| z[i]).collect();
+                    let cu: Vec<usize> = used.iter().map(|&i| pos_car[i]).collect();
+                    per.extend(dd_snr_by_carrier(m, &zu, &cu, nc));
+                }
+                if !per.is_empty() {
+                    snr_db = Some(snr.min(10.0 * median(&per).max(1e-30).log10()));
+                }
+            }
             // classes per data position; bits fill the positions in order
             let cls: Vec<usize> = pos_car.iter().map(|&j| self.carrier_class[j]).collect();
             bpc_pos = cls.iter().map(|&c| self.classes[c].bpc).collect();
@@ -845,7 +869,7 @@ impl OfdmModem {
         let shown = (0..self.classes.len()).max_by_key(|&c| carriers_of(c)).unwrap_or(0);
         let which: Vec<usize> = (0..z.len())
             .filter(|&i| weights[i] > 0.0 && self.carrier_class[pos_car[i]] == shown).collect();
-        let view = Constellation::of(&self.classes[shown], &z, &which);
+        let view = Constellation::of(&self.classes[shown], &z, &weights, &which);
         bits.truncate(nb);
         llr.truncate(nb);
         let scr = Self::scrambler(n_bytes);
@@ -907,12 +931,66 @@ fn demap_points(m: &Modulation, z: &[Complex64], w: &[f64]) -> (Vec<u8>, Vec<f64
     }
 }
 
+/// The SNR (Es/N0, dB) of an even channel that would bring the decoder as much as these points do (run 67: the middle
+/// carrier's SNR said 13 dB where an echo's fades left the code 10, and -5 for a phone in a hand that had 8).
+/// `z`: points in level steps; `u`: their weights, the noise of a point being c / u. Nothing sent is known: c is the
+/// likeliest one (EM over the levels), then the exponential mean of the points' SNRs (EESM, as LTE receivers report it):
+/// a strong point cannot make up for a faded one. Display only.
+fn even_snr_db(m: &Modulation, z: &[Complex64], u: &[f64]) -> Option<f64> {
+    const ROUNDS: usize = 12;
+    const POINTS: usize = 1024;
+    // a click or a whistle counts at most as this many times the usual noise
+    const WILD: f64 = 20.0;
+    // fitted on fading channels against the information the soft bits carry (HARDWARE_TESTS run 67)
+    let beta = match m.bpc { 1 => 1.0, 2 => 2.0, 4 => 8.0, 6 => 28.0, 8 => 100.0, 10 => 350.0, _ => 1250.0 };
+    let levels: &[f64] = m.pam.as_ref().map_or(&[-1.0, 1.0], |(l, _)| l);
+    let axes = if m.pam.is_some() { 2 } else { 1 };
+    let energy = axes as f64 * levels.iter().map(|l| l * l).sum::<f64>() / levels.len() as f64;
+    let n = z.len().min(POINTS);
+    let cells: Vec<(Complex64, f64)> = (0..n).map(|i| i * z.len() / n).map(|i| (z[i], u[i])).filter(|(_, u)| *u > 0.0).collect();
+    if cells.is_empty() {
+        return None;
+    }
+    let near = |x: f64| levels.iter().map(|l| (x - l).powi(2)).fold(f64::INFINITY, f64::min);
+    // (the noise of one axis is half of c / u; BPSK has only one)
+    let scatter = |c: f64| cells.iter().map(|(z, u)| {
+        let axis = |x: f64| {
+            let nearest = near(x);
+            let (mut sum, mut all) = (0.0, 0.0);
+            for l in levels {
+                let d = (x - l).powi(2);
+                let p = (-(d - nearest) * u / c).exp();
+                (sum, all) = (sum + p * d, all + p);
+            }
+            sum / all
+        };
+        let d = if axes == 2 { axis(z.re) + axis(z.im) } else { 2.0 * axis(z.re) };
+        (d * u).min(WILD * c)
+    }).sum::<f64>() / cells.len() as f64;
+    // (from the nearest levels' noise, too small if anything, up: from above the search stands still, a dense grid under
+    // wide noise looks the same whatever its width)
+    let first: Vec<f64> = cells.iter().map(|(z, u)| (near(z.re) + near(if axes == 2 { z.im } else { z.re })) * u).collect();
+    let mut c = (median(&first) / std::f64::consts::LN_2).max(1e-9);
+    for _ in 0..ROUNDS {
+        c = scatter(c).max(1e-9);
+    }
+    let faded = cells.iter().map(|(_, u)| (-energy * u / c / beta).exp()).sum::<f64>() / cells.len() as f64;
+    // (all points far above beta: the mean underflows, the weakest one decides)
+    let snr = if faded > 1e-300 { -beta * faded.ln() } else { energy / c * cells.iter().map(|x| x.1).fold(f64::INFINITY, f64::min) };
+    Some(10.0 * snr.max(1e-3).log10()).filter(|v| v.is_finite())
+}
+
 /// SNR from the data points' scatter around the nearest constellation point: per carrier,
 /// median over the carriers.
 fn dd_snr_db(m: &Modulation, z: &[Complex64], carrier: &[usize], nc: usize) -> f64 {
     if z.is_empty() {
         return f64::INFINITY;
     }
+    10.0 * median(&dd_snr_by_carrier(m, z, carrier, nc)).log10()
+}
+
+/// [`dd_snr_db`]'s ratios, linear, one for every carrier with points.
+fn dd_snr_by_carrier(m: &Modulation, z: &[Complex64], carrier: &[usize], nc: usize) -> Vec<f64> {
     let bpsk_levels = [-1.0, 1.0];
     let levels: &[f64] = match &m.pam {
         Some((l, _)) => l,
@@ -939,8 +1017,7 @@ fn dd_snr_db(m: &Modulation, z: &[Complex64], carrier: &[usize], nc: usize) -> f
         cnt[j] += 1.0;
         err[j] += (zs - r).norm_sqr();
     }
-    let per: Vec<f64> = (0..nc).filter(|&j| cnt[j] > 0.0).map(|j| err[j] / cnt[j]).collect();
-    10.0 * (energy / median(&per).max(1e-30)).log10()
+    (0..nc).filter(|&j| cnt[j] > 0.0).map(|j| energy / (err[j] / cnt[j]).max(1e-30)).collect()
 }
 
 #[cfg(test)]
@@ -1001,6 +1078,8 @@ mod tests {
             // is checked here.
             let r = loopback(&modem);
             assert!(r.snr_db.unwrap() > 12.0, "{name}: snr {:?}", r.snr_db); // PAPR clipping noise
+            // (run 67: 265 dB, from pilots that leave no residual)
+            assert!(r.snr_db.unwrap() < 60.0 && r.view.snr_db.unwrap() < 60.0, "{name}: {:?}, shown {:?}", r.snr_db, r.view.snr_db);
         }
     }
 
@@ -1030,6 +1109,31 @@ mod tests {
                 .map(|p| if bpc == 1 { off(p[0]).max((p[1] as f64).abs()) } else { off(p[0]).max(off(p[1])) }).collect();
             d.sort_by(f64::total_cmp);
             assert!(d[d.len() / 2] < step / 4.0, "{name}: median distance {} of a step {step}", d[d.len() / 2]);
+        }
+    }
+
+    /// The SNR to show: an even channel's own; in fades that of the even channel with the same information (worked out
+    /// apart, run 67's fit), not the middle point's.
+    #[test]
+    fn the_shown_snr_counts_the_fades() {
+        // (the mean SNR; the even channel's with the same information per bit in Rayleigh fades, by numpy apart from this code)
+        let mut rng = crate::channel::Rng::new(3);
+        for (name, db, even) in [("air-qpsk", 5.0, 2.4), ("air-16qam", 13.0, 9.7), ("air-256qam", 25.0, 21.5)] {
+            let modem = OfdmModem::by_name(name).unwrap();
+            let m = &modem.classes[0];
+            let levels = &m.pam.as_ref().unwrap().0;
+            let energy = 2.0 * levels.iter().map(|l| l * l).sum::<f64>() / levels.len() as f64;
+            for fades in [false, true] {
+                let n = 4000;
+                let u: Vec<f64> = (0..n).map(|_| if fades { rng.exponential(1.0) } else { 1.0 }).collect();
+                let z: Vec<Complex64> = u.iter().map(|u| {
+                    let level = |r: f64| levels[(r * levels.len() as f64) as usize];
+                    let s = (energy / 10f64.powf(db / 10.0) / u / 2.0).sqrt();
+                    Complex64::new(level(rng.uniform()) + s * rng.normal(), level(rng.uniform()) + s * rng.normal())
+                }).collect();
+                let (shown, want) = (even_snr_db(m, &z, &u).unwrap(), if fades { even } else { db });
+                assert!((shown - want).abs() < 1.0, "{name}, fades {fades}: {shown:.1} dB shown, {want} true");
+            }
         }
     }
 

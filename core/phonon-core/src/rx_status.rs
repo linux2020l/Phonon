@@ -56,6 +56,27 @@ pub fn need_db(modem: &str, fec: &str) -> Option<f64> {
     Some(n + rate_db(fec) - rate_db(default))
 }
 
+/// The same for the SNR shown (ofdm_rx::Constellation::snr_db): the even channel's, where half the codewords decode (run
+/// 67: at 0.55, 0.705 and 0.905 of information per bit for the rates 1/2, 2/3 and 7/8). [`need_db`] stays with the block's
+/// own snr_db, which the link's steps and the probe were measured with.
+pub fn shown_need_db(modem: &str, fec: &str) -> Option<f64> {
+    let (half, two_thirds, seven_eighths) = match base_modulation(modem) {
+        "bpsk" => (-2.2, -0.2, 2.9),
+        "qpsk" => (0.8, 2.8, 5.9),
+        "16qam" => (6.1, 8.6, 12.3),
+        "64qam" => (10.5, 13.5, 17.9),
+        "256qam" => (14.5, 18.2, 23.4),
+        "1024qam" => (18.3, 22.8, 28.8),
+        "4096qam" => (22.0, 27.3, 34.2),
+        _ => return None,
+    };
+    Some(match fec {
+        "ldpc12" | "ldpc12-reg" => half,
+        "ldpc" | "ldpc-reg" => seven_eighths,
+        _ => two_thirds,
+    })
+}
+
 /// After a transmission ends, its lamps keep their colour this long (seconds of audio) ...
 pub const HOLD_S: f64 = 5.0;
 /// ... then show it pale until this age, then go out: the display shows what happens NOW,
@@ -279,16 +300,17 @@ impl RxStatus {
                     self.header = Lamp { state: "bad", ended: Some(self.now) };
                 }
             },
-            Event::Block { block, ok, n, snr_db, modem, fec, .. } => {
+            Event::Block { block, ok, n, snr_db, modem, fec, view, .. } => {
                 if !self.active {
                     return;
                 }
                 let n = (*n).max(1);
                 self.data = Lamp::on(share_state(*ok as f64 / n as f64));
                 self.blocks.insert(*block, (*ok, n));
-                self.snr_db = *snr_db;
+                // (the shown SNR and its own need; an M-FSK block has only the measured one)
+                self.snr_db = view.snr_db.or(*snr_db);
                 self.modem = modem.clone();
-                self.need = need_db(modem, fec);
+                self.need = view.snr_db.and_then(|_| shown_need_db(modem, fec));
                 self.block_text = format!("block {block}: {ok}/{n} codewords");
             }
             Event::Packet { .. } | Event::Partial { .. } | Event::AnalogProgress { .. } | Event::Object { .. } => {

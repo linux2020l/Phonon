@@ -374,9 +374,13 @@ data class ConstellationView(
     @SerialName("snr_db") val snrDb: Double? = null,
     /** re, im, re, im ...; 1000 = the outermost ideal point */
     val points: List<Int> = emptyList(),
+    /** base64: how much the decoder trusts each point, 0..255 (255: at least the block's middle one) */
+    val trust: String = "",
     /** an M-FSK block's symbol map (no points then) */
     val symbols: SymbolMapView? = null,
-)
+) {
+    fun trustBytes(): ByteArray = kotlin.io.encoding.Base64.decode(trust)
+}
 
 /** A decoded M-FSK block's symbols (phonon-api receiver.rs SymbolMapView). */
 @Serializable
