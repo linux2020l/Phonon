@@ -121,6 +121,8 @@ pub fn data_profile(name: &str, modulation: &str) -> Option<Profile> {
         // one carrier more, for a multiple of 6 (90: 400-2625 Hz)
         if name == "narrow" { p.band_hz.1 = 2625.0; }
     }
+    // (every 16th costs 16384QAM about 1 dB, for 3 % of speed: DESIGN E99)
+    if (name, modulation) == ("extreme", "16384qam") { p.pilot_spacing = 12; }
     Some(p)
 }
 
@@ -162,6 +164,10 @@ pub fn profile(name: &str) -> Option<Profile> {
         // name and place, DECISIONS B41): the old shape's speed, and 1-5 dB better than it at 1-3 m; in a hand 1-9 dB worse
         "air" => Profile { name: "air", band_hz: (300.0, 20000.0), cp: 2160, backoff: 144,
                            fft_size: 7680, min_block_symbols: 8, early_backoff: Some(720), ..base },
+        // for the phone's microphone at the speaker, or a cable (DECISIONS B45): hardly any echo there, so a prefix of 10 ms and
+        // few pilots; the 7 kHz tone as air
+        "extreme" => Profile { name: "extreme", band_hz: (300.0, 20000.0), cp: 480, backoff: 96, fft_size: 7680,
+                               pilot_spacing: 16, min_block_symbols: 8, ..base },
         // air's old shape: the air header, the analog and neural pictures, which have no
         // measured twin of the new one
         "air80" => Profile { name: "air80", band_hz: (300.0, 20000.0), cp: 960, backoff: 96,
@@ -233,6 +239,7 @@ pub fn modulation(name: &str) -> Option<Modulation> {
         "256qam" => qam(8, 170.0, "256qam"),
         "1024qam" => qam(10, 682.0, "1024qam"),
         "4096qam" => qam(12, 2730.0, "4096qam"),
+        "16384qam" => qam(14, 10922.0, "16384qam"),
         _ => return None,
     })
 }
@@ -259,6 +266,11 @@ impl Modulation {
     }
 }
 
+/// The modems for a channel without an echo (PROTOCOL 3.2, 5.1, DECISIONS B45): one segment, deeper blocks.
+pub fn is_extreme(modem: &str) -> bool {
+    modem.starts_with("extreme-")
+}
+
 /// "air-16qam" -> ("air", "16qam"); some profiles have a "-" in their own name:
 /// "ultra-room-qpsk" -> ("ultra-room", "qpsk"). None: no "-" (fsk4).
 pub fn split_name(modem: &str) -> Option<(&str, &str)> {
@@ -275,13 +287,14 @@ pub fn split_name(modem: &str) -> Option<(&str, &str)> {
 /// DECISIONS B7). Chosen in DESIGN E37 item 8 on a peak-limited channel (the noise fixed
 /// against full scale), each the best within 0.2 dB of its measured optimum: BPSK / QPSK
 /// 4 dB, 16QAM 7, 64QAM 8, 256QAM 9; ultra takes 10 for 256QAM; 1024 / 4096QAM stay unclipped (any target
-/// costs them >= 1 dB). narrow 16QAM keeps 8: narrow is the radio profile, and through the
+/// costs them >= 1 dB); the extreme ones 13 dB, 3 dB more margin than unclipped (DESIGN E99). narrow 16QAM keeps 8: narrow is the radio profile, and through the
 /// FM model 7 lost ~0.5 dB (DESIGN E18, E37 item 8: the louder mean drives the radio's
 /// limiter harder); a live A/B through a radio decides (HARDWARE_TESTS 4).
 pub fn default_papr_db(profile: &str, modulation: &str) -> Option<f64> {
     match (profile, modulation) {
         ("narrow", "16qam") => return Some(8.0),
         ("ultra", "256qam") => return Some(10.0),
+        ("extreme", _) => return Some(13.0),
         _ => {}
     }
     match modulation {
@@ -293,12 +306,12 @@ pub fn default_papr_db(profile: &str, modulation: &str) -> Option<f64> {
     }
 }
 
-/// An OFDM modem: profile + modulation (+ an edge modulation below a frequency: the
-/// uneven modems of E23, "air-1024qam-lo64").
+/// An OFDM modem: profile + modulation (or several, by frequency: [`uneven`]).
 #[derive(Clone)]
 pub struct OfdmModem {
     pub profile: Profile,
     pub carriers: Vec<usize>,
+    /// the modulations its carriers have; the first is the one of its name
     pub classes: Vec<Modulation>,
     /// Class (index into `classes`) of every carrier.
     pub carrier_class: Vec<usize>,
@@ -316,28 +329,36 @@ pub struct OfdmModem {
     ifft: Arc<dyn Fft<f64>>,
 }
 
-/// Uneven modems (E23): name -> (profile, modulation, modulation below low_hz, low_hz).
-pub fn uneven(name: &str) -> Option<(&'static str, &'static str, &'static str, f64)> {
-    match name {
-        "air-1024qam-lo64" => Some(("air", "1024qam", "64qam", 2700.0)),
-        _ => None,
-    }
+/// The modulation from each frequency on, ascending, the first from 0 Hz (PROTOCOL 6.3).
+pub type Loading = &'static [(f64, &'static str)];
+
+/// Uneven modems: name -> (profile, the main modulation, the loading). Fewer bits where a speaker and a microphone hear each
+/// other worse, more where they do it well (DESIGN E23, E99).
+pub fn uneven(name: &str) -> Option<(&'static str, &'static str, Loading)> {
+    Some(match name {
+        "air-1024qam-lo64" => ("air", "1024qam", &[(0.0, "64qam"), (2700.0, "1024qam")]),
+        "extreme-4096qam" => ("extreme", "4096qam", &[(0.0, "256qam"), (600.0, "1024qam"), (1000.0, "4096qam"), (14000.0, "1024qam")]),
+        "extreme-16384qam" => ("extreme", "16384qam", &[(0.0, "256qam"), (600.0, "1024qam"), (1000.0, "4096qam"), (4000.0, "16384qam"),
+                                                         (12000.0, "4096qam"), (16000.0, "1024qam")]),
+        _ => return None,
+    })
 }
 
 impl OfdmModem {
-    pub fn new(profile: Profile, modulation: Modulation, papr_db: Option<f64>,
-               edge: Option<(Modulation, f64)>) -> OfdmModem {
+    /// `loading`: which modulation from which frequency on; empty: `main` on every carrier.
+    pub fn new(profile: Profile, main: Modulation, papr_db: Option<f64>, loading: Loading) -> OfdmModem {
         let carriers = profile.carriers();
         let sp = profile.spacing_hz();
-        let mut classes = vec![modulation];
+        let mut classes = vec![main];
         let mut carrier_class = vec![0usize; carriers.len()];
-        if let Some((m, low_hz)) = edge {
-            classes.push(m);
-            // carriers below low_hz (outside the core band) -> class 1
+        for &(from_hz, name) in loading {
+            let class = classes.iter().position(|c| c.name == name).unwrap_or_else(|| {
+                classes.push(modulation(name).expect("a modulation of the table"));
+                classes.len() - 1
+            });
             for (c, &k) in carrier_class.iter_mut().zip(&carriers) {
-                let f = k as f64 * sp;
-                if f < low_hz || f > f64::INFINITY {
-                    *c = 1;
+                if k as f64 * sp >= from_hz {
+                    *c = class;
                 }
             }
         }
@@ -393,7 +414,7 @@ impl OfdmModem {
     /// meta frame) stay real BPSK (PROTOCOL 6.3), with the profile's own pilots.
     pub fn unturned(self) -> OfdmModem {
         let name = self.profile.name;
-        let mut m = OfdmModem::new(profile(name).expect("a profile's name"), modulation("bpsk").expect("bpsk"), self.papr_db, None);
+        let mut m = OfdmModem::new(profile(name).expect("a profile's name"), modulation("bpsk").expect("bpsk"), self.papr_db, &[]);
         m.turn = None;
         m
     }
@@ -401,9 +422,8 @@ impl OfdmModem {
     /// By name: "air-16qam", "air-1024qam-lo64".
     pub fn by_name(name: &str) -> Option<OfdmModem> {
         let base = name;
-        if let Some((p, m, low, low_hz)) = uneven(base) {
-            return Some(OfdmModem::new(data_profile(p, m)?, modulation(m)?, default_papr_db(p, m),
-                                       Some((modulation(low)?, low_hz))));
+        if let Some((p, m, loading)) = uneven(base) {
+            return Some(OfdmModem::new(data_profile(p, m)?, modulation(m)?, default_papr_db(p, m), loading));
         }
         let (_, width) = split_width(base)?;
         let (p, m) = split_name(base)?;
@@ -413,7 +433,7 @@ impl OfdmModem {
             prof.band_hz = (first as f64 * prof.spacing_hz(), (first + n - 1) as f64 * prof.spacing_hz());
             prof.default_depth = depth;
         }
-        Some(OfdmModem::new(prof, modulation(m)?, default_papr_db(p, m), None))
+        Some(OfdmModem::new(prof, modulation(m)?, default_papr_db(p, m), &[]))
     }
 
     /// crate::interleave::places' `row`: the data bits of a symbol where the codewords go by frequency, else 0.
@@ -667,6 +687,25 @@ mod tests {
         for (name, n) in [("narrow", 88), ("room", 1128), ("air", 3128), ("air80", 1564), ("ultra", 120), ("ultra-room", 480),
                           ("room-move", 1364), ("room-firm", 490), ("ultra-move", 120)] {
             assert_eq!(profile(name).unwrap().carriers().len(), n, "{name}");
+        }
+    }
+
+    /// The extreme modems (PROTOCOL 6.3, 6.5): the loading by frequency, and default blocks that fill their symbols.
+    #[test]
+    fn extreme_loading() {
+        for (name, ps, symbols, depth) in [("extreme-4096qam", 16, 8, 129), ("extreme-16384qam", 12, 9, 155)] {
+            let m = OfdmModem::by_name(name).unwrap();
+            assert_eq!((m.profile.pilot_spacing, m.carriers.len()), (ps, 3120), "{name}");
+            assert_eq!(m.classes[0].name, name.split_once('-').unwrap().1, "the first class is the name's");
+            let loading = uneven(name).unwrap().2;
+            for (j, &k) in m.carriers.iter().enumerate() {
+                let hz = k as f64 * 6.25;
+                let want = loading.iter().rev().find(|l| l.0 <= hz).unwrap().1;
+                assert_eq!(m.classes[m.carrier_class[j]].name, want, "{name} at {hz} Hz");
+            }
+            assert_eq!(m.samples_for_bytes(depth * 255), symbols * m.profile.symbol(), "{name}");
+            let room: usize = (0..symbols).map(|s| m.row_bits[s % ps]).sum();
+            assert!(room - depth * 2040 < 2040, "{name}: {} bits of {room} unused", room - depth * 2040);
         }
     }
 

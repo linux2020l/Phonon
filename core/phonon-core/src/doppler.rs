@@ -278,7 +278,7 @@ pub struct Dewarper {
 const TRACK_STEP: i64 = 480;
 /// A track nearer than this to a straight line, in samples, is one: 1/7 of a turn at 18 kHz is 0.4, and
 /// a phone lying still is within 0.1.
-const STRAIGHT: f64 = 0.1;
+pub const STRAIGHT: f64 = 0.1;
 
 /// A stretch of a [`Dewarper`]'s output that can be read once more from the input, with another
 /// delay (DECISIONS B36).
@@ -287,6 +287,8 @@ pub struct Again {
     x: Vec<f64>,
     base: i64,
     track: Vec<(i64, f64)>,
+    /// a track nearer to a straight line than this is one (STRAIGHT)
+    straight: f64,
 }
 
 impl Again {
@@ -295,7 +297,7 @@ impl Again {
     /// wrong as the track where that slipped by whole turns). None: the track is straight itself (the
     /// samples would be nearly the same), or not known there.
     pub fn read(&self, from: i64, to: i64, still: bool) -> Option<Vec<f64>> {
-        let (at, slope) = straight_line(&self.track, from, to)?;
+        let (at, slope) = straight_line(&self.track, from, to, self.straight)?;
         let (at, slope) = if still { (at + slope * (to - from) as f64 / 2.0, 0.0) } else { (at, slope) };
         let pos: Vec<f64> = (from..to).map(|s| s as f64 + at + slope * (s - from) as f64 - self.base as f64).collect();
         if pos[0] < HALF as f64 || *pos.last()? > (self.x.len() as i64 - HALF - 1) as f64 {
@@ -314,8 +316,8 @@ impl Again {
 }
 
 /// The least-squares line through the track's points in `from..to`: (the delay at `from`, its slope); None:
-/// fewer than 3 points, or none of them further than STRAIGHT from the line.
-fn straight_line(track: &[(i64, f64)], from: i64, to: i64) -> Option<(f64, f64)> {
+/// fewer than 3 points, or none of them further than `straight` from the line.
+fn straight_line(track: &[(i64, f64)], from: i64, to: i64, straight: f64) -> Option<(f64, f64)> {
     let p: Vec<(f64, f64)> = track.iter().filter(|p| (from..to).contains(&p.0)).map(|p| ((p.0 - from) as f64, p.1)).collect();
     if p.len() < 3 {
         return None;
@@ -324,7 +326,7 @@ fn straight_line(track: &[(i64, f64)], from: i64, to: i64) -> Option<(f64, f64)>
     let (mx, my) = (p.iter().map(|p| p.0).sum::<f64>() / n, p.iter().map(|p| p.1).sum::<f64>() / n);
     let slope = p.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>() / p.iter().map(|p| (p.0 - mx).powi(2)).sum::<f64>();
     let at = my - slope * mx;
-    p.iter().any(|p| (p.1 - at - slope * p.0).abs() > STRAIGHT).then_some((at, slope))
+    p.iter().any(|p| (p.1 - at - slope * p.0).abs() > straight).then_some((at, slope))
 }
 
 impl Dewarper {
@@ -340,11 +342,11 @@ impl Dewarper {
     }
 
     /// The output stretches `spans`, to be read again with a straight delay; None when it is straight in
-    /// all of them, or the input is not kept any more. `read(a, n)` = the n input samples from a on.
-    pub fn again(&self, spans: &[(i64, i64)], read: impl FnOnce(i64, usize) -> Option<Vec<f64>>) -> Option<Again> {
+    /// all of them (to within `straight` samples), or the input is not kept any more. `read(a, n)` = the n input samples from a on.
+    pub fn again(&self, spans: &[(i64, i64)], straight: f64, read: impl FnOnce(i64, usize) -> Option<Vec<f64>>) -> Option<Again> {
         let (from, to) = (spans.iter().map(|s| s.0).min()?, spans.iter().map(|s| s.1).max()?);
         let track: Vec<(i64, f64)> = self.track.iter().copied().filter(|p| (from..to).contains(&p.0)).collect();
-        if !spans.iter().any(|s| straight_line(&track, s.0, s.1).is_some()) {
+        if !spans.iter().any(|s| straight_line(&track, s.0, s.1, straight).is_some()) {
             return None;
         }
         let (low, high) = track.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.1), a.1.max(p.1)));
@@ -352,7 +354,7 @@ impl Dewarper {
         let room = (high - low).ceil() as i64 + 2 * HALF;
         let base = from + low.floor() as i64 - room;
         let x = read(base, usize::try_from(to + high.ceil() as i64 + room - base).ok()?)?;
-        Some(Again { x, base, track })
+        Some(Again { x, base, track, straight })
     }
 
     pub fn process(&mut self, x: &[f64]) -> Vec<f64> {
@@ -503,7 +505,7 @@ mod tests {
         let y: Vec<f64> = x.chunks(4800).flat_map(|c| d.process(c)).collect();
         assert!(unlike(&y[from as usize..to as usize]) > 0.02, "the band does not swing: {}", unlike(&y[from as usize..to as usize]));
         let read = |a: i64, n: usize| Some(x[a as usize..a as usize + n].to_vec());
-        let mut again = d.again(&[(from, to)], read).unwrap();
+        let mut again = d.again(&[(from, to)], STRAIGHT, read).unwrap();
         for still in [false, true] {
             let z = again.read(from, to, still).unwrap();
             assert_eq!(z.len() as i64, to - from);
@@ -515,14 +517,17 @@ mod tests {
         let shifted = again.read(from - 1000, to - 1000, true).unwrap();
         assert!(shifted.len() == z.len() && shifted.iter().zip(&z).all(|(a, b)| (a - b).abs() < 1e-9));
         // the audio is not kept any more, or the track is not
-        assert!(d.again(&[(from, to)], |_, _| None).is_none());
+        assert!(d.again(&[(from, to)], STRAIGHT, |_, _| None).is_none());
         d.forget_track(to);
-        assert!(d.again(&[(from, to)], read).is_none());
+        assert!(d.again(&[(from, to)], STRAIGHT, read).is_none());
         // a pilot that stands: straight already
         let x = make(0.0);
         let mut d = Dewarper::new(AIR_PILOT_HZ);
         x.chunks(4800).for_each(|c| { d.process(c); });
-        assert!(d.again(&[(from, to)], |a, n| Some(x[a as usize..a as usize + n].to_vec())).is_none());
+        let read = |a: i64, n: usize| Some(x[a as usize..a as usize + n].to_vec());
+        assert!(d.again(&[(from, to)], STRAIGHT, read).is_none());
+        // ... but for the extreme modems never straight enough: the tracker's own tremble costs them codewords
+        assert!(d.again(&[(from, to)], 0.0, read).unwrap().read(from, to, false).is_some());
     }
 
     /// The air pilot (15 dB in 3 kHz, the receiver's clock 30 ppm fast) muted for 20 ms

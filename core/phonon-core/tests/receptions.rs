@@ -78,6 +78,17 @@ fn two_modulations_in_one_codeword() {
     assert!(all > 150 && 100 * ok > 75 * all, "{ok} of {all} codewords");
 }
 
+/// The extreme modems 1.5 dB above where they lose a third in a quiet place without an echo (examples/margin_cal.json): the
+/// loading, the few pilots, the tone's tracker.
+#[test]
+fn the_extreme_modems_at_a_speaker() {
+    for (modem, snr) in [("extreme-4096qam", 44.25), ("extreme-16384qam", 48.25)] {
+        let x = transmission(modem, 80_000);
+        let (ok, all, _) = hear(&[noisy(&x, LEVEL * LEVEL, snr, 71)]);
+        assert!(all > 300 && 100 * ok > 97 * all, "{modem}: {ok} of {all} codewords");
+    }
+}
+
 /// The same transmission twice, each too weak alone, at one SNR but 10 dB apart in volume: together
 /// they are enough whichever is louder (weighed by the volume, the second copy counted for nothing).
 #[test]

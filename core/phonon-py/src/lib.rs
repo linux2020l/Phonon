@@ -83,19 +83,15 @@ fn ldpc_decode<'py>(py: Python<'py>, llr: Vec<f64>, fec: &str) -> PyResult<Vec<O
 }
 
 /// OFDM transmitter by modem name: samples of one block. papr_reduction=False: without
-/// PAPR reduction (as the test vectors; a "profile-modulation" name only), else the
-/// modem's default.
+/// PAPR reduction (as the test vectors), else the modem's default.
 #[pyfunction]
 #[pyo3(signature = (name, data, papr_reduction=true))]
 fn ofdm_modulate_block(name: &str, data: &[u8], papr_reduction: bool) -> PyResult<Vec<f64>> {
     let unknown = || PyValueError::new_err(format!("unknown OFDM modem {name:?}"));
-    let m = if papr_reduction {
-        ic::ofdm::OfdmModem::by_name(name).ok_or_else(unknown)?
-    } else {
-        let (p, md) = ic::ofdm::split_name(name).ok_or_else(unknown)?;
-        ic::ofdm::OfdmModem::new(ic::ofdm::data_profile(p, md).ok_or_else(unknown)?,
-                                 ic::ofdm::modulation(md).ok_or_else(unknown)?, None, None)
-    };
+    let mut m = ic::ofdm::OfdmModem::by_name(name).ok_or_else(unknown)?;
+    if !papr_reduction {
+        m.papr_db = None;
+    }
     Ok(m.modulate_block(data))
 }
 
@@ -117,7 +113,7 @@ fn header_encode<'py>(py: Python<'py>, modem: &str, fec: &str, depth: u8, n_bloc
 
 /// The on-air tables a second implementation checks against (tests/test_spec.py):
 /// modem_ids (None = retired), fec_ids (None = retired), header_version, ldpc_n, ldpc_codes {name: k},
-/// uneven {name: (profile, modulation, low modulation, below Hz)}.
+/// uneven {name: (profile, main modulation, [(from Hz, modulation), ...])}.
 #[pyfunction]
 fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
     let d = pyo3::types::PyDict::new(py);
@@ -134,8 +130,8 @@ fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
     d.set_item("ldpc_codes", codes)?;
     let uneven = pyo3::types::PyDict::new(py);
     for name in ic::header::MODEM_IDS.iter().flatten() {
-        if let Some(u) = ic::ofdm::uneven(name) {
-            uneven.set_item(name, u)?;
+        if let Some((profile, main, loading)) = ic::ofdm::uneven(name) {
+            uneven.set_item(name, (profile, main, loading.to_vec()))?;
         }
     }
     d.set_item("uneven", uneven)?;

@@ -23,7 +23,7 @@ OUT = Path(__file__).with_name("src") / "table.json"
 RANK_BYTES = 4000          # the modems are ranked by their airtime for 4 kB
 
 # (digital modems, then the analog ones)
-DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'room-qpsk', 'air-bpsk', 'air-qpsk', 'air-16qam', 'air-64qam', 'air-256qam', 'air-1024qam', 'air-4096qam', 'ultra-bpsk', 'ultra-qpsk', 'ultra-16qam', 'ultra-64qam', 'ultra-256qam', 'air-1024qam-lo64',
+DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'room-qpsk', 'air-bpsk', 'air-qpsk', 'air-16qam', 'air-64qam', 'air-256qam', 'air-1024qam', 'air-4096qam', 'extreme-4096qam', 'extreme-16384qam', 'ultra-bpsk', 'ultra-qpsk', 'ultra-16qam', 'ultra-64qam', 'ultra-256qam', 'air-1024qam-lo64',
            'narrow-64qam', 'narrow-256qam', 'narrow-1024qam', 'narrow-4096qam',
            'room-move-16qam', 'room-move-qpsk', 'room-firm-qpsk', 'ultra-move-bpsk',
            'ultra-1024qam', 'ultra-4096qam',
@@ -73,6 +73,8 @@ DESCRIPTIONS = {
     'air-64qam': 'OFDM 64QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
     'air-256qam': 'OFDM 256QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
     'air-1024qam': 'OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
+    'extreme-4096qam': 'OFDM up to 4096QAM by frequency (extreme), 3120 carriers x 6.25 Hz, 300-19950 Hz, prefix 10 ms, every 16th cell a pilot, one header for the whole transmission',
+    'extreme-16384qam': 'OFDM up to 16384QAM by frequency (extreme), 3120 carriers x 6.25 Hz, 300-19950 Hz, prefix 10 ms, every 12th cell a pilot, one header for the whole transmission',
     'air-4096qam': 'OFDM 4096QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms',
     'ultra-bpsk': 'OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
     'ultra-qpsk': 'OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
@@ -99,7 +101,9 @@ HINTS = {
     'ultra-qpsk-x11': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~100 bit/s of a file; a block lasts 8 s; the devices must not move (walking: FSK)',
     'ultra-qpsk-x5': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~200 bit/s of a file; a block lasts 4 s; the devices must not move (walking: FSK)',
     'ultra-qpsk-x3': 'EXPERIMENTAL (this build only): between QPSK and FSK, slower than QPSK and heard at a much weaker signal, near ultrasound; ~400 bit/s of a file; a block lasts 2 s; the devices must not move (walking: FSK)',
-    'air-4096qam': "EXPERIMENTAL: the fastest, needs ~38 dB (~40 with an echo): the phone at the speaker or a cable, both still, half a millimetre is too much; this shape measured in simulation only",
+    'extreme-4096qam': "EXPERIMENTAL: ~1.6 times air-4096qam's speed, only with the phone's microphone at the speaker or a cable, both still: hardly any protection, and a room's echo stops it; start receiving before it begins; measured in simulation only",
+    'extreme-16384qam': "EXPERIMENTAL: the fastest there is, 8 % faster than extreme-4096qam for 3 dB more: the microphone right at the speaker or a cable, both still, the volume about half; start receiving before it begins; measured in simulation only",
+    'air-4096qam': "EXPERIMENTAL: the fastest that bears an echo, needs ~38 dB (~40 with an echo): the phone at the speaker or a cable, both still, half a millimetre is too much; this shape measured in simulation only",
     'air-1024qam-lo64': "EXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): as fast as air-1024qam and a little more robust; both still; measured in simulation only",
     'air-bpsk': 'EXPERIMENTAL: 2.7 times the speed of room-bpsk at 1-3 m; keep the phone still; measured in simulation only',
     'air-qpsk': "EXPERIMENTAL (this build only): 2.7 times room-qpsk's speed at 1-3 m; keep the phone still; measured in simulation only",

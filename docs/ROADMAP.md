@@ -603,10 +603,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   integer entropy model (snapshot 19); bigger DeepJSCC trained for days with pause / resume
   and better data (snapshot 23); a model trained down to 0 dB; neural modems' live test and
   speed on the phone; a "repeats" setting (2-4x, +3 dB per doubling).
-- **air-hi / eXtreme**: bit loading by the measured band, 16384QAM in 5-12 kHz (snapshot 18);
-  earlier and simpler: air-4096qam with sparser edges. Agreed (the author, 2026-12-28): an experimental modem for an
-  ideal channel (the microphone at the speaker, a cable). Run 67 there: SNR 40-50 dB up to 14 kHz, 33-37 at 17-20, the
-  echo -31 dB after 10 ms; 84 kbit/s with 4096QAM ldpc(7/8); 150-180 looks possible (an estimate).
+- **eXtreme** (two modems, done 2026-12-29: DECISIONS B45, DESIGN E99; simulated only). Left: a live run at the speaker;
+  the decoding time on the phone; a cable measured, then a denser modem for it (65536QAM); the 7 kHz pilot smoothed over
+  200 ms instead of 40 (whole files at 1-2 dB more noise, an estimate); PAPR 13 dB for air-1024qam and -4096qam (+3 dB of
+  their own noise, waits for the author's word).
 - **The second pass at once, block by block** (agreed, the author, 2026-12-28; a timing on the phone first): it saves most of
   what movement breaks, but runs at the end of a transmission; a block's soft rounds take 0.03-0.17 s on the PC.
 - **The two-way link's steps by the shown SNR** (B44): its thresholds measured again on the new scale.

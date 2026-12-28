@@ -373,7 +373,7 @@ fn modem_for(name: &str, c: Config) -> OfdmModem {
         return m;
     }
     let (p, md) = name.split_once('-').unwrap();
-    OfdmModem::new(profile(p).unwrap(), modulation(md).unwrap(), None, None)
+    OfdmModem::new(profile(p).unwrap(), modulation(md).unwrap(), None, &[])
 }
 
 /// The data points a block sends (as modulate_block makes them: padded, scrambled, row by
@@ -544,7 +544,7 @@ fn check() {
 /// power 0.5), as a peak-limited radio or sound card sees it; no clock error.
 fn papr_fer(name: &str, papr: Option<f64>, snr_peak: f64, n_blocks: usize, seed: u64) -> f64 {
     let (pn, mn) = name.split_once('-').unwrap();
-    let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, None);
+    let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, &[]);
     let tp = TxParams::new(name, None, None, None).unwrap();
     let k = ldpc::k_of(&tp.fec).unwrap();
     let depth = tp.depth;
@@ -572,7 +572,7 @@ fn papr_fer(name: &str, papr: Option<f64>, snr_peak: f64, n_blocks: usize, seed:
 /// out-of-band "stripes" on a waterfall (DESIGN E37 item 8).
 fn clipped_share(name: &str, papr: Option<f64>) -> f64 {
     let (pn, mn) = name.split_once('-').unwrap();
-    let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, None);
+    let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, &[]);
     let tp = TxParams::new(name, None, None, None).unwrap();
     let mut rng = Rng::new(5);
     let (mut hit, mut all) = (0usize, 0usize);

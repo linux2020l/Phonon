@@ -88,7 +88,7 @@ fn snr_bias_db(profile: &str) -> f64 {
     match profile {
         "narrow" | "ultra" | "ultra-room" | "ultra-move" => 1.0,
         "room" | "room-firm" => 1.6,
-        "air" | "air80" | "room-move" => 2.1,
+        "air" | "air80" | "room-move" | "extreme" => 2.1,
         _ => 1.5,
     }
 }

@@ -48,6 +48,8 @@ fn more_robust_base(base: &str) -> &str {
         "air-16qam" => "air-qpsk", "air-qpsk" => "room-qpsk", "air-bpsk" => "room-bpsk",
         "air-64qam" => "air-16qam", "air-256qam" => "air-64qam", "air-1024qam" => "air-256qam",
         "air-4096qam" => "air-1024qam", "air-1024qam-lo64" => "air-256qam",
+        // (the preview of a picture passes where the picture does not: a room's echo)
+        "extreme-16384qam" | "extreme-4096qam" => "air-1024qam",
         "ultra-4096qam" => "ultra-1024qam", "ultra-1024qam" => "ultra-256qam",
         "ultra-256qam" => "ultra-64qam", "ultra-64qam" => "ultra-16qam", "ultra-16qam" => "ultra-qpsk",
         "ultra-qpsk" => "ultra-bpsk", "ultra-bpsk" => "ultra-bpsk",
@@ -58,14 +60,14 @@ fn more_robust_base(base: &str) -> &str {
 }
 
 fn base_modulation(base: &str) -> &str {
-    if let Some((_, m, _, _)) = ofdm::uneven(base) {
+    if let Some((_, m, _)) = ofdm::uneven(base) {
         return m;
     }
     ofdm::split_name(base).map_or(base, |(_, m)| m)
 }
 
 fn dense(base: &str) -> bool {
-    matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam")
+    matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam" | "16384qam")
 }
 
 /// TX-19 (DESIGN E56): fsk4 with LDPC 1/2 like the other BPSK / QPSK-class modems (until
@@ -73,7 +75,9 @@ fn dense(base: &str) -> bool {
 /// needs 5-9 dB less than narrow-bpsk, 2.7x slower).
 pub fn default_fec(modem: &str) -> &'static str {
     let base = modem;
-    if dense(base) {
+    if ofdm::is_extreme(base) {
+        "ldpc" // (the least protection: at the speaker the densest points pass, a slower code only costs speed)
+    } else if dense(base) {
         "ldpc23"
     } else {
         "ldpc12"
@@ -94,6 +98,8 @@ pub fn default_repair(modem: &str) -> f64 {
         0.1
     } else if base.starts_with("room-move-") {
         0.3 // (a hand at 10 cm/s takes the codewords of the high part of the band, about 1 in 5)
+    } else if ofdm::is_extreme(base) {
+        0.05
     } else if matches!(base, "air-1024qam-lo64" | "air-4096qam") || base.starts_with("ultra") { 0.2 } else { 0.1 }
 }
 
@@ -245,9 +251,7 @@ impl TxParams {
     }
 
     pub fn blocks_per_segment(&self) -> usize {
-        let b = self.block_samples() as i64;
-        let interval = 30_000 * SR as i64 / 1000;
-        ((2 * interval + b) / (2 * b)).clamp(1, 255) as usize
+        crate::receiver::blocks_per_segment(&self.modem, self.block_samples() as i64) as usize
     }
 
     pub fn header_kind(&self) -> Kind {
@@ -265,6 +269,9 @@ impl TxParams {
             "ultra-room-256qam" => return 8,
             "ultra-room-1024qam" => return 12,
             "ultra-room-4096qam" => return 16,
+            // (8 and 9 symbols, filled to the last bits: PROTOCOL 6.5)
+            "extreme-4096qam" => return 129,
+            "extreme-16384qam" => return 155,
             _ => {}
         }
         if need == 0 {
@@ -365,7 +372,7 @@ impl std::fmt::Display for TxError {
             TxError::EsiOverflow => write!(f, "Object too large for 16-bit symbol IDs"),
             TxError::TooManyBlocks(n) => write!(f, "{n} blocks, at most {MAX_BLOCKS} in one transmission: choose a longer \
                                                     block or less repair, or send it in parts"),
-            TxError::Depth(d) => write!(f, "{d} codewords in a block (one of {:?})", header::DEPTHS),
+            TxError::Depth(d) => write!(f, "{d} codewords in a block (one of {:?}; extreme: {:?})", header::DEPTHS, header::EXTREME_DEPTHS),
             TxError::Layout(why) => write!(f, "nobody could receive this: {why}"),
             TxError::NotForUltra(w) => write!(f, "{w}"),
             TxError::BadModem(m) => write!(f, "unknown modem {m:?}"),
@@ -384,7 +391,7 @@ pub(crate) fn check_limits(l: &Layout, parts: &[TxPart], n_blocks: usize) -> Res
     if let Some(why) = l.problem() {
         return Err(TxError::Layout(why));
     }
-    if let Some(p) = parts.iter().find(|p| p.params.mfsk_sf().is_none() && !header::DEPTHS.iter().any(|&d| d as usize == p.params.depth)) {
+    if let Some(p) = parts.iter().find(|p| p.params.mfsk_sf().is_none() && !header::depths(&p.params.modem).iter().any(|&d| d as usize == p.params.depth)) {
         return Err(TxError::Depth(p.params.depth));
     }
     if n_blocks > MAX_BLOCKS { Err(TxError::TooManyBlocks(n_blocks)) } else { Ok(()) }
@@ -815,6 +822,12 @@ mod tests {
             // (air's bits of 8 symbols do not fit the largest depth there is)
             assert!(p.depth == 64 || p.block_samples() >= 8 * o.profile.symbol(), "{m}");
             assert_eq!(p.repair_fraction, 0.2, "{m}");
+        }
+        // the extreme ones: the least protection, blocks that fill their symbols, one segment (DECISIONS B45)
+        for (m, depth) in [("extreme-4096qam", 129), ("extreme-16384qam", 155)] {
+            let p = TxParams::new(m, None, None, None).unwrap();
+            assert_eq!((p.depth, p.fec.as_str(), p.repair_fraction, p.blocks_per_segment()), (depth, "ldpc", 0.05, 255), "{m}");
+            assert!(p.link_depths().is_empty() && super::more_robust(m) == "air-1024qam");
         }
         // the least step of at least 7 symbols and a bit (codewords of 2040 bits; data cells x bits a symbol):
         // room 940, 1880; air 5210, 9384, 14076

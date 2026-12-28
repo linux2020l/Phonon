@@ -38,6 +38,10 @@ pub struct Reach {
 
 /// The modems of PROTOCOL 6.
 pub const PLAIN: Reach = Reach { near_symbols: 6, near_carriers: 6, far_symbols: 16, far_carriers: 1, group: 4, weak: false };
+/// The extreme modems' (DECISIONS B45): pilots on every 12th or 16th carrier, so the near ones are further away.
+const WIDE: Reach = Reach { near_symbols: 8, near_carriers: 16, far_symbols: 8, far_carriers: 16, group: 16, weak: false };
+/// A spacing of the pilots from which on they are read with WIDE.
+const WIDE_SPACING: usize = 12;
 /// Carriers that share one likeness, about (air: 8 bands of ~2.4 kHz; narrow, ultra: one).
 const BAND_CARRIERS: usize = 196;
 /// The likeness is judged on at most this many windows of a band, each this many carriers wide.
@@ -48,6 +52,8 @@ const WINDOW_SYMBOLS: usize = 10;
 /// (windows, carriers, symbols to a side)
 type Size = (usize, usize, usize);
 const SPARSE: Size = (WINDOWS, WINDOW_CARRIERS, WINDOW_SYMBOLS);
+/// ... with WIDE: two or three pilots of each symbol
+const SPARSE_WIDE: Size = (WINDOWS, 32, 8);
 /// ... where most cells are known
 const DENSE: Size = (4, 6, 5);
 /// Fewer pilots than this in a window say nothing about each other.
@@ -311,7 +317,7 @@ pub struct Cells {
 /// The channel of a block of `n_sym` symbols and carriers `bins`: `x` = each pilot's
 /// channel, `seen` = which cells hold a pilot to believe, `spacing` = the pilots' own.
 pub fn estimate(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize], fft_size: usize, spacing: usize) -> Cells {
-    estimate_with(x, seen, n_sym, bins, fft_size, &Reach { group: spacing, ..PLAIN })
+    estimate_with(x, seen, n_sym, bins, fft_size, &Reach { group: spacing, ..if spacing < WIDE_SPACING { PLAIN } else { WIDE } })
 }
 
 /// As [`estimate`], from the pilots `r` says.
@@ -323,9 +329,10 @@ pub fn estimate_with(x: &[Complex64], seen: &[bool], n_sym: usize, bins: &[usize
     let width = nc.div_ceil(bands).next_multiple_of(r.group);
     let mut step = START;
     if r.weak { step[0] += WEAK; }
+    let size = if r.group < WIDE_SPACING { SPARSE } else { SPARSE_WIDE };
     for b0 in (0..nc).step_by(width.max(1)) {
         let b1 = (b0 + width).min(nc);
-        let power = fit(x, &windows_of(seen, n_sym, bins, (b0, b1), SPARSE), &mut step, fft_size, r.weak);
+        let power = fit(x, &windows_of(seen, n_sym, bins, (b0, b1), size), &mut step, fft_size, r.weak);
         let like = Likeness::of(&step, r.weak);
         all += 1;
         turns.extend(like.turns());

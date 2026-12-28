@@ -59,7 +59,7 @@ pub fn n_objects(l: &Layout) -> usize {
 
 /// modem.base_modulation: "air-16qam" -> "16qam", "air-1024qam-lo64" -> "1024qam".
 fn base_modulation(base: &str) -> &str {
-    if let Some((_, m, _, _)) = ofdm::uneven(base) {
+    if let Some((_, m, _)) = ofdm::uneven(base) {
         return m;
     }
     ofdm::split_name(base).map_or(base, |(_, m)| m)
@@ -70,7 +70,7 @@ pub fn header_kind(modem: &str) -> Kind {
     let base = modem;
     // the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
     // header in 73 of 100 rooms and the robust one in 24, the air header in none)
-    if ["air-", "room-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
+    if ["air-", "room-", "extreme-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
         return Kind::Air;
     }
     if is_ultra(base) && !crate::mfsk::is_mfsk(base) && !crate::slow::is_slow(base) {
@@ -157,12 +157,26 @@ impl PartParams {
         m.samples_for_bytes(self.block.block_bytes()) as i64
     }
 
-    /// Normative (PROTOCOL 3.2): 30 s / block rounded half up with integers.
     pub fn blocks_per_segment(&self, m: &RxModem) -> i64 {
-        let b = self.block_samples(m);
-        let interval = (SYNC_INTERVAL_S * 1000.0) as i64 * SR as i64 / 1000;
-        ((2 * interval + b) / (2 * b)).clamp(1, 255)
+        blocks_per_segment(&self.modem, self.block_samples(m))
     }
+
+    /// The blocks decoded and held together: about 30 s of them, also in a longer segment (SegmentDecoder::in_stretches).
+    pub fn blocks_at_once(&self, m: &RxModem) -> usize {
+        blocks_in_interval(self.block_samples(m)) as usize
+    }
+}
+
+/// 30 s / block rounded half up with integers.
+fn blocks_in_interval(block_samples: i64) -> i64 {
+    let interval = (SYNC_INTERVAL_S * 1000.0) as i64 * SR as i64 / 1000;
+    ((2 * interval + block_samples) / (2 * block_samples)).clamp(1, 255)
+}
+
+/// Normative (PROTOCOL 3.2): the blocks behind one preamble and header: 30 s of them; of an extreme modem as many as the
+/// header can count, so that a transmission is nearly always one segment (the author, 2026-12-28).
+pub fn blocks_per_segment(modem: &str, block_samples: i64) -> i64 {
+    if ofdm::is_extreme(modem) { 255 } else { blocks_in_interval(block_samples) }
 }
 
 /// A preamble as the receiver uses it (sync.SyncResult with `span` for a postamble
@@ -725,13 +739,20 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
             _ => (df, None),
         };
         let mut dec = SegmentDecoder::new(modem.clone(), pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
-                                          clock_ratio, clock_guess);
+                                          clock_ratio, clock_guess).in_stretches(pp.blocks_at_once(&modem));
         dec.alt_df = alt_df;
         dec.names = (pp.modem.clone(), pp.fec.clone());
         dec.round = anchor_h.round;
         dec.tag = st.new_tag();
-        dec.step(samples, st);
-        dec.finish(samples, st);
+        loop {
+            dec.step(samples, st);
+            let rest = dec.rest();
+            dec.finish(samples, st);
+            match rest {
+                Some(next) => dec = next,
+                None => break,
+            }
+        }
         if st.all_complete(n_objects(layout)) {
             break;
         }

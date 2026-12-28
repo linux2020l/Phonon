@@ -17,6 +17,7 @@ fn need_default(m: &str) -> Option<f64> {
         "256qam" => 21.0,
         "1024qam" => 27.0,
         "4096qam" => 32.5,
+        "16384qam" => 38.0,
         _ => return None,
     })
 }
@@ -39,7 +40,7 @@ pub const INPUT_HOT_DB: f64 = -3.0;
 /// modem.base_modulation: "air-16qam" -> "16qam", an uneven modem -> its main one.
 pub fn base_modulation(modem: &str) -> &str {
     let base = modem;
-    if let Some((_, m, _, _)) = crate::ofdm::uneven(base) {
+    if let Some((_, m, _)) = crate::ofdm::uneven(base) {
         return m;
     }
     match crate::ofdm::split_name(base) {
@@ -68,6 +69,7 @@ pub fn shown_need_db(modem: &str, fec: &str) -> Option<f64> {
         "256qam" => (14.5, 18.2, 23.4),
         "1024qam" => (18.3, 22.8, 28.8),
         "4096qam" => (22.0, 27.3, 34.2),
+        "16384qam" => (25.5, 31.8, 39.7), // (computed the same way, not measured)
         _ => return None,
     };
     Some(match fec {
@@ -103,7 +105,7 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
     }
 }
 
-/// The transmission carries a Doppler pilot: the air modems have it in their carrier
+/// The transmission carries a Doppler pilot: the air and extreme modems have it in their carrier
 /// notch (room has the notch, left empty: ofdm.rs), the ultra OFDM modems always, no M-FSK modem
 /// (tx_stream; PROTOCOL 19.6). Without one the display joins the pilot lamp to the input lamp while
 /// such a transmission is received (the author, 2026-12-02).
@@ -112,7 +114,7 @@ pub fn has_pilot(modem: &str) -> bool {
     if crate::slow::is_slow(b) { return b.starts_with("ultra-"); }
     // (among a room's echoes it leads the receiver astray, DECISIONS B36: the modems for movement have none)
     if b.starts_with("ultra-move-") { return false; }
-    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("ultra-"))
+    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("ultra-") || crate::ofdm::is_extreme(b))
 }
 
 /// ok / warn / bad by the share of decoded codewords.

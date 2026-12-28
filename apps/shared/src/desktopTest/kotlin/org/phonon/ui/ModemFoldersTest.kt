@@ -54,9 +54,10 @@ class ModemFoldersTest {
         assertEquals(ufsk, ultra.takeLast(4))
         assertEquals(listOf("ultra-qpsk-x3", "ultra-qpsk-x5", "ultra-qpsk-x11", "ultra-qpsk-x21"), ultra.dropLast(4).takeLast(4))
         assertEquals(mapOf("ultra-qpsk-x3" to "QPSK ×N", "ultra-room-fsk16" to "FSK"), t.blockTitles(fs[3]))
+        assertEquals(listOf("extreme-16384qam", "extreme-4096qam", "air-4096qam"), fs[2].modems.take(3).map { it.id })
         assertTrue("air-analog" in fs[2].modems.map { it.id } && "air-1024qam-lo64" in fs[2].modems.map { it.id })
         val byMod = t.folders("digital", Settings(groupByModulation = true))!!
-        assertEquals("mod:4096QAM", byMod.first().key)      // densest first, as the modes inside
+        assertEquals("mod:16384QAM", byMod.first().key)      // densest first, as the modes inside
         assertEquals("mod:Analog", byMod.last().key)
         val fskFolder = byMod.first { it.key == "mod:FSK" }
         assertEquals((fsk + ufsk + rfsk).sorted(), fskFolder.modems.map { it.id }.sorted())
@@ -104,7 +105,7 @@ class ModemFoldersTest {
             t.modem = "air-16qam"
             t.restoreModem()
             assertEquals("room-qpsk" to "digital", t.modem to t.family)
-            // a file: the analog line scan cannot carry it, the tap takes the fastest that can
+            // a file: the analog line scan cannot carry it, the tap takes the fastest that can (not an extreme one)
             t.pick("air-analog")
             t.content = "file"
             t.clickFolder(t.folders("digital")!!.first { it.key == "ch:close" }, open = false)
@@ -183,6 +184,8 @@ class ModemFoldersTest {
         assertEquals("Ultra", name(mod, "mod:QPSK", "ultra-room-qpsk"))
         assertEquals("Ultra", name(mod, "mod:64QAM", "ultra-room-64qam"))
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
+        assertEquals(listOf("16384QAM eXtreme", "4096QAM eXtreme", "4096QAM"), listOf("extreme-16384qam", "extreme-4096qam", "air-4096qam").map { name(ch, "ch:close", it) })
+        assertEquals("eXtreme", name(mod, "mod:4096QAM", "extreme-4096qam"))
         assertEquals("Room · Echo", name(mod, "mod:QPSK", "room-qpsk"))
         assertEquals("Room", name(mod, "mod:QPSK", "air-qpsk"))
         assertEquals("Air", name(mod, "mod:64QAM", "air-64qam"))

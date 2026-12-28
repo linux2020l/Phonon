@@ -171,7 +171,7 @@ pub fn is_analog(modem: &str) -> bool {
 
 /// The OFDM of the analog modem: air's old shape, QPSK pilots / training, 14 dB PAPR.
 pub fn modem() -> OfdmModem {
-    OfdmModem::new(ofdm::profile("air80").unwrap(), ofdm::modulation("qpsk").unwrap(), Some(PAPR_DB), None)
+    OfdmModem::new(ofdm::profile("air80").unwrap(), ofdm::modulation("qpsk").unwrap(), Some(PAPR_DB), &[])
 }
 
 /// Data cells per symbol (carriers minus the pilots; the same in every symbol).

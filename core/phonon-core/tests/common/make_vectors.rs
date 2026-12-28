@@ -59,7 +59,7 @@ pub fn vector_header() -> Header {
 
 /// An OFDM modem WITHOUT PAPR reduction (as every OFDM vector but the uneven one).
 fn bare_ofdm(profile: &str, modulation: &str) -> ofdm::OfdmModem {
-    ofdm::OfdmModem::new(ofdm::data_profile(profile, modulation).unwrap(), ofdm::modulation(modulation).unwrap(), None, None)
+    ofdm::OfdmModem::new(ofdm::data_profile(profile, modulation).unwrap(), ofdm::modulation(modulation).unwrap(), None, &[])
 }
 
 /// Every vector by name (a sorted map, as the file stores them).
@@ -115,6 +115,12 @@ pub fn vectors() -> Value {
     // the uneven modem with its default PAPR setting (1024QAM: none)
     let lo64 = ofdm::OfdmModem::by_name("air-1024qam-lo64").unwrap();
     put("ofdm_air_1024qam_lo64", signal(&lo64.modulate_block(&m[..510])));
+    // the extreme ones without PAPR reduction, two symbols of each
+    for md in ["4096qam", "16384qam"] {
+        let mut o = ofdm::OfdmModem::by_name(&format!("extreme-{md}")).unwrap();
+        o.papr_db = None;
+        put(&format!("ofdm_extreme_{md}"), signal(&o.modulate_block(&m.repeat(5))));
+    }
 
     put("fsk4_block", signal(&signals::fsk_modulate_blocks(&[m[..64].to_vec()], &signals::FskParams::data())));
     put("header_fsk4", signal(&header::modulate(&h, Kind::Robust).unwrap()));

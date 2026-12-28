@@ -252,6 +252,8 @@
   "air-64qam": "air",
   "air-bpsk": "air",
   "air-qpsk": "air",
+  "extreme-16384qam": "air",
+  "extreme-4096qam": "air",
   "fsk4": "robust",
   "narrow-1024qam": "fast",
   "narrow-16qam": "fast",
@@ -495,6 +497,26 @@
   ],
   "len": 9840,
   "sha256": "5e4f2e22a811c6e3fd26444e001eebe4d108ecec301c69fa9c3e35aaa0631a50"
+ },
+ "ofdm_extreme_16384qam": {
+  "head": [
+   -0.000044881,
+   -0.001915106,
+   -0.001482995,
+   -0.00282266
+  ],
+  "len": 16320,
+  "sha256": "0866bec10a66c4fb042d7ab6711bbe07b271e4fa55167108e2edac67cdf1423c"
+ },
+ "ofdm_extreme_4096qam": {
+  "head": [
+   0.000010242,
+   -0.000247668,
+   0.000298421,
+   0.002397231
+  ],
+  "len": 16320,
+  "sha256": "3f047ec07bf1c802cdecfac612bd93ce37a062af5397f7ea5628c7ad7ed6b334"
  },
  "ofdm_narrow_16qam": {
   "head": [

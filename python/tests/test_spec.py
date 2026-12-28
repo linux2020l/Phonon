@@ -361,6 +361,7 @@ def air_order():
 
 
 DEPTHS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 24, 32, 48, 64]
+EXTREME_DEPTHS = [1, 2, 4, 8, 16, 24, 32, 40, 48, 64, 80, 96, 112, 129, 155, 192]
 KINDS = [(0, 1), (1, 1), (2, 1), (3, 2), (4, 3), (4, 4), (5, 3), (5, 4), (0, 2)]     # (layout, codec)
 
 
@@ -391,7 +392,8 @@ def test_header_from_spec():
         post, rnd = rng.random() < 0.5, rng.randrange(8)
         first, rest = (rng.randrange(1 << 13), rng.randrange(1 << 23)) if mode in (2, 5) else (0, rng.randrange(1 << 28))
         link = rng.choice([None, rng.randrange(65536)])
-        coded = core.header_encode(modem, fec, DEPTHS[depth], n_blocks, at, image_id, (mode, width, height, cols, rows),
+        depths = EXTREME_DEPTHS if modem.startswith("extreme-") else DEPTHS
+        coded = core.header_encode(modem, fec, depths[depth], n_blocks, at, image_id, (mode, width, height, cols, rows),
                                    total, post, rnd, rv, codec, first, rest, link)
         fields = [(TABLES["header_version"], 3), (post, 1), (number[modem], 7), (["ldpc", "ldpc23", "ldpc12"].index(fec), 2), (rv, 2), (depth, 4),
                   (n_blocks, 8), (at, 16), (total, 16), (image_id, 16), (kind, 4), (max(width, 1) - 1, 13),
@@ -432,15 +434,17 @@ PROF = {"narrow": (400, 2600, 1920, 384, None), "room": (800, 8000, 7680, 2160, 
         "air": (300, 20000, 7680, 2160, (6925, 7075)), "air80": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None),
         "ultra-room": (400, 3400, 7680, 2160, None),
         "room-move": (800, 18000, 3840, 1440, (6925, 7075)), "room-firm": (800, 7000, 3840, 1440, (6925, 7075)),
-        "ultra-move": (400, 3400, 1920, 768, None)}
-BPC = {"bpsk": 1, "qpsk": 2, "16qam": 4, "64qam": 6, "256qam": 8, "1024qam": 10, "4096qam": 12}
-SCALE = {"qpsk": 2, "16qam": 10, "64qam": 42, "256qam": 170, "1024qam": 682, "4096qam": 2730}
+        "ultra-move": (400, 3400, 1920, 768, None), "extreme": (300, 20000, 7680, 480, (6925, 7075))}
+BPC = {"bpsk": 1, "qpsk": 2, "16qam": 4, "64qam": 6, "256qam": 8, "1024qam": 10, "4096qam": 12, "16384qam": 14}
+SCALE = {"qpsk": 2, "16qam": 10, "64qam": 42, "256qam": 170, "1024qam": 682, "4096qam": 2730, "16384qam": 10922}
 
 
 def _spacing(profile, mod):
     """EXPERIMENT (ofdm.rs, data_profile): which cells are pilots, (carrier + symbol) mod this = 0."""
     if profile in ("room-move", "room-firm", "ultra-move"):
         return 2
+    if profile == "extreme":
+        return 12 if mod == "16384qam" else 16
     return 6 if mod in {"narrow": ("64qam", "256qam", "1024qam", "4096qam"), "room": ("bpsk", "qpsk"),
                         "air": ("bpsk", "qpsk")}.get(profile, ()) else 4
 
@@ -459,15 +463,15 @@ def _pam(bits):
     return -(big - 1) + 2 * i
 
 
-def ofdm_block(profile, mod, data, low=None):
-    """low: (modulation, Hz) of an uneven modem (6.3): carriers below Hz carry that one."""
+def ofdm_block(profile, mod, data, loading=None):
+    """loading: [(Hz, modulation), ...] of an uneven modem (6.3): each from its frequency on."""
     lo, hi, fft, cp, notch = PROF[profile]
     ps = _spacing(profile, mod)
     if profile == "narrow" and ps == 6:
         hi = 2625                                    # (one carrier more, for a multiple of 6)
     car = _carriers(lo, hi, fft, notch, ps)
     n = len(car)
-    mods = [low[0] if low and b * 48000 / fft < low[1] else mod for b in car]
+    mods = [[m for hz, m in loading or [(0, mod)] if b * 48000 / fft >= hz][-1] for b in car]
     # data bits of symbol s: every carrier that is not a pilot in s, by its class
     sym_bits = [sum(BPC[mods[j]] for j in range(n) if (j + s) % ps) for s in range(ps)]
     nsym, have = 0, 0
@@ -494,7 +498,7 @@ def ofdm_block(profile, mod, data, low=None):
                 X[b] = complex(1 - 2 * cell[0], 1 - 2 * cell[1]) / math.sqrt(2)
             else:
                 X[b] = complex(_pam(cell[: bpc // 2]), _pam(cell[bpc // 2:])) / math.sqrt(SCALE[md])
-        if not low and mod == "bpsk":
+        if not loading and mod == "bpsk":
             # the carrier turn of a BPSK data modem (6.3): pilots and data alike
             for j, b in enumerate(car):
                 X[b] *= np.exp(1j * math.pi * j * j / n)
@@ -561,14 +565,22 @@ def test_interleaving_by_frequency_from_spec():
     assert hashlib.sha256(bytes(mine)).hexdigest() == stored["interleaved_block_by_hz"]["sha256"]
 
 
-def test_uneven_ofdm_block_from_spec():
-    """air-1024qam-lo64 (6.3, uneven): the carriers below 2700 Hz carry 64QAM."""
-    assert TABLES["uneven"] == {"air-1024qam-lo64": ("air", "1024qam", "64qam", 2700.0)}
+UNEVEN = {
+    "air-1024qam-lo64": ("air", "1024qam", [(0, "64qam"), (2700, "1024qam")]),
+    "extreme-4096qam": ("extreme", "4096qam", [(0, "256qam"), (600, "1024qam"), (1000, "4096qam"), (14000, "1024qam")]),
+    "extreme-16384qam": ("extreme", "16384qam", [(0, "256qam"), (600, "1024qam"), (1000, "4096qam"), (4000, "16384qam"),
+                                                  (12000, "4096qam"), (16000, "1024qam")])}
+
+
+@pytest.mark.parametrize("name", UNEVEN)
+def test_uneven_ofdm_block_from_spec(name):
+    """The uneven modems (6.3): the modulation by the carrier's frequency; three symbols of an extreme one."""
+    assert TABLES["uneven"] == UNEVEN
     rng = random.Random(6)
-    data = bytes(rng.randrange(256) for _ in range(255 * 3))
-    ref = np.array(core.ofdm_modulate_block("air-1024qam-lo64", data))   # 1024QAM: no PAPR reduction
-    mine = ofdm_block("air", "1024qam", data, low=("64qam", 2700))
-    assert len(mine) == len(ref)
+    data = bytes(rng.randrange(256) for _ in range(255 * (3 if name.startswith("air-") else 45)))
+    ref = np.array(core.ofdm_modulate_block(name, data, papr_reduction=False))
+    mine = ofdm_block(*UNEVEN[name][:2], data, UNEVEN[name][2])
+    assert len(mine) == len(ref) >= (1 if name.startswith("air-") else 3) * 8160
     assert np.max(np.abs(mine - ref)) < 1e-9
 
 

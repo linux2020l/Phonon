@@ -189,6 +189,8 @@ pub struct SegmentDecoder {
     pub image_id: u16,
     pub start: i64,
     pub n_blocks: usize,
+    /// the segment's blocks after these: another decoder's (`rest`)
+    left: usize,
     pub first_block: i64,
     pub df: f64,
     pub clock_ratio: Option<f64>,
@@ -231,11 +233,35 @@ impl SegmentDecoder {
         let block_samples = modem.samples_for_bytes(p.block_bytes());
         let per_symbol = modem.times_each_symbol();
         SegmentDecoder {
-            modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
+            modem, p, image_id, start, n_blocks, left: 0, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
             done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, tag: 0, alt_df: None,
             per_symbol, way_tries: [0; 3],
         }
+    }
+
+    /// A segment longer than `at_once` blocks is decoded in stretches of so many, each by a decoder of its own (`rest`): a
+    /// decoder holds the audio and the soft bits of all its blocks until its second pass, and an extreme modem's segment
+    /// lasts up to 6 minutes.
+    pub fn in_stretches(mut self, at_once: usize) -> Self {
+        self.left = self.n_blocks.saturating_sub(at_once);
+        self.n_blocks -= self.left;
+        self
+    }
+
+    /// The decoder of the segment's next stretch, once this one is finished; None: the segment ends here.
+    pub fn rest(&self) -> Option<SegmentDecoder> {
+        if !self.finished() || self.left == 0 {
+            return None;
+        }
+        let n_blocks = self.n_blocks.min(self.left); // (one with some left has the full number)
+        Some(SegmentDecoder {
+            n_blocks, left: self.left - n_blocks, start: self.start, first_block: self.first_block + self.n_blocks as i64,
+            ratio_guess: self.ratio_guess, df_checked: self.df_checked, searches: self.searches, drift: self.drift,
+            names: self.names.clone(), round: self.round, pilot_locked: self.pilot_locked, tag: self.tag,
+            per_symbol: self.per_symbol, way_tries: self.way_tries,
+            ..SegmentDecoder::new(self.modem.clone(), self.p, self.image_id, 0, 0, 0, self.df, self.clock_ratio, self.post_guess)
+        })
     }
 
     /// A clock ratio as applied: none if the pilot is locked and the ratio is further

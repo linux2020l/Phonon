@@ -72,6 +72,8 @@ replaced (text kept at the end).
 | B41 | air is what wide-room was; air's old shape inside the densest modems only | experimental | 2026-12-27 |
 | B42 | 4096QAM with the long symbol: air-4096qam, ultra-room-4096qam | experimental | 2026-12-28 |
 | B43 | Longer blocks for the dense ultra-room; lo64 with the long symbol; room-move-16qam; air's second window | experimental | 2026-12-28 |
+| B44 | The SNR shown counts the fades | in use (RX-72) | 2026-12-28 |
+| B45 | eXtreme: two modems for the microphone at the speaker or a cable | experimental, not tried live | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1063,6 +1065,19 @@ Of air's old shape only air-1024qam-lo64 is left among the modems (until B43), a
 **Price**: some milliseconds a block. The number is lower than before in a room: it is not a loss.
 **Rejected**: the mean SNR (a few strong carriers hide the faded ones).
 **Open**: the receiver's own choices and the two-way link's steps keep the old `snr_db`: their thresholds were measured with it. In a moving hand it is far too low there, so the link can choose too slow a modem.
+
+### B45. eXtreme: two modems for the microphone at the speaker or a cable (2026-12-29, the author)
+**Decision** (TX-39 / RX-73; simulated on the channel of run 67, DESIGN E99): extreme-4096qam (id 58, 194 kbit/s raw) and extreme-16384qam (id 59, 207).
+1. The points' density by frequency (the author: sparser ones on the weak parts of the band, denser on the strong): PROTOCOL 6.3's table. Fixed, not measured each time: one way, nobody answers.
+2. Little protection: a prefix of 10 ms (45 in air), a pilot in every 16th or 12th cell (4th), LDPC 7/8, 5 % of repair, blocks of 1.4-1.5 s.
+3. One preamble and header for the whole transmission, up to 255 blocks, and the postamble at its end (the author: no repeats). It saves 1.2 s in every 30.
+4. PAPR 13 dB (10.5 for the other dense ones): their own clipping held them at 40-41 dB.
+5. Depths up to 192: the header's 4 bits read a second list for these two (`EXTREME_DEPTHS`); the other modems' list is as it was.
+6. In the receiver: a wider reach of the channel estimate; the long segment decoded in stretches of 30 s, so memory stays as for the other modems; a failed block read again without the pilot's tremble.
+**Why**: 1 MB in 56 s for air-4096qam's 82; in the blocks 164 and 175 kbit/s of packets for 108.
+**Price**: contact or cable only: in 4 simulated rooms of 4 everything was lost. Who comes after the start reads nothing until the end mark, and then the last ~60 s. 16384QAM gives 8 % of speed for ~3 dB more of signal (whole files up to +3 dB of added noise, 4096QAM up to +5). The app never takes either by itself.
+**Rejected**: symbols of 80 ms or blocks of 4 symbols (slower); of 320 ms (4 % faster, bears less); denser points with ldpc23 (142-146 kbit/s for 164); replacing depth 7 in the common list (it would change what every other modem's header says).
+**Open**: live; the phone's time to decode; a cable measured (65536QAM could pass a flat one: 240 kbit/s from 53 dB); PAPR 13 dB for air-1024qam and -4096qam.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

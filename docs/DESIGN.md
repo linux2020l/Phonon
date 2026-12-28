@@ -156,6 +156,7 @@ How to read:
 | E96 | 12-28 | ultra against ultra-room, by density | dense: only the long symbol passes a room's echo; 16QAM and below: the short one bears movement better |
 | E97 | 12-28 | 4096QAM with the long symbol | passes most rooms with an echo at rest, where the short one passes none; blocks of 16 codewords for ultra |
 | E98 | 12-28 | Longer dense blocks, lo64's long symbol, 16QAM in movement, air's second window | the first two win at rest, 16QAM for a hand by ~20 %; 1024QAM passes a dense echo of 40 ms |
+| E99 | 12-29 | eXtreme: the microphone at the speaker | 164 and 175 kbit/s in the blocks for 108, 1 MB in 56 s for 82; bears 5 and 3 dB more noise than run 67 had; nothing in a room (simulated on that run's channel) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6411,3 +6412,40 @@ The other dense ultra-room modems: E98.
 | air-256qam | 4 | 4 | 2 | **4** |
 
 720 samples into the prefix; 1080 and 1440 cure the 15 ms but not the 40. In the rooms of `hand_rooms` 480, 720 and 960 change nothing, and for ultra-room (1080) neither 480, 720 nor 1400 is better.
+
+### E99 eXtreme: the microphone at the speaker
+
+2026-12-29. The channel: run 67's `e_speed_close.wav` (the phone's microphone at the laptop's speaker, volume 50 %), its impulse response and its REAL residual (what the known signal does not explain), raised by 0 .. 6 dB. Check of the model: air-4096qam, ldpc, loses 0.6 % of its codewords in it, live it lost 0.3 %. Not live. Files: `out/hwtest/run67/extreme/`.
+
+**1. The channel.** The residual is 33-50 dB under the signal, the room's noise 50-66: it is the speaker and the microphone themselves, and neither jitter, loudness, x^2 nor x^3 explains it. The echo above 1 kHz is -40 .. -47 dB after 10 ms.
+
+**2. The transmitter's own clipping** (PAPR 10.5 dB) holds 1024 / 4096QAM at 40-41 dB. At 13 dB air-4096qam's whole files pass at +4 dB of added noise for +2.
+
+**3. The shape** (ldpc; net = packets in the blocks, codewords lost in % when the residual is raised by 0 / 3 / 4 / 5 dB):
+
+| | net, kbit/s | lost |
+|---|---|---|
+| air-4096qam, ldpc | 108 | 0.6 / - |
+| **4096QAM at 1-14 kHz, 1024QAM outside, 256QAM under 600 Hz; prefix 10 ms, pilots 1 in 16, 8 symbols (extreme-4096qam)** | 164 | 0 / 0 / 0 / 1.6 |
+| the same, 128 codewords for 129 | 163 | 0 / 0 / 0.2 / 0.8 |
+| **16384QAM at 4-12 kHz too, pilots 1 in 12, 9 symbols (extreme-16384qam)** | 175 | 0 / 0.5 / 14 / 73 |
+| the same, pilots 1 in 16 | 178 | 0 / 8 / 57 / 98 |
+| 16384QAM from 2.5 kHz on, 1 in 12 | 177 | 0 / 5 / 50 / 96 |
+| denser points, ldpc23 | 142-146 | |
+
+Blocks of 4 symbols, symbols of 80 ms, pilots 1 in 24: worse. Symbols of 320 ms: 4 % faster, less margin. Pilots so far apart need the estimator's reach of 8 symbols x 16 carriers: with the usual 6 x 6 19 % of the codewords were lost where with it none is.
+
+**4. The 7 kHz pilot trembles** by under a tenth of a sample: at +5 dB 26 % of the codewords lost with it, 0.8 % without it at 0 ppm, all without it at 11 ppm. A failed block read again with a straight delay, however small the tremble: whole files 2 of 2 for 0 of 2. Smoothed over 200 ms for 40 it would tremble less: not done.
+
+**5. Whole files** through the whole receiver (11 ppm, one header, the end mark, 5 % of repair), 300 kB, 2 seeds each:
+
+| | on air | kbit/s of content | whole at + dB of noise | CPU |
+|---|---|---|---|---|
+| extreme-4096qam | 19.4 s | 124 | 0, 2, 3, 4, 5: all | 3-8 s |
+| extreme-16384qam | 18.4 s | 131 | 0, 2, 3: all; 4, 5: none | 3-8 s |
+
+1 MB: 56 s for air-4096qam's 82 (ldpc both).
+
+**6. In white noise and echoes** (`margin cal`, 2/3 of the codewords, dB in 3 kHz): extreme-4096qam 42.75 flat, 46.0 with an echo, 48.0 with a late one; extreme-16384qam 46.75, 49.25, 49.75.
+
+**7. Not in a room**: `hand_rooms` at 45 dB, extreme-4096qam lost whole in 4 rooms of 4, air-4096qam in 1. **A flat cable** (no recording of one yet; prefix 5 ms, ldpc): 4096QAM 179 kbit/s from 36-38 dB, 16384QAM 210 from 44, 65536QAM 240 from 53.

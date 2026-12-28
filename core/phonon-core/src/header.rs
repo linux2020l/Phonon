@@ -3,7 +3,7 @@
 //! BPSK with 36 copies). This file: the fields, encode / decode with the receiver limits, the modem and FEC id tables,
 //! and the TRANSMITTER of the kinds.
 //!
-//! The fields, most significant bit first: version 3, postamble 1, modem 7 (modem_id), fec 2 (FEC_SENT), rv 2, depth 4 (DEPTHS), n_blocks 8,
+//! The fields, most significant bit first: version 3, postamble 1, modem 7 (modem_id), fec 2 (FEC_SENT), rv 2, depth 4 (depths), n_blocks 8,
 //! first_block 16, total_blocks 16, image_id 16, kind 4 (KINDS: layout and codec), width - 1 13, height - 1 13, grid 8,
 //! round 3, first 13, rest 23: the objects' bytes (packet::Contents). A layout without a first object of its own has
 //! rest's upper bits in `first`.
@@ -18,6 +18,13 @@ pub const VERSION: u8 = 2;
 pub const CODED_SIZE: usize = polar::N / 8;
 /// The interleaving depths a header can say.
 pub const DEPTHS: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 24, 32, 48, 64];
+/// ... of an extreme modem, whose symbol holds 4 kB (129 fill 8 symbols of extreme-4096qam, 155 fill 9 of extreme-16384qam).
+pub const EXTREME_DEPTHS: [u8; 16] = [1, 2, 4, 8, 16, 24, 32, 40, 48, 64, 80, 96, 112, 129, 155, 192];
+
+/// The depths a header with this modem can say.
+pub fn depths(modem: &str) -> &'static [u8; 16] {
+    if crate::ofdm::is_extreme(modem) { &EXTREME_DEPTHS } else { &DEPTHS }
+}
 /// (layout, codec) by the header's kind (append only).
 pub const KINDS: [(u8, u8); 9] = [(0, CODEC_WEBP), (1, CODEC_WEBP), (2, CODEC_WEBP), (3, CODEC_FILE), (4, CODEC_AV1), (4, CODEC_BILEVEL),
                                   (5, CODEC_AV1), (5, CODEC_BILEVEL), (0, CODEC_FILE)];
@@ -28,7 +35,7 @@ pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// Modem ids (on air: append only; None = retired, PROTOCOL 5.1 / 16).
-pub const MODEM_IDS: [Option<&str>; 58] = [
+pub const MODEM_IDS: [Option<&str>; 60] = [
     Some("fsk4"),
     Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
     None, None, None, // acoustic-* (retired)
@@ -58,6 +65,7 @@ pub const MODEM_IDS: [Option<&str>; 58] = [
     // EXPERIMENT: for a phone that moves (DECISIONS B38, 2026-12-27)
     Some("room-move-qpsk"), Some("room-firm-qpsk"), Some("ultra-move-bpsk"),
     Some("ultra-room-4096qam"), Some("room-move-16qam"), // 2026-12-28 (DECISIONS B42, B43)
+    Some("extreme-4096qam"), Some("extreme-16384qam"), // 2026-12-29 (DECISIONS B45)
 ];
 /// FEC ids (on air: append only; None = retired). 0 was packet Reed-Solomon, removed
 /// 2026-12-10 (DECISIONS D1, DESIGN E38: LDPC never worse at the same rate). 1-3: the
@@ -267,7 +275,7 @@ fn fields(h: &Header) -> Result<Vec<u8>, String> {
     let base = h.modem.as_str();
     let modem_id = modem_id(base).ok_or(format!("unknown modem {base:?}"))?;
     let fec_id = FEC_SENT.iter().position(|f| *f == h.fec).ok_or(format!("unknown FEC {:?}", h.fec))?;
-    let depth = DEPTHS.iter().position(|&d| d == h.depth).ok_or(format!("depth {}: the header can say {DEPTHS:?}", h.depth))?;
+    let depth = depths(base).iter().position(|&d| d == h.depth).ok_or(format!("depth {}: the header can say {:?}", h.depth, depths(base)))?;
     let (l, c) = (&h.layout, &h.carried);
     let kind = KINDS.iter().position(|&k| k == (l.mode, c.codec)).ok_or(format!("layout {} with codec {}", l.mode, c.codec))?;
     // a raw object has no size, a file has only its number of objects
@@ -368,7 +376,8 @@ pub fn decode_soft(llr: &[f64], link: Option<u16>, newer: &mut Vec<Newer>) -> Op
         return None;
     }
     let carried = if has_first(&layout) { Carried { codec, first, rest } } else { Carried { codec, first: 0, rest: rest | first.checked_mul(1 << 23)? } };
-    Some(Header { modem, fec: fec.to_string(), depth: DEPTHS[depth as usize], n_blocks,
+    let depth = depths(&modem)[depth as usize];
+    Some(Header { modem, fec: fec.to_string(), depth, n_blocks,
                   first_block, image_id, layout, total_blocks: total, postamble, round, rv, carried, link: link.filter(|_| mask == 1) })
 }
 
@@ -541,6 +550,19 @@ mod tests {
         let mut f = fields(h).unwrap();
         (0..n).for_each(|i| f[at + i] = (v >> (n - 1 - i)) as u8 & 1);
         to_bytes(&polar::encode(&f, 0))
+    }
+
+    /// The depth's 4 bits mean other numbers with an extreme modem (PROTOCOL 5.1); a depth of the other list is refused.
+    #[test]
+    fn depths_of_the_extreme_modems() {
+        for modem in ["extreme-4096qam", "extreme-16384qam", "air-4096qam"] {
+            for &d in depths(modem) {
+                let h = with(&|h| (h.modem, h.depth) = (modem.into(), d));
+                assert_eq!(decode(&encode(&h).unwrap(), &mut vec![]), Some(h), "{modem} {d}");
+            }
+        }
+        assert!(encode(&with(&|h| (h.modem, h.depth) = ("extreme-4096qam".into(), 7))).is_err());
+        assert!(encode(&with(&|h| (h.modem, h.depth) = ("air-4096qam".into(), 129))).is_err());
     }
 
     /// The fourth FEC value (no code has it) and retired modems: garbage, refused, and nothing newer.

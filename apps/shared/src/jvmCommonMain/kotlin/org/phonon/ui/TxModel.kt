@@ -334,13 +334,16 @@ object TxModel {
         "ch:close" to "air-16qam", "ch:ultra" to "ultra-room-bpsk")
     // by modulation: the densest (fastest) first, as the modes inside (the author,
     // 2026-12-10), the analog line scan last
-    private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", REPEATED, "FSK", "Analog")
+    private val modulationFolders = listOf("16384QAM", "4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", REPEATED, "FSK", "Analog")
 
     /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs), its
      *  ultrasonic variant ultra-room-fsk16 / ultra-fsk64 / -fsk256 and its room variant room-fsk64 /
      *  -fsk256 (PROTOCOL 19.7). */
     internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
     private val FSK_ID = Regex("(ultra-)?(room-)?fsk\\d+")
+
+    /** The two for a phone at the speaker or a cable (DECISIONS B45). */
+    internal fun isExtreme(id: String): Boolean = id.startsWith("extreme-")
 
     /** QPSK with every bit sent N times (EXPERIMENT: the slow OFDM, slow.rs): room-qpsk-x3 .. -x23,
      *  ultra-qpsk-x3 .. -x21. Between QPSK and FSK: slower, heard at a weaker signal. */
@@ -394,7 +397,7 @@ object TxModel {
 
     /** The channel folder of a Phonon modem: every audible FSK and narrow = Radio, every
      *  ultra (its FSK too) = Ultrasound, every room (its FSK too, room-fsk*) and air-qpsk = Room, the rest of air (with
-     *  lo64 and the analog line scan) = Close range. */
+     *  lo64 and the analog line scan) and the extreme ones = Close range. */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
         // (a setting of air-16qam: beside it)
@@ -481,12 +484,13 @@ object TxModel {
                 isFsk(id) -> fskName(id, prefix = "")
                 id.endsWith("-analog") -> tr("Analog")
                 isRepeated(id) -> "QPSK ×" + id.substringAfter("-x")
-                else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + p.drop(2)).joinToString(" ") }
+                // (beside air's of the same density: the name says which one it is)
+                else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + listOf("eXtreme").filter { isExtreme(id) } + p.drop(2)).joinToString(" ") }
             }
             f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ")
                 else if (isRepeated(id)) (if (id.startsWith("ultra-")) "Ultra ×" else "Room ×") + id.substringAfter("-x") else modemParts(id).let { p ->
                 // (one ultrasonic modem of each density is in the lists: "ultra room" says no more than "ultra")
-                (listOf(p[0].removeSuffix(" room").replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
+                (listOf(if (isExtreme(id)) "eXtreme" else p[0].removeSuffix(" room").replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
             }
             else -> m.listName.removePrefix(m.group).trim().trimStart('-').ifEmpty { m.listName }
         }
@@ -525,9 +529,10 @@ object TxModel {
     }
 
     /** A click on a folder: its last chosen modem, or, when that one cannot carry the
-     *  content (the analog line scan and a file), the fastest one in it that can. */
+     *  content (the analog line scan and a file), the fastest one in it that can. Never an extreme one: it passes only
+     *  with the phone at the speaker, so it is taken only when the user takes it. */
     fun pickFolder(f: ModemFolder) {
-        val m = f.chosen.takeIf { canCarry(it.id) } ?: f.modems.firstOrNull { canCarry(it.id) } ?: return
+        val m = f.chosen.takeIf { canCarry(it.id) } ?: f.modems.firstOrNull { canCarry(it.id) && !isExtreme(it.id) } ?: return
         pick(m.id)
     }
 
