@@ -306,7 +306,7 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 | narrow | 400-2600 | 1920 | 25 Hz | 384 (8 ms) | 48 ms | 192 | 88 (bins 16..103) | radio (FM, SSB, HF) |
 | room | 800-8000, notch 6925-7075 | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 144 | 1128 (128..1280 minus the notch) | speaker -> mic across a room |
 | air | 300-20000, notch 6925-7075 | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 144 | 3128 (48..3200 minus the notch; 3126 with ps = 6) | the same, fast, the phone lying still; cable |
-| air80 (no modem's name: the air header, analog, neural, air-1024qam-lo64) | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch; 1560 with ps = 6) | air's shape until TX-35 (B41): close acoustics, cable |
+| air80 (no modem's name: the air header, analog, neural) | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch; 1560 with ps = 6) | air's shape until TX-35 (B41): close acoustics, cable |
 | ultra | 400-3400 (baseband, 13) | 1920 | 25 Hz | 768 (16 ms) | 56 ms | 192 | 120 (16..135) | near ultrasound |
 | ultra-room | 400-3400 (baseband, 13) | 7680 | 6.25 Hz | 2160 (45 ms) | 205 ms | 192 | 480 (64..543) | near ultrasound, a long echo |
 | room-move (exp.) | 800-18000, notch 6925-7075 | 3840 | 12.5 Hz | 1440 (30 ms) | 110 ms | 144 | 1364 (64..1440 minus the notch) | speaker -> mic across a room, the phone moving in a hand |
@@ -405,8 +405,8 @@ and scale. Data cells are filled in the same order, each taking ITS carrier's nu
 bits, so the bits per symbol depend on the pilot row (s mod 4): a block has the fewest
 symbols whose data cells hold all its bits, the bytes are zero-padded to those cells
 (rounded up to whole bytes) before scrambling. Rules by modulation (default FEC, header
-kind, display) take the main modulation. `air-1024qam-lo64`: air80, 1024QAM, below 2700 Hz
-64QAM (192 of 1564 carriers), 111540 bit/s raw.
+kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below 2700 Hz
+64QAM (384 of 3128 carriers), 108820 bit/s raw.
 
 ### 6.5 Modem list (ids are on air)
 
@@ -426,24 +426,26 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air80, 1024QAM, bel
 | 47 | air-64qam | 68663 | ldpc23 | 64 | 10 % | air |
 | 49, 50 | air-256qam / 1024qam (exp.) | 91551 / 114439 | ldpc23 | 64 | 10 % | air |
 | 22 | air-4096qam (exp.; air80 until TX-36) | 137327 | ldpc23 | 64 | 20 % | air |
-| 29 | air-1024qam-lo64 (exp., air80, uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | air |
+| 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM; air80 until TX-37) | 108820 | ldpc23 | 64 | 20 % | air |
 | 28 | air-analog (exp., 12) | - | none | - | - | air |
 | 30, 31 | air-jscc-c16-ml, air-jscc-h16-ml (exp., neural, 12.2) | - | none | - | - | air |
 | 23, 24 | ultra-bpsk / qpsk (exp.) | 1607 / 3214 | ldpc12 | 4 | 20 % | ultra |
 | 25-27, 40, 41 | ultra-16qam / 64qam / 256qam / 1024qam / 4096qam (exp.) | 6429 / 9643 / 12857 / 16071 / 19286 | ldpc23 | 4 | 20 % | ultra |
 | 42, 43 | ultra-room-bpsk / qpsk (exp.) | 1756 / 3512 | ldpc12 | 4 | 20 % | ultra |
-| 44, 48, 51 | ultra-room-16qam / 64qam / 256qam (exp.) | 7024 / 10537 / 14049 | ldpc23 | 4 | 20 % | ultra |
-| 52 | ultra-room-1024qam (exp.) | 17561 | ldpc23 | 5 | 20 % | ultra |
+| 44, 48 | ultra-room-16qam / 64qam (exp.) | 7024 / 10537 | ldpc23 | 4 | 20 % | ultra |
+| 51 | ultra-room-256qam (exp.) | 14049 | ldpc23 | 8 (in the two-way link 4) | 20 % | ultra |
+| 52 | ultra-room-1024qam (exp.) | 17561 | ldpc23 | 12 | 20 % | ultra |
 | 53 | room-move-qpsk (exp.) | 12400 | ldpc12 | 6 | 30 % | air |
 | 54 | room-firm-qpsk (exp.) | 4455 | ldpc12 | 4 | 10 % | air |
 | 55 | ultra-move-bpsk (exp.) | 1071 | ldpc12 | 4 | 20 % | ultra |
 | 56 | ultra-room-4096qam (exp.) | 21073 | ldpc23 | 16 | 20 % | ultra |
+| 57 | room-move-16qam (exp.) | 24800 | ldpc23 | 12 | 30 % | air |
 | 4-9, 12, 14-21, 36-39 | retired (acoustic-*, wide-*, room-16qam .. -4096qam: air has them, air-qpsk .. -1024qam of the old shape (B41), wide-64qam, narrow-analog, the DCT air-analog) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice, a depth of `DEPTHS`, 5.1). Default
 depth: the profile's `default_depth` (narrow 8, its widths by 6.3's table; the others 4), or for a profile with
 `min_block_symbols` (air, air80, room, room-move, room-firm: 8) the smallest of 4, 6, 8, 12, 16, 24, 32, 48, 64 whose block has
-at least that many OFDM symbols; ultra-room-1024qam 5 (as many symbols as 4 take), ultra-room-4096qam 16 (8 symbols).
+at least that many OFDM symbols; ultra-room-256qam 8, -1024qam 12, -4096qam 16 (6, 7 and 8 symbols).
 Short content on fsk4 and narrow-\*: when all its packets (source + repair, at
 least 2; on fsk4 1 for a one-packet content, 9) fit into a shallower block than
 the default, D = the smallest of `DEPTHS` that holds them, but a block of at least 8 OFDM symbols.
@@ -1060,7 +1062,7 @@ Not normative, but what the reference receiver relies on:
 41 ultra-4096qam, 42 ultra-room-bpsk, 43 ultra-room-qpsk, 44 ultra-room-16qam,
 45 air-qpsk, 46 air-16qam, 47 air-64qam, 48 ultra-room-64qam,
 49 air-256qam, 50 air-1024qam, 51 ultra-room-256qam, 52 ultra-room-1024qam,
-53 room-move-qpsk, 54 room-firm-qpsk, 55 ultra-move-bpsk, 56 ultra-room-4096qam, 57-63 free, 64-112 narrow at the widths of 6.3 (6.5), 113-127 free
+53 room-move-qpsk, 54 room-firm-qpsk, 55 ultra-move-bpsk, 56 ultra-room-4096qam, 57 room-move-16qam, 58-63 free, 64-112 narrow at the widths of 6.3 (6.5), 113-127 free
 ```
 
 The header has 7 bits for it. The codes a header names: 5.1 (`FEC_SENT`: 0 ldpc, 1 ldpc23, 2 ldpc12, append

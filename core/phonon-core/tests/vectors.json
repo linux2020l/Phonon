@@ -262,6 +262,7 @@
   "narrow-qpsk": "robust",
   "room-bpsk": "air",
   "room-firm-qpsk": "air",
+  "room-move-16qam": "air",
   "room-move-qpsk": "air",
   "room-qpsk": "air",
   "ultra-1024qam": "ultra",
@@ -475,15 +476,15 @@
   "len": 4800,
   "sha256": "6dba5c2a4d776b46ca720199ba05d1b794238018d3f2c84e8de3acddbbaba3cd"
  },
- "ofdm_air80_1024qam_lo64": {
+ "ofdm_air_1024qam_lo64": {
   "head": [
-   -0.000032363,
-   -0.000277591,
-   0.000644037,
-   -0.006140391
+   -0.000031386,
+   0.001220496,
+   -0.000134641,
+   -0.003978373
   ],
-  "len": 4800,
-  "sha256": "0df9a1760c1d38185c6b84a0afe45b657f95e5886f625abfd16dcc2e52156d7b"
+  "len": 9840,
+  "sha256": "29874a46e157fedac7c35efad285657fdaf73d794ef8809f5df3c6bf38b77654"
  },
  "ofdm_air_16qam": {
   "head": [

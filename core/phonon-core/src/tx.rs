@@ -44,7 +44,7 @@ fn more_robust_base(base: &str) -> &str {
         "narrow-16qam" => "narrow-qpsk", "narrow-qpsk" => "narrow-bpsk", "narrow-bpsk" => "fsk4",
         "fsk4" => "fsk4",
         "room-qpsk" => "room-bpsk", "room-bpsk" => "room-bpsk",
-        "room-move-qpsk" => "room-firm-qpsk",
+        "room-move-16qam" => "room-move-qpsk", "room-move-qpsk" => "room-firm-qpsk",
         "air-16qam" => "air-qpsk", "air-qpsk" => "room-qpsk", "air-bpsk" => "room-bpsk",
         "air-64qam" => "air-16qam", "air-256qam" => "air-64qam", "air-1024qam" => "air-256qam",
         "air-4096qam" => "air-1024qam", "air-1024qam-lo64" => "air-256qam",
@@ -80,6 +80,12 @@ pub fn default_fec(modem: &str) -> &'static str {
     }
 }
 
+/// The depth of a modem's blocks in the two-way link where it is not the default one: a burst there is short and its answer is
+/// waited for (None: the default).
+pub fn link_depth(modem: &str) -> Option<usize> {
+    (modem == "ultra-room-256qam").then_some(4)
+}
+
 /// The ultrasonic M-FSK modems take the M-FSK family's 0.1, not the ultra OFDM's 0.2: a
 /// block of theirs rides out a moving phone that costs an OFDM block (PROTOCOL 19.6).
 pub fn default_repair(modem: &str) -> f64 {
@@ -88,7 +94,7 @@ pub fn default_repair(modem: &str) -> f64 {
         0.1
     } else if base.starts_with("room-move-") {
         0.3 // (a hand at 10 cm/s takes the codewords of the high part of the band, about 1 in 5)
-    } else if ofdm::DENSEST.contains(&base) || base == "air-4096qam" || base.starts_with("ultra") { 0.2 } else { 0.1 }
+    } else if matches!(base, "air-1024qam-lo64" | "air-4096qam") || base.starts_with("ultra") { 0.2 } else { 0.1 }
 }
 
 /// The transmission settings.
@@ -234,7 +240,7 @@ impl TxParams {
 
     /// ... and in a burst of the two-way link: room and air too (a lost block costs its own time only).
     pub fn link_depths(&self) -> Vec<usize> {
-        if !["narrow-", "room-", "air-"].iter().any(|f| self.modem.starts_with(f)) || ofdm::DENSEST.contains(&self.modem.as_str()) || mfsk::is_mfsk(&self.modem) { return vec![]; }
+        if !["narrow-", "room-", "air-"].iter().any(|f| self.modem.starts_with(f)) || mfsk::is_mfsk(&self.modem) { return vec![]; }
         header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
     }
 
@@ -250,17 +256,16 @@ impl TxParams {
 
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
     /// profile's default_depth (narrow 8, others 4; FSK 4), or the smallest DEPTH_STEPS value whose
-    /// block lasts min_block_symbols symbols when the profile has one (air, room). ultra-room-1024qam: 5, as
-    /// many symbols as 4 take, so a quarter faster (with 4 it was no faster than 256QAM); ultra-room-4096qam: 16, a block of 8
-    /// symbols as air's (with 4, 2 symbols, it lost three rooms with an echo of 4 where it loses one: DESIGN E97).
+    /// block lasts min_block_symbols symbols when the profile has one (air, room). the dense ultra-room modems: 8, 12 and 16,
+    /// 4 to 8 symbols (with 4 and 5 codewords a room's echo took 5-60 % more of them: DESIGN E97, E98).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
         let need = m.profile.min_block_symbols;
-        if self.modem == "ultra-room-1024qam" {
-            return 5;
-        }
-        if self.modem == "ultra-room-4096qam" {
-            return 16;
+        match self.modem.as_str() {
+            "ultra-room-256qam" => return 8,
+            "ultra-room-1024qam" => return 12,
+            "ultra-room-4096qam" => return 16,
+            _ => {}
         }
         if need == 0 {
             return m.profile.default_depth;
@@ -801,9 +806,9 @@ mod tests {
         for m in ["ultra-16qam", "ultra-4096qam", "fsk4"] {
             assert_eq!(d(m), 4, "{m}");
         }
-        assert_eq!(d("air-1024qam-lo64"), 48); // (air's old shape)
-        assert_eq!(d("ultra-room-1024qam"), 5);
-        for m in ["air-4096qam", "ultra-room-4096qam"] {
+        assert_eq!([d("ultra-room-64qam"), d("ultra-room-256qam"), d("ultra-room-1024qam"), d("room-move-16qam")], [4, 8, 12, 12]);
+        assert_eq!(super::link_depth("ultra-room-256qam"), Some(4)); // (the link's own: DECISIONS B43)
+        for m in ["air-1024qam-lo64", "air-4096qam", "ultra-room-4096qam"] {
             let p = TxParams::new(m, None, None, None).unwrap();
             let super::RxModem::Ofdm(o) = p.modem_obj() else { panic!("{m}") };
             assert_eq!(o.profile.fft_size, 7680, "{m}: the long symbol (DECISIONS B42)");

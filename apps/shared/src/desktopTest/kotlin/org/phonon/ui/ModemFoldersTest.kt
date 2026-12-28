@@ -138,6 +138,8 @@ class ModemFoldersTest {
             // hidden ones leave the switch; one alone needs none
             val one = t.rows(room(Settings(hidden = setOf("air-qpsk", "room-move-qpsk", "room-qpsk")))).first { it.modem.id == "room-firm-qpsk" }
             assertTrue(one.modes.isEmpty())
+            val close = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:close" }).single { it.modes.isNotEmpty() }
+            assertEquals(listOf("air-16qam", "room-move-16qam"), close.modes.map { it.first })
             // ultrasound: the long symbol for the echo, the short one for movement; the denser ones have one kind
             val ultra = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:ultra" })
             assertEquals(listOf("16qam", "qpsk", "bpsk").map { listOf("ultra-room-$it", "ultra-$it") }, ultra.filter { it.modes.isNotEmpty() }.map { x -> x.modes.map { it.first } })
@@ -185,6 +187,7 @@ class ModemFoldersTest {
         assertEquals("Room", name(mod, "mod:QPSK", "air-qpsk"))
         assertEquals("Air", name(mod, "mod:64QAM", "air-64qam"))
         assertEquals("Room · Movement", name(mod, "mod:QPSK", "room-move-qpsk"))
+        assertEquals("16QAM · Movement", name(ch, "ch:close", "room-move-16qam"))
         assertEquals("BPSK · Movement", name(ch, "ch:ultra", "ultra-bpsk"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))
         assertEquals("Air", name(mod, "mod:Analog", "air-analog"))

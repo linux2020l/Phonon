@@ -563,11 +563,11 @@ def test_interleaving_by_frequency_from_spec():
 
 def test_uneven_ofdm_block_from_spec():
     """air-1024qam-lo64 (6.3, uneven): the carriers below 2700 Hz carry 64QAM."""
-    assert TABLES["uneven"] == {"air-1024qam-lo64": ("air80", "1024qam", "64qam", 2700.0)}
+    assert TABLES["uneven"] == {"air-1024qam-lo64": ("air", "1024qam", "64qam", 2700.0)}
     rng = random.Random(6)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))
     ref = np.array(core.ofdm_modulate_block("air-1024qam-lo64", data))   # 1024QAM: no PAPR reduction
-    mine = ofdm_block("air80", "1024qam", data, low=("64qam", 2700))
+    mine = ofdm_block("air", "1024qam", data, low=("64qam", 2700))
     assert len(mine) == len(ref)
     assert np.max(np.abs(mine - ref)) < 1e-9
 

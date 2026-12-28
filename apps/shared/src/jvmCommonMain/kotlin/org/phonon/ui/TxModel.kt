@@ -370,6 +370,7 @@ object TxModel {
     class ModeGroup(val byChannel: String, val byModulation: String, val modes: List<Pair<String, String>>)
     internal val modeGroups = listOf(
         ModeGroup("QPSK", "Room", listOf("air-qpsk" to "Usual", "room-move-qpsk" to "Movement", "room-qpsk" to "Echo", "room-firm-qpsk" to "Sturdy")),
+        ModeGroup("16QAM", "Air", listOf("air-16qam" to "Usual", "room-move-16qam" to "Movement")),
         ModeGroup("16QAM", "Ultra", listOf("ultra-room-16qam" to "Usual", "ultra-16qam" to "Movement")),
         ModeGroup("QPSK", "Ultra", listOf("ultra-room-qpsk" to "Usual", "ultra-qpsk" to "Movement")),
         ModeGroup("BPSK", "Ultra", listOf("ultra-room-bpsk" to "Usual", "ultra-bpsk" to "Movement")))
@@ -396,6 +397,8 @@ object TxModel {
      *  lo64 and the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
+        // (a setting of air-16qam: beside it)
+        id == "room-move-16qam" -> "close"
         id.startsWith("room-") || id == "air-qpsk" -> "room"
         isFsk(id) || id.startsWith("narrow-") -> "radio"
         else -> "close"

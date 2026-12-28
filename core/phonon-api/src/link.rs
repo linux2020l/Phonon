@@ -216,7 +216,7 @@ fn sound(o: &Order, s: &LinkSettings, ultra: bool, session: u16) -> Result<TxStr
         (p.lead_in_s, p.fm_emphasis_comp, p.end_sound, p.link) = (s.lead_in_s, s.fm_comp, false, Some(session));
         p
     };
-    let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, None, None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
+    let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, ic::tx::link_depth(m), None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
     Ok(match o {
         Order::Frame(f, way) => TxStream::frame(f.to_bytes(), *way, &modem(frames, None)?),
         Order::Both(r, f, way) => TxStream::frames(&std::iter::once(r).chain(f).map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem(frames, None)?),

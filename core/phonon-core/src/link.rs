@@ -567,7 +567,7 @@ pub struct Step {
 impl Step {
     /// `modem` as the transmitter sends it; `threshold_db`: the SNR of its own signal it needs.
     pub fn of(modem: &str, fec: &str, threshold_db: f64, level_db: f64) -> Step {
-        let p = crate::tx::TxParams::new(modem, Some(fec), None, None).expect("a modem and its code");
+        let p = crate::tx::TxParams::new(modem, Some(fec), crate::tx::link_depth(modem), None).expect("a modem and its code");
         let block_s = p.block_samples() as f64 / 48000.0;
         Step { modem: modem.into(), fec: fec.into(), need_db: threshold_db - level_db, level_db, band_db: 0.0, best_db: f64::INFINITY, symbol: p.symbol_size(), head_s: p.airtime_for_blocks(1, true) - block_s,
                block_s, per_block: p.depth, shallow: p.link_depths(), least: if crate::mfsk::is_mfsk(modem) { 3 } else { 1 }, moves: false }

@@ -114,7 +114,7 @@ pub fn vectors() -> Value {
     }
     // the uneven modem with its default PAPR setting (1024QAM: none)
     let lo64 = ofdm::OfdmModem::by_name("air-1024qam-lo64").unwrap();
-    put("ofdm_air80_1024qam_lo64", signal(&lo64.modulate_block(&m[..510])));
+    put("ofdm_air_1024qam_lo64", signal(&lo64.modulate_block(&m[..510])));
 
     put("fsk4_block", signal(&signals::fsk_modulate_blocks(&[m[..64].to_vec()], &signals::FskParams::data())));
     put("header_fsk4", signal(&header::modulate(&h, Kind::Robust).unwrap()));

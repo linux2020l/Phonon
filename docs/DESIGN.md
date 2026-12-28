@@ -155,6 +155,7 @@ How to read:
 | E95 | 12-28 | Where the minutes of Stop go | the second pass over lost dense transmissions, block by block on one core; 4 at a time: 20.2 -> 11.6 s, results the same |
 | E96 | 12-28 | ultra against ultra-room, by density | dense: only the long symbol passes a room's echo; 16QAM and below: the short one bears movement better |
 | E97 | 12-28 | 4096QAM with the long symbol | passes most rooms with an echo at rest, where the short one passes none; blocks of 16 codewords for ultra |
+| E98 | 12-28 | Longer dense blocks, lo64's long symbol, 16QAM in movement, air's second window | the first two win at rest, 16QAM for a hand by ~20 %; 1024QAM passes a dense echo of 40 ms |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6372,4 +6373,41 @@ The 17 % of ultra are one room, lost whole at every SNR; the others lose nothing
 Swinging by 0.5 mm: air 42 % at 45 dB, ultra 72 % at 42; by 1 mm 54 and 100 %. For devices that lie still.
 
 The block (ultra, 5 rooms, 31 / 33 / 36 dB): 6 codewords 55 / 45 / 21 %, 12: 47 / 28 / 14, 16: 21 / 20 / 20; in 4 rooms 4: 100 / 83 / 72, 8: 56 / 25 / 25. The same speed but for 5, whose third symbol is half empty.
-The other dense ultra-room modems keep blocks of 4 and 5 (2-4 symbols): not measured with more.
+The other dense ultra-room modems: E98.
+
+### E98 Longer dense blocks, lo64's long symbol, 16QAM in movement, air's second window
+
+2026-12-28. `hand_rooms`, 6 rooms, codewords lost in %.
+
+**1. Blocks** (codewords a block; the speed in the blocks: 256QAM 8481 bit/s for each, 1024QAM 10602 / 10178 / 10905 / 10178):
+
+| ultra-room-256qam | 4 | 8 | 12 | 16 | ultra-room-1024qam | 5 | 8 | 12 | 16 |
+|---|---|---|---|---|---|---|---|---|---|
+| still, 22 dB | 81 | 48 | 22 | 19 | still, 26 dB | 65 | 28 | 19 | 16 |
+| still, 24 | 21 | 3 | 0 | 0 | still, 28 | 22 | 12 | 6 | 3 |
+| still, 27 | 4 | 0 | 0 | 0 | still, 31 | 10 | 0 | 0 | 0 |
+| 0.5 mm, 34 | 1 | 6 | 18 | 8 | 0.5 mm, 40 | 33 | 33 | 37 | 48 |
+| 1 mm, 34 | 36 | 47 | 61 | 51 | 1 mm, 40 | 67 | 87 | 88 | 75 |
+
+**2. air-1024qam-lo64**, old shape -> air's, at 34 / 38 / 42 dB: still 97 / 63 / 52 -> 32 / 0 / 0; 1 mm 99 / 68 / 63 -> 98 / 51 / 50. air-1024qam beside it, as fast (its block is filled up to the same symbol): 56 / 0 / 0 still.
+
+**3. 16QAM in movement**, 24 / 34 dB; bit/s in the blocks:
+
+| | bit/s | 0.3 cm | 0.7 | 1.35 | 3 |
+|---|---|---|---|---|---|
+| air-qpsk (ldpc12) | 11239 | 0 / 0 | 1 / 0 | 0 / 0 | 17 / 8 |
+| air-qpsk, ldpc23 | 15266 | 0 / 0 | 17 / 8 | 2 / 7 | 18 / 15 |
+| room-move-qpsk (ldpc12) | 5818 | 0 / 0 | 0 / 0 | 0 / 0 | 4 / 1 |
+| room-move-16qam, ldpc12 | 11636 | 0 / 0 | 0 / 0 | 0 / 0 | 14 / 13 |
+| **room-move-16qam (ldpc23)** | 15806 | 0 / 0 | 0 / 0 | 8 / 4 | 47 / 28 |
+| air-16qam, ldpc12 | 20435 | 6 / 4 | 17 / 13 | 31 / 26 | 63 / 48 |
+
+**4. The second window.** `stream.rs` `dense_echo`: no noise, Gaussian taps for 15 ms (decay 20) or 40 ms (decay 40), 4 rooms each. Rooms whose block came whole:
+
+| | 15 ms, without | with | 40 ms, without | with |
+|---|---|---|---|---|
+| air-1024qam-lo64 (air's shape) | 3 | **4** | 0 | **4** |
+| air-1024qam | 3 | **4** | 0 | **3** |
+| air-256qam | 4 | 4 | 2 | **4** |
+
+720 samples into the prefix; 1080 and 1440 cure the 15 ms but not the 40. In the rooms of `hand_rooms` 480, 720 and 960 change nothing, and for ultra-room (1080) neither 480, 720 nor 1400 is better.

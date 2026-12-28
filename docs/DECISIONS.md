@@ -71,6 +71,7 @@ replaced (text kept at the end).
 | B40 | ultra-room-fsk16, hopping, in ultra-fsk16's place | experimental | 2026-12-27 |
 | B41 | air is what wide-room was; air's old shape inside the densest modems only | experimental | 2026-12-27 |
 | B42 | 4096QAM with the long symbol: air-4096qam, ultra-room-4096qam | experimental | 2026-12-28 |
+| B43 | Longer blocks for the dense ultra-room; lo64 with the long symbol; room-move-16qam; air's second window | experimental | 2026-12-28 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1038,12 +1039,23 @@ air-4096qam, air-1024qam-lo64, the analog and the neural pictures; and in the ai
 
 ### B42. 4096QAM with the long symbol (2026-12-28, the author)
 **Decision** (TX-37 / RX-70): air-4096qam takes air's shape (160 + 45 ms; id 22 stays, no compatibility); a new ultra-room-4096qam (id 56) with blocks of 16 codewords; ultra-4096qam leaves the app's lists (I13), the core keeps it.
-Of air's old shape only air-1024qam-lo64 is left among the modems (not measured), and the analog and neural pictures and the air header.
+Of air's old shape only air-1024qam-lo64 is left among the modems (until B43), and the analog and neural pictures and the air header.
 **Why** (DESIGN E97, simulated): in six rooms with echoes, at rest, the short symbol lost everything at 42 dB (air 96 % even at 50); the long one 18 % (air) and 17 % (ultra): 4 and 5 rooms of 6 without a loss.
 **Price**: air 0.25 dB without an echo and 2 % of speed; ultra none, and 9 % faster.
 **Blocks of 16**: 4, ultra's default, are 2 symbols of this shape: at the same speed three rooms of 4 lost most, with 16 (8 symbols, air's rule) one. An error burst costs a longer block (1.6 s for 0.4).
 **Rejected**: a switch Usual / Echo: the old shape wins nowhere by more than that 0.25 dB.
 **Open**: live. air needs ~38 dB; room-4096qam was dropped once, no room gave it. Half a millimetre of movement is too much for either.
+
+### B43. Four things for the dense modems (2026-12-28, the author)
+**Decision** (TX-38 / RX-71; simulated, DESIGN E98):
+1. Blocks of 8 codewords for ultra-room-256qam (were 4) and 12 for -1024qam (were 5). In the two-way link 256QAM keeps 4 (`tx::link_depth`): a burst there is short and its answer is waited for.
+2. air-1024qam-lo64 takes air's shape (id 29 stays, no compatibility). No modem has air's old shape any more: only the air header, the analog and the neural pictures.
+3. A new room-move-16qam (id 57), offered as 16QAM's "Movement" beside air-16qam (I12).
+4. The receiver: `air` has a second FFT window for a failed block too (B23), 720 samples into the prefix. Without it a dense echo of 15 ms whose strongest arrival is not the first cost 1024QAM whole transmissions, which lo64's old shape had stood.
+**Why**: (1) at rest in rooms with echoes 24 dB 21 -> 3 % lost, 28 dB 22 -> 6 %, the same speed or 3 % more. (2) at rest 38 dB 63 -> 0 %, for 2.4 % of the speed. (3) 40 % faster than air-qpsk in the blocks, about 20 with its 30 % of repair, and nothing lost up to 7 mm of swing.
+**Price**: (1) in movement a little more is lost (0.1 cm at 34 dB 36 -> 47 %). (3) at 3 cm it loses 28 % where air-qpsk loses 8: for a hand, not for a walk. (4) one more try for a block that failed.
+**Rejected**: room-move-16qam with ldpc12: air-qpsk's speed and strength, for a stronger signal.
+**Open**: live. If room-move-16qam does not beat air-qpsk there, it goes (the author).
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
@@ -2275,6 +2287,7 @@ The usual one is the fastest that bears somebody walking between the devices; th
 **Why** (the author): the settings are a choice within a modem, not modems of their own. Run 66, somebody walking: air-qpsk 94 of 96 codewords, room-qpsk 48 of 48, air-16qam 0 of 144.
 **What does not change**: the names and ids on air, in the settings, the favourites and the recent row. 16QAM and denser have no such settings: none is made yet.
 **Evidence**: `ModemFoldersTest.theSettingsOfAModemAreOneRow`, `ModeSwitchTest`.
+**2026-12-28**: 16QAM in Close range has Usual (air-16qam) and Movement (room-move-16qam, B43), to be judged live.
 **2026-12-28**: ultra-move-bpsk is no longer a setting: I13.
 
 ### I13. The ultrasonic list: the long symbol, and the short one as "Movement" (2026-12-28, the author)

@@ -117,8 +117,8 @@ fn a_short_block_in_an_echo() {
     assert!(complete && ok == all, "{ok} of {all} codewords");
 }
 
-/// Room and air in the echo they are made for: 40 ms late, inside their 45 ms prefix and outside the 20 ms of air's
-/// old shape (its 1024QAM needs 32 dB with no echo, and does not decode this one even at 40).
+/// Room and air in the echo they are made for: 40 ms late, inside their 45 ms prefix. narrow, with 8 ms,
+/// does not decode it at any SNR.
 #[test]
 fn a_late_echo_in_the_room_modems() {
     let run = |modem: &str, snr: f64| {
@@ -126,13 +126,13 @@ fn a_late_echo_in_the_room_modems() {
         hear(&[noisy(&x, LEVEL * LEVEL * 1.36, snr, 96)])
     };
     std::thread::scope(|s| {
-        for (modem, snr) in [("room-bpsk", 6.0), ("room-qpsk", 10.0), ("air-qpsk", 16.0), ("air-16qam", 25.0), ("air-64qam", 32.0)] {
+        for (modem, snr) in [("room-bpsk", 6.0), ("room-qpsk", 10.0), ("air-qpsk", 16.0), ("air-16qam", 25.0), ("air-64qam", 32.0), ("air-1024qam-lo64", 40.0)] {
             s.spawn(move || {
                 let (ok, all, complete) = run(modem, snr);
                 assert!(complete && 100 * ok > 90 * all, "{modem}: {ok} of {all} codewords");
             });
         }
-        s.spawn(|| assert!(!run("air-1024qam-lo64", 40.0).2, "air-1024qam-lo64 received it: the test shows nothing"));
+        s.spawn(|| assert!(!run("narrow-16qam", 40.0).2, "narrow-16qam received it: the test shows nothing"));
     });
 }
 

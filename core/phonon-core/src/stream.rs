@@ -1907,13 +1907,13 @@ mod tests {
         dense_echo("room-bpsk", 600, 1920, 1920.0);
     }
 
-    /// The same inside the 20 ms prefix of air's old shape (15 ms, decay 20 ms): the strongest arrival, where
-    /// the preamble is found, is not the first, the window reaches into the next symbol and
-    /// air-1024qam-lo64 loses the blocks and the air header; the window in the middle of the
-    /// prefix reads them (OfdmModem::other_window, DECISIONS B23, DESIGN E79).
+    /// A dense echo of 15 ms (decay 20 ms): the strongest arrival, where the preamble is found, is not the first, the
+    /// window reaches into the next symbol and 1024QAM loses the blocks, and the air header its place; the other window, 15 ms
+    /// into the prefix, reads them (OfdmModem::other_window, DECISIONS B23, B43, DESIGN E79, E98).
     #[test]
     fn a_strongest_arrival_after_the_first_moves_the_window() {
         dense_echo("air-1024qam-lo64", 6000, 720, 960.0);
+        dense_echo("air-1024qam", 6000, 720, 960.0);
     }
 
     /// The preamble is timed by its strongest arrival: here an echo 28 ms behind a first sound a little weaker (run 55, a
