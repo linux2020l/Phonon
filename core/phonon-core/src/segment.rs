@@ -428,7 +428,8 @@ impl SegmentDecoder {
             }
             let mut ratio = self.believable(self.clock_ratio);
             if ratio.is_none() && self.seen.len() >= 2 {
-                ratio = self.believable(Some(slope(&self.seen) / bs as f64));
+                let slope = self.believable(Some(slope(&self.seen) / bs as f64));
+                ratio = self.clock_that_helps(samples, slope);
             }
             if ratio.is_none() {
                 ratio = self.ratio_guess;
@@ -617,6 +618,20 @@ impl SegmentDecoder {
             return (d2, results2);
         }
         (d, results)
+    }
+
+    /// The clock from the blocks' timing, only where the pilots are clearer with it than without: a room moves the timing
+    /// of a block by several samples, and two blocks of 1 s then gave +-50..200 ppm that were not there (run 66: -4 dB
+    /// shown for 8.8). Of two blocks alone nobody can tell such a slope from a real clock; the pilots can.
+    fn clock_that_helps(&self, samples: &[f64], ratio: Option<f64>) -> Option<f64> {
+        ratio?;
+        // (the plain average, as in search_clock: a quarter of the cost)
+        let Some(quick) = self.modem.plain(false) else { return ratio };
+        let snr = |r| quick.demodulate(samples, self.start, self.p.block_bytes(), self.df, r, None).ok().and_then(|d| d.snr_db);
+        match (snr(ratio), snr(None)) {
+            (Some(with), Some(without)) if without > with => None,
+            _ => ratio,
+        }
     }
 
     /// Clock errors of CLOCK_SEARCH_PPM on this block; the two with the best pilot SNR
@@ -927,4 +942,48 @@ pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block:
         }
     }
     rescue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::channel::{Channel, ChannelParams, Rng};
+    use crate::packet::CODEC_WEBP;
+    use crate::tx::{transmit_objects, TxParams};
+
+    /// Two blocks whose timing a room moved by 6 samples say 126 ppm. Without a clock error the third block is read
+    /// without them; with a real one of 126 ppm (the same two points) it is read with them.
+    #[test]
+    fn the_blocks_timing_is_a_clock_only_where_the_pilots_agree() {
+        let name = "room-move-qpsk";
+        let modem = Arc::new(RxModem::by_name(name).unwrap());
+        let p = TxParams::new(name, None, None, Some(0.0)).unwrap();
+        let mut r = Rng::new(3);
+        let payload: Vec<u8> = (0..5 * p.depth * p.symbol_size()).map(|_| r.next_u64() as u8).collect();
+        let layout = crate::header::Layout { mode: crate::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let (sig, tl) = transmit_objects(&[&payload], &layout, CODEC_WEBP, &p, 0, 0.0).unwrap();
+        let block = BlockParams { fec: crate::ldpc::name_of(&p.fec).unwrap(), depth: p.depth, rv: 0,
+            contents: crate::packet::Contents { codec: CODEC_WEBP, first: None, n: 1, rest: payload.len() as u32 }, row: 0 };
+        let power = sig[tl[0].start..tl[0].end].iter().map(|v| v * v).sum::<f64>() / (tl[0].end - tl[0].start) as f64;
+        for ppm in [0.0, -126.0] {
+            let x = Channel::run(ChannelParams { snr_db: Some(20.0), signal_power: power, clock_ppm: ppm, seed: 5, ..Default::default() }, &sig);
+            let at = |i: usize| tl[0].start as f64 + (tl[i].start - tl[0].start) as f64 * (1.0 - ppm * 1e-6) - tl[0].start as f64 * ppm * 1e-6;
+            let mut dec = SegmentDecoder::new(modem.clone(), block.clone(), 0, at(2).round() as i64, 1, 0, 0.0, None, None);
+            let apart = (tl[1].start - tl[0].start) as f64;
+            assert_eq!(apart, dec.block_samples as f64);
+            dec.blk = 2;
+            dec.seen = vec![(0, at(0)), (1, at(0) + apart * (1.0 + 126e-6))];
+            let mut st = RxState::default();
+            // (blk 2 of a segment that has 3)
+            dec.n_blocks = 3;
+            dec.step(&x, &mut st);
+            let used = dec.done[0].ratio.map_or(0.0, |r| (r - 1.0) * 1e6);
+            assert!((used + ppm).abs() < 1.0, "a clock of {ppm} ppm: {used} ppm taken");
+            // and as clear as with the clock that is true
+            let snr = |r| modem.demodulate(&x, at(2).round() as i64, block.block_bytes(), 0.0, r, None).unwrap().snr_db.unwrap();
+            let (shown, best) = (dec.done[0].demod.snr_db.unwrap(), snr((ppm != 0.0).then_some(1.0 - ppm * 1e-6)));
+            assert!(shown > best - 0.2, "{ppm} ppm: {shown} dB, {best} with the true clock");
+            assert!(snr(if ppm == 0.0 { Some(1.0 + 126e-6) } else { None }) < best - 3.0, "the wrong one costs nothing here");
+        }
+    }
 }

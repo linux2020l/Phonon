@@ -1256,6 +1256,13 @@ quiet). The pilots, 6 carriers apart, see timing only modulo 26.7 ms and called 
 window's phases back, but it still takes in the next symbol. Run 65, a phone in the middle of a room, 25 dB over the noise, the strongest arrival 10 ms after the first: wide-room-16qam 0 of 1056
 codewords, wide-room-qpsk (the lower limit) whole; now 960 of 960. From 1 ms on, tried first, a clean block lost a codeword to the move. 90 pairs of recording and link (runs 54-64): 43172 -> 43402 codewords, none with fewer. **Evidence**: `stream::tests::a_burst_timed_by_an_echo_the_pilots_do_see` (two rooms, 32 and 9 of 96 before).
 
+### C16. The blocks' timing is a clock only where the pilots agree (receiver only, 2026-12-28, RX-69)
+**Decision**: a clock error estimated from the line through the timing of the blocks before is used only if the pilots' SNR is higher with it than without it (`SegmentDecoder::clock_that_helps`, by the plain average, as the clock search).
+**Why**: in a room a block's timing moves by several samples. From two blocks of 1 s that is 50-200 ppm that are not there; run 66 (the clocks 9 ppm apart), room-move-qpsk's third block: +125 ppm taken, -4.1 dB shown, 8.8 without. The link chooses its speed by that number.
+**Price**: two quick demodulations for a block that has such an estimate; the time of run 66's recordings is the same (74 s for 76).
+**Rejected**: the estimate weighed against the clocks devices have (50 ppm) and the timing's scatter (3, 6, 12 samples): on a phone somebody walks past, some blocks still lost 10-18 dB to it.
+**Evidence**: `segment::tests::the_blocks_timing_is_a_clock_only_where_the_pilots_agree` (a false and a real clock of 126 ppm); VERSIONS, RX-69.
+
 ## D. Error protection
 
 ### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions, the only packet FEC

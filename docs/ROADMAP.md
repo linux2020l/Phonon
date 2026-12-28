@@ -222,7 +222,7 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   later (narrow-qpsk 6 -> 12 s, narrow-16qam 3 -> 6 s, room-qpsk 1 -> 4 s); a small content would only be padded, so it
   keeps today's depth (D3). 12 trials a point, simulated: a live check first.
 - **After run 66** (live, 2026-12-27; HARDWARE_TESTS, DESIGN E93), in this order, each: numbers, then the author's yes:
-  1. The receiver's own fall of 13-15 dB at room-move-qpsk's third block, and the false "moves fast" of a clean file.
+  1. The receiver's own fall of 13-15 dB at room-move-qpsk's third block: found and cured (DECISIONS C16, RX-69). Left: the false "moves fast" of a clean file.
   2. The app's default modem must bear somebody walking between the devices and a phone at rest in a hand (the author): air-16qam with ldpc23 lost all of it, with ldpc12 it came once, at the limit.
      To compare: ldpc12, more pilots or shorter symbols, a better receiver, air-qpsk as the default.
   3. A modem for a swung phone (0.2-0.4 m/s) between room-qpsk-x3 (50 bytes/s) and steps 8, 9 of the link (they do not pass it): a low band, since the shift grows with the frequency.
