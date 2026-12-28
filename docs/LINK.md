@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-4.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-4.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
@@ -238,6 +238,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | a piece of a short text | the receipt says which pieces came; the others go again |
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
 | the first packets of a picture | the next burst begins with them (`first_again`): without its caption and preview nothing shows, and new packets would bring them only with the last one of all |
+| other packets of a picture | they themselves go again, before new ones (`lost_again`), where the receipt's map names them well enough (at most a tenth of them sent for nothing): so the picture grows on. Else, and for a file, new repair packets |
 | the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower. Amid a movement the receipt names it: 11 |
 | ... and it is still being decoded when the ask comes | the ask is answered with what is there; what the decoding brings after that goes into the next receipt, not into a second one: that sounded over the partner's next burst (run 66) |

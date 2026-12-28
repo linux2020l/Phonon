@@ -2410,6 +2410,13 @@ next burst, 17 s late. room-fsk64 (6 s a frame) was taken for a receipt that had
 (no gain); a "wait, decoding" frame said unasked (nobody knows then that the partner listens): as the answer to an ask it stays an idea (ROADMAP 1).
 **Evidence**: DESIGN E93; `link::tests::a_burst_lost_whole_amid_a_movement`, `a_burst_told_after_its_ask_has_no_second_receipt`, `the_whole_band_is_begun_sooner`. The faults are live, the cure is simulated only.
 
+### J17. A picture's lost packets go again themselves (2026-12-28, the author saw the picture stand still)
+**Decision** (LINK-4.2, no frame changed): after a receipt a picture's next burst begins with the source packets its map says are lost (`link::lost_again`), not with new repair packets; until now only with those of the caption and the preview.
+**Why**: run 66, the author: a picture that lost frames does not grow, it is drawn at the end. A repair packet is worth as much to the fountain decoder, but shows nothing until as many have come as are missing; a source packet shows its rows at once.
+**Cost**: none where the map names each packet (up to 104). A cell of a larger picture is several packets, and those the partner has already go for nothing: so only when the receipt's count says that these are a tenth at most, else as before.
+In practice whole blocks are lost, which a map tells well; single packets lost here and there in a large picture still bring repair packets, and it stands still as before.
+**Evidence**: `link::tests::a_picture_grows_on_after_a_loss` (fails without it), `the_first_packets_again`. Not tried live.
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

@@ -53,7 +53,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 4;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 1;
+pub const LINK_REVISION: u8 = 2;
 
 /// "LINK-4.0", beside TX and RX.
 pub fn version() -> String {
@@ -407,6 +407,18 @@ pub fn first_again(map: &PacketMap, k: usize, next: usize, head: usize) -> (Vec<
         again.extend(here);
     }
     (again, spare)
+}
+
+/// All source packets sent before `next` that the partner lacks (`missing` = its receipt's count), and how many of these it
+/// has all the same. None: the map says too little, more than a tenth of them for nothing (a cell of a large object is several
+/// packets), or nothing was lost. Where the map names every packet and repair packets have come too, fewer are missing than the map
+/// lacks: any `missing` of them do.
+pub fn lost_again(map: &PacketMap, k: usize, next: usize, missing: usize) -> Option<(Vec<usize>, usize)> {
+    let (mut all, _) = first_again(map, k, next, k);
+    let lost = missing.saturating_sub(k.saturating_sub(next));
+    if map_cells(k) == k { all.truncate(lost); }
+    let had = all.len().saturating_sub(lost);
+    (!all.is_empty() && had <= lost / 10).then_some((all, had))
 }
 
 /// A name as a frame carries it: KOI8-U, NAME_MAX letters at most, one it has not: "?" (never an empty name for a
@@ -3231,6 +3243,15 @@ mod tests {
         assert_eq!(first_again(&NO_MAP, 40, 40, 11), (vec![], 0), "nothing told");
         // three packets a cell: which of them is not told
         assert_eq!(first_again(&map(312, &[4]), 312, 312, 5), (vec![3, 4], 2));
+        // all that was lost: each packet named; 4 not sent yet; with repair packets in place of 3 of them
+        assert_eq!(lost_again(&map(40, &[0, 1, 5, 20, 39]), 40, 40, 5), Some((vec![0, 1, 5, 20, 39], 0)));
+        assert_eq!(lost_again(&map(40, &[0, 5, 36, 37, 38, 39]), 40, 36, 6), Some((vec![0, 5], 0)));
+        assert_eq!(lost_again(&map(40, &[0, 1, 5, 20, 39]), 40, 40, 2), Some((vec![0, 1], 0)));
+        assert_eq!(lost_again(&map(40, &[]), 40, 40, 0), None);
+        // cells of 3: a run of lost packets is known well, single ones are not
+        let run: Vec<usize> = (100..130).collect();
+        assert_eq!(lost_again(&map(312, &run), 312, 312, 30), Some(((99..132).collect(), 3)));
+        assert_eq!(lost_again(&map(312, &[10, 50, 90]), 312, 312, 3), None);
     }
 
     /// Ended before the caller has confirmed our answer: the goodbye waits for that, not to meet it.

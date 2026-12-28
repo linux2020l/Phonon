@@ -141,6 +141,8 @@ struct Content {
     missing: usize,
     of: usize,
     map: link::PacketMap,
+    /// that receipt came after our last burst: nothing it lacks has gone out since
+    told: bool,
     /// the burst on air
     first: usize,
     packets: usize,
@@ -323,8 +325,18 @@ impl LinkApp {
                     if fresh || *next + packets + step.per_block > ic::packet::MAX_ESI as usize { *next = 0; }
                     // (a picture's first packets that were lost: before anything else, or it shows nothing until all of it is there)
                     let k = c.bytes.len().div_ceil(symbol);
-                    let (mut again, spare) = if c.of == k && !fresh { link::first_again(&c.map, k, *next, first_bytes.div_ceil(symbol)) } else { (vec![], 0) };
+                    let (mut again, mut spare) = if c.of == k && !fresh { link::first_again(&c.map, k, *next, first_bytes.div_ceil(symbol)) } else { (vec![], 0) };
                     again.truncate(packets);
+                    // (and all the other lost ones of a picture, where the map says well enough which they are: a repair packet is worth
+                    // as much to the fountain decoder but shows nothing before the last of all, and the picture stood still; run 66)
+                    if first_bytes > 0 && c.told && c.of == k && !fresh {
+                        if let Some((all, had)) = link::lost_again(&c.map, k, *next, c.missing) {
+                            again = all;
+                            again.truncate(packets);
+                            spare = had;
+                        }
+                    }
+                    c.told = false;
                     // (the last burst of an object still brings as many new ones as the station counted)
                     let packets = if spare > 0 && c.missing <= packets { step.whole(packets + spare) } else { packets };
                     let new = packets - again.len();
@@ -417,7 +429,7 @@ impl LinkApp {
             Tell::Delivered(id) => ("delivered", self.st.partner().to_string(), id),
             Tell::Received(id) => ("received", self.st.partner().to_string(), id),
             Tell::Lacks { id, missing, of, map } => {
-                if let Some(c) = self.contents.get_mut(&id) { (c.missing, c.of, c.map) = (missing, of, map); }
+                if let Some(c) = self.contents.get_mut(&id) { (c.missing, c.of, c.map, c.told) = (missing, of, map, true); }
                 return vec![];
             }
         };
@@ -485,7 +497,7 @@ impl LinkApp {
         if self.contents.contains_key(&id) { return Err(state("this is waiting to be sent already")); }
         let (len, words) = (bytes.len(), !texts.is_empty());
         self.log.push((now, format!("to send: {id:04x}, {len} B{}", if words { format!(", {} messages", texts.len()) } else { String::new() })));
-        self.contents.insert(id, Content { texts, gone: vec![], frames: false, layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, first: 0, packets: 0, modem: String::new() });
+        self.contents.insert(id, Content { texts, gone: vec![], frames: false, layout, codec, bytes, label: label.into(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, told: false, first: 0, packets: 0, modem: String::new() });
         let begun = begun || self.sent_ids.contains(&id);
         if words { self.st.send_words(now, id, len, begun); } else { self.st.send(now, id, len, begun); }
         Ok(id)
@@ -526,7 +538,7 @@ impl LinkApp {
         }
         let id = link::text_id(texts[0].0);
         self.log.push((now, format!("to send: {id:04x}, {}", if texts.len() == 1 { "a short text".into() } else { format!("{} short texts", texts.len()) })));
-        self.contents.insert(id, Content { texts, gone: vec![], frames: true, layout: l, codec, bytes: Arc::new(vec![]), label: String::new(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, first: 0, packets: 0, modem: String::new() });
+        self.contents.insert(id, Content { texts, gone: vec![], frames: true, layout: l, codec, bytes: Arc::new(vec![]), label: String::new(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, told: false, first: 0, packets: 0, modem: String::new() });
         self.st.send_text(now, id);
         Ok(())
     }
@@ -983,6 +995,33 @@ mod tests {
         talk(&mut two, &mut r, 240.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
         assert_eq!(two[0].news.iter().filter(|n| n.what == "delivered").map(|n| n.label.trim()).collect::<Vec<_>>(), [long.trim(), "photo", "second"]);
         assert_eq!(told(&two[1]).iter().filter(|w| **w == "received").count(), 3);
+    }
+
+    /// A noise in the middle of a picture's first burst: the lost packets themselves go again, so the picture grows on
+    /// during the second burst, not with its last packet; and no more packets go out for that.
+    #[test]
+    fn a_picture_grows_on_after_a_loss() {
+        let mut two = [app("a", true), app("b", true)];
+        let mut r = Rng::new(21);
+        two[0].rx.link_call("b", link::KIND_AIR).unwrap();
+        talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
+        two[1].rx.link_answer().unwrap();
+        talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"linked") && told(&a[1]).contains(&"linked"));
+        let rgb: Vec<u8> = (0..480 * 360 * 3).map(|i| ((i / 1440 + i % 1440 / 3) as f64 * 0.2 + 60.0 + 14.0 * r.normal()) as u8).collect();
+        two[0].tx.set_picture_av1(&rgb, 480, 360, 62.0, 8, true).unwrap();
+        two[0].spoilt = 45..65;
+        two[0].rx.link_content(&two[0].tx, "photo", "", false).unwrap();
+        let bursts = |a: &App| a.log.iter().filter(|l| l.contains(" packets of ")).count();
+        talk(&mut two, &mut r, 120.0, |a| bursts(&a[0]) == 2);
+        let i = two[0].rx.link_view().unwrap().items[0].clone();
+        let (n, before) = (two[1].drawn.len(), two[1].drawn.last().and_then(|d| d.1).expect("a part is drawn"));
+        assert!(i.missing > i.of / 2, "not the case meant: {i:?}");
+        talk(&mut two, &mut r, 120.0, |a| bursts(&a[0]) == 4);
+        let sent: Vec<&String> = two[0].log.iter().filter(|l| l.contains(" packets of ")).collect();
+        assert!(sent[1].contains("lost ones again"), "{sent:?}");
+        let after: Vec<_> = two[1].drawn[n..].iter().filter_map(|d| d.1).collect();
+        assert!(after.last().is_some_and(|&row| row > before), "from row {before}: {after:?}; {sent:?}");
+        assert!(two[0].rx.link_view().unwrap().items[0].missing > 0, "whole already: says nothing");
     }
 
     /// The whole of a link in the ultrasonic band: the call, a text, a file; and nothing of it below 16 kHz.
