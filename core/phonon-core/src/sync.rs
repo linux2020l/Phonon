@@ -49,8 +49,16 @@ pub struct SyncResult {
 /// at most 0.30 in 213 minutes of recordings without one).
 pub const MARK_THRESHOLD: f64 = 0.42;
 
-/// The extreme modems' start marks (signals::start_mark) in `samples`: (first sample, score), the score = the correlation
-/// with the mark over the powers of both, 0..1. In pieces, each with one FFT there and one back.
+/// A mark among dense echoes with no direct sound: no single arrival is like the mark, but all of them within ECHO_S together
+/// are. The correlation's energy there over that of the sound: about 1.6 for a mark (its band is 1 / 1.6 of the spectrum),
+/// 0.6 for any other sound of the band.
+pub const ECHO_S: f64 = 0.012;
+pub const ECHO_THRESHOLD: f64 = 0.85;
+const ECHO_FULL: f64 = 1.6;
+
+/// The start marks (signals::start_mark) in `samples`: (first sample, score), the score = the correlation with the mark over
+/// the powers of both, 0..1; a mark found by its echoes together: at the strongest one, the score their share of a whole
+/// mark's energy. In pieces, each with one FFT there and one back.
 pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
     const N: usize = 1 << 14;
     struct Finder { fwd: std::sync::Arc<dyn rustfft::Fft<f64>>, inv: std::sync::Arc<dyn rustfft::Fft<f64>>, mark: Vec<Complex64>, len: usize, power: f64 }
@@ -63,7 +71,9 @@ pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
         fwd.process(&mut mark);
         Finder { fwd, inv, mark, len: m.len(), power: m.iter().map(|v| v * v).sum() }
     });
-    let mut out: Vec<(usize, f64)> = vec![];
+    let echo = (ECHO_S * FS) as usize;
+    // (`out`: one arrival; `spread`: (window's first sample, strongest arrival in it, share))
+    let (mut out, mut spread): (Vec<(usize, f64)>, Vec<(usize, usize, f64)>) = (vec![], vec![]);
     let mut at = 0;
     while at + f.len <= samples.len() {
         let x = &samples[at..samples.len().min(at + N)];
@@ -72,10 +82,11 @@ pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
         f.fwd.process(&mut b);
         b.iter_mut().zip(&f.mark).for_each(|(y, m)| *y *= m.conj());
         f.inv.process(&mut b);
+        let r = |k: usize| b[k].re / N as f64;
         let mut power: f64 = x[..f.len].iter().map(|v| v * v).sum();
         for k in 0..=x.len() - f.len {
             // (digital silence: no score)
-            let score = b[k].re.abs() / N as f64 / (power.max(1e-9 * f.len as f64) * f.power).sqrt();
+            let score = r(k).abs() / (power.max(1e-9 * f.len as f64) * f.power).sqrt();
             if score >= MARK_THRESHOLD {
                 match out.last_mut() {
                     Some(o) if at + k < o.0 + f.len => if score > o.1 { *o = (at + k, score) },
@@ -86,8 +97,33 @@ pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
                 power = (power + x[k + f.len] * x[k + f.len] - x[k] * x[k]).max(0.0);
             }
         }
-        at += N - f.len + 1;
+        let whole = f.len + echo;
+        if x.len() >= whole {
+            let mut power: f64 = x[..whole].iter().map(|v| v * v).sum();
+            let mut energy: f64 = (0..echo).map(|k| r(k) * r(k)).sum();
+            for k in 0..=x.len() - whole {
+                let share = energy / (power.max(1e-9 * whole as f64) * f.power);
+                if share >= ECHO_THRESHOLD && spread.last().is_none_or(|s| at + k >= s.0 + whole || share > s.2) {
+                    if spread.last().is_some_and(|s| at + k < s.0 + whole) { spread.pop(); }
+                    spread.push((at + k, 0, share));
+                }
+                if k + whole < x.len() {
+                    power = (power + x[k + whole] * x[k + whole] - x[k] * x[k]).max(0.0);
+                    energy = (energy + r(k + echo) * r(k + echo) - r(k) * r(k)).max(0.0);
+                }
+            }
+            for s in spread.iter_mut().filter(|s| s.0 >= at) {
+                s.1 = (s.0..s.0 + echo).max_by(|&i, &j| r(i - at).abs().total_cmp(&r(j - at).abs())).expect("not empty");
+            }
+        }
+        at += N - whole + 1;
     }
+    // (the pieces overlap by the echoes' length: the same mark twice there)
+    out.dedup_by(|b, a| b.0 < a.0 + f.len && { if b.1 > a.1 { *a = *b; } true });
+    let alone: Vec<(usize, f64)> = spread.iter().filter(|s| out.iter().all(|o| o.0.abs_diff(s.1) >= f.len + echo))
+        .map(|s| (s.1, (s.2 / ECHO_FULL).min(1.0))).collect();
+    out.extend(alone);
+    out.sort_by_key(|o| o.0);
     out
 }
 

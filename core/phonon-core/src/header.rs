@@ -407,7 +407,7 @@ pub enum Kind {
     /// robust one takes 2 s and dies in a longer echo sooner
     Ultra,
     /// one symbol of the air kind, the 32 bytes 4 times (0.1 s), right after a start mark and right before the blocks: the
-    /// extreme modems, whose data needs 30 dB more than it (DECISIONS B46)
+    /// modems whose data needs more than it does, extreme and air from QPSK up (DECISIONS B46, B51)
     Short,
 }
 

@@ -11,27 +11,31 @@
   ],
   [
    "air-4096qam",
-   "air-4096qam  (137.3 kbit/s, ~4 s/4 kB)"
+   "air-4096qam  (137.3 kbit/s, ~2 s/4 kB)"
   ],
   [
    "air-1024qam",
-   "air-1024qam  (114.4 kbit/s, ~4 s/4 kB)"
+   "air-1024qam  (114.4 kbit/s, ~2 s/4 kB)"
   ],
   [
    "air-1024qam-lo64",
-   "air-1024qam-lo64  (108.8 kbit/s, ~4 s/4 kB)"
+   "air-1024qam-lo64  (108.8 kbit/s, ~2 s/4 kB)"
   ],
   [
    "air-256qam",
-   "air-256qam  (91.6 kbit/s, ~4 s/4 kB)"
+   "air-256qam  (91.6 kbit/s, ~2 s/4 kB)"
   ],
   [
    "air-64qam",
-   "air-64qam  (68.7 kbit/s, ~5 s/4 kB)"
+   "air-64qam  (68.7 kbit/s, ~3 s/4 kB)"
   ],
   [
    "air-16qam",
-   "air-16qam  (45.8 kbit/s, ~5 s/4 kB)"
+   "air-16qam  (45.8 kbit/s, ~3 s/4 kB)"
+  ],
+  [
+   "air-qpsk",
+   "air-qpsk  (25.4 kbit/s, ~5 s/4 kB)"
   ],
   [
    "narrow-4096qam",
@@ -56,10 +60,6 @@
   [
    "ultra-room-1024qam",
    "ultra-room-1024qam  (17.6 kbit/s, ~7 s/4 kB)"
-  ],
-  [
-   "air-qpsk",
-   "air-qpsk  (25.4 kbit/s, ~7 s/4 kB)"
   ],
   [
    "ultra-1024qam",
@@ -238,32 +238,32 @@
   "air-1024qam": {
    "analog": false,
    "description": "OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
-   "info": "OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 10%\nEXPERIMENTAL: 1.7 times air-64qam's speed for 8 dB more; the phone at the speaker, both still; measured in simulation only"
+   "info": "OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, short header, depth 64, repair 10%\nEXPERIMENTAL: 1.7 times air-64qam's speed for 8 dB more; the phone at the speaker, both still; measured in simulation only"
   },
   "air-1024qam-lo64": {
    "analog": false,
    "description": "OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
-   "info": "OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 20%\nEXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): as fast as air-1024qam and a little more robust; both still; measured in simulation only"
+   "info": "OFDM 1024QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, short header, depth 64, repair 20%\nEXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): as fast as air-1024qam and a little more robust; both still; measured in simulation only"
   },
   "air-16qam": {
    "analog": false,
    "description": "OFDM 16QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
-   "info": "OFDM 16QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 48, repair 10%\nEXPERIMENTAL (this build only): up to 1-3 m, and the audio cable; keep the phone still; measured in simulation only"
+   "info": "OFDM 16QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, short header, depth 48, repair 10%\nEXPERIMENTAL (this build only): up to 1-3 m, and the audio cable; keep the phone still; measured in simulation only"
   },
   "air-256qam": {
    "analog": false,
    "description": "OFDM 256QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
-   "info": "OFDM 256QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 10%\nEXPERIMENTAL: 1.4 times air-64qam's speed for 4.5 dB more; about 1 m in a quiet room; keep the phone still; measured in simulation only"
+   "info": "OFDM 256QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, short header, depth 64, repair 10%\nEXPERIMENTAL: 1.4 times air-64qam's speed for 4.5 dB more; about 1 m in a quiet room; keep the phone still; measured in simulation only"
   },
   "air-4096qam": {
    "analog": false,
    "description": "OFDM 4096QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
-   "info": "OFDM 4096QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 20%\nEXPERIMENTAL: the fastest that bears an echo, needs ~38 dB (~40 with an echo): the phone at the speaker or a cable, both still, half a millimetre is too much; this shape measured in simulation only"
+   "info": "OFDM 4096QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, short header, depth 64, repair 20%\nEXPERIMENTAL: the fastest that bears an echo, needs ~38 dB (~40 with an echo): the phone at the speaker or a cable, both still, half a millimetre is too much; this shape measured in simulation only"
   },
   "air-64qam": {
    "analog": false,
    "description": "OFDM 64QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms",
-   "info": "OFDM 64QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 64, repair 10%\nEXPERIMENTAL (this build only): 1.5 times air-16qam's speed, at 1-3 m in a quiet room; keep the phone still; measured in simulation only"
+   "info": "OFDM 64QAM (air), 3128 carriers x 6.25 Hz, 300-20000 Hz, prefix 45 ms\nFEC by default: ldpc23, short header, depth 64, repair 10%\nEXPERIMENTAL (this build only): 1.5 times air-16qam's speed, at 1-3 m in a quiet room; keep the phone still; measured in simulation only"
   },
   "air-analog": {
    "analog": true,
@@ -288,7 +288,7 @@
   "air-qpsk": {
    "analog": false,
    "description": "OFDM QPSK (air), 3126 carriers x 6.25 Hz, 300-19988 Hz, prefix 45 ms",
-   "info": "OFDM QPSK (air), 3126 carriers x 6.25 Hz, 300-19988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 24, repair 10%\nEXPERIMENTAL (this build only): 2.7 times room-qpsk's speed at 1-3 m; keep the phone still; measured in simulation only"
+   "info": "OFDM QPSK (air), 3126 carriers x 6.25 Hz, 300-19988 Hz, prefix 45 ms\nFEC by default: ldpc12, short header, depth 24, repair 10%\nEXPERIMENTAL (this build only): 2.7 times room-qpsk's speed at 1-3 m; keep the phone still; measured in simulation only"
   },
   "extreme-16384qam": {
    "analog": false,
@@ -526,6 +526,6 @@
    "info": "OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
   }
  },
- "rx_version": "RX-78",
- "tx_version": "TX-43"
+ "rx_version": "RX-79",
+ "tx_version": "TX-44"
 }

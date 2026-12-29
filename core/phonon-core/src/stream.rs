@@ -872,11 +872,11 @@ impl BandReceiver {
     }
 
     fn start_part(&mut self, s: &Sync, h: &Header, timing: f64) -> bool {
-        let (Some(params), Some(modem)) = (PartParams::from_header(h), RxModem::by_name(&h.modem)) else {
+        let (Some(params), Some(modem)) = (PartParams::from_header(h, s.short), RxModem::by_name(&h.modem)) else {
             return false;
         };
         let bps = params.blocks_per_segment(&modem);
-        let seg_len = sync_samples(params.kind()) + bps * params.block_samples(&modem);
+        let seg_len = sync_samples(params.kind) + bps * params.block_samples(&modem);
         let sess = self.session.as_mut().unwrap();
         sess.st.lock().current_params = Some(params.clone());
         sess.part = Some(Part { params, modem: std::sync::Arc::new(modem), key: key_of(h), syncs: vec![], j: -1, seg_len,
@@ -902,7 +902,7 @@ impl BandReceiver {
             None
         };
         let df = data_freq_offset(&part.params.modem, s.freq_offset_hz);
-        let data = s.start - base + sync_samples(part.params.kind())
+        let data = s.start - base + sync_samples(part.params.kind)
             + round_i(timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
         let mut dec = SegmentDecoder::new(part.modem.clone(), part.params.block, sess.image_id, data, n_blocks,
                                           first_block, df, ratio, None)
@@ -1850,8 +1850,7 @@ mod tests {
                              layout: Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 }, total_blocks: 0,
                              postamble: false, round: 0, rv: 0,
                              carried: crate::header::Carried { codec: crate::packet::CODEC_FILE, first: 0, rest: 1000 } };
-            x.extend(crate::signals::preamble(true));
-            x.extend(vec![0.0; (crate::tx::GAP_S * SR) as usize]);
+            x.extend(crate::signals::start_mark());
             x.extend(crate::header::modulate(&h, header_kind(&h.modem)).unwrap());
             x.extend(vec![0.0; 2 * SR as usize]);
         }
@@ -2415,12 +2414,12 @@ mod tests {
                              layout: Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 }, total_blocks: 0,
                              postamble: false, round: 0, rv: 0,
                              carried: crate::header::Carried { codec: crate::packet::CODEC_FILE, first: 0, rest: 1000 } };
-            let (p, m) = (PartParams::from_header(&h).unwrap(), RxModem::by_name(modem).unwrap());
+            let (p, m) = (PartParams::from_header(&h, true).unwrap(), RxModem::by_name(modem).unwrap());
             let mut x = crate::header::modulate(&h, header_kind(modem)).unwrap();
-            let before = if modem.starts_with("extreme") { crate::receiver::mark_samples() } else { sync_samples(header_kind(modem)) - x.len() as i64 - (crate::tx::GAP_S * SR) as i64 };
+            let before = if receiver::starts_short(modem) { crate::receiver::mark_samples() } else { sync_samples(header_kind(modem)) - x.len() as i64 - (crate::tx::GAP_S * SR) as i64 };
             x.splice(0..0, vec![0.0; before as usize]);
             x.extend(vec![0.0; SR as usize]);
-            let s = Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: Some(true), span: None, short: modem.starts_with("extreme") };
+            let s = Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: Some(true), span: None, short: receiver::starts_short(modem) };
             (p.blocks_per_segment(&m) as u8, crate::receiver::read_header(&x, &s, false, None, &mut vec![]).0.is_some())
         };
         for modem in ["extreme-4096qam", "air-1024qam"] {
@@ -2465,6 +2464,41 @@ mod tests {
         let starts = events.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count();
         let got: Vec<Vec<u8>> = dones(events).iter().filter_map(|d| d.result.as_ref()?.payload().cloned()).collect();
         assert!(starts == 3 && got == contents, "{starts} starts, {} contents", got.len());
+    }
+
+    /// DECISIONS B51: air from QPSK up starts and ends short, and a recording from before (a preamble and the air header at each
+    /// segment and at the end) is read on the same grid of blocks.
+    #[test]
+    fn air_starts_short_and_the_long_start_is_still_read() {
+        let p = TxParams::new("air-qpsk", None, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..60_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let (sig, tl) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.0).unwrap();
+        let short = sync_samples(Kind::Short) as usize;
+        let segments = tl.last().unwrap().segment + 1;
+        assert!(segments >= 2 && tl[0].start == (0.3 * SR) as usize + short, "{segments} {}", tl[0].start);
+        assert_eq!(sig.len(), tl.last().unwrap().end + short + (0.3 * SR) as usize);
+        let read = |x: &[f64]| {
+            let (events, _) = all_of(x);
+            let heads: Vec<Header> = events.iter().filter_map(|e| match e {
+                StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => Some(h.clone()), _ => None }).collect();
+            (heads, dones(events).iter().find_map(|d| d.result.as_ref()?.payload().cloned()))
+        };
+        let (heads, got) = read(&sig);
+        assert!(got.as_ref() == Some(&payload) && heads.len() == segments + 1 && heads.last().unwrap().postamble, "{}", heads.len());
+        let mut old = vec![0.0; (0.3 * SR) as usize];
+        for (k, h) in heads.iter().enumerate() {
+            old.extend(crate::signals::preamble(true).iter().map(|v| v * 0.5));
+            old.extend(vec![0.0; (crate::tx::GAP_S * SR) as usize]);
+            old.extend(crate::header::modulate(h, Kind::Air).unwrap().iter().map(|v| v * 0.5));
+            old.extend(vec![0.0; (crate::tx::GAP_S * SR) as usize]);
+            let of: Vec<_> = tl.iter().filter(|b| b.segment == k).collect();
+            if let (Some(a), Some(b)) = (of.first(), of.last()) { old.extend(&sig[a.start..b.end]); }
+        }
+        old.extend(vec![0.0; (0.3 * SR) as usize]);
+        assert_eq!(read(&old), (heads, Some(payload)));
+        // (the batch receiver, which places segments by their distance)
+        assert!(crate::receiver::receive(&old, false, None).result.is_ok_and(|r| r.ok()));
     }
 
     /// DECISIONS B47: 13 kB in 0.95 s, the quiet ends counted. Four symbols have two pilots on a carrier of three: the header shows the rest, in
@@ -2587,7 +2621,7 @@ mod tests {
         let (sig, from) = late_join_setup();
         let mut rx = StreamReceiver::new(true, false, None);
         // up to the postamble's header: the late join starts the post-processing
-        let mut i = from;
+        let (sig, mut i) = ([sig, vec![0.0; SR as usize]].concat(), from);
         while !rx.post_processing() && i < sig.len() {
             rx.feed(&sig[i..(i + 4800).min(sig.len())]);
             i += 4800;

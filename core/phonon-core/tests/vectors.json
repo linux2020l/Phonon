@@ -244,14 +244,14 @@
   "sha256": "27cc36624ceddaffdba0206da9951f80f37a0b284e9303acc8f8678d0a4fcbe9"
  },
  "header_kind": {
-  "air-1024qam": "air",
-  "air-1024qam-lo64": "air",
-  "air-16qam": "air",
-  "air-256qam": "air",
-  "air-4096qam": "air",
-  "air-64qam": "air",
+  "air-1024qam": "short",
+  "air-1024qam-lo64": "short",
+  "air-16qam": "short",
+  "air-256qam": "short",
+  "air-4096qam": "short",
+  "air-64qam": "short",
   "air-bpsk": "air",
-  "air-qpsk": "air",
+  "air-qpsk": "short",
   "extreme-16384qam": "short",
   "extreme-4096qam": "short",
   "fsk4": "robust",
@@ -283,20 +283,6 @@
   "ultra-room-bpsk": "ultra",
   "ultra-room-qpsk": "ultra"
  },
- "header_kind_live_short": [
-  "air-4096qam",
-  "air-analog",
-  "air-1024qam-lo64",
-  "air-jscc-c16-ml",
-  "air-jscc-h16-ml",
-  "air-qpsk",
-  "air-16qam",
-  "air-64qam",
-  "air-256qam",
-  "air-1024qam",
-  "extreme-4096qam",
-  "extreme-16384qam"
- ],
  "header_live": {
   "head": "192e7a824b691b70beede999c07bc397",
   "len": 32,

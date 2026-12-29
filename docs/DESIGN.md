@@ -161,6 +161,7 @@ How to read:
 | E101 | 12-29 | eXtreme: a picture in less than a second | the header's known sound as a first look at the channel: blocks of 4 symbols whole 12 of 12 (run 69's channel), 13.5 kB in 0.95 s; 3 symbols not each time |
 | E102 | 12-29 | Run 70: why long files did not end | one packet of 33 184 missing, "send more" never came to its part; a change of volume cost 5 blocks; the clock stands |
 | E103 | 12-29 | The short start on other modems; live video | 0.12 s is enough for air-qpsk and denser (5.9 dB, in a room 16.5); live pieces pass where files do |
+| E104 | 12-29 | The short start of air in echoes | one peak is never found with no direct sound; the echoes' energy together finds it; the first block is no worse |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6565,3 +6566,23 @@ So the short start holds 5 dB more than the data of air-qpsk and denser; air-bps
 | extreme-4096qam, 320x180@15 | 3 of 6 at 44, all from 48 | none | none |
 
 The PC makes a piece of 3.0 s of air-16qam in 0.85 s, of 2.85 s of extreme-4096qam in 1.7 s (at most 2.1).
+
+### E104 The short start of air in echoes
+
+2026-12-29. DECISIONS B51. Simulated: SNR in 3 kHz, `average`, 30 ppm; "dense T": Gaussian taps over T ms, no direct sound; rooms 0-3 are measured responses.
+
+**Whole transmissions of two blocks through the live receiver**, 6 of each, the same blocks behind both starts. With one peak alone (B46's search) the short start was read 0 times of 6 in every dense echo of 5, 15 and 30 ms at 15, 25 and 40 dB, the long one 6 of 6, and air-qpsk's data was whole there. With the echoes' energy (threshold 1.0) 6 of 6 but for 30 ms at 15 dB (2-6 of 6), and as many codewords as behind the long start. In a hand in a room (swings of 1 and 5 cm, 20 and 34 dB) both starts 6 of 6; air-qpsk 1007 codewords behind the short one, 889 behind the long, of 1152.
+
+**Starts read of 7 / air-qpsk's codewords in 100**, threshold 0.85:
+
+| echo | 9 dB | 11 | 13 | 15 | 18 | 21 |
+|---|---|---|---|---|---|---|
+| dense 15 ms | 5 / 0 | 7 / 0 | 7 / 66 | 7 / 100 | 7 / 100 | 7 / 100 |
+| dense 30 ms | 0 / 0 | 1 / 0 | 6 / 12 | 7 / 100 | 7 / 100 | 7 / 100 |
+| dense 60 ms | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 49 | 2 / 100 | 3 / 100 |
+| room 1 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 0 | 7 / 0 | 7 / 100 |
+| room 2 | 1 / 0 | 4 / 0 | 7 / 0 | 7 / 0 | 7 / 91 | 7 / 100 |
+
+The long start was read 7 of 7 at each. In room 3 air-qpsk brings nothing up to 25 dB, and no short start was found.
+
+**The first block has 1.1 s less of the pilot before it**: no harm. Codewords of the first block near the threshold, no echo, long / short: air-qpsk 340 / 367 of 384 (10.6 dB), air-16qam 756 / 761 of 768 (18), air-64qam 764 / 766 of 768 (23.5), air-256qam 644 / 705 of 768 (28), air-1024qam 294 / 604 of 768 (32.2).

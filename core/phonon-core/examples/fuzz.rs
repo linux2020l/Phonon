@@ -161,7 +161,7 @@ fn t_header(r: &mut Rng, c: &Ctx) {
     if ic::analog::is_analog(&h.modem) { c.hit(3); }
     if h.layout.mode == 0 { c.hit(4) }
     if ic::picture::is_stream(h.layout.mode) { c.hit(5); let _ = ic::av1_picture::Assembler::new(h.layout.width as usize, h.layout.height as usize, h.layout.rows as usize); }
-    if let (Some(p), Some(m)) = (PartParams::from_header(&h), ic::segment::RxModem::by_name(&h.modem)) {
+    if let (Some(p), Some(m)) = (PartParams::from_header(&h, true), ic::segment::RxModem::by_name(&h.modem)) {
         c.hit(2);
         let b = p.blocks_per_segment(&m);
         let _ = p.block_samples(&m) * b;
@@ -186,7 +186,7 @@ fn t_packets(r: &mut Rng, c: &Ctx) {
                               contents: wild_contents(r), row: *r.pick(&[0, 1364, 1, 60]) };
     let mut st = RxState::default();
     st.listening = r.chance(0.9);
-    st.current_params = Some(ic::receiver::PartParams { live: false, modem: "air-16qam".into(), fec: p.fec.into(), block: p });
+    st.current_params = Some(ic::receiver::PartParams { live: false, kind: ic::header::Kind::Short, modem: "air-16qam".into(), fec: p.fec.into(), block: p });
     let id = r.u64() as u16;
     // real objects, whose symbols may come whole, mixed with single wild packets
     let real: Vec<(u8, u8, Vec<u8>)> = (0..r.below(4)).map(|_| {
@@ -447,6 +447,10 @@ const SL: &[&str] = &["tried", "headers read", "packet events", "objects", "done
 /// A codeword with this packet (right CRC, right FEC).
 fn codeword(fec: &str, pkt: &[u8]) -> Vec<u8> { ic::ldpc::code_of(fec).unwrap().encode(pkt).unwrap() }
 fn sync(out: &mut Vec<f64>, coded: &[u8], kind: ic::header::Kind) {
+    if kind == ic::header::Kind::Short {
+        out.extend(ic::signals::start_mark());
+        return out.extend(ic::header::modulate_coded(coded, kind));
+    }
     out.extend(ic::signals::preamble(kind != ic::header::Kind::Robust));
     out.extend(vec![0.0; 960]);
     out.extend(ic::header::modulate_coded(coded, kind));

@@ -1009,14 +1009,14 @@ mod tests {
         talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"linked") && told(&a[1]).contains(&"linked"));
         let rgb: Vec<u8> = (0..480 * 360 * 3).map(|i| ((i / 1440 + i % 1440 / 3) as f64 * 0.2 + 60.0 + 14.0 * r.normal()) as u8).collect();
         two[0].tx.set_picture_av1(&rgb, 480, 360, 62.0, 8, true).unwrap();
-        two[0].spoilt = 45..65;
+        two[0].spoilt = 34..54;
         two[0].rx.link_content(&two[0].tx, "photo", "", false).unwrap();
         let bursts = |a: &App| a.log.iter().filter(|l| l.contains(" packets of ")).count();
         talk(&mut two, &mut r, 120.0, |a| bursts(&a[0]) == 2);
         let i = two[0].rx.link_view().unwrap().items[0].clone();
         let (n, before) = (two[1].drawn.len(), two[1].drawn.last().and_then(|d| d.1).expect("a part is drawn"));
         assert!(i.missing > i.of / 2, "not the case meant: {i:?}");
-        talk(&mut two, &mut r, 120.0, |a| bursts(&a[0]) == 4);
+        talk(&mut two, &mut r, 120.0, |a| a[1].drawn[n..].iter().any(|d| d.1.is_some_and(|row| row > before)));
         let sent: Vec<&String> = two[0].log.iter().filter(|l| l.contains(" packets of ")).collect();
         assert!(sent[1].contains("lost ones again"), "{sent:?}");
         let after: Vec<_> = two[1].drawn[n..].iter().filter_map(|d| d.1).collect();

@@ -30,10 +30,16 @@ fn transmission_of(modem: &str, bytes: usize, depth: Option<usize>) -> Vec<f64> 
     let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
     let blocks: Vec<f64> = tl.iter().flat_map(|b| sig[b.start..b.end].iter().copied()).collect();
     let g = LEVEL / (blocks.iter().map(|v| v * v).sum::<f64>() / blocks.len() as f64).sqrt();
-    let mut x = vec![0.0; SR];
+    let mut x = vec![0.0; SR + if modem.starts_with("air-") { later(&p) } else { 0 }];
     x.extend(sig.iter().map(|v| v * g));
     x.extend(vec![0.0; 2 * SR]);
     x
+}
+
+/// What the start of 0.12 s is shorter than the air one (DECISIONS B51), as silence before it: the blocks meet the noise and
+/// the movement these tests were made with.
+fn later(p: &TxParams) -> usize {
+    (ic::receiver::sync_samples(ic::header::Kind::Air) - ic::receiver::sync_samples(p.header_kind())) as usize
 }
 
 /// With an echo of 0.6 of the direct sound `ms` later.
@@ -156,7 +162,9 @@ fn a_slightly_wrong_clock_costs_nothing() {
     let p = TxParams::new(name, None, None, Some(0.0)).unwrap();
     let mut r = Rng::new(3);
     let payload: Vec<u8> = (0..4 * p.depth * p.symbol_size()).map(|_| r.next_u64() as u8).collect();
-    let (sig, tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
+    let (sig, mut tl) = transmit_objects(&[&payload], &RAW, CODEC_WEBP, &p, 0, 0.0).unwrap();
+    let sig = [vec![0.0; later(&p)], sig].concat();
+    tl.iter_mut().for_each(|b| (b.start, b.end) = (b.start + later(&p), b.end + later(&p)));
     let block = BlockParams { fec: ic::ldpc::name_of(&p.fec).unwrap(), depth: p.depth, rv: 0,
                               contents: ic::packet::Contents { codec: CODEC_WEBP, first: None, n: 1, rest: payload.len() as u32 }, row: 0 };
     // a receiver without a clock error; only the estimate it is given is wrong. (32.75 dB: near the

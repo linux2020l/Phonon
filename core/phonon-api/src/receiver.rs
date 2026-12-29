@@ -1402,10 +1402,9 @@ mod tests {
                                          carried: ic::header::Carried::of(&layout, ic::packet::CODEC_FILE, &parts).unwrap() };
             let kind = ic::receiver::header_kind(modem);
             let mut x = vec![0.0; 24_000];
-            x.extend(ic::signals::preamble(true));
-            x.extend(vec![0.0; 960]);
+            assert_eq!(kind, ic::header::Kind::Short);
+            x.extend(ic::signals::start_mark());
             x.extend(ic::header::modulate(&h, kind).unwrap());
-            x.extend(vec![0.0; 960]);
             for (o, part) in parts.iter().enumerate() {
                 let packet = ic::packet::build_packet(ic::packet::CODEC_FILE, id, o as u8, size as u32, 0, part).unwrap();
                 let codeword = ic::ldpc::code_of(fec).unwrap().encode(&packet).unwrap();

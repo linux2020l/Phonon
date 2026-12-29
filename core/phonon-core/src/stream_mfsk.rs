@@ -185,7 +185,7 @@ pub const SHORT_FEC: &str = "short192";
 
 /// The part parameters an M-FSK result names (one codeword a block).
 fn params(sf: u32, b: Block, ultra: bool) -> PartParams {
-    PartParams { live: false, modem: mfsk::modem_name(sf, b, ultra).to_string(), fec: fec_of(b).to_string(),
+    PartParams { live: false, kind: crate::header::Kind::Robust, modem: mfsk::modem_name(sf, b, ultra).to_string(), fec: fec_of(b).to_string(),
                  block: BlockParams { fec: fec_of(b), depth: 1, rv: 0, contents: crate::packet::Contents::NONE, row: 0 } }
 }
 

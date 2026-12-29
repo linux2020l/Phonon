@@ -2805,10 +2805,11 @@ mod tests {
         assert_eq!(b.tell_step, 5);
     }
 
-    /// A few words go at the sturdiest step that costs little; that burst takes the partner's advice for pictures not down.
+    /// A few words go at the sturdiest step that costs little (through the air that is air-qpsk: the steps under it have the long
+    /// start, DECISIONS B51); that burst takes the partner's advice for pictures not down.
     #[test]
     fn a_few_words_go_sturdier() {
-        for (kind, told, sent) in [(KIND_ULTRA, 5, 3), (KIND_ULTRA, 6, 3), (KIND_AIR, 6, 2), (KIND_AIR, 7, 2), (KIND_ULTRA, 1, 1), (KIND_RADIO, 5, 3)] {
+        for (kind, told, sent) in [(KIND_ULTRA, 5, 3), (KIND_ULTRA, 6, 3), (KIND_AIR, 6, 3), (KIND_AIR, 7, 4), (KIND_ULTRA, 1, 1), (KIND_RADIO, 5, 3)] {
             let (mut a, _, t) = linked();
             (a.kind, a.cfg.ladders, a.cfg.ways, a.send_step) = (kind, ladders(), ways(), told);
             a.send(t, 1, 200, false);

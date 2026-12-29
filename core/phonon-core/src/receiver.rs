@@ -65,10 +65,19 @@ fn base_modulation(base: &str) -> &str {
     ofdm::split_name(base).map_or(base, |(_, m)| m)
 }
 
-/// The header kind of these segments (PROTOCOL 5.2). A live piece on air-qpsk or denser: short, after a start mark (its rate
-/// needs every tenth of a second, and where these modems pass the mark is heard: DESIGN E103).
-pub fn kind_of(modem: &str, live: bool) -> Kind {
-    if live && modem.starts_with("air-") && modem != "air-bpsk" { Kind::Short } else { header_kind(modem) }
+/// Does this modem's segment begin with a start mark and the short header (0.12 s for 1.23)? The extreme modems (DECISIONS B46)
+/// and air from QPSK up: their data needs 5 dB or more over it. air-bpsk's and room's data passes where it is lost (B50, B51).
+pub fn starts_short(modem: &str) -> bool {
+    ofdm::is_extreme(modem) || (modem.starts_with("air-") && modem != "air-bpsk" && !analog::is_analog(modem))
+}
+
+/// The kind of a segment whose start was heard, `short` or not. The project's recordings from before TX-44 have air's modems
+/// behind a preamble and the air header; they are what the receiver is measured on, so it reads both.
+pub fn heard_kind(modem: &str, short: bool) -> Kind {
+    match header_kind(modem) {
+        Kind::Short if !short => Kind::Air,
+        k => k,
+    }
 }
 
 pub fn is_live(l: &Layout) -> bool { l.mode == crate::picture::LAYOUT_LIVE }
@@ -78,7 +87,7 @@ pub fn header_kind(modem: &str) -> Kind {
     let base = modem;
     // the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
     // header in 73 of 100 rooms and the robust one in 24, the air header in none)
-    if ofdm::is_extreme(base) {
+    if starts_short(base) {
         return Kind::Short;
     }
     if ["air-", "room-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
@@ -168,17 +177,18 @@ pub struct PartParams {
     pub modem: String,
     pub fec: String,
     pub block: BlockParams,
-    /// of live video ([`kind_of`])
+    /// how its segments start ([`heard_kind`])
+    pub kind: Kind,
+    /// of live video
     pub live: bool,
 }
 
 impl PartParams {
-    pub fn kind(&self) -> Kind { kind_of(&self.modem, self.live) }
-
-    pub fn from_header(h: &Header) -> Option<PartParams> {
+    /// `short`: its start was a start mark ([`Sync::short`]).
+    pub fn from_header(h: &Header, short: bool) -> Option<PartParams> {
         let fec = ldpc::name_of(&h.fec)?;
         // (a header's depth is never 0: the transmitter writes the depth it used)
-        Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(), live: is_live(&h.layout),
+        Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(), live: is_live(&h.layout), kind: heard_kind(&h.modem, short),
                           block: BlockParams { fec, depth: (h.depth as usize).max(1), rv: h.rv, contents: h.carried.contents(&h.layout),
                                                row: ofdm::OfdmModem::by_name(&h.modem).map_or(0, |m| m.words_row()) } })
     }
@@ -208,7 +218,7 @@ pub fn blocks_per_segment(block_samples: i64) -> i64 {
 /// No more blocks than a segment has (PROTOCOL 5, validation). The receiver keeps a segment's sound until its end: one of
 /// 255 blocks was 334 s of it.
 fn fits_a_segment(h: &Header) -> bool {
-    match (PartParams::from_header(h), RxModem::by_name(&h.modem)) {
+    match (PartParams::from_header(h, true), RxModem::by_name(&h.modem)) {
         (Some(p), Some(m)) => h.n_blocks as i64 <= p.blocks_per_segment(&m),
         _ => true, // (analog and the neural pictures: their own checks)
     }
@@ -223,7 +233,7 @@ pub struct Sync {
     pub freq_offset_hz: f64,
     pub fast_header: Option<bool>,
     pub span: Option<i64>,
-    /// a start mark (the extreme modems'), not a preamble
+    /// a start mark ([`starts_short`]), not a preamble
     pub short: bool,
 }
 
@@ -264,7 +274,7 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, link: Option<u16>, ne
             let (h, timing) = header::demodulate(samples, at as usize, df, kind, link, newer);
             if let Some(h) = h {
                 let fast = kind != Kind::Robust;
-                if (kind_of(&h.modem, is_live(&h.layout)) == kind || (h.postamble && fast)) && is_ultra(&h.modem) == ultra && fits_a_segment(&h) {
+                if (heard_kind(&h.modem, s.short) == kind || (h.postamble && fast)) && is_ultra(&h.modem) == ultra && fits_a_segment(&h) {
                     return (Some(h), timing);
                 }
             }
@@ -278,7 +288,7 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, link: Option<u16>, ne
             }
             let (h, timing) = header::demodulate(samples, (at + shift) as usize, s.freq_offset_hz, Kind::Robust, link, newer);
             if let Some(h) = h {
-                if kind_of(&h.modem, is_live(&h.layout)) == Kind::Robust && is_ultra(&h.modem) == ultra && fits_a_segment(&h) {
+                if header_kind(&h.modem) == Kind::Robust && is_ultra(&h.modem) == ultra && fits_a_segment(&h) {
                     return (Some(h), timing + shift as f64);
                 }
             }
@@ -294,8 +304,8 @@ fn place_postambles(syncs: &mut [Sync], headers: &mut [(Option<Header>, f64)]) {
         if !h.postamble {
             continue;
         }
-        let (Some(pp), Some(m)) = (PartParams::from_header(&h), RxModem::by_name(&h.modem)) else { continue };
-        let span = h.n_blocks as i64 * pp.block_samples(&m) + sync_samples(pp.kind());
+        let (Some(pp), Some(m)) = (PartParams::from_header(&h, syncs[i].short), RxModem::by_name(&h.modem)) else { continue };
+        let span = h.n_blocks as i64 * pp.block_samples(&m) + sync_samples(pp.kind);
         syncs[i].start -= span;
         syncs[i].score -= 1.0;
         syncs[i].span = Some(span);
@@ -653,7 +663,7 @@ fn parts_of(syncs: &[Sync], headers: &[(Option<Header>, f64)], mut idx: Vec<usiz
     let mut parts: Vec<Vec<usize>> = vec![];
     for i in idx {
         match parts.last_mut() {
-            Some(part) if on_one_grid(place(*part.last().expect("never empty")), place(i)) => part.push(i),
+            Some(part) if on_one_grid(place(*part.last().expect("never empty")), place(i), syncs[i].short) => part.push(i),
             _ => parts.push(vec![i]),
         }
     }
@@ -662,14 +672,15 @@ fn parts_of(syncs: &[Sync], headers: &[(Option<Header>, f64)], mut idx: Vec<usiz
 
 /// Whether two segments (header, start) are of one transmission: the same settings and
 /// layout, and the second stands where its block number says, counted from the first.
-fn on_one_grid((a, a_start): (&Header, i64), (b, b_start): (&Header, i64)) -> bool {
+/// `short`: the second one's start.
+fn on_one_grid((a, a_start): (&Header, i64), (b, b_start): (&Header, i64), short: bool) -> bool {
     if key_of(a) != key_of(b) || a.layout != b.layout {
         return false;
     }
-    let (Some(pp), Some(m)) = (PartParams::from_header(b), RxModem::by_name(&b.modem)) else { return true };
+    let (Some(pp), Some(m)) = (PartParams::from_header(b, short), RxModem::by_name(&b.modem)) else { return true };
     let bps = pp.blocks_per_segment(&m);
     let segments = b.first_block as i64 / bps - a.first_block as i64 / bps;
-    let there = segments * (sync_samples(pp.kind()) + bps * pp.block_samples(&m));
+    let there = segments * (sync_samples(pp.kind) + bps * pp.block_samples(&m));
     let is = b_start - a_start;
     // (10 ms, or a clock error of 300 ppm over a long distance)
     (is - there).abs() as f64 <= 480f64.max(300e-6 * is.abs() as f64)
@@ -681,7 +692,7 @@ pub fn goes_on(before: &(Header, i64), s: &Sync, h: &Header) -> Option<(Header, 
     let (mut s, mut h) = ([s.clone()], [(Some(h.clone()), 0.0)]);
     place_postambles(&mut s, &mut h);
     let h = h[0].0.take()?;
-    on_one_grid((&before.0, before.1), (&h, s[0].start)).then_some((h, s[0].start))
+    on_one_grid((&before.0, before.1), (&h, s[0].start), s[0].short).then_some((h, s[0].start))
 }
 
 /// Every segment of one part (PROTOCOL 3.3).
@@ -691,14 +702,14 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
     let anchor_i = idx[0];
     let anchor_sync = &syncs[anchor_i];
     let anchor_h = headers[anchor_i].0.as_ref().unwrap();
-    let pp = PartParams::from_header(anchor_h)
+    let pp = PartParams::from_header(anchor_h, anchor_sync.short)
         .ok_or_else(|| ReceiveError::NotYet(format!("FEC {}", anchor_h.fec)))?;
     let modem = std::sync::Arc::new(RxModem::by_name(&anchor_h.modem)
         .ok_or_else(|| ReceiveError::NotYet(format!("modem {}", anchor_h.modem)))?);
     st.current_params = Some(pp.clone());
     let bps = pp.blocks_per_segment(&modem);
     let block_samples = pp.block_samples(&modem);
-    let sync_len = sync_samples(pp.kind());
+    let sync_len = sync_samples(pp.kind);
     let seg_len = sync_len + bps * block_samples;
 
     // the segment index of every preamble in this part's window, relative to the anchor

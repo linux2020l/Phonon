@@ -611,8 +611,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   their own noise, waits for the author's word).
 - **Video while it is received** (done 2026-12-29: DECISIONS E15). Left: air-16qam across a room live; HDR videos on Android; a video kept in Storage played there; in the two-way link.
 - **Live camera** (done on the PC, simulated, 2026-12-29: DECISIONS E16). Left: the phone (encoding speed, heat; if too slow, its own hardware encoder); live sound; radios on narrow; sound with it (Opus, a step of its own); the PC's camera.
-- **The short start for every content of air-qpsk and denser** (measured: DECISIONS B50, DESIGN E103; the author plans shorter
-  headers before the release, waits for a yes): ~2.2 s less in a transmission, the end mark kept but short. air-bpsk and room-* keep the long one. A radio (narrow) needs a mark of its own:
+- **The short start of air-qpsk and denser** (done, simulated, 2026-12-29: DECISIONS B51, DESIGN E104). Left: **live in a room, required** (the author):
+  with the phone in sight of the speaker and not, near and across the room, air-qpsk and air-16qam; if starts get lost, a header of two symbols (0.22 s).
+  air-bpsk and room-* keep the long one. A radio (narrow) needs a mark of its own:
   300-2600 Hz, ~80-100 ms by estimate, a way to know an SSB receiver's frequency offset, a tone before it for the VOX; it would save less (0.62 s now).
 - **The second pass at once, block by block** (agreed, the author, 2026-12-28; a timing on the phone first): it saves most of
   what movement breaks, but runs at the end of a transmission; a block's soft rounds take 0.03-0.17 s on the PC.

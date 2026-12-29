@@ -78,7 +78,8 @@ replaced (text kept at the end).
 | B47 | eXtreme: a picture in less than a second | experimental, simulated | 2026-12-29 |
 | B48 | Long files: "send more" for every object at once; eXtreme: 1 % of repair, a header each 30 s | done, from run 70 | 2026-12-29 |
 | B49 | A change of volume is followed by the 7 kHz tone | done, on recordings | 2026-12-29 |
-| B50 | Where the short start is enough: air-qpsk and denser | measured; used by live video only | 2026-12-29 |
+| B50 | Where the short start is enough: air-qpsk and denser | measured, incomplete (echoes with no direct sound: B51) | 2026-12-29 |
+| B51 | air-qpsk and denser: the short start for every content | experimental, simulated; a live test in a room is required | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1133,6 +1134,18 @@ Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose s
 **Measured** (DESIGN E103; the author's question: which modems can take it instead of the long one): the start of 0.12 s (B46) is found and read from 5.9 dB in quiet and 16.5 dB in a measured room, 5 dB or more before the data of air-qpsk and denser. air-bpsk and room-* need the long start (their data passes where the short one does not; in a dense echo no chirp is found at all), narrow and ultra a mark of their own.
 **Decision**: only live video takes it now (E16, new on air anyway).
 **Open**: air-qpsk and denser for every content, with a short end mark: a change of the format, waits for the author's yes.
+
+### B51. air-qpsk and denser: the short start for every content (2026-12-29, the author)
+**Decision** (TX-44 / RX-79, DESIGN E104, PROTOCOL 3.2, 4.1, 5.2):
+1. air-qpsk, -16qam, -64qam, -256qam, -1024qam, -1024qam-lo64 and -4096qam begin each segment, and end, with the start mark and the header in one symbol: 0.12 s for 1.23. The silence of 0.3 s at the ends stays (the pilot needs it).
+2. air-bpsk and room-* keep the long start (their data passes where the short one is lost, B50), narrow and ultra theirs.
+3. The receiver looks for the mark by the energy of all its echoes within 12 ms too, not by one arrival alone.
+4. It still reads the long start with these modems: the live recordings it is measured on have it.
+**Why**: 2.2 s less for each transmission, a small picture or a burst of the two-way link most of all.
+**Found on the way**: B50 looked at measured rooms and a direct sound. With echoes alone (the phone not in sight of the speaker) the mark was never found, 0 of 6, while the data came whole; point 3 brings 6 of 6.
+**Price**: in echoes of 60 ms with no direct sound the start is lost more often than the data (read 2-4 times of 7 at 18-21 dB); the postamble and each 30 s are two more chances. A few words over the link go at air-qpsk or air-16qam where the steps under it, with the long start, now cost 2 s more.
+**Rejected**: reading the header at other shifts from the mark (1 start more of 14); a lower threshold or a longer window (more false marks, no more headers read).
+**Open**: **live, in a room** (the author: required). If starts get lost there: a header of two symbols, 0.22 s.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

@@ -266,7 +266,7 @@ impl TxParams {
     }
 
     pub fn header_kind(&self) -> Kind {
-        crate::receiver::kind_of(&self.modem, self.live)
+        crate::receiver::header_kind(&self.modem)
     }
 
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the

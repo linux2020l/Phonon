@@ -115,7 +115,7 @@ profile; the preamble and the segment header are shared by all of them.
 
 - The header is one of five kinds: robust (2.05 s), fast (0.19 s), air (0.80 s), ultra (0.62 s), short (0.10 s),
   see 5.2; the preamble's blip says robust or not (4).
-- **An extreme modem's segment starts shorter** (DECISIONS B46): `| start mark 20 ms (4.1) | short header 0.10 s | block | ...`,
+- **A segment of an extreme modem, and of an `air-*` modem from QPSK up, starts shorter** (DECISIONS B46, B51): `| start mark 20 ms (4.1) | short header 0.10 s | block | ...`,
   no gaps: 0.12 s (5760 samples) for 1.23.
 - `n_blocks` blocks follow, back to back, each exactly `samples_for_bytes(D * 255)`
   samples of the modem (6). No gaps between blocks or between segments.
@@ -193,7 +193,7 @@ gives its direction). Details in `sync.rs`'s module comment. A preamble scoring 
 more is trusted on its own; one from 0.15 to 0.3 only with a clear blip and a header that
 decodes (RX-34, DESIGN E57: ~4 dB lower, and speech or noise found that weak is dropped).
 
-### 4.1 The extreme modems' start mark
+### 4.1 The start mark (extreme modems, air from QPSK up)
 
 Normative. In the preamble's place: a linear chirp from 1000 up to 16 000 Hz, 20 ms (960 samples),
 `sin(2 pi (f0 t + 0.5 k t^2))`, t = n / 48000, k = 15 000 Hz / 0.02 s, 2 ms (96-sample) fades (4), peak 1.0 before
@@ -201,7 +201,9 @@ Normative. In the preamble's place: a linear chirp from 1000 up to 16 000 Hz, 20
 `tests/test_spec.py::test_start_mark_from_spec`.
 
 Receiver behaviour (`sync::find_marks`): the correlation with the mark over the powers of both, 0.42 or more, in the audible
-band; one whose header does not decode is dropped (DESIGN E100). It tells no frequency offset: these modems have the pilot (14).
+band. Among echoes with no direct sound no single arrival reaches that; there the correlation's energy over 12 ms is taken
+together: 0.85 or more of the energy of the 32 ms of sound times the mark's (a mark gives up to 1.6, other sounds of the band
+~0.6), and the mark stands at the strongest arrival in those 12 ms (DESIGN E104). Either way one whose header does not decode is dropped (DESIGN E100). It tells no frequency offset: these modems have the pilot (14).
 
 ## 5. Segment header (`header.rs`)
 
@@ -283,16 +285,17 @@ until 0.6.0 (24 bytes, RS(40, 24), hard bits) it is read 1.6-5 dB lower and a fi
 - **Short header** (DECISIONS B46): one symbol of the air header's modem = 146 bytes: the 32 bytes repeated 4 times, then 18
   zero bytes. **0.10 s**. Read with frequency offset 0, as the air header.
 - The receiver adds the copies' soft bits (reference; any combining is allowed).
-- **Which**: `receiver::kind_of(modem, live)` (normative, the receiver checks it):
-  0. a piece of live video (layout 6) on an `air-*` modem but air-bpsk: short, after a start mark, and no gaps (3.2);
+- **Which**: `receiver::header_kind(modem)` (normative, the receiver checks it):
   1. every ultrasonic OFDM modem (`ultra-*`, `ultra-room-*`): ultra;
-  2. every `extreme-*` modem: short, after a start mark (4.1); every `air-*` and `room-*` modem: air;
+  2. every `extreme-*` modem, and every `air-*` modem but air-bpsk, air-analog and the neural pictures: short, after a start mark (4.1),
+     no gaps (3.2); air-bpsk, those pictures and every `room-*` modem: air;
   3. the other modems whose modulation is 16QAM or denser: fast, unless their carriers are fewer than the fast
      header's 88 (narrow @0.9, @1.5): robust;
   4. otherwise robust.
   The blip (4) says robust (up) or not (down). In the audible band after a down blip the receiver tries the
   fast and the air header; the ultrasonic path tries the ultra header alone, whichever way the blip went. A
-  header received in another kind than its modem requires is garbage (but 3.5's postamble).
+  header received in another kind than its modem requires is garbage (but 3.5's postamble). (The reference receiver
+  also takes the air header with the `air-*` modems of point 2: the project's recordings from before TX-44 have it.)
 
 ## 6. Modems
 
