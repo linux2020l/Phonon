@@ -158,6 +158,7 @@ How to read:
 | E98 | 12-28 | Longer dense blocks, lo64's long symbol, 16QAM in movement, air's second window | the first two win at rest, 16QAM for a hand by ~20 %; 1024QAM passes a dense echo of 40 ms |
 | E99 | 12-29 | eXtreme: the microphone at the speaker | 164 and 175 kbit/s in the blocks for 108, 1 MB in 56 s for 82; bears 5 and 3 dB more noise than run 67 had; nothing in a room (simulated on that run's channel) |
 | E100 | 12-29 | eXtreme: how short a start can be | a mark of 20 ms and a header of one symbol are read at +22 dB of noise, the data dies at +3..5; 16 kB in 1.2 s; blocks of 3 symbols fail |
+| E101 | 12-29 | eXtreme: a picture in less than a second | the header's known sound as a first look at the channel: blocks of 4 symbols whole 12 of 12 (run 69's channel), 13.5 kB in 0.95 s; 3 symbols not each time |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6474,3 +6475,45 @@ Blocks of 3 symbols: 0-1 of 12. extreme-16384qam, 80 kB, codewords at 0 dB: bloc
 **4. Points by frequency** (extreme-16384qam, blocks of 155, codewords at 0 / 2 / 3 dB): as it is 99 / 76 / 44 %; 16384QAM from 1 kHz 83 / 23 / 2; from 3 to 11 kHz, denser below 1 kHz 99 / 70 / 27. A prefix of 5 ms for 10: 100 / 93 / 57 (2 seeds, one channel).
 
 **5. Run 68's channel by band** (what is left after the known sound with its slow drift followed, dB): 0.3-0.6 kHz 31, 0.6-1 38, 1-4 41-42, 4-6.9 44, 7.1-10 41.5, 10-12 40, 12-14 37, 14-16 35, 16-18 34, 18-20 33. Without following the drift 7-12 kHz read 36: too low. As a model for the simulator it FAILED: 4 % of the codewords for the 100 % live, the cause not found; nothing here rests on it.
+
+**6. Run 69, 30 % of volume**, the same way, dB: 0.3-0.6 kHz 29.5, 0.6-1 43, 1-2 45, 2-4 47.7, 4-6.9 52.5, 7.1-10 51.6, 10-12 50, 12-14 45, 14-16 44, 16-18 43, 18-20 38.6. The sent sound itself, no channel, shows 43.9-46.9 dB: the transmitter's clipping is the ceiling now, not the speaker. This channel as a model works (930 of 930 as live). Codewords of 930 with the residual raised by 0 / 3 / 5 / 7 dB:
+
+| points | 0 | 3 | 5 | 7 |
+|---|---|---|---|---|
+| **as it is** | 930 | 928 | 842 | 720 |
+| 16384QAM 1-12 kHz, 4096 to 18 | 921 | 829 | 336 | 63 |
+| 16384QAM 1-14 kHz | 859 | 524 | 131 | 9 |
+| 16384QAM 1-16 kHz | 763 | 301 | 17 | 0 |
+| as it is, a prefix of 5 ms | 930 | 930 | 927 | 781 |
+
+The points stay. The prefix of 5 ms is better on both channels and 3 % faster: a change of the format, waits for the author.
+
+### E101 eXtreme: a picture in less than a second
+
+2026-12-29. Channels: run 67's (loud) and run 69's (30 % of volume), the residual raised by 0 / 3 / 5 dB, 11 ppm. DECISIONS B47.
+
+**The trouble with short blocks**: a pilot on every 16th carrier, moved by one each symbol. In 8 symbols half the carriers have been seen once, in 4 a quarter, in 3 fewer still; 4096QAM needs the channel to ~-35 dB.
+
+**The header as a pilot**: read, its sound is known to the sample. Received / sent over its symbol (the sent one with its clipped peaks, so the transmitter's noise cancels) gives the channel at every second carrier. Turned to the block's own pilots (they match to 0.9997), it is one more row for the channel filter (`wiener.rs`).
+
+extreme-4096qam, 12 seeds, codewords and (whole files) at 0 / 3 / 5 dB, before -> with it:
+
+| block | run 67's channel | run 69's channel |
+|---|---|---|
+| 3 symbols, 10 kB, of 576 | 292 / 51 / 2 -> 561 / 491 / 319 (0 / 0 / 0 -> 9 / 6 / 0) | 514 / 449 / 362 -> 569 / 550 / 530 (4 / 1 / 0 -> 10 / 8 / 7) |
+| 4 symbols, 13.5 kB, of 768 | 659 / 260 / 12 -> 716 / 562 / 357 (5 / 0 / 0 -> 9 / 5 / 0) | 727 / 710 / 658 -> 748 / 738 / 724 (12 / 9 / 6 -> 12 / 10 / 9) |
+| 5 symbols, 16.9 kB, of 960 | 928 / 563 / 68 -> 923 / 853 / 706 (11 / 1 / 0 -> 12 / 8 / 1) | 960 / 958 / 949 -> 955 / 955 / 956 (12 / 11 / 11 -> 12 / 11 / 11) |
+
+A little is lost where nearly all was right before (5 symbols, 0 dB), and extreme-16384qam in 7-9 symbols loses more by it (1527 -> 992 of 1548): the header's own noise. So both ways, one after the other when codewords are lost; the header first only up to 5 symbols. As built, 0 / 3 dB:
+
+| | run 67's | run 69's |
+|---|---|---|
+| 4 symbols | 760 / 605 (10 / 5) | 767 / 764 (12 / 12) |
+| 5 symbols | 957 / 898 (12 / 8) | 960 / 958 (12 / 11) |
+| 6 symbols, of 1152 | 1142 / 986 -> 1152 / 1103 (12 / 3 -> 12 / 9) | 1152 / 1150 -> 1152 / 1152 |
+| 8 symbols, of 1548 | 1548 / 1526 -> 1548 / 1545 (12 / 11 -> 12 / 12) | all |
+| extreme-16384qam, 8 symbols, of 1548 | 1469 / 492 -> 1509 / 720 (12 / 0 -> 12 / 0) | 1548 / 1544 -> 1548 / 1547 |
+
+(4 and 5 symbols: with the end of 0.05 s, the others before it.)
+
+**Other ways**: noise values below 0.001 in the filter: worse without the header (3 symbols 292 -> 255), the same with it. extreme-16384qam in 3, 4, 5 symbols with the header: 2, 10, 14 whole of 16 at best. 2 symbols of 4096QAM, 6 kB in 0.6 s: 11-13 of 16.

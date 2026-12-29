@@ -440,6 +440,20 @@ pub fn repeated_block(coded: &[u8], kind: Kind) -> Vec<u8> {
     block
 }
 
+/// A header's sound, known once the header is read: the first look at the channel for the block behind it.
+pub struct Lead {
+    pub sound: Vec<f64>,
+    /// the length of its symbol without the prefix
+    pub fft: usize,
+}
+
+impl Lead {
+    /// Only a [`Kind::Short`] header is right before its blocks and one symbol as wide as they.
+    pub fn of(h: &Header, kind: Kind) -> Option<Lead> {
+        (kind == Kind::Short).then(|| Some(Lead { sound: modulate(h, kind).ok()?, fft: repeated(kind).0.profile.fft_size })).flatten()
+    }
+}
+
 pub fn n_samples(kind: Kind) -> usize {
     n_samples_of(kind, CODED_SIZE)
 }

@@ -151,7 +151,8 @@ pub fn wrap(data: &[u8], name: &str, text: bool, voice: bool, image: bool) -> Ve
     let mut enc = ZlibEncoder::new(Vec::new(), Compression::new(9));
     enc.write_all(data).expect("writing to a Vec cannot fail");
     let packed = enc.finish().expect("writing to a Vec cannot fail");
-    let (method, body): (u8, &[u8]) = if packed.len() < data.len() {
+    // (a video is shown while it arrives: never inside zlib, DECISIONS E15)
+    let (method, body): (u8, &[u8]) = if packed.len() < data.len() && !crate::video::is_video(name) {
         (METHOD_ZLIB, &packed)
     } else {
         (METHOD_STORED, data)
@@ -275,6 +276,14 @@ pub fn peek_flags(first_object: &[u8]) -> Option<(String, u32, u8)> {
     }
     let name = safe_name(&String::from_utf8_lossy(&o[p.head..p.head + p.name_len]));
     Some((name, p.size, p.flags))
+}
+
+/// Where the content of a file sent as it is (not compressed, signed or sealed) lies in the wrapped bytes, known from
+/// object 0's start: (name, first byte, length). A video is shown from there while it arrives (video.rs).
+pub fn stored_at(first_object: &[u8]) -> Option<(String, usize, usize)> {
+    let (name, size, _) = peek_flags(first_object).filter(|_| !signing::is_signed(first_object))?;
+    let p = prefix(first_object).ok().flatten().filter(|p| p.method == METHOD_STORED)?;
+    Some((name, p.head + p.name_len, size as usize))
 }
 
 /// The most text [`preview_text`] gives: the display's, not the file's limit (a size read

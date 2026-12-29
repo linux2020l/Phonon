@@ -16,6 +16,7 @@ use crate::echo::{self, EchoBlock};
 use crate::ofdm::OfdmModem;
 use crate::ofdm_rx::DemodResult;
 use crate::chase;
+use crate::header::Lead;
 use crate::rx::{add_air, buffer_len, channel_prior, codeword_llrs, fec_decode_block, fec_decode_buffers, BlockParams, Event,
                 RxState};
 use crate::signals::{fsk_demodulate_data, FskParams};
@@ -185,6 +186,9 @@ fn slope(pts: &[(usize, f64)]) -> f64 {
 pub struct SegmentDecoder {
     /// shared: a streaming receiver keeps the decoder between pieces of audio
     pub modem: Arc<RxModem>,
+    /// the known sound right before the first block (header::Lead), and whether that block is read with it
+    lead: Option<Arc<Lead>>,
+    led: bool,
     pub p: BlockParams,
     pub image_id: u16,
     pub start: i64,
@@ -233,7 +237,7 @@ impl SegmentDecoder {
         let block_samples = modem.samples_for_bytes(p.block_bytes());
         let per_symbol = modem.times_each_symbol();
         SegmentDecoder {
-            modem, p, image_id, start, n_blocks, left: 0, first_block, df, clock_ratio, ratio_guess: None,
+            modem, lead: None, led: false, p, image_id, start, n_blocks, left: 0, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
             done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, tag: 0, alt_df: None,
             per_symbol, way_tries: [0; 3],
@@ -246,6 +250,17 @@ impl SegmentDecoder {
     pub fn in_stretches(mut self, at_once: usize) -> Self {
         self.left = self.n_blocks.saturating_sub(at_once);
         self.n_blocks -= self.left;
+        self
+    }
+
+    /// The first block comes right behind a header whose sound is known. A block of a few symbols has too few pilots of its
+    /// own; in a longer one they know more than one symbol before it does (the other way is tried when codewords are lost).
+    pub fn after(mut self, lead: Option<Lead>) -> Self {
+        const FEW_SYMBOLS: usize = 5;
+        if let RxModem::Ofdm(m) = &*self.modem {
+            self.led = lead.is_some() && m.n_symbols(self.p.block_bytes()) <= FEW_SYMBOLS;
+            self.lead = lead.map(Arc::new);
+        }
         self
     }
 
@@ -291,11 +306,16 @@ impl SegmentDecoder {
     /// The earliest audio position (index into `samples`) this decoder may still read:
     /// its next block, or its first decoded one (the second pass reads them again).
     pub fn earliest(&self) -> i64 {
-        self.done.iter().map(|x| x.start).min().unwrap_or(self.start).min(self.start)
+        let lead = self.lead.as_ref().map_or(0, |l| l.sound.len() as i64);
+        self.done.iter().map(|x| x.start).min().unwrap_or(self.start).min(self.start) - lead
     }
 
     fn demod(&self, samples: &[f64], df: f64, ratio: Option<f64>,
              prior: Option<&(Vec<Complex64>, Vec<f64>)>) -> Result<DemodResult, ()> {
+        if let (true, 0, None, Some(l), RxModem::Ofdm(m)) = (self.led, self.blk, prior, &self.lead, &*self.modem) {
+            let _p = crate::profile::span(crate::profile::Stage::Demod);
+            return m.demodulate_led(samples, self.start as usize, self.p.block_bytes(), df, ratio, (&l.sound, l.fft)).map_err(|_| ());
+        }
         self.modem.demodulate(samples, self.start, self.p.block_bytes(), df, ratio, prior)
     }
 
@@ -463,6 +483,19 @@ impl SegmentDecoder {
             }
             let Ok(mut d) = self.demod(samples, self.df, ratio, None) else { return };
             let mut results = self.decode(&d);
+            if self.blk == 0 && self.lead.is_some() && n_ok(&results) < results.len() {
+                self.led = !self.led;
+                match self.demod(samples, self.df, ratio, None).map(|d2| (self.decode(&d2), d2)) {
+                    Ok((r2, d2)) if n_ok(&r2) > n_ok(&results) => {
+                        d = d2;
+                        take_lost(&mut results, r2);
+                    }
+                    other => {
+                        self.led = !self.led;
+                        if let Ok((r2, _)) = other { take_lost(&mut results, r2); }
+                    }
+                }
+            }
             if let Some(alt) = self.alt_df.take() {
                 // (before fix_offset: its pilots' and prefixes' corrections then start from
                 // the better of the two)

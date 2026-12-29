@@ -115,6 +115,11 @@ same rx.rs objects, memory and events.
 
 Events go up as they happen; pictures and files are decoded to pixels above the core.
 
+**Video** (DECISIONS E15) is a file for the pipeline. Making one: the platform's reader (`openMovie`: Media Foundation in
+`phonon-jni/movie.rs`, MediaCodec on Android) -> frames -> `video.rs` `Encoder` (AV1, stretches of 2 s) -> an `.ivf` file.
+Playing one while it arrives: rx.rs reports the known parts -> `video.rs` `Player` in the core -> `VideoModel` (Kotlin) shows
+the frames by its clock.
+
 ## 4. Threads and ownership
 
 **Receive** (one listening session):

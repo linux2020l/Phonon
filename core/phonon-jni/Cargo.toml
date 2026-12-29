@@ -15,6 +15,8 @@ phonon-api = { path = "../phonon-api" }
 # the Java Native Interface (Kotlin's `external fun`s)
 jni = "0.21"
 serde_json = "1"
+# the video encoder, fed with frames (movie.rs)
+phonon-core = { path = "../phonon-core" }
 
 # Windows only: the system's own file dialogs (the Explorer "Open" / "Save as" / folder
 # picker, IFileDialog) for the PC app; Java's dialogs look old or foreign (the author).
@@ -25,3 +27,5 @@ rfd = { version = "0.15", default-features = false }
 raw-window-handle = "0.6"
 # WASAPI loopback: record what the PC plays (a WebSDR in the browser) -> loopback.rs. Apache-2.0.
 cpal = "0.15"
+# Media Foundation: the frames of a video file -> movie.rs (the version cpal brings). MIT / Apache-2.0.
+windows = { version = "0.54", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }

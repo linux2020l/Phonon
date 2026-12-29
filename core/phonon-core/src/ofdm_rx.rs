@@ -58,6 +58,24 @@ pub fn set_block_dump(sink: Option<DumpSink>) {
     DUMP_ON.store(on, Ordering::SeqCst);
 }
 
+/// The channel `lead` (0: not known there) with the phase, the delay and the level of `pilots`, the same channel where `looks` > 0.
+fn on_the_pilots(lead: &[Complex64], pilots: &[Complex64], looks: &[f64]) -> Vec<Complex64> {
+    let nc = lead.len();
+    let both = |j: usize| looks[j] > 0.0 && lead[j].norm() > 0.0;
+    let mut turn: Vec<Complex64> = (0..nc).map(|j| if both(j) { pilots[j] * lead[j].conj() * looks[j] } else { Complex64::new(0.0, 0.0) }).collect();
+    // the slope from neighbours first, then from ever longer steps: what is left never wraps
+    let mut slope = 0.0;
+    for lag in (2..11).map(|b| 1 << b).filter(|&l| l < nc) {
+        let t = angle((0..nc - lag).map(|j| turn[j + lag] * turn[j].conj()).sum()) / lag as f64;
+        slope += t;
+        turn.iter_mut().enumerate().for_each(|(j, v)| *v *= cis(-t * j as f64));
+    }
+    let phase = angle(turn.iter().sum());
+    let power = |x: &[Complex64]| (0..nc).filter(|&j| both(j)).map(|j| x[j].norm_sqr()).sum::<f64>();
+    let gain = (power(pilots) / power(lead).max(1e-300)).sqrt();
+    (0..nc).map(|j| lead[j] * cis(slope * j as f64 + phase) * gain).collect()
+}
+
 /// The nearest point of modulation `m` to `z` (the hard decision, as demap_points takes it).
 fn nearest_point(m: &Modulation, z: Complex64) -> Complex64 {
     match &m.pam {
@@ -345,14 +363,42 @@ impl OfdmModem {
                             freq_offset_hz: f64, clock_ratio: Option<f64>,
                             channel_prior: Option<(&[Complex64], &[f64])>)
                             -> Result<DemodResult, DemodError> {
-        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, channel_prior, None, None)
+        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, channel_prior, None, None, None)
+    }
+
+    /// [`Self::demodulate_block`] of a block right behind a symbol whose sound is known (its last `fft` samples and what is
+    /// before them): that one shows the channel at every carrier it has, a few pilots only some (DECISIONS B47).
+    pub fn demodulate_led(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64, clock_ratio: Option<f64>,
+                          (sound, fft): (&[f64], usize)) -> Result<DemodResult, DemodError> {
+        let lead = self.seen_through(samples, start, sound, fft);
+        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, None, None, lead.as_deref())
+    }
+
+    /// The channel at this modem's carriers by the known `sound` that ends where the block starts (0: not seen there).
+    /// Divided by the sound as it was sent, clipped peaks and all: the transmitter's own noise is no error here.
+    fn seen_through(&self, samples: &[f64], start: usize, sound: &[f64], n: usize) -> Option<Vec<Complex64>> {
+        let b = self.profile.backoff;
+        let got = samples.get(start.checked_sub(n + b)?..start - b)?;
+        let sent = sound.get(sound.len().checked_sub(n + b)?..sound.len() - b)?;
+        let step = self.profile.fft_size / n;
+        let fft = FftPlanner::<f64>::new().plan_fft_forward(n);
+        let spectrum = |x: &[f64]| {
+            let mut a: Vec<Complex64> = x.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+            fft.process(&mut a);
+            a
+        };
+        let (got, sent) = (spectrum(got), spectrum(sent));
+        let there: Vec<f64> = self.carriers.iter().filter(|&&k| k % step == 0).map(|&k| sent[k / step].norm()).collect();
+        let least = 0.4 * median(&there);
+        Some(self.carriers.iter().map(|&k| if k % step == 0 && sent[k / step].norm() > least { got[k / step] / sent[k / step] }
+            else { Complex64::new(0.0, 0.0) }).collect())
     }
 
     /// The same block's cells (`error` empty: this modem's channel is no estimate of each cell).
     pub fn demodulate_cells(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64,
                             clock_ratio: Option<f64>) -> Result<BlockCells, DemodError> {
         let mut cells = BlockCells::default();
-        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, None, Some(&mut cells))?;
+        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, None, Some(&mut cells), None)?;
         Ok(cells)
     }
 
@@ -362,7 +408,7 @@ impl OfdmModem {
     pub fn demodulate_values(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64,
                              clock_ratio: Option<f64>) -> Result<(Vec<Complex64>, Vec<f64>, f64), DemodError> {
         let mut cap = (vec![], vec![]);
-        let r = self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, Some(&mut cap), None)?;
+        let r = self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, Some(&mut cap), None, None)?;
         Ok((cap.0, cap.1, r.timing_offset))
     }
 
@@ -477,7 +523,7 @@ impl OfdmModem {
                         freq_offset_hz: f64, clock_ratio: Option<f64>,
                         channel_prior: Option<(&[Complex64], &[f64])>,
                         capture: Option<&mut (Vec<Complex64>, Vec<f64>)>,
-                        block_cells: Option<&mut BlockCells>)
+                        block_cells: Option<&mut BlockCells>, lead: Option<&[Complex64]>)
                         -> Result<DemodResult, DemodError> {
         let p = &self.profile;
         let n = p.fft_size;
@@ -722,7 +768,21 @@ impl OfdmModem {
         let (mut cell_error, mut turns): (Option<Vec<f64>>, _) = (None, None);
         if self.wiener && prior.is_none() && capture.is_none() && any_good {
             let seen_pilot: Vec<bool> = w.iter().map(|&v| v > 0.0).collect();
-            let cells = wiener::estimate(&aligned, &seen_pilot, n_sym, &self.carriers, n, ps);
+            let cells = match lead {
+                // the known symbol as one more row before the block's own
+                Some(lead) => {
+                    let mut x = on_the_pilots(lead, &refc, &looks);
+                    let mut seen: Vec<bool> = lead.iter().map(|v| v.norm() > 0.0).collect();
+                    x.extend_from_slice(&aligned);
+                    seen.extend_from_slice(&seen_pilot);
+                    let mut cells = wiener::estimate(&x, &seen, n_sym + 1, &self.carriers, n, ps);
+                    cells.h.drain(..nc);
+                    cells.error.drain(..nc);
+                    cells.surprise.drain(..nc);
+                    cells
+                }
+                None => wiener::estimate(&aligned, &seen_pilot, n_sym, &self.carriers, n, ps),
+            };
             let by_carrier: Vec<f64> = (0..nc).map(|j| (0..n_sym).map(|s| cells.surprise[s * nc + j]).sum()).collect();
             let carrier = if p.name == "narrow" { noise_beside_tones(&by_carrier, &looks, NOISE_SMOOTH_CARRIERS) }
                           else { smooth_carriers(&by_carrier, &looks, NOISE_SMOOTH_CARRIERS) };

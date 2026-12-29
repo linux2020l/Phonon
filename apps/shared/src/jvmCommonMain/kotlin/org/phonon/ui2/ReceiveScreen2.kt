@@ -53,6 +53,7 @@ import org.phonon.ui.Settings
 import org.phonon.ui.SettingsStore
 import org.phonon.ui.StorageModel
 import org.phonon.ui.UiHooks
+import org.phonon.ui.VideoModel
 import org.phonon.ui.tr
 import org.phonon.ui.trf
 import java.util.Locale
@@ -242,10 +243,11 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
     val t = tok()
     val f = m.file
     Scope(size) {
+        val film = VideoModel.frame
         val pic = m.picture
         val message = f?.message?.takeIf { f.text == true && pic == null && it.isNotEmpty() }
         val arriving = f?.complete != true
-        if (pic != null) Image(pic, null, Modifier.fillMaxSize().padding(2.dp), contentScale = ContentScale.Fit,
+        if (film != null || pic != null) Image(film ?: pic!!, null, Modifier.fillMaxSize().padding(2.dp), contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.Medium)
         else if (message != null) SelectionContainer(Modifier.fillMaxSize()) {
             // (the tag at the bottom leaves its last line free)
@@ -254,13 +256,27 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
                 fontSize = 17.sp, lineHeight = 25.sp, color = if (arriving) t.scopeFg else Color.White)
         }
         else Text(when {
+            VideoModel.view != null -> trf("Video: starts with %.0f s received", VideoModel.LEAD_S)
             f != null -> f.name?.takeIf { it.isNotEmpty() } ?: tr("a file")
             m.listening -> tr("Listening… nothing received yet.")
             else -> tr("Press Listen and put the device next to the radio's speaker.")
         }, style = monoStyle(13, color = t.scopeFg.copy(alpha = 0.75f)), textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         FrontLine(Modifier.matchParentSize())      // also before any of the picture is drawn
-        if (m.caption.isNotEmpty()) PicTag(m.caption.uppercase(), Modifier.align(Alignment.BottomStart))
+        val v = VideoModel.view
+        if (v != null) PicTag(videoLine(v), Modifier.align(Alignment.BottomStart))
+        else if (m.caption.isNotEmpty()) PicTag(m.caption.uppercase(), Modifier.align(Alignment.BottomStart))
+        if (VideoModel.ended) PicTag(tr("Play again"), Modifier.align(Alignment.TopEnd), onClick = { VideoModel.again() })
         if (pic != null) PicTag(tr("Save…"), Modifier.align(Alignment.TopEnd), onClick = { m.savePictureAs() })
+    }
+}
+
+/** "0:05 / 0:20 · received to 0:12"; while it waits for more: "… · waiting". */
+private fun videoLine(v: org.phonon.app.VideoView): String {
+    fun t(s: Double) = "%d:%02d".format(s.toInt() / 60, s.toInt() % 60)
+    return "${t(VideoModel.at)} / ${t(v.seconds)}" + when {
+        VideoModel.waiting -> " · " + tr("waiting for more")
+        v.whole -> ""
+        else -> " · " + trf("received to %s", t(v.readyS))
     }
 }
 

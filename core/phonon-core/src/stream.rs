@@ -871,6 +871,7 @@ impl BandReceiver {
     }
 
     fn start_part(&mut self, s: &Sync, h: &Header, timing: f64) -> bool {
+        let lead = crate::header::Lead::of(h, header_kind(&h.modem));
         let (Some(params), Some(modem)) = (PartParams::from_header(h), RxModem::by_name(&h.modem)) else {
             return false;
         };
@@ -881,6 +882,9 @@ impl BandReceiver {
         sess.part = Some(Part { params, modem: std::sync::Arc::new(modem), key: key_of(h), syncs: vec![], j: -1, seg_len,
                                 bps: bps as usize });
         self.start_segment(s, h.first_block as i64, h.n_blocks as usize, timing);
+        if let Some(sess) = self.session.as_mut() {
+            sess.dec = sess.dec.take().map(|d| d.after(lead));
+        }
         true
     }
 
@@ -2421,6 +2425,23 @@ mod tests {
         let starts = events.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count();
         let got: Vec<Vec<u8>> = dones(events).iter().filter_map(|d| d.result.as_ref()?.payload().cloned()).collect();
         assert!(starts == 3 && got == contents, "{starts} starts, {} contents", got.len());
+    }
+
+    /// DECISIONS B47: 13 kB in 0.95 s, the quiet ends counted. Four symbols have two pilots on a carrier of three: the header shows the rest, in
+    /// an echo at 1.5 ms too, whose waves across the band the pilots alone lose more of.
+    #[test]
+    fn a_picture_in_less_than_a_second() {
+        let p = TxParams::new("extreme-4096qam", None, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let content: Vec<u8> = (0..13_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let (sig, tl) = transmit_objects(&[&content], &raw, CODEC_WEBP, &p, 0, 0.0).unwrap();
+        assert!(tl.len() == 1 && (sig.len() as f64) < 0.96 * SR, "{}", sig.len());
+        let heard: Vec<f64> = (0..sig.len() + 4800).map(|i| {
+            let at = |d: usize| i.checked_sub(d).and_then(|i| sig.get(i)).copied().unwrap_or(0.0);
+            at(0) + 0.1 * at(31) + 0.05 * at(72)
+        }).collect();
+        let (events, _) = all_of(&heard);
+        assert_eq!(dones(events).iter().find_map(|d| d.result.as_ref()?.payload().cloned()), Some(content));
     }
 
     /// Its header says 74 s, and the sender stops after 4 s: the receiver does not wait for the rest, and hears the next one.

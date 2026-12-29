@@ -98,6 +98,8 @@ pub struct Session {
     /// works (DECISIONS I1)
     receivers: Mutex<HashMap<i64, Receiver>>,
     next: AtomicI64,
+    /// the video being encoded (one at a time)
+    film: Mutex<Option<ic::video::Encoder>>,
 }
 
 impl Default for Session {
@@ -109,7 +111,7 @@ impl Default for Session {
 impl Session {
     pub fn new() -> Session {
         Session { station: Station::new(), tx: Transmitter::new(), transmitters: Mutex::new(HashMap::new()),
-                  receivers: Mutex::new(HashMap::new()), next: AtomicI64::new(1) }
+                  receivers: Mutex::new(HashMap::new()), next: AtomicI64::new(1), film: Mutex::new(None) }
     }
 
     pub fn station(&self) -> &Station {
@@ -189,6 +191,12 @@ impl Session {
             "file_avif_png" => Ok(Out::Bytes(r.file_avif_png())),
             "status_json" => Ok(js(&r.status(a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0)))),
             "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
+            "video" => Ok(js(&r.video())),
+            "video_next" => Ok(Out::Bytes(r.video_next())),
+            "video_rewind" => {
+                r.video_rewind();
+                Ok("".into())
+            }
             "parts" => Ok(js(&r.parts())),
             // the two-way link (link.rs, EXPERIMENT); all but take answer the link's view
             // link_open(name, pause_s, lead_in_s, hand, fm_comp)
@@ -279,6 +287,22 @@ impl Session {
                 js(&serde_json::json!({ "mark": what, "re": re, "own": own, "text": words }))
             }
             "size_presets" => js(&pictures::size_presets()),
+            // a video to send as a file (core video.rs): video_shape(width, height, bit/s) -> [width, height, frames a second];
+            // video_begin(width, height, frames a second, bit/s), video_push(; blobs = [RGB]), video_finish() -> the .ivf file
+            "video_shape" => js(&ic::video::shape(a.field::<u16>(0)?.into(), a.field::<u16>(1)?.into(), a.f64(2)?)),
+            "video_begin" => {
+                let e = ic::video::Encoder::new(a.field(0)?, a.field(1)?, a.field(2)?, a.field(3)?)?;
+                *self.film.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+                "".into()
+            }
+            "video_push" => {
+                self.film.lock().unwrap_or_else(|e| e.into_inner()).as_mut().ok_or("no video is begun")?.push(blob("the frame's RGB bytes are missing")?)?;
+                "".into()
+            }
+            "video_finish" => {
+                let e = self.film.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("no video is begun")?;
+                Out::Bytes(e.finish()?)
+            }
             _ => return self.transmit(&self.tx, name, a, blobs),
         })
     }

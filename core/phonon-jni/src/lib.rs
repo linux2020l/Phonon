@@ -15,6 +15,7 @@
 pub mod window;
 pub mod dialogs;
 pub mod loopback;
+pub mod movie;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::OnceLock;
@@ -47,6 +48,13 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "loopback_current" => Ok(Out::Str(loopback::current())),
         "loopback_stop" => {
             loopback::stop();
+            Ok("ok".into())
+        }
+        // a video file's frames (movie.rs)
+        "movie_open" => movie::open(&a.str(0)?).map(Out::Str),
+        "movie_frame" => movie::frame(a.f64(0)?, a.i64(1)?.max(0) as usize, a.i64(2)?.max(0) as usize).map(Out::Bytes),
+        "movie_close" => {
+            movie::close();
             Ok("ok".into())
         }
         "window_caption" => Ok(window::set_caption(a.bool(0), a.i64(1)? as u32, a.i64(2)? as u32).to_string().into()),

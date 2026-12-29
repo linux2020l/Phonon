@@ -22,6 +22,44 @@ extern "C" {
     fn phonon_av1_plane_size(p: *const PhononAv1, plane: c_int, pw: *mut c_int, ph: *mut c_int) -> usize;
     fn phonon_av1_plane(p: *const PhononAv1, plane: c_int, dst: *mut u8, cap: usize) -> c_int;
     fn phonon_av1_free(p: *mut PhononAv1);
+    fn phonon_av1_open(max_pixels: u32) -> *mut Dav1dContext;
+    fn phonon_av1_close(c: *mut Dav1dContext);
+    fn phonon_av1_push(c: *mut Dav1dContext, data: *const u8, len: usize, out: *mut *mut PhononAv1,
+                       w: *mut c_int, h: *mut c_int, layout: *mut c_int) -> c_int;
+}
+
+#[repr(C)]
+struct Dav1dContext {
+    _private: [u8; 0],
+}
+
+/// A decoder that keeps its state from frame to frame (video.rs).
+pub struct Decoder(*mut Dav1dContext);
+
+// SAFETY: one thread, no thread-local state: it may move with its owner, and `push` takes it exclusively
+unsafe impl Send for Decoder {}
+
+impl Decoder {
+    pub fn new(max_pixels: usize) -> Option<Decoder> {
+        // SAFETY: no pointer goes in; a null one coming back is not kept
+        let c = unsafe { phonon_av1_open(u32::try_from(max_pixels).unwrap_or(u32::MAX)) };
+        (!c.is_null()).then_some(Decoder(c))
+    }
+
+    /// The next frame's bytes (a temporal unit) and its picture.
+    pub fn push(&mut self, obu: &[u8]) -> Option<Planes> {
+        let (mut p, mut w, mut h, mut layout) = (std::ptr::null_mut(), 0, 0, 0);
+        // SAFETY: self.0 is open; the other pointers are valid for the call, and dav1d copies the input
+        let r = unsafe { phonon_av1_push(self.0, obu.as_ptr(), obu.len(), &mut p, &mut w, &mut h, &mut layout) };
+        if r != 0 || p.is_null() { None } else { planes(Guard(p), w, h, layout) }
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        // SAFETY: opened in new, closed only here; every picture was copied and freed in push
+        unsafe { phonon_av1_close(self.0) }
+    }
 }
 
 /// How the colour planes are sampled.
@@ -73,7 +111,11 @@ pub fn decode(obu: &[u8], keep_partial: bool, max_pixels: usize) -> Option<Plane
     if r != 0 || p.is_null() {
         return None;
     }
-    let guard = Guard(p);
+    planes(Guard(p), w, h, layout)
+}
+
+/// The picture's planes, copied out of dav1d's.
+fn planes(guard: Guard, w: c_int, h: c_int, layout: c_int) -> Option<Planes> {
     let layout = match layout {
         0 => Layout::I400,
         1 => Layout::I420,

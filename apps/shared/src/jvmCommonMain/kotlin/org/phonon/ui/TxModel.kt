@@ -103,6 +103,47 @@ object TxModel {
     var imageName by mutableStateOf("")
     var file by mutableStateOf<ByteArray?>(null)
     var fileName by mutableStateOf("")
+    /** "Make a small video": how far it is (0..1; null: not running), and what it said last. */
+    var movieDone by mutableStateOf<Float?>(null)
+        private set
+    var movieNote by mutableStateOf("")
+
+    /** The chosen file is a video that can be made small enough to play while it arrives. */
+    fun canMakeMovie(): Boolean = file != null && org.phonon.app.MovieMaker.isMovie(fileName)
+
+    /** The chosen video made small for the chosen modem, in the file's place (off the UI thread; another file chosen stops it). */
+    fun makeMovie() {
+        val from = file ?: return
+        if (movieDone != null) return
+        val (name, modem) = fileName to modem
+        movieDone = 0f
+        movieNote = ""
+        kotlin.concurrent.thread(name = "movie", isDaemon = true) {
+            val tmp = java.io.File(org.phonon.app.appDataDir(), "tmp/movie.${name.substringAfterLast('.').lowercase()}")
+            val r = runCatching {
+                tmp.parentFile.mkdirs()
+                tmp.writeBytes(from)
+                var said = 0
+                org.phonon.app.MovieMaker.make(tmp, modem) { p ->
+                    if ((p * 100).toInt() > said) { said = (p * 100).toInt(); post { if (movieDone != null) movieDone = p.toFloat().coerceAtMost(1f) } }
+                    file === from
+                }
+            }
+            tmp.delete()
+            post {
+                movieDone = null
+                if (file !== from) return@post
+                r.onSuccess { m ->
+                    if (m == null) return@onSuccess
+                    file = m.ivf
+                    fileName = name.substringBeforeLast('.') + org.phonon.app.MovieMaker.EXTENSION
+                    movieNote = trf("%d×%d, %d frames a second, %.0f s, no sound: plays while it arrives", m.width, m.height, m.fps, m.seconds) +
+                        if (m.cut) " · " + trf("only the first %.0f s", m.seconds) else ""
+                }.onFailure { org.phonon.app.AppLog.error("video", it); movieNote = trf("Cannot read this video: %s", it.message ?: it.toString()) }
+            }
+        }
+    }
+
     /** What happened to content dropped / pasted / shared in (Incoming): "" = nothing to say. */
     var incomingNote by mutableStateOf("")
     /** The line of "Keep for later" (what was kept, or why not); shown in incomingNote's place. */

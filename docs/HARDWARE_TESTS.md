@@ -352,6 +352,31 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 69 (2026-12-29 02:20-02:28): the short start live, and which volume (TX-40 / RX-74)
+
+The PC app -> the S23+ at the speaker, extreme-16384qam, 16 recordings in `out/hwtest/run69/` (not in git). The start of 0.12 s was read
+in all 16.
+
+**One picture at six volumes** (1080 x 1920, AV1, 2367 + 99 177 bytes, 4 blocks, 620 codewords); the two right columns: white noise
+added to the recording afterwards, at -52 / -50 dBFS:
+
+| volume | codewords | SNR shown | level, rms | peak | with noise -52 | -50 |
+|---|---|---|---|---|---|---|
+| 10 % | 0 | 33.1 dB | -43.6 dBFS | | | |
+| 20 % | 620 | 39.1 | -33.5 | | 359 | 68 |
+| **30 %** | 620 | 40.5 | -27.5 | -6 dBFS | 588 | 318 |
+| 40 % | 620 | 40.3 | -22.4 | -0.2 | 446 | 167 |
+| 50 % | 620 | 40.1 | -19.4 | 0 (18 samples at the limit) | 577 | 284 |
+| 60 % | 617 | 38.9 | -16.5 | 0 (80 clipped) | 336 | 46 |
+
+Take about 30 %: louder brings nothing (the modem's own ceiling is 44-47 dB), and from 50 % the microphone's side clips.
+
+**Long ones** (770-804 kB, 24 blocks, ~37 s on air, 166-173 kbit/s of content): two of 3720 / 3720 codewords, one of 3719. Two
+failed: too quiet (-37.8 dBFS: 1874 of 3720), and the loudest (-14.4 dBFS), which broke off after 19 s. **One block** (129 codewords): two whole at
+41 dB, two too quiet (none).
+
+Run 68 was at -14.1 dBFS: too loud (another speaker had been turned down by mistake).
+
 ### Run 68 (2026-12-29): extreme-16384qam for the first time (TX-39 / RX-73)
 
 The PC app -> the S23+ at the speaker, one picture: 1080 x 1920, AV1, a preview of 2367 bytes and 99 177 of the picture.

@@ -81,6 +81,8 @@ struct RxApp {
     /// the received content's number: +1 with every new layout (an open that ran without
     /// the lock keeps its result only for the content it started from, C6c)
     content: u64,
+    /// +1 with every piece of an object (the video's player asks for the bytes only then)
+    heard: u64,
     /// what opening this content gave, by passphrase (its digest; None = no passphrase):
     /// a wrong one is not tried again (Argon2id: seconds on a phone, C6c)
     failed: Vec<(Option<[u8; 32]>, OpenError)>,
@@ -355,15 +357,39 @@ pub struct FileInfo {
 #[derive(Clone)]
 pub struct Receiver {
     state: Locked<RxApp>,
+    /// the video shown while it arrives; its lock never held while taking `state`'s
+    film: Locked<Film>,
     station: Station,
+}
+
+/// The video being shown: which bytes of which content the player has.
+#[derive(Default)]
+struct Film {
+    content: u64,
+    heard: u64,
+    player: ic::video::Player,
+}
+
+/// What is known of the arriving video ([`Receiver::video`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VideoView {
+    /// another number: another video
+    pub content: u64,
+    pub width: usize,
+    pub height: usize,
+    pub seconds: f64,
+    /// seconds from its start that can be shown by now
+    pub ready_s: f64,
+    /// all of it is here
+    pub whole: bool,
 }
 
 impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
-        Receiver { station, state: Locked::new(RxApp {
+        Receiver { station, film: Locked::new(Film::default()), state: Locked::new(RxApp {
             rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), codec: 0, partial_known: BTreeMap::new(), strips: None, av1_preview: None, av1_front: None, file: None,
-            saved: String::new(), save_error: None, saving: false, content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
+            saved: String::new(), save_error: None, saving: false, content: 0, heard: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
                                                      constellation: Default::default(), live_map: None, link: None }) }
     }
@@ -595,6 +621,38 @@ impl Receiver {
         }).map_or(vec![], |(w, h, rgb)| ic::image::png_rgb(&rgb, w, h).unwrap_or_default())
     }
 
+    /// The video that is arriving or has arrived (core video.rs), as far as it can be shown; None: no such thing.
+    pub fn video(&self) -> Option<VideoView> {
+        let (content, heard) = self.with(|r| (r.content, r.heard));
+        // (the bytes copied under the receiver's lock, looked at without it)
+        let old = { let f = self.film.lock(); (f.content, f.heard) != (content, heard) };
+        let bytes = old.then(|| self.with(|r| r.video_bytes().map(|b| (r.content, r.heard, b))));
+        let mut f = self.film.lock();
+        match bytes {
+            Some(None) => { *f = Film::default(); return None; }
+            Some(Some((content, heard, (data, known)))) => {
+                if f.content != content { *f = Film { content, ..Film::default() }; }
+                f.heard = heard;
+                f.player.update(data, known);
+            }
+            None => {}
+        }
+        let h = f.player.head()?;
+        Some(VideoView { content, width: h.width, height: h.height, seconds: h.seconds(), ready_s: f.player.ready_s(), whole: f.player.whole() })
+    }
+
+    /// The next frame of what [`Self::video`] saw: its time (ms, u32), width and height (u16; all little-endian), then RGB.
+    /// Empty: none yet.
+    pub fn video_next(&self) -> Vec<u8> {
+        let Some(x) = self.film.lock().player.next() else { return vec![] };
+        let mut out = ((x.at_s * 1000.0).round() as u32).to_le_bytes().to_vec();
+        [x.planes.width, x.planes.height].iter().for_each(|&v| out.extend((v as u16).to_le_bytes()));
+        out.extend(x.planes.to_rgb());
+        out
+    }
+
+    pub fn video_rewind(&self) { self.film.lock().player.rewind(); }
+
     /// The last block's points (asked for only while a view shows them).
     pub fn constellation(&self) -> ConstellationView {
         self.with(|r| r.constellation.clone())
@@ -781,6 +839,35 @@ impl RxApp {
         Some((stream, known))
     }
 
+    /// A video's bytes so far and which of them are known.
+    fn video_bytes(&self) -> Option<(Vec<u8>, Vec<bool>)> {
+        use ic::video::{is_video, MAX_BYTES};
+        if let Some(f) = &self.file {
+            return (is_video(&f.name) && f.data.len() <= MAX_BYTES).then(|| (f.data.clone(), vec![true; f.data.len()]));
+        }
+        let l = self.layout.filter(|l| l.mode == ic::picture::LAYOUT_FILE)?;
+        let first = self.objects.get(&0).or(self.partial.get(&0).map(|p| &p.0))?;
+        let (name, at, len) = ic::filedata::stored_at(first)?;
+        if !is_video(&name) || len > MAX_BYTES { return None; }
+        // (every object as long as the first, the last one shorter: filedata::split)
+        let step = self.objects.get(&0).map_or_else(|| self.partial[&0].1 as usize, |o| o.len());
+        let (mut data, mut known) = (vec![0; at + len], vec![false; at + len]);
+        for o in 0..ic::receiver::n_objects(&l) {
+            let from = (o * step).min(data.len());
+            let mut put = |d: &[u8], k: Option<&Vec<bool>>| {
+                let n = d.len().min(data.len() - from);
+                data[from..from + n].copy_from_slice(&d[..n]);
+                match k {
+                    Some(k) => (0..n.min(k.len())).for_each(|i| known[from + i] = k[i]),
+                    None => known[from..from + n].fill(true),
+                }
+            };
+            if let Some(d) = self.objects.get(&(o as u8)) { put(d, None) }
+            else if let Some((d, _)) = self.partial.get(&(o as u8)) { put(d, self.partial_known.get(&(o as u8))) }
+        }
+        Some((data.split_off(at), known.split_off(at)))
+    }
+
     /// The two-way link's one object of a picture and its preview, as far as known.
     fn joined(&self) -> Option<(Vec<u8>, Vec<bool>)> {
         if let Some(d) = self.objects.get(&0) { return Some((d.clone(), vec![true; d.len()])); }
@@ -898,6 +985,7 @@ impl RxApp {
                     Event::Partial { obj, data, length, known } => {
                         if !self.objects.contains_key(&obj) {
                             self.partial.insert(obj, (data, length));
+                            self.heard += 1;
                             match known {
                                 Some(k) => self.partial_known.insert(obj, k),
                                 None => self.partial_known.remove(&obj),
@@ -907,6 +995,7 @@ impl RxApp {
                     }
                     Event::Object { obj, data } => {
                         self.objects.insert(obj, data);
+                        self.heard += 1;
                         RxEvent::Object { obj, label: self.label(obj as usize) }
                     }
                     Event::AnalogProgress { obj, data } => {
@@ -963,7 +1052,7 @@ impl RxApp {
             return;
         }
         match result {
-            Ok(f) => self.file = Some(f),
+            Ok(f) => (self.file, self.heard) = (Some(f), self.heard + 1),
             Err(e) => self.failed.push((digest(passphrase), e)),
         }
     }

@@ -74,7 +74,8 @@ replaced (text kept at the end).
 | B43 | Longer blocks for the dense ultra-room; lo64 with the long symbol; room-move-16qam; air's second window | experimental | 2026-12-28 |
 | B44 | The SNR shown counts the fades | in use (RX-72) | 2026-12-28 |
 | B45 | eXtreme: two modems for the microphone at the speaker or a cable | experimental, one live success (run 68); points 2, 3 changed by B46 | 2026-12-29 |
-| B46 | eXtreme: a start of 0.12 s, nothing at the end, no spare packets | experimental, simulated | 2026-12-29 |
+| B46 | eXtreme: a start of 0.12 s, nothing at the end, no spare packets | experimental, live (run 69); points 3, 4 changed by B47 | 2026-12-29 |
+| B47 | eXtreme: a picture in less than a second | experimental, simulated | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -111,6 +112,7 @@ replaced (text kept at the end).
 | E12 | Codec 4: black-and-white documents, lossless JBIG2 generic regions in strips; chosen by hand | active (RX-31, the apps TX-17) | 2026-12-16 |
 | E13 | A file's own name is not sent unless the user allows it | active (the apps) | 2026-12-21 |
 | E14 | A picture, its preview and its caption in one object | in use (the link) | 2026-12-25 |
+| E15 | A video without sound, shown while it arrives: AV1 in an ordinary .ivf file | experimental, simulated | 2026-12-29 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -1090,7 +1092,18 @@ Of air's old shape only air-1024qam-lo64 is left among the modems (until B43), a
 **Why** (the author: the data needs a very good SNR, so the start need not bear more): the header was read 12 times of 12 with 22 dB more noise than run 67 had, the data dies at 3-5. 16 kB, a small picture, take 1.2 s in all; 300 kB 15.3 s for 19.4.
 **Price**: one codeword that stays lost is a file with a hole; who misses the first 0.2 s gets nothing; a VOX or a squelch would eat the start (these modems are not for a radio). TX-39's extreme sounds are not read.
 **Rejected**: blocks of 3 symbols (0-1 file of 12 whole); points of other densities: 16384QAM from 1 kHz on lost more on run 67's channel, no layout tried was better there.
-**Open**: a prefix of 5 ms (+3 % of speed, not worse on the one channel tried); the same start for air's dense modems.
+**Live** (run 69): the start read 16 times of 16; 800 kB in 37 s, 166-173 kbit/s of content; the best volume ~30 %.
+**Open**: a prefix of 5 ms (+3 % of speed, better on the two channels tried); the same start for air's dense modems.
+
+### B47. eXtreme: a picture in less than a second (2026-12-29, the author's question)
+**Decision** (TX-41 / RX-75, DESIGN E101):
+1. On extreme-4096qam a content of up to 13.5 kB goes in a block of 4 symbols (5 before).
+2. The receiver takes the header as a first look at the channel: its sound is known once it is read, and it has every second carrier; 4 symbols have pilots on a quarter of them.
+3. 0.05 s of silence at the end for 0.1. In all 0.95 s: lead 0.1, mark 0.02, header 0.1, block 0.68.
+**Why**: whole files of 12 on run 67's loud channel 5 -> 10; on run 69's (30 % of volume) with 3 dB more noise 9 -> 12. Longer blocks gain too and none lost. Nothing on air for it: no longer header, no more pilots.
+**Price**: a small file bears less than in 5 symbols (loud channel, +3 dB of noise: 5 of 12 for 8); one more look at a first block that lost codewords.
+**Rejected**: 3 symbols, 10 kB in 0.78 s (whole 13 and 15 of 16 at best, 7 with 3 dB more noise); extreme-16384qam in under 8 symbols (whole 0-10 of 16 in 4); finer noise steps for the channel filter (worse without the header, the same with it).
+**Open**: live.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
@@ -1883,6 +1896,18 @@ a file (a document's author, a photo sent as a file) is not touched.
 **Decision**: the link sends a picture as one object: caption, preview, stream, each behind its length (PROTOCOL 10.4, layout 5 with 0 stream objects).
 **Why**: a burst of the link carries one object, and a receipt counts one. The packets go in order, so the words and the preview come first by themselves. One byte when there is no caption.
 **Price**: the preview has no repair of its own (E11 gives it 100 %): the link sends what is missing instead.
+
+### E15. A video without sound, shown while it arrives (2026-12-29)
+**Decision** (the author's idea: for fun; the choices are Claude's, made at night). Nothing new on air:
+1. The video is a FILE (codec 2), stored, not zipped, its name ending in `.ivf`: AV1 in the plain IVF container. An older receiver saves it, VLC plays it.
+2. Encoded in stretches of 2 s, each by itself (its own key frame) at the finest quantizer that fits 70 % of the modem's rate: no second is heavier than the sound can carry, a lost codeword costs one stretch at most, all cores work.
+3. 320x180 at 15 frames a second from 80 kbit/s, 426x240 from 150, 256x144 at 12 from 40, less below; at most 60 s.
+4. The receiver reports a file's bytes with their holes as they come if the file is a video; the player starts with 3 s in hand, waits when it runs dry, skips to the next key frame after a hole. "Play again" from the start.
+5. A video file (mp4, mov, ...) is read by the system: Media Foundation on the PC, MediaCodec on Android. No sound in it: the modem's own sound fills the air.
+**Why**: extreme-16384qam carries ~170 kbit/s live, AV1 needs ~100 for a small picture (a synthetic clip of 20 s: 94 kbit/s, 12.6 s on air, on the screen 3.3 s after the start, no waits). A file needs no new codec number, no header field, no version.
+**Rejected**: rav1e's own rate control over the whole video (620 kbit in the second after a scene change for 110 on average; one thread: 14.5 s of work for 3.3); a codec number of its own (nothing gained); WebP frames (many times the bytes).
+**Price**: rav1e and dav1d were in the app already; `windows` 0.54 (cpal's) for Media Foundation. HDR videos are refused on Android.
+**Open**: live; the phone's time to encode.
 
 ## F. Analog and neural pictures
 

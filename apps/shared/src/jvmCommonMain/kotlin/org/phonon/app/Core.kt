@@ -314,6 +314,19 @@ class CoreReceiver(private val listener: RxListener) {
 
     fun fileBytes(): ByteArray = Core.rxCallBytes(handle, "file_bytes", "[]")
 
+    /** The video that arrives or has arrived, as far as it can be shown; null: no such thing. */
+    fun video(): VideoView? = CoreJson.decodeFromString(Core.rxCallStr(handle, "video", "[]"))
+    /** The next frame of what [video] saw; null: none yet. */
+    fun videoNext(): VideoFrame? = Core.rxCallBytes(handle, "video_next", "[]").takeIf { it.isNotEmpty() }?.let { b ->
+        val head = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val at = head.int / 1000.0
+        val p = Pixels(head.short.toInt() and 0xffff, head.short.toInt() and 0xffff)
+        for (i in p.argb.indices) p.argb[i] = (255 shl 24) or ((b[8 + 3 * i].toInt() and 255) shl 16) or
+            ((b[9 + 3 * i].toInt() and 255) shl 8) or (b[10 + 3 * i].toInt() and 255)
+        VideoFrame(at, p)
+    }
+    fun videoRewind() { Core.rxCallStr(handle, "video_rewind", "[]") }
+
     /** The last block's points (ask only while they are shown; never on the UI thread). */
     fun constellation(): ConstellationView = CoreJson.decodeFromString(Core.rxCallStr(handle, "constellation", "[]"))
 

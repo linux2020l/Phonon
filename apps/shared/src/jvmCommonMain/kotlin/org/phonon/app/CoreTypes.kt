@@ -580,3 +580,11 @@ data class SstvInfo(
     val complete: Boolean = false,
     val notes: List<String> = emptyList(),
 )
+
+/** The arriving video (the core's VideoView): [content] counts the contents, [readyS] = seconds that can be shown by now. */
+@Serializable
+data class VideoView(val content: Long, val width: Int, val height: Int, val seconds: Double,
+                     @SerialName("ready_s") val readyS: Double, val whole: Boolean)
+
+/** One frame of it and its time. */
+class VideoFrame(val atS: Double, val pixels: Pixels)

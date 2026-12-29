@@ -190,3 +190,13 @@ fun PicTag(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? =
         color = androidx.compose.ui.graphics.Color.White,
         modifier = m.padding(horizontal = if (onClick != null) 10.dp else 5.dp, vertical = if (onClick != null) 6.dp else 2.dp))
 }
+
+/** A video chosen as the file: made small, it plays at the receiver while it still arrives. */
+@Composable
+internal fun MovieChoice() {
+    val t = TxModel
+    val p = t.movieDone
+    if (p != null) Text(trf("Making the video: %d %%", (p * 100).toInt()), fontSize = 13.sp)
+    else if (t.canMakeMovie()) AppOutlinedButton(onClick = { t.makeMovie() }) { Text(tr("Make a small video that plays while it arrives")) }
+    if (t.movieNote.isNotEmpty()) Text(t.movieNote, fontSize = 13.sp)
+}

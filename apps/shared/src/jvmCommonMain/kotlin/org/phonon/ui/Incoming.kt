@@ -110,7 +110,7 @@ object IncomingContent {
             t.post {
                 bytes.onSuccess { b ->
                     if (isPicture(item)) { t.content = "picture"; t.setImage(b, item.name) }
-                    else { t.content = "file"; t.file = b; t.fileName = item.name }
+                    else { t.content = "file"; t.file = b; t.fileName = item.name; t.movieNote = "" }
                 }.onFailure { t.incomingNote = it.message ?: trf("Cannot read %s", item.name) }
             }
         }

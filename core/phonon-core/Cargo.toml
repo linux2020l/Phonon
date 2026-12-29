@@ -29,6 +29,8 @@ base64 = "0.22"
 # 4.5x with the same bits; strips stay one thread each (rav1e's threads would cut tiles:
 # +9-10 % bytes). DECISIONS E10, DESIGN E50.
 ravif = { version = "0.13", default-features = false, features = ["asm", "threading"] }
+# video (video.rs): the same encoder, frame after frame
+rav1e = { version = "0.8", default-features = false, features = ["asm", "threading"] }
 imgref = "1"
 rgb = "0.8"
 # random salts, nonces and keys from the system (works on Android)

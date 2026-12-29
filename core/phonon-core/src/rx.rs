@@ -20,6 +20,9 @@ pub const PARTIAL_STEP: f64 = 0.1;
 /// A text message's object 0 past FILE_PARTIALS: a "partial" event each time its
 /// received start grows by 2 % of K (every symbol of a text under 50 symbols).
 pub const TEXT_STEP: f64 = 0.02;
+/// A video (video.rs): a "partial" event of any of its objects, with holes (`known`), each 1/16 of K, at most this many
+/// source symbols.
+pub const VIDEO_STEP: usize = 64;
 /// Pictures RxMemory keeps (RxMemory::state says which one goes).
 pub const MAX_IMAGES: usize = 8;
 /// A kept picture with fewer packets than this goes first when the memory is full: eight
@@ -415,6 +418,8 @@ pub struct RxState {
     pub listening: bool,
     pub events: Vec<Event>,
     pub reported: BTreeSet<u8>,
+    /// the file arriving is a video by its name (object 0's first symbols)
+    pub(crate) video: bool,
     /// packets from earlier transmissions (RxMemory)
     pub n_before: usize,
     /// a packet in a codec this receiver lacks (packet::is_known_codec)
@@ -551,6 +556,13 @@ impl RxState {
                 let (data, known) = o.masked(false);
                 self.events.push(Event::Partial { obj, data, length: o.first.obj_len, known: Some(known) });
             }
+        } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k && pkt.codec == CODEC_FILE && self.video {
+            let n = o.decoder.symbols().range(..k as u16).count();
+            if n >= o.partial_reported + (k / 16).clamp(1, VIDEO_STEP) || pkt.esi as usize == k - 1 {
+                o.partial_reported = n;
+                let (data, known) = o.masked(false);
+                self.events.push(Event::Partial { obj, data, length: o.first.obj_len, known: Some(known) });
+            }
         } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k
             && (pkt.codec == CODEC_WEBP || (pkt.codec == CODEC_FILE && obj == 0)) {
             let (n, data) = o.quick_prefix();
@@ -571,6 +583,8 @@ impl RxState {
             if due {
                 o.partial_reported = n;
                 let length = o.first.obj_len;
+                self.video = pkt.codec == CODEC_FILE && data.as_deref().and_then(crate::filedata::stored_at)
+                    .is_some_and(|(name, _, _)| crate::video::is_video(&name));
                 self.events.push(Event::Partial { obj, data: data.unwrap(), length, known: None });
             }
         }

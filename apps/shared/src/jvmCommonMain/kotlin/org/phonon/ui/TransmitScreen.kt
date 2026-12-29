@@ -362,6 +362,7 @@ private fun TxContent(wide: Boolean = false) {
                     AppOutlinedButton(onClick = { fromStorage = true }) { Text(tr("From Storage")) }
                     AppOutlinedButton(onClick = { t.keepForLater() }, enabled = t.file != null) { Text(tr("Keep for later")) }
                 }
+                MovieChoice()
             }
             "voice" -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

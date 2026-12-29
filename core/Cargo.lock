@@ -1602,9 +1602,11 @@ dependencies = [
  "cpal",
  "jni",
  "phonon-api",
+ "phonon-core",
  "raw-window-handle",
  "rfd",
  "serde_json",
+ "windows",
 ]
 
 [[package]]

@@ -66,6 +66,7 @@ pub mod tone_track;
 pub mod tx;
 pub mod tx_stream;
 pub mod ultra;
+pub mod video;
 pub mod wav;
 mod whole;
 pub mod wiener;

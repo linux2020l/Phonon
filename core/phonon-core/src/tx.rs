@@ -17,7 +17,7 @@ pub const LEAD_SILENCE_S: f64 = 0.3;
 pub const TAIL_SILENCE_S: f64 = 0.3;
 /// ... of an extreme modem: the pilot's tone, before the header has to be read with it.
 pub const EXTREME_LEAD_S: f64 = 0.1;
-pub const EXTREME_TAIL_S: f64 = 0.1;
+pub const EXTREME_TAIL_S: f64 = 0.05;
 pub const GAP_S: f64 = 0.02;
 pub const AMPLITUDE: f64 = 0.5;
 pub const PREVIEW_REPAIR_FRACTION: f64 = 1.0;
@@ -568,13 +568,13 @@ fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&
         }).sum(),
     };
     if extreme {
-        // what fits one block: the shortest that holds it, of 5 symbols at least (3 are not enough to know the channel by:
-        // DESIGN E100). More: the depth that takes the fewest symbols, of the full block and those a symbol or two under it.
+        // what fits one block: the shortest that holds it, of 4 symbols at least (3 were whole 13 and 15
+        // times of 16 where 4 were each time: DESIGN E101). More: the depth that takes the fewest symbols, of the full block and those a symbol or two under it.
         // (the deeper one of two equal: it bears more)
         let symbols = |d: usize| need.max(1).div_ceil(d) * TxParams { depth: d, ..p.clone() }.block_samples();
         // (16384QAM needs its long block: in 8 symbols it lost 5 % of the codewords where 9 lost none)
         let from = match (p.modem == "extreme-16384qam", need <= p.depth) {
-            (false, true) => 80,
+            (false, true) => 64,
             (false, false) => 112,
             (true, true) => 129,
             (true, false) => 155,
@@ -890,9 +890,9 @@ mod tests {
         for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam"] {
             assert_eq!(sent(m, None, 35), (2, 1), "{m}");
         }
-        // the extreme modems (DECISIONS B46), 216 bytes a codeword: 5 symbols at least, a long file in the fewest
+        // the extreme modems (DECISIONS B46), 216 bytes a codeword: 4 symbols at least, a long file in the fewest
         assert_eq!([1_000, 16_000, 20_000, 27_000, 80_000].map(|n| sent("extreme-4096qam", None, n)),
-                   [(80, 1), (80, 1), (96, 1), (129, 1), (129, 3)]);
+                   [(64, 1), (80, 1), (96, 1), (129, 1), (129, 3)]);
         assert_eq!([1_000, 33_000, 80_000].map(|n| sent("extreme-16384qam", None, n)), [(129, 1), (155, 1), (155, 3)]);
         // one packet on fsk4: one codeword, no repair packet (one_codeword, DESIGN E62)
         assert_eq!(sent("fsk4", None, 35), (1, 1));

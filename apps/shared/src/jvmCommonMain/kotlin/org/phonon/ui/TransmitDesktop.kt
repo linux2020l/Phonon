@@ -176,6 +176,7 @@ private fun TxMainArea(modifier: Modifier) {
             "file" -> Panel(null, Modifier.weight(1f)) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileLabel(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (t.info.isNotEmpty() && t.file != null) Text(contentLine(t.info), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                MovieChoice()
                 if (t.file == null) Hint(tr("Any file, checked by its CRC.") + " " +
                     tr("Drop files on the window or paste them (Ctrl+V)."))
             }

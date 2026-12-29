@@ -856,8 +856,12 @@ object RxModel {
         if (!org.phonon.app.Jobs.submit(name, f)) post { onRefused(); statusLine = tr("Busy, try again") }
     }
 
+    /** What plays a video again: the receiver that still holds it. */
+    internal fun videoSource(): CoreReceiver? = receiver
+
     private fun clear() {
         clearMap()
+        VideoModel.reset()
         file = null
         savedFile = null
         unsaved = null
@@ -939,6 +943,7 @@ object RxModel {
         if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Partial ||
             e is org.phonon.app.RxEvent.AnalogProgress || e is org.phonon.app.RxEvent.Done ||
             e is org.phonon.app.RxEvent.Layout) showPicture(r)     // Layout: the parts' places for the line
+        if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Partial) VideoModel.arrived(r)
         // a file / message: complete ones are opened and saved by the core into receivedDir
         // (a text message's start too: its text shows as it arrives; a picture's partial gives
         // an empty FileInfo, dropped below)
@@ -948,6 +953,8 @@ object RxModel {
                        (e is org.phonon.app.RxEvent.Partial && e.obj == 0)) runCatching {
             r.fileInfo((talk ?: receivedDir).path, "").takeIf { !it.isEmpty() }
         }.getOrNull() else null
+        // (after the file is opened: then the player has its own bytes)
+        if (e is org.phonon.app.RxEvent.Done) VideoModel.arrived(r, last = true)
         var savedName: String? = null
         var pictureLeft: Pair<String, ByteArray>? = null   // a picture that could not be saved, and why
         var again = false                                  // the same partial picture is saved already
@@ -1008,6 +1015,7 @@ object RxModel {
                     result = null
                     savedFile = null
                     unsaved = null
+                    VideoModel.reset()
                 }
                 is org.phonon.app.RxEvent.Done -> {
                     val ok = e.ok
