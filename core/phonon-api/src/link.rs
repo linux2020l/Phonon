@@ -166,6 +166,8 @@ struct Coming {
     modem: String,
     kind: &'static str,
     size: [u16; 2],
+    /// one block, whole or not at all, as a few words go: nothing to show of it on its way
+    short: bool,
 }
 
 pub(crate) struct LinkApp {
@@ -269,7 +271,7 @@ impl LinkApp {
                     self.heard_id = h.image_id;
                     // (an M-FSK block's header says the content only after a few of them: its size is 0 until then)
                     if ic::mfsk::is_mfsk(&h.modem) && h.total_blocks == 0 { self.coming = Coming { modem: h.modem.clone(), ..Default::default() } }
-                    else { self.coming = Coming { modem: h.modem.clone(), kind: if picture { "picture" } else { "file" }, size: if picture { [h.layout.width, h.layout.height] } else { [0; 2] } } }
+                    else { self.coming = Coming { modem: h.modem.clone(), kind: if picture { "picture" } else { "file" }, size: if picture { [h.layout.width, h.layout.height] } else { [0; 2] }, short: !picture && h.total_blocks == 1 } }
                     self.log.push((now, format!("heard a header {:04x} {} block {} of {}{}", h.image_id, h.modem, h.first_block, h.total_blocks, if h.postamble { ", the last" } else { "" })));
                 }
                 StreamEvent::Rx(Event::Object { obj: 0, data }) if self.coming.kind == "file" => {
@@ -428,6 +430,7 @@ impl LinkApp {
             Tell::Beacon => ("beacon", self.st.partner().to_string(), 0),
             Tell::Delivered(id) => ("delivered", self.st.partner().to_string(), id),
             Tell::Received(id) => ("received", self.st.partner().to_string(), id),
+            Tell::Again(id) => ("again", self.st.partner().to_string(), id),
             Tell::Lacks { id, missing, of, map } => {
                 if let Some(c) = self.contents.get_mut(&id) { (c.missing, c.of, c.map, c.told) = (missing, of, map, true); }
                 return vec![];
@@ -445,7 +448,7 @@ impl LinkApp {
         let (texts, modem, mut out) = match (self.ear.text(id), self.words.take_if(|w| w.0 == id)) {
             (Some(text), _) => (link::split_texts(id as u8, text), self.heard_by.to_string(), vec![]),
             // (the messages have numbers of their own: the line of what was coming is not theirs)
-            (None, Some((_, texts))) => (texts, self.coming.modem.clone(), vec![one("cancelled", id, String::new(), String::new(), "")]),
+            (None, Some((_, texts))) => (texts, self.coming.modem.clone(), if self.coming.short { vec![] } else { vec![one("cancelled", id, String::new(), String::new(), "")] }),
             _ => return vec![one(what, id, String::new(), String::new(), &self.coming.modem)],
         };
         for (n, words) in texts {
@@ -478,7 +481,7 @@ impl LinkApp {
         let soon = self.st.sends_next().is_some_and(|t| t - now <= self.settings.pause_s + 0.05);
         LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), sending: self.sending,
                    ptt: self.sending || soon, items: self.st.waiting().flat_map(items).collect(),
-                   incoming: self.incoming.map(|id| {
+                   incoming: self.incoming.filter(|_| !self.coming.short).map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
                        LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0 }
                    }),
@@ -529,10 +532,14 @@ impl LinkApp {
         self.put_texts(now, all)
     }
 
-    /// A few words go in frames, more as an object.
+    /// A few words go in frames, more as an object; to a partner that hears well through the air only what fits one frame
+    /// goes in it, the rest as an object ([`Station::quick_words`]; the author, 2026-12-29).
     fn put_texts(&mut self, now: f64, texts: Vec<(u8, String)>) -> Result<()> {
         let (l, codec) = (crate::transmitter::file_layout(1), ic::packet::CODEC_FILE);
-        if link::text_frames(0, 0, &link::join_texts(&texts), self.most_frames()).is_none() {
+        // (while the partner's object comes only frames go between its bursts)
+        let quick = self.incoming.is_none() && self.st.quick_words(now);
+        let most = if quick { 1 } else { self.most_frames() };
+        if link::text_frames(0, 0, &link::join_texts(&texts), most).is_none() {
             let bytes = Arc::new(ic::filedata::wrap(link::texts_object(&texts).as_bytes(), &text_name(clock_ms() / 100), true, false, false));
             return self.send(now, l, codec, bytes, "", texts, false).map(|_| ());
         }
@@ -821,11 +828,15 @@ mod tests {
         two[0].rx.link_content(&two[0].tx, "again", "Оце кіт", false).unwrap();
         let s = talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
         assert!(s < 10.0, "{s} s");
+        // (and it is told there: the talk shows it at its new place too)
+        let again = |a: &App| told(a).iter().filter(|w| **w == "again").count();
+        assert_eq!(again(&two[1]), 1);
         // ... and by a station that was started again and has only its app's word for it (run 63: a photo's beginning went twice)
         two[0].rx.link(|a, _| { a.sent_ids.clear(); Ok(()) }).unwrap();
         let bursts = two[0].rx.link(|a, _| Ok(a.bursts)).unwrap().0;
         two[0].rx.link_content(&two[0].tx, "after a restart", "Оце кіт", true).unwrap();
         talk(&mut two, &mut r, 30.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 4);
+        assert_eq!(again(&two[1]), 2);
         assert_eq!(two[0].rx.link(|a, _| Ok(a.bursts)).unwrap().0, bursts, "no data went");
         two[1].rx.link_end().unwrap();
         // (the one who ended it hears that the other knows: both are done in seconds)

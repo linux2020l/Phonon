@@ -76,11 +76,12 @@ fun TransmitDesktop() = CompactUi {
                     else -> Modifier.weight(1f)
                 })
                 // (the map's place does not depend on the build: a change dims it, RULES 5)
-                if (t.mapRows.isNotEmpty() && !t.editing)
+                // (the camera has none: all of the column is its picture's)
+                if (t.mapRows.isNotEmpty() && !t.editing && t.content != "camera")
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { TxPacketMap(desk = true) }
                 // the map's place is kept from the start, for a text too: the message field used
                 // to shrink by half at the first automatic build, in the middle of typing
-                else if (!t.editing) Spacer(Modifier.weight(1f))
+                else if (!t.editing && t.content != "camera") Spacer(Modifier.weight(1f))
             }
             BoxWithConstraints(Modifier.width(400.dp).fillMaxHeight()) {
                 // the table as tall as its rows (the author: 4 folder rows left half the column
@@ -112,8 +113,8 @@ private fun TxToolbar() {
     if (fromStorage) FromStorageDialog(pictures = t.content == "picture") { fromStorage = false }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DeskTabs(listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")),
-            t.content, { t.content = it })
+        DeskTabs(listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")) + t.cameraTab(),
+            t.content, { if (!CameraModel.on) t.content = it })
         Spacer(Modifier.width(8.dp))
         when (t.content) {
             "picture" -> {
@@ -133,10 +134,10 @@ private fun TxToolbar() {
             }
         }
         // a picture, a file or text from the clipboard (also Ctrl+V; or drop it on the window)
-        if (t.content != "voice") DeskButton(tr("Paste"), { IncomingContent.paste() })
+        if (t.content != "voice" && t.content != "camera") DeskButton(tr("Paste"), { IncomingContent.paste() })
         if (t.content == "picture" || t.content == "file") DeskButton(tr("From Storage"), { fromStorage = true })
         // always there for what can be kept, greyed out while there is nothing (or while cropping)
-        if (t.content != "voice") DeskButton(tr("Keep for later"), { t.keepForLater() },
+        if (t.content != "voice" && t.content != "camera") DeskButton(tr("Keep for later"), { t.keepForLater() },
             enabled = t.canKeep && !t.editing)
         Spacer(Modifier.weight(1f))
         Text(tr("Output"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -177,10 +178,10 @@ private fun TxMainArea(modifier: Modifier) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileLabel(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (t.info.isNotEmpty() && t.file != null) Text(contentLine(t.info), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 MovieChoice()
-                CameraPart()
                 if (t.file == null) Hint(tr("Any file, checked by its CRC.") + " " +
                     tr("Drop files on the window or paste them (Ctrl+V)."))
             }
+            "camera" -> Panel(null, Modifier.weight(1f)) { CameraPart(Modifier.fillMaxWidth().weight(1f)) }
             "voice" -> Panel(null, Modifier.weight(1f)) {
                 Text(when {
                     t.recordingVoice -> tr("Recording… press Stop recording when done.")
@@ -224,7 +225,7 @@ private fun TxModemTable(modifier: Modifier) {
             Text(tr("Modem"), Modifier.padding(end = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
-        if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
+        if (list.any { !t.canCarry(it.id) }) Hint(t.greyNote())
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             // a row of its own: an airtime that arrives composes its row, not the list
             // (budget check: the whole list of 23 ran again for every value)
@@ -236,7 +237,6 @@ private fun TxModemTable(modifier: Modifier) {
                     t.rows(f).forEach { r -> val m = r.modem
                         androidx.compose.runtime.key(r.modes.firstOrNull()?.first ?: m.id) {
                             titles[m.id]?.let { BlockLine(it, 24.dp) }; DeskModemRow(m, pulse, 16.dp)
-                            if (r.modes.isNotEmpty()) ModeSwitch(r, Modifier.padding(start = 24.dp, end = 8.dp, bottom = 3.dp), 24.dp)
                         } }
                 }
             }
@@ -388,6 +388,7 @@ private fun TxAdvancedPanel() {
             Text(if (open) "▲" else "▼", fontSize = 11.sp)
         }
         if (!open) return@Panel
+        if (t.modesOf(t.modem).isNotEmpty()) FormRow(tr("Kind of this modem")) { ModeSwitch(Modifier.weight(1f), 24.dp) }
         DeskCheck(tr("Beacon"), t.beacon, { t.beacon = it }, tr("repeat until Stop"))
         FormRow(tr("Speaker")) {
             DeskTabs(listOf("both" to tr("Both"), "left" to tr("Left"), "right" to tr("Right")), t.speaker, { t.speaker = it })

@@ -87,6 +87,10 @@ pub fn default_fec(modem: &str) -> &'static str {
     }
 }
 
+/// The shorter blocks of air-qpsk, for the two-way link's words alone: 4 to 7 symbols, 0.8-1.4 s in place of 2.05. Under them it hears
+/// up to 3 dB worse in echoes, and with 2 symbols a room's echo took everything (DESIGN E105).
+pub const LINK_WORDS: [usize; 5] = [8, 10, 12, 14, 16];
+
 /// The depth of a modem's blocks in the two-way link where it is not the default one: a burst there is short and its answer is
 /// waited for (None: the default).
 pub fn link_depth(modem: &str) -> Option<usize> {
@@ -257,6 +261,7 @@ impl TxParams {
 
     /// ... and in a burst of the two-way link: room and air too (a lost block costs its own time only).
     pub fn link_depths(&self) -> Vec<usize> {
+        if self.modem == "air-qpsk" { return LINK_WORDS.to_vec(); }
         if !["narrow-", "room-", "air-"].iter().any(|f| self.modem.starts_with(f)) || mfsk::is_mfsk(&self.modem) { return vec![]; }
         header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
     }

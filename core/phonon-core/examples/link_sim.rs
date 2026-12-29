@@ -208,6 +208,8 @@ struct Outcome {
     after_end: bool,
     missed: bool,
     stayed: bool,
+    /// objects taken for sent again, their receipts lost (nobody here sends a thing twice): a line too many in the talk
+    twice: usize,
     fault: Option<String>,
 }
 
@@ -519,6 +521,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     if received.contains(&(who, w.session, *n)) { w.out.fault = Some(format!("object {n} reported twice")); }
                     received.push((who, w.session, *n));
                 }
+                // (one of an earlier link can only look so)
+                Tell::Again(n) => w.out.twice += received.contains(&(who, w.session, *n)) as usize,
                 Tell::Lacks { missing, of, .. } => if missing > of { w.out.fault = Some(format!("{missing} of {of} missing")); },
                 Tell::Ended | Tell::Missed(..) | Tell::Goodbye | Tell::Parted | Tell::Beacon | Tell::OtherVersion(_) => {}
             }
@@ -607,6 +611,7 @@ fn stress(n: usize, first: usize) {
              sum(&|o| o.transmissions), out.iter().map(|o| o.end).fold(0.0, f64::max));
     println!("links that stayed through the silence: {}", sum(&|o| o.stayed as usize));
     println!("on a good channel with nobody leaving: {}; two callers at once that never met: {}", sum(&|o| o.good as usize), sum(&|o| o.missed as usize));
+    println!("taken for sent again: {} (up to 1 in 500 sessions: two receipts lost in a row look the same)", sum(&|o| o.twice));
     println!("FAULTS: {}", faults.len());
     let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for (i, f) in &faults { let e = kinds.entry(f.chars().filter(|c| !c.is_ascii_digit() && *c != '.').collect()).or_insert((0, *i)); e.0 += 1; }

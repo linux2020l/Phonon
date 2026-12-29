@@ -3,13 +3,16 @@
 //!
 //! open(path) -> {"width", "height", "seconds"} (as shown: turned); frame(t, w, h) -> RGB of the frame shown at `t` seconds,
 //! t never going back (empty: the end); close(). One at a time.
+//!
+//! The PC's camera the same way (DECISIONS I14): camera_open() -> {"width", "height"}; camera_frame(w, h) -> RGB of its newest picture
+//! (empty: none yet); camera_close().
 
 #[cfg(windows)]
 mod imp {
     use std::sync::Mutex;
     use windows::core::HSTRING;
     use windows::Win32::Media::MediaFoundation::*;
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
 
     const STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
     /// A side longer than this is not a picture we can hold.
@@ -190,6 +193,128 @@ mod imp {
         *MOVIE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    // ---- the camera
+
+    /// The newest picture as it came, or why there will be no more.
+    #[derive(Default)]
+    struct Seen {
+        picture: Option<(Vec<u8>, Form)>,
+        error: Option<String>,
+        stop: bool,
+    }
+    /// Held while a camera films: opened again at once, it waits until the last one is let go.
+    static FILMING: Mutex<()> = Mutex::new(());
+    static CAMERA: Mutex<Option<std::sync::Arc<Mutex<Seen>>>> = Mutex::new(None);
+
+    fn camera_text(e: windows::core::Error) -> String {
+        match e.code().0 as u32 {
+            0x8007_0005 => "Windows does not let apps use the camera (Settings, Privacy, Camera)".into(),
+            0xC00D_3704 | 0xC00D_3E85 => "Another app uses the camera".into(),
+            _ => format!("the camera: {}", e.message()),
+        }
+    }
+
+    /// The first camera of this PC, giving RGB32 of a size near 640 x 360.
+    fn camera_reader() -> Result<IMFSourceReader, String> {
+        let e = camera_text;
+        // SAFETY: Media Foundation calls on objects made here; the list it allocates is read for the count it says, then freed
+        unsafe {
+            let mut attr = None;
+            MFCreateAttributes(&mut attr, 1).map_err(e)?;
+            let attr = attr.ok_or("no attributes")?;
+            attr.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID).map_err(e)?;
+            let (mut list, mut n) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0u32);
+            MFEnumDeviceSources(&attr, &mut list, &mut n).map_err(e)?;
+            let mut all: Vec<Option<IMFActivate>> = (0..n as usize).map(|i| std::ptr::read(list.add(i))).collect();
+            CoTaskMemFree(Some(list as *const _));
+            if all.is_empty() { return Err("This device has no camera".into()); }
+            let source: IMFMediaSource = all.swap_remove(0).ok_or("no camera")?.ActivateObject().map_err(e)?;
+            let mut attr = None;
+            MFCreateAttributes(&mut attr, 1).map_err(e)?;
+            let attr = attr.ok_or("no attributes")?;
+            attr.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(e)?;
+            let reader = MFCreateSourceReaderFromMediaSource(&source, &attr).map_err(e)?;
+            // (as the phone: 16:9 near 360 rows leaves four points a side for each pixel sent; not slower than 15 a second)
+            let best = (0..).map_while(|i| reader.GetNativeMediaType(STREAM, i).ok()).filter_map(|t| {
+                let (size, rate) = (t.GetUINT64(&MF_MT_FRAME_SIZE).ok()?, t.GetUINT64(&MF_MT_FRAME_RATE).ok()?);
+                let (w, h) = ((size >> 32) as i64, size as u32 as i64);
+                let fps = (rate >> 32) as f64 / (rate as u32).max(1) as f64;
+                (h >= 288 && fps > 14.0).then(|| ((w * 9 - h * 16).abs() * 10 / h + (h - 360).abs() / 10, t))
+            }).min_by_key(|x| x.0);
+            if let Some((_, t)) = best { reader.SetCurrentMediaType(STREAM, None, &t).map_err(e)?; }
+            let want = MFCreateMediaType().map_err(e)?;
+            want.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(e)?;
+            want.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(e)?;
+            reader.SetCurrentMediaType(STREAM, None, &want).map_err(e)?;
+            Ok(reader)
+        }
+    }
+
+    fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    /// The camera's own thread: every picture as it comes, the newest kept.
+    fn film(seen: &Mutex<Seen>, opened: &std::sync::mpsc::Sender<Result<(usize, usize), String>>) -> Result<(), String> {
+        init();
+        let _one = lock(&FILMING);
+        if lock(seen).stop { return Ok(()); }
+        let reader = camera_reader()?;
+        // SAFETY: calls on the reader made above; the buffer is locked for as long as its bytes are copied
+        unsafe {
+            let mut f = form(&reader.GetCurrentMediaType(STREAM).map_err(camera_text)?)?;
+            let _ = opened.send(Ok(if f.turn % 2 == 1 { (f.h, f.w) } else { (f.w, f.h) }));
+            while !lock(seen).stop {
+                let (mut flags, mut sample) = (0u32, None);
+                reader.ReadSample(STREAM, 0, None, Some(&mut flags), None, Some(&mut sample)).map_err(camera_text)?;
+                if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 { return Err("The camera is gone".into()); }
+                if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 { f = form(&reader.GetCurrentMediaType(STREAM).map_err(camera_text)?)?; }
+                let Some(s): Option<IMFSample> = sample else { continue };
+                let b = s.ConvertToContiguousBuffer().map_err(camera_text)?;
+                let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
+                b.Lock(&mut p, None, Some(&mut len)).map_err(camera_text)?;
+                // (the old picture's memory again)
+                let mut x = lock(seen).picture.take().map_or(vec![], |o| o.0);
+                x.clear();
+                x.extend_from_slice(std::slice::from_raw_parts(p, len as usize));
+                let _ = b.Unlock();
+                lock(seen).picture = Some((x, f));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn camera_open() -> Result<String, String> {
+        camera_close();
+        let seen = std::sync::Arc::new(Mutex::new(Seen::default()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mine = seen.clone();
+        std::thread::Builder::new().name("pc-camera".into()).spawn(move || {
+            if let Err(why) = film(&mine, &tx) {
+                lock(&mine).error = Some(why.clone());
+                let _ = tx.send(Err(why));
+            }
+        }).map_err(|e| e.to_string())?;
+        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(Ok((w, h))) => {
+                *lock(&CAMERA) = Some(seen);
+                Ok(serde_json::json!({ "width": w, "height": h }).to_string())
+            }
+            Ok(Err(why)) => Err(why),
+            Err(_) => { lock(&seen).stop = true; Err("The camera does not answer".into()) }
+        }
+    }
+
+    pub fn camera_frame(w: usize, h: usize) -> Result<Vec<u8>, String> {
+        if w == 0 || h == 0 || w * h > phonon_core::video::MAX_PIXELS { return Err(format!("a frame of {w}x{h}")); }
+        let seen = lock(&CAMERA).clone().ok_or("no camera is open")?;
+        let s = lock(&seen);
+        if let Some(why) = &s.error { return Err(why.clone()); }
+        s.picture.as_ref().map_or(Ok(vec![]), |(b, f)| small(b, *f, w, h).ok_or_else(|| "a frame shorter than its size".into()))
+    }
+
+    pub fn camera_close() {
+        if let Some(s) = lock(&CAMERA).take() { lock(&s).stop = true; }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -214,7 +339,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{close, frame, open};
+pub use imp::{camera_close, camera_frame, camera_open, close, frame, open};
 
 #[cfg(not(windows))]
 pub fn open(_: &str) -> Result<String, String> { Err("Android reads videos by itself".into()) }
@@ -222,3 +347,9 @@ pub fn open(_: &str) -> Result<String, String> { Err("Android reads videos by it
 pub fn frame(_: f64, _: usize, _: usize) -> Result<Vec<u8>, String> { Err("no video is open".into()) }
 #[cfg(not(windows))]
 pub fn close() {}
+#[cfg(not(windows))]
+pub fn camera_open() -> Result<String, String> { Err("Android has its own camera".into()) }
+#[cfg(not(windows))]
+pub fn camera_frame(_: usize, _: usize) -> Result<Vec<u8>, String> { Err("no camera is open".into()) }
+#[cfg(not(windows))]
+pub fn camera_close() {}

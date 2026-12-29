@@ -153,6 +153,7 @@ fun main() {
     }
     // voice messages: played by the system's player (Java has no Opus); recording them on the
     // PC needs an Opus encoder (later), so voiceStart stays "cannot"
+    UiHooks.camera = { done -> org.phonon.app.openPcCamera(done) }
     UiHooks.playAudio = { path -> runCatching { java.awt.Desktop.getDesktop().open(java.io.File(path)) } }
     UiHooks.showPlace = { p -> runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(p.page)) }.onFailure { AppLog.error("the map", it) }.isSuccess }
     // by this class's loader: the UI thread's context loader is not the app's in the packaged app

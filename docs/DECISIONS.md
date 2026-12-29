@@ -1145,7 +1145,7 @@ Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose s
 **Found on the way**: B50 looked at measured rooms and a direct sound. With echoes alone (the phone not in sight of the speaker) the mark was never found, 0 of 6, while the data came whole; point 3 brings 6 of 6.
 **Price**: in echoes of 60 ms with no direct sound the start is lost more often than the data (read 2-4 times of 7 at 18-21 dB); the postamble and each 30 s are two more chances. A few words over the link go at air-qpsk or air-16qam where the steps under it, with the long start, now cost 2 s more.
 **Rejected**: reading the header at other shifts from the mark (1 start more of 14); a lower threshold or a longer window (more false marks, no more headers read).
-**Open**: **live, in a room** (the author: required). If starts get lost there: a header of two symbols, 0.22 s.
+**Live** (run 71, across the room): 4 of 4 air-16qam transmissions whole, 13.2-14.9 dB; two of the starts were found with a score near the threshold (0.47-0.48). **Open**: turned away, in a moving hand. If starts get lost there: a header of two symbols, 0.22 s.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
@@ -1961,11 +1961,13 @@ a file (a document's author, a photo sent as a file) is not touched.
 3. 10 % of repair packets: nobody can ask for a lost one.
 4. A device that does not keep up leaves pieces out, the delay does not grow: one piece waits for the encoder, two for the output. The encoder begins no round of tries that would end after half a piece's time, and takes a faster preset when it was late.
 5. The receiver keeps, saves and repeats nothing of it; the picture's panel says LIVE and how many pieces were lost. The player has 0.6 s in hand; behind, it plays 15 % faster until it is not.
-6. Transmit, File: "Live camera". Android's own Camera2, no new library; the permission is asked for on that tap. The PC only receives.
+6. Transmit, Camera (I14). Android's own Camera2, no new library; the permission is asked for when it is opened.
 **Why own transmissions**: one long one needs its length, and an image_id over all of it, before it begins; its receiver would keep all of it.
 **Price**: 4 % of the time on air-16qam for starts; the picture is seen ~2 pieces and 1 s late (~7 s on air-16qam). An older receiver says a newer version is needed.
 **Measured** (simulated; DESIGN E103): air-16qam 192x108@8, 25 kbit/s: all pieces whole from 18 dB, in a hand that moves +-1 cm from 24; narrow-64qam 160x90@5, 4.4 kbit/s: from 15 dB, in the hand 24-30; extreme-4096qam 320x180@15, 142 kbit/s: from 48 dB, none in a hand's echo, as its files.
-**Open**: everything on the phone (the camera, its encoding speed, heat), live sound, radios. Sound (Opus) is a step of its own; the PC's camera; narrow's own short start.
+**Live** (run 71, the phone in a hand to the laptop): poor. 10 of ~19, 0 of 10 and 3 of 17 pieces whole; a piece is one block over all its codewords, so it comes whole or not at all: whole under ~1 cm/s of the hand, lost above ~1.3 cm/s; air-256qam lost all even at 29 dB.
+The phone's encoder left 0.6-1.7 s of silence between pieces. The delay of 7-11 s is built into the scheme. A new one is proposed, not decided (ROADMAP).
+**Open**: sound (Opus) is a step of its own; radios; narrow's own short start.
 
 ## F. Analog and neural pictures
 
@@ -2405,6 +2407,7 @@ The usual one is the fastest that bears somebody walking between the devices; th
 **Why** (the author): the settings are a choice within a modem, not modems of their own. Run 66, somebody walking: air-qpsk 94 of 96 codewords, room-qpsk 48 of 48, air-16qam 0 of 144.
 **What does not change**: the names and ids on air, in the settings, the favourites and the recent row. 16QAM and denser have no such settings: none is made yet.
 **Evidence**: `ModemFoldersTest.theSettingsOfAModemAreOneRow`, `ModeSwitchTest`.
+**2026-12-29**: the switch is in Advanced, not in the list: I14.
 **2026-12-28**: 16QAM in Close range has Usual (air-16qam) and Movement (room-move-16qam, B43), to be judged live.
 **2026-12-28**: ultra-move-bpsk is no longer a setting: I13.
 
@@ -2415,6 +2418,15 @@ ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam left the
 **Cost**: without an echo the room ones need 0.4 dB more at 64QAM, 1.4 at 256, 1.3 at 1024; 9 % faster.
 **What does not change**: ids, the core, the link (it had the room ones already): a transmission of any of them is received. Only `TxModel.NOT_OFFERED` hides them.
 **Evidence**: `ModemFoldersTest`, `ModeSwitchTest.ultrasound`. Not tried live.
+
+### I14. The camera is a content of its own; a modem's kind is one of its settings (2026-12-29, the author)
+**Decision**:
+1. Transmit has a fifth content, Camera, beside Picture, File, Text and Voice, where the device has a camera. Opening it shows the picture, nothing goes on air; Transmit starts it, Stop ends it. It was a button inside File, which the author did not find, and it went on air at once.
+2. The PC has it too: the first camera Windows names, through Media Foundation (`phonon-jni/src/movie.rs`, no new library). Its light is on only while the content is open.
+3. The switch Usual / Movement / Echo / Sturdy (I12, I13) leaves the modem list for Advanced, "Kind of this modem", for every modem that has one. The list stays one row a modem.
+4. air-4096qam and extreme-4096qam are one row, 4096QAM, with the kinds Usual and eXtreme. extreme-16384qam has no usual twin and stays a row.
+**What does not change**: ids, names on air, favourites, the recent row; nothing in what is sent.
+**Evidence**: `LiveCameraTest`, `ModeSwitchTest`, `ModemFoldersTest`. The PC's camera itself is not opened by any test.
 
 ## J. The two-way link (2026-12-25, experimental)
 
@@ -2566,6 +2578,17 @@ next burst, 17 s late. room-fsk64 (6 s a frame) was taken for a receipt that had
 **Cost**: none where the map names each packet (up to 104). A cell of a larger picture is several packets, and those the partner has already go for nothing: so only when the receipt's count says that these are a tenth at most, else as before.
 In practice whole blocks are lost, which a map tells well; single packets lost here and there in a large picture still bring repair packets, and it stands still as before.
 **Evidence**: `link::tests::a_picture_grows_on_after_a_loss` (fails without it), `the_first_packets_again`. Not tried live.
+
+### J18. Longer texts at a good SNR go by air-qpsk; what is sent once more is told (2026-12-29, the author)
+**Decision** (LINK-4.3, no frame changed):
+1. Through the air, to a still partner that names step 4 or more and was heard lately, a text longer than one frame (18 letters) goes as an object by air-qpsk, never denser. Before, up to 72 letters went in frames of 2.0 s for each 18. What fits one frame goes in it as before, by the sturdy QPSK (the author).
+2. Such a burst takes one block of 8-16 codewords (0.8-1.4 s) when the words fit, for 24 (2.05 s).
+3. After a burst of words that did not come, the old way: frames, or a sturdier step.
+4. An object that is whole here and that the partner's user sends again is told to the app ("again"): it stands in the talk at its new place too. A question after a lost receipt looks alike, so it counts only when the partner has gone on to something else or has heard that receipt.
+**Why**: the author, run 71: air-16qam came whole across the room with the short start. And a picture sent twice was shown twice by its sender only.
+**Measured** (DESIGN E105): a text of one block from the tap to "delivered" 4.9 s; one frame of 18 letters takes 6.2 s, and each further 18 letters a frame more. Of the 4.9 the receipt is 2.0 and the pauses about 1.6.
+**Price**: a block of 8 needs up to 3 dB more than one of 24 in echoes; 4 codewords or fewer lost everything in a measured room, so none are used. Two receipts lost in a row can still pass for a repeat: 13 of 15,000 harsh sessions, a line too many.
+**Evidence**: `link::tests::words_go_by_air_qpsk`, `sent_once_more`; `link_sim stress 15000`; `LinkTest.theSamePictureAgain`. Not tried live.
 
 ## Superseded
 

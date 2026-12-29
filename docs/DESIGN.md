@@ -162,6 +162,7 @@ How to read:
 | E102 | 12-29 | Run 70: why long files did not end | one packet of 33 184 missing, "send more" never came to its part; a change of volume cost 5 blocks; the clock stands |
 | E103 | 12-29 | The short start on other modems; live video | 0.12 s is enough for air-qpsk and denser (5.9 dB, in a room 16.5); live pieces pass where files do |
 | E104 | 12-29 | The short start of air in echoes | one peak is never found with no direct sound; the echoes' energy together finds it; the first block is no worse |
+| E105 | 12-29 | A few words by air-qpsk: how short a block may be | 8 codewords as good as 24 with no echo, up to 3 dB worse in echoes; 4 and 2 lost all in a measured room |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6586,3 +6587,25 @@ The PC makes a piece of 3.0 s of air-16qam in 0.85 s, of 2.85 s of extreme-4096q
 The long start was read 7 of 7 at each. In room 3 air-qpsk brings nothing up to 25 dB, and no short start was found.
 
 **The first block has 1.1 s less of the pilot before it**: no harm. Codewords of the first block near the threshold, no echo, long / short: air-qpsk 340 / 367 of 384 (10.6 dB), air-16qam 756 / 761 of 768 (18), air-64qam 764 / 766 of 768 (23.5), air-256qam 644 / 705 of 768 (28), air-1024qam 294 / 604 of 768 (32.2).
+
+### E105 A few words by air-qpsk: how short a block may be
+
+2026-12-29. DECISIONS J18. A text object of the link through the live receiver, 10 of each, SNR in 3 kHz, `average`, 30 ppm. Whole of 10:
+
+| echo | letters | codewords, block | 9 dB | 12 | 15 | 20 |
+|---|---|---|---|---|---|---|
+| none | 20 | 2, 0.20 s | 0 | 4 | 10 | 10 |
+| none | 20 | 4, 0.41 s | 0 | 10 | 10 | 10 |
+| none | 20 | 8, 0.82 s | 0 | 10 | 10 | 10 |
+| none | 20 | 24, 2.05 s | 2 | 10 | 10 | 10 |
+| dense 15 ms | 20 | 2 | 0 | 0 | 2 | 10 |
+| dense 15 ms | 20 | 4 | 0 | 0 | 9 | 10 |
+| dense 15 ms | 20 | 8 | 0 | 0 | 10 | 10 |
+| dense 15 ms | 20 | 24 | 0 | 10 | 10 | 10 |
+| room 1 | 20 | 2 and 4 | 0 | 0 | 0 | 0 |
+| room 1 | 20 | 8 | 0 | 0 | 0 | 8 |
+| room 1 | 20 | 24 | 0 | 0 | 0 | 10 |
+
+200 letters (8 against 24 codewords a block): none 10 and 10 at 12 dB; dense 2 and 9 at 12 dB; room 1 9 and 10 at 20 dB.
+
+**A session with sound** (`link_audio session`, a room of 0.4 s, 12 of each), 18 letters from the tap to "delivered": frames 6.2 s; air-qpsk 4.9 s at 16 dB and at 22 dB with fades of 3 dB; all 12 delivered in each.

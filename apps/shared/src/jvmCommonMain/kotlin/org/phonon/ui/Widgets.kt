@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -212,34 +213,27 @@ internal fun MovieChoice() {
         contentScale = androidx.compose.ui.layout.ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
 }
 
-/** The camera live on air, without a file (CameraModel); nothing where the device has no camera for it. */
+/** The camera's picture where a photo's is ([box]), then how it is sent. It is only seen until Transmit is pressed (CameraModel). */
 @Composable
-internal fun CameraPart() {
-    if (UiHooks.camera == null) return
+internal fun androidx.compose.foundation.layout.ColumnScope.CameraPart(box: Modifier) {
     val t = TxModel
     val c = CameraModel
-    var plan by remember { mutableStateOf<org.phonon.app.LivePlan?>(null) }
-    var asked by remember { mutableStateOf("") }
-    androidx.compose.runtime.LaunchedEffect(t.modem) {
-        val m = t.modem
-        plan = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.plan(m) }
-        asked = m
-    }
-    if (!c.on) {
-        // (with a video chosen MovieChoice shows the same choice)
-        if (plan != null && !t.canMakeMovie()) Segmented(null, listOf("usual" to tr("Balanced"), "sharp" to tr("Sharper"), "smooth" to tr("Smoother")), t.movieLook) { t.movieLook = it }
-        AppOutlinedButton(onClick = { c.start() }, enabled = plan != null && t.speakerFree) { Text(tr("Live camera")) }
-        val p = plan
-        if (c.note.isNotEmpty()) Text(c.note, fontSize = 13.sp)
-        else if (p != null) Text(trf("no file, no sound, until you stop it; %.0f kbit/s, seen about %.0f s later", p.bitRate / 1000, 2 * p.pieceS + 1), fontSize = 13.sp)
-        else if (asked == t.modem) Text(tr("this modem is too slow for a live camera"), fontSize = 13.sp)
-        return
-    }
-    c.frame?.let {
-        androidx.compose.foundation.Image(it, null, Modifier.heightIn(max = 260.dp).aspectRatio(it.width.toFloat() / it.height),
-            contentScale = androidx.compose.ui.layout.ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
+    androidx.compose.runtime.DisposableEffect(Unit) { c.show(); onDispose { c.hide() } }
+    val sig = LocalSignal.current
+    androidx.compose.foundation.layout.Box(box.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(sig.scope), contentAlignment = Alignment.Center) {
+        val f = c.frame
+        if (f != null) androidx.compose.foundation.Image(f, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
+        else if (c.ready || c.note.isEmpty()) Text(tr("Opening the camera…"), color = sig.scopeFg)
+        else AppOutlinedButton(onClick = { c.show() }) { Text(tr("Open the camera")) }
+        PicTag(if (c.on) tr("ON AIR") else tr("PREVIEW"), Modifier.align(Alignment.BottomStart))
     }
     Text(c.note, fontSize = 13.sp, minLines = 2)
+    // (what is on air stays as it began)
+    Column(Modifier.alpha(if (c.on) 0.38f else 1f)) {
+        Segmented(null, listOf("usual" to tr("Balanced"), "sharp" to tr("Sharper"), "smooth" to tr("Smoother")), t.movieLook) { if (!c.on) t.movieLook = it }
+    }
+    Hint(tr("No sound. Goes on until Stop."))
 }
 
 /** The first frame of the video that is the chosen file, as it is now: the large one, then the small one made of it. */

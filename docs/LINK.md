@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-4.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-4.3** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
@@ -102,7 +102,7 @@ A frame that was not answered goes again in the next kind, after the third by tu
 Every object is one fountain object (P 9), its image_id over that object alone:
 - a **short text** (at most 4 x 18 letters of KOI8-U): frames of type 5, the last of type 6, part 0, 1, ..., one after another in
   one transmission. No packets; a receipt with missing = 0 says it came, another one which pieces did: only the rest goes again;
-- a **longer text**: the wrapped file (P 11.1, flag text) as layout 3 with one object; its words begin with the letter 5 and the message's number n in 2 letters, `0x30 + (n >> 6)`, `0x30 + (n & 63)`;
+- a **longer text**, and through the air at a good SNR any over one frame (11): the wrapped file (P 11.1, flag text) as layout 3 with one object; its words begin with the letter 5 and the message's number n in 2 letters, `0x30 + (n >> 6)`, `0x30 + (n & 63)`;
 - a file: the same without that;
 - a picture: P 10.4's object, codec 3 or 4.
 
@@ -151,7 +151,7 @@ secret (65536 sessions are soon tried): it keeps two pairs, and a stranger's pic
 
 A burst is an ordinary transmission of n packets of one object. Each says its esi, and the receiver takes any in any order; ours go in
 order, source symbols, then repair symbols, a lost one not again but a new one in its place (exception: 10). Its header's `round` (P 19.3's too) counts the object's bursts: two in a row differ in it. n = whole blocks of the
-step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room, air).
+step's default depth, or one block of a smaller depth of `DEPTHS` with at least 8 OFDM symbols (narrow, room); of words by air-qpsk 8, 10, 12, 14 or 16 (4-7 symbols).
 
 ## 8. What the partner counts on
 
@@ -261,6 +261,8 @@ The one who hears chooses: every receipt names the step for the next burst.
 5. A step that lost more than half of a burst is not told for 4 bursts (of one block: for one), or until the partner comes 4 dB louder.
    Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
    amount), and M-FSK heard well beside it says nothing against that.
+
+**Words** (air). To a still partner that names step 4 or more, heard within the silence that forgets the channel, a text that does not fit one frame goes as an object at step 4, no denser; not while the partner's own object is coming. After one that did not come: frames, or a sturdier step.
 
 **A phone that moves** (air). Every block and every room-qpsk-x7 frame says how fast its channel changes, in radians a second, by its pilots (`wiener.rs`; the slow OFDM's, whose band is low, times
 1.5); one that looks like noise says nothing. 1.4 and more in two of the last three: it moves; in none of three: it is still. Of a phone that moves

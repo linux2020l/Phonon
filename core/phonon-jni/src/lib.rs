@@ -57,6 +57,12 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
             movie::close();
             Ok("ok".into())
         }
+        "camera_open" => movie::camera_open().map(Out::Str),
+        "camera_frame" => movie::camera_frame(a.i64(0)?.max(0) as usize, a.i64(1)?.max(0) as usize).map(Out::Bytes),
+        "camera_close" => {
+            movie::camera_close();
+            Ok("ok".into())
+        }
         "window_caption" => Ok(window::set_caption(a.bool(0), a.i64(1)? as u32, a.i64(2)? as u32).to_string().into()),
         _ => session().call(name, a, blobs),
     }

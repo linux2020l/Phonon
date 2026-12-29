@@ -196,7 +196,8 @@ class LinkTest : RxRig() {
         user { LinkModel.sendText(long) }
         talk(p, "our long message") { mine().lastOrNull()?.state == "delivered" }
         assertEquals(long, p.message())
-        assertTrue("room" in mine().last().modem, mine().last().modem)
+        // (heard well: the longer ones by air-qpsk, DECISIONS J18)
+        assertEquals("air-qpsk", mine().last().modem)
 
         // our picture: its sheet says what it costs, another size costs less, then it goes with its caption
         user { LinkModel.draftForm { it.copy(size = "480p") } }
@@ -379,6 +380,31 @@ class LinkTest : RxRig() {
         user { LinkModel.delete(mine().single()) }
         talk(p, "our deletion") { mine().isEmpty() }
         assertEquals(LinkWords("delete", ours.air, true, ""), CoreLink.unmark(p.texts.last()))
+        assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** A picture that is here already, sent again after a word: at its new place too, with a file of its own (run 71). */
+    @Test
+    fun theSamePictureAgain() {
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        Pictures.encodePicture(p.tx, File("../../samples/test_card.png").readBytes(), "av1-8p", 0, 0, 160, 120, 20, false, "")
+        fun send(n: Int) {
+            p.rx.linkContent(p.tx, "card", "")
+            talk(p, "picture $n") { theirs().count { it.kind == "picture" && it.state == "" && it.file.isNotEmpty() } == n && p.count("delivered") == 2 * n - 1 }
+        }
+        send(1)
+        p.rx.linkText("Ще раз")
+        talk(p, "a word") { p.count("delivered") == 2 }
+        send(2)
+        assertEquals(listOf("picture", "text", "picture"), theirs().map { it.kind })
+        val (a, b) = theirs().filter { it.kind == "picture" }
+        assertTrue(a.id == b.id && a.file != b.file && File(a.file).readBytes().contentEquals(File(b.file).readBytes()), "$a $b")
         assertEquals("", LinkModel.error)
         p.rx.close()
     }

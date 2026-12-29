@@ -352,6 +352,15 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 71 (2026-12-29 19:26-19:45): the short start across a room, the link, the live camera (TX-44 / RX-79 / LINK-4.2)
+
+The laptop and the phone. Recordings: out/hwtest/run71.
+
+1. **One way, the phone at the other end of the room**: 4 of 4 air-16qam transmissions whole (4389 B the largest, 48 of 48 codewords), 13.2-14.9 dB. Two starts were found with a score of 0.47-0.48, near the threshold.
+2. **The link**, 5 minutes: 77 kB in 51 s, a picture of 47.7 kB by air-64qam in 15.2 s, no packet lost; one word in frames 5.4 s.
+3. **The live camera**, the phone in a hand, 170 s, three streams: air-64qam 10 of ~19 pieces whole, then 0 of 10 and 3 of 17 (air-256qam seen). Whole while the path changed by less than ~1 cm/s, nothing above ~1.3 cm/s; air-256qam nothing even at rest at 29 dB. In the third 0.6-1.7 s of silence between pieces: the phone did not encode in time. The author: long delays, breaks all the time (DECISIONS E16).
+4. The author: a picture sent again was shown again by its sender only (J18); the switch of a modem's kinds does not belong in the list (I14).
+
 ### Run 70 (2026-12-29 08:56-09:19): video, and files of minutes (TX-41 / RX-75)
 
 The laptop's speaker, the phone's microphone at it. Recordings: out/hwtest/run70. Analysis: DESIGN E102.

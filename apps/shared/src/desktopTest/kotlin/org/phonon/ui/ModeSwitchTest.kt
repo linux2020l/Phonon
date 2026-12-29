@@ -8,13 +8,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -22,7 +23,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The settings of one modem (TxModel.modeGroups): a switch under its row, on the PC and in the phone's list.
+/** The settings of one modem (TxModel.modeGroups): a switch in Advanced, on the PC and on the phone, not in the list.
  *  PHONON_SHOTS=FOLDER keeps a picture of each, to look at. */
 @OptIn(ExperimentalTestApi::class)
 class ModeSwitchTest {
@@ -34,14 +35,14 @@ class ModeSwitchTest {
                 img.encodeToData()!!.use { File(dir, "$name$i.png").writeBytes(it.bytes) } }
     }
 
-    /** The first switch of the list (ultrasound has three), which can be below the edge of it. */
+    /** (it can be below the edge) */
     private fun ComposeUiTest.press(mode: String) {
         val n = onAllNodesWithText(mode)[0]
         n.performScrollTo()
         n.performClick()
     }
 
-    private fun check(name: String, w: Int, h: Int, open: ComposeUiTest.() -> Unit, opened: String = "ch:room", usual: String = "air-qpsk", move: String = "room-move-qpsk", screen: @Composable () -> Unit) = runComposeUiTest {
+    private fun check(name: String, w: Int, h: Int, opened: String = "ch:room", usual: String = "air-qpsk", move: String = "room-move-qpsk", mode: String = "Рух", screen: @Composable () -> Unit) = runDesktopComposeUiTest(w, h) {
         val t = TxModel
         val (modem, family, folder) = Triple(t.modem, t.family, t.openedFolder)
         val lang = Lang.code
@@ -54,27 +55,29 @@ class ModeSwitchTest {
             setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 Box(Modifier.size(w.dp, h.dp)) { PhononTheme(true) { screen() } } } }
             waitForIdle()
-            open()
+            onAllNodesWithText(mode).assertCountEquals(0)
+            onNodeWithText("Додатково").performScrollTo().performClick()
             waitForIdle()
             shot(name + "_usual")
-            press("Рух")
+            press(mode)
             waitForIdle()
             assertEquals(move, t.modem)
-            if (name != "phone") {
-                shot(name + "_move")
-                press("Звичайний")
-                waitForIdle()
-                assertEquals(usual, t.modem)
-            }
+            shot(name + "_move")
+            press("Звичайний")
+            waitForIdle()
+            assertEquals(usual, t.modem)
         } finally {
             t.modem = modem; t.family = family; t.openedFolder = folder; t.content = "picture"
             Lang.code = lang
         }
     }
 
-    @Test fun pc() = check("pc", 1400, 900, {}) { TransmitDesktop() }
+    @Test fun pc() = check("pc", 1400, 900) { TransmitDesktop() }
 
-    @Test fun ultrasound() = check("ultra", 1400, 900, {}, "ch:ultra", "ultra-room-16qam", "ultra-16qam") { TransmitDesktop() }
+    @Test fun ultrasound() = check("ultra", 1400, 900, "ch:ultra", "ultra-room-16qam", "ultra-16qam") { TransmitDesktop() }
 
-    @Test fun phone() = check("phone", 412, 900, { onNodeWithText("МОДЕМ").performClick() }) { CompactUi { TransmitPhone() } }
+    @Test fun dense() = check("dense", 1400, 900, "ch:close", "air-4096qam", "extreme-4096qam", "eXtreme") { TransmitDesktop() }
+
+    /** (high enough for all of it: a row only just scrolled into view lies under the bar with the buttons) */
+    @Test fun phone() = check("phone", 412, 1300) { CompactUi { TransmitPhone() } }
 }

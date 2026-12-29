@@ -416,17 +416,22 @@ object TxModel {
         else -> id.uppercase()
     }
 
-    /** One modem in several settings (the author, 2026-12-28): one row of the list, a switch under it. The first is the
+    /** One modem in several settings (the author, 2026-12-28): one row of the list, a switch in Advanced ([modesOf]). The first is the
      *  usual one, the fastest, which bears a small movement; the others are slower and bear more. [name]: the row's
      *  name in a folder by channel and by modulation. On air and in the settings each stays the modem it is. */
     class ModeGroup(val byChannel: String, val byModulation: String, val modes: List<Pair<String, String>>)
     internal val modeGroups = listOf(
         ModeGroup("QPSK", "Room", listOf("air-qpsk" to "Usual", "room-move-qpsk" to "Movement", "room-qpsk" to "Echo", "room-firm-qpsk" to "Sturdy")),
+        ModeGroup("4096QAM", "Air", listOf("air-4096qam" to "Usual", "extreme-4096qam" to "eXtreme")),
         ModeGroup("16QAM", "Air", listOf("air-16qam" to "Usual", "room-move-16qam" to "Movement")),
         ModeGroup("16QAM", "Ultra", listOf("ultra-room-16qam" to "Usual", "ultra-16qam" to "Movement")),
         ModeGroup("QPSK", "Ultra", listOf("ultra-room-qpsk" to "Usual", "ultra-qpsk" to "Movement")),
         ModeGroup("BPSK", "Ultra", listOf("ultra-room-bpsk" to "Usual", "ultra-bpsk" to "Movement")))
     private fun groupOf(id: String): ModeGroup? = modeGroups.firstOrNull { g -> g.modes.any { it.first == id } }
+
+    /** The settings of modem [id] to switch between (id -> title), without those hidden in Settings; empty: it has one. */
+    fun modesOf(id: String): List<Pair<String, String>> =
+        groupOf(id)?.modes?.filter { it.first == id || it.first !in SettingsStore.current.hidden }?.takeIf { it.size > 1 } ?: emptyList()
 
     /** A row of an open folder: the modem it shows and picks, and the settings to switch between (id -> title; empty: only one). */
     class ModemRow(val modem: ModemChoice, val modes: List<Pair<String, String>>)
@@ -665,7 +670,16 @@ object TxModel {
     }
 
     /** This modem can carry the content chosen now (the lists grey out the others). */
-    fun canCarry(id: String): Boolean = content == "picture" || !picturesOnly(id)
+    fun canCarry(id: String): Boolean = when (content) {
+        "picture" -> true
+        "camera" -> CameraModel.fits.let { it == null || id in it }
+        else -> !picturesOnly(id)
+    }
+    /** Why some modems of the list are grey. */
+    fun greyNote(): String = if (content == "camera") tr("Greyed out: too slow for the camera.") else tr("Greyed out: these modes carry a picture only.")
+
+    /** The camera among the contents, where the device can have one. */
+    fun cameraTab(): List<Pair<String, String>> = if (UiHooks.camera == null) emptyList() else listOf("camera" to tr("Camera"))
 
     /** Extensions longer than 4 characters that are kept by [airName] (a longer "extension" may
      *  be a part of the name: "report.Smith"). */
@@ -716,7 +730,7 @@ object TxModel {
      *  for the airtime list); off the UI thread. */
     fun encode() {
         // not while the crop editor is open (C3): its frame is a draft until Done
-        if (editing) return
+        if (editing || content == "camera") return
         // encodeKey, not key(): a modem change that does not change what the core holds
         // skips the encoding (the author, 2026-12-15: Full HD AV1 on the phone re-encoded
         // for seconds after each modem tap); the build still follows key()
@@ -941,7 +955,7 @@ object TxModel {
 
     /** There is something to send. */
     fun hasSource(): Boolean = when (content) {
-        "picture" -> image != null; "file" -> file != null; "voice" -> voice != null && !recordingVoice; else -> text.isNotBlank()
+        "picture" -> image != null; "file" -> file != null; "voice" -> voice != null && !recordingVoice; "camera" -> false; else -> text.isNotBlank()
     }
 
     /** Encryption is on and its passphrase is still empty. */
@@ -963,6 +977,7 @@ object TxModel {
     /** The main button: its text, and whether it can be pressed. */
     fun mainButton(): Pair<String, Boolean> {
         val ready = upToDate()
+        if (content == "camera") return tr("Transmit") to (CameraModel.ready && canCarry(modem) && speakerFree)
         val send = if (beacon) tr("Transmit (beacon)") else tr("Transmit")
         val usable = hasSource() && !keyMissing() && !building && !encoding
         return when {
@@ -975,11 +990,12 @@ object TxModel {
     }
 
     /** What the main button does. */
-    fun mainAction() { if (upToDate()) play() else build() }
+    fun mainAction() { if (content == "camera") CameraModel.start() else if (upToDate()) play() else build() }
 
     /** The line under the buttons when nothing plays: the plan, an error, or what to do. */
     fun planLine(): String = when {
         TxQueue.running -> tr("The queue is sending: this can go when it ends.")
+        content == "camera" -> ""
         upToDate() || building || failedKey == key() -> plan
         needsBuildStep() && builtKey != null -> tr("Settings changed: press Build signal.")
         else -> ""

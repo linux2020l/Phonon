@@ -294,7 +294,7 @@ private fun TxContent(wide: Boolean = false) {
     val t = TxModel
     val sig = LocalSignal.current
     Section(null) {
-        Segmented(tr("What to send"), listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")), t.content) { t.content = it }
+        Segmented(tr("What to send"), listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")) + t.cameraTab(), t.content) { if (!CameraModel.on) t.content = it }
         IncomingNoteLine()
         // "From Storage" lists To send and Received (a picture: pictures only)
         var fromStorage by remember { mutableStateOf(false) }
@@ -363,8 +363,8 @@ private fun TxContent(wide: Boolean = false) {
                     AppOutlinedButton(onClick = { t.keepForLater() }, enabled = t.file != null) { Text(tr("Keep for later")) }
                 }
                 MovieChoice()
-                CameraPart()
             }
+            "camera" -> CameraPart(if (wide) Modifier.fillMaxWidth().height(210.dp) else Modifier.fillMaxWidth().aspectRatio(4f / 3f))
             "voice" -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(onClick = { t.toggleVoice() }) { 
@@ -506,7 +506,7 @@ private fun FamilyList(fam: String, s: Settings, pulse: () -> Float, picked: () 
             Modifier.padding(12.dp), fontSize = 13.sp)
         return
     }
-    if (list.any { !t.canCarry(it.id) }) Text(tr("Greyed out: these modes carry a picture only."), Modifier.padding(horizontal = 12.dp),
+    if (list.any { !t.canCarry(it.id) }) Text(t.greyNote(), Modifier.padding(horizontal = 12.dp),
         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val open = folders?.let(t::openFolder)
     Column(Modifier.padding(horizontal = 4.dp)) {
@@ -518,19 +518,19 @@ private fun FamilyList(fam: String, s: Settings, pulse: () -> Float, picked: () 
                 t.rows(f).forEach { r -> val m = r.modem
                     key(r.modes.firstOrNull()?.first ?: m.id) {
                         titles[m.id]?.let { BlockLine(it, 12.dp) }; PhoneModemRow(m, pulse, picked)
-                        if (r.modes.isNotEmpty()) ModeSwitch(r, Modifier.padding(start = 36.dp, end = 4.dp, bottom = 4.dp), picked = picked)
                     } }
             }
         }
     }
 }
 
-/** The settings of one modem (TxModel.modeGroups) under its row; a tap picks that one. Phone and PC. */
+/** The chosen modem's settings (TxModel.modeGroups), first among its other ones in Advanced (the author, 2026-12-29: not in the list).
+ *  A tap picks that one. Phone and PC. */
 @Composable
-internal fun ModeSwitch(r: TxModel.ModemRow, modifier: Modifier, height: androidx.compose.ui.unit.Dp = 32.dp, picked: () -> Unit = {}) {
-    val ok = TxModel.canCarry(r.modem.id)
-    org.phonon.ui2.Seg2(r.modes.map { (id, title) -> id to tr(title) }, r.modem.id, { if (ok) { TxModel.pick(it); picked() } },
-        modifier.alpha(if (ok) 1f else 0.38f), small = true, height = height)
+internal fun ModeSwitch(modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 32.dp) {
+    val t = TxModel
+    org.phonon.ui2.Seg2(t.modesOf(t.modem).map { (id, title) -> id to tr(title) }, t.modem, { if (t.canCarry(it)) t.pick(it) },
+        modifier, small = true, height = height)
 }
 
 /** The line "FSK ———" or "QPSK ×N ———" above such modes in an open folder (TxModel.blockTitles; the
@@ -772,6 +772,10 @@ private fun TxAdvanced() {
             Text(if (open) "▲" else "▼")
         }
         if (open) {
+            if (t.modesOf(t.modem).isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(tr("Kind of this modem"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ModeSwitch(Modifier.fillMaxWidth())
+            }
             SwitchRow(tr("Beacon"), tr("repeat until Stop (a picture for whoever tunes in)"), t.beacon) { t.beacon = it }
             Segmented(tr("Speaker"), listOf("both" to tr("Both"), "left" to tr("Left"), "right" to tr("Right")), t.speaker) { t.speaker = it }
             Hint(tr("16QAM and denser: one speaker (two cancel each other at some frequencies)."))

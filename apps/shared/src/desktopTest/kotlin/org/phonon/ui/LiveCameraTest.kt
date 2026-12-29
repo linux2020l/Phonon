@@ -71,7 +71,8 @@ class LiveCameraTest : RxRig() {
     @AfterTest
     fun restore() {
         CameraModel.stop()
-        until("off") { !CameraModel.on }
+        CameraModel.hide()
+        until("off") { !CameraModel.on && !CameraModel.ready }
         CameraModel.note = ""
         UiHooks.camera = null
         CameraModel.output = { Player() }
@@ -88,16 +89,36 @@ class LiveCameraTest : RxRig() {
         javax.imageio.ImageIO.write(b, "png", File(dir, name).also { it.parentFile.mkdirs() })
     }
 
+    /** The PC's Transmit with it: seen, no Paste, nothing on air. */
+    @Test
+    fun onThePc() {
+        UiHooks.camera = { done -> done(camera, "") }
+        TxModel.content = "text"; TxModel.modem = "air-16qam"; TxModel.family = "digital"
+        runDesktopComposeUiTest(1280, 760) {
+            setContent { org.phonon.ui2.V2Theme { Surface(Modifier.fillMaxSize()) { TransmitDesktop() } } }
+            onNodeWithText("Camera").performClick()
+            waitUntil(timeoutMillis = 10_000) { CameraModel.frame != null && "kbit/s" in CameraModel.note && CameraModel.fits != null }
+            waitForIdle()
+            onNodeWithText("Paste").assertDoesNotExist()
+            assertTrue(!CameraModel.on && !TxModel.playing)
+            shot(onRoot().captureToImage(), "camera_pc.png")
+        }
+    }
+
     @Test
     fun filmedAndSeen() {
         UiHooks.camera = { done -> done(camera, "") }
         CameraModel.output = { card }
-        TxModel.content = "file"; TxModel.modem = "air-16qam"
+        TxModel.content = "text"; TxModel.modem = "air-16qam"; TxModel.family = "digital"
         runDesktopComposeUiTest(412, 1100) {
             setContent { org.phonon.ui2.V2Theme { Surface(Modifier.fillMaxSize()) { TransmitScreen(false) } } }
-            waitUntil(timeoutMillis = 10_000) { onAllNodes(androidx.compose.ui.test.hasText("until you stop it", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Camera").performClick()
+            // seen, and nothing on air until Transmit
+            waitUntil(timeoutMillis = 10_000) { CameraModel.frame != null && "kbit/s" in CameraModel.note && CameraModel.fits != null }
+            waitForIdle()
+            assertTrue(!CameraModel.on && !TxModel.playing && !TxModel.canCarry("fsk64") && TxModel.canCarry("air-16qam"))
             shot(onRoot().captureToImage(), "camera_before.png")
-            onNodeWithText("Live camera").performClick()
+            onNodeWithText("Transmit").performClick()
             TxModel.pendingWarning?.let { TxModel.pendingWarning = null; it.second() }
             until("two pieces", 20_000) { waitForIdle(); "2 pieces" in CameraModel.note }
             assertTrue(TxModel.playing && CameraModel.on && assertNotNull(CameraModel.frame).width > 100)
@@ -106,6 +127,10 @@ class LiveCameraTest : RxRig() {
             shot(onRoot().captureToImage(), "camera_on.png")
             TxModel.stop()
             waitUntil(timeoutMillis = 5_000) { !CameraModel.on }
+            // still seen; another content: closed
+            assertTrue(CameraModel.ready && !camera.closed)
+            onNodeWithText("Text").performClick()
+            waitUntil(timeoutMillis = 5_000) { !CameraModel.ready }
         }
         assertTrue(camera.closed && !TxModel.playing)
         decode(recording("live.wav", synchronized(card.heard) { card.heard.toByteArray() }))
@@ -134,13 +159,16 @@ class LiveCameraTest : RxRig() {
         UiHooks.camera = { done -> done(camera, "") }
         CameraModel.output = { card }
         TxModel.modem = "air-16qam"
+        CameraModel.show()
+        until("seen") { CameraModel.ready }
         CameraModel.start(checked = true)
         until("on air") { CameraModel.on }
         camera.error = "taken"
-        until("off air") { !CameraModel.on }
+        until("off air") { !CameraModel.on && !CameraModel.ready }
         assertTrue("taken" in CameraModel.note && camera.closed && !TxModel.playing, CameraModel.note)
+        CameraModel.hide()
         UiHooks.camera = { done -> done(null, "no") }
-        CameraModel.start(checked = true)
+        CameraModel.show()
         until("why") { CameraModel.note == "no" }
         assertNull(CameraModel.plan("fsk64"))
         assertNotNull(CameraModel.plan("narrow-64qam"))

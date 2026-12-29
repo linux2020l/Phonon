@@ -181,6 +181,9 @@ class NewUiActivity : ComponentActivity() {
         if (intent?.getStringExtra(ReceivedNotice.EXTRA_SCREEN) == "receive") AppNav.screen = Screen.Receive
     }
 
+    /** The camera was seen when this window left the screen. */
+    private var cameraSeen = false
+
     /** Android 13+: without this permission the notifications stay hidden. Whatever the answer,
      *  listening and sending go on (Android asks at most twice). */
     private fun askNotifications() {
@@ -197,9 +200,11 @@ class NewUiActivity : ComponentActivity() {
         front = this
         bindWindow()
         Notices.frontChanged(true)
+        if (cameraSeen) org.phonon.ui.CameraModel.show()
     }
     override fun onStop() {
-        if (front === this) { front = null; Notices.frontChanged(false) }
+        // (Android takes the camera from an app that is not seen)
+        if (front === this) { front = null; Notices.frontChanged(false); cameraSeen = org.phonon.ui.CameraModel.ready; if (cameraSeen) org.phonon.ui.CameraModel.hide() }
         super.onStop()
     }
 

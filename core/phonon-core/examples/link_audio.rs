@@ -30,7 +30,7 @@ const SR: usize = 48000;
 const STEP: usize = SR / 10;
 /// The pause before a reply, as the app has it by air.
 const PAUSE_S: f64 = 0.5;
-/// A "text" of the sessions: objects of 0 bytes.
+/// A "text" of the sessions: objects of 0 bytes in frames, of 1 byte as the words of an object.
 const TEXT: &str = "Привіт, як чути мене?";
 const FILE: Layout = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
 
@@ -263,10 +263,10 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
     let snr_at = |t: f64| snr + fade_db * turns.iter().map(|(w, a)| (w * t + a).sin()).sum::<f64>() / 2.0;
     // the noise is fixed (for the ladder's third step), the signal's level makes the SNR
     let sigma = noise_sigma(block_power(&l[2]), 0.0);
-    let content = file(bytes, seed);
+    let content = if bytes == 1 { phonon_core::filedata::wrap(link::texts_object(&[(7, TEXT.into())]).as_bytes(), "0000.txt", true, false, false) } else { file(bytes, seed) };
     let id = if bytes == 0 { link::text_id(7) } else { make_image_id(&[&content[..]]) };
     s[0].objects.insert(id, content.clone());
-    if bytes == 0 { s[0].st.send_text(0.0, id); } else { s[0].st.send(0.0, id, content.len(), false); }
+    if bytes == 0 { s[0].st.send_text(0.0, id); } else if bytes == 1 { s[0].st.send_words(0.0, id, content.len(), false); } else { s[0].st.send(0.0, id, content.len(), false); }
     s[0].st.call(0.0, "B", kind);
     let (mut linked, mut frames, mut bursts, mut card) = (None, 0, 0, f64::INFINITY);
     for step in 0..(1800 * 10) {
@@ -370,7 +370,7 @@ fn main() {
             let mut t: Vec<f64> = v.iter().filter_map(|v| v.seconds).collect();
             t.sort_by(|a, b| a.total_cmp(b));
             println!("   seed:seconds {}", v.iter().enumerate().map(|(i, v)| format!("{i}:{:.0}", v.seconds.unwrap_or(f64::NAN))).collect::<Vec<_>>().join(" "));
-            println!("kind {kind}, SNR {snr}, fade {fade} dB, room {rt60} s, {bytes} bytes: {} of {seeds} delivered; median {:.0} s, longest {:.0} s; bursts {:.1}, frames {:.1} a session; told wrongly {}",
+            println!("kind {kind}, SNR {snr}, fade {fade} dB, room {rt60} s, {bytes} bytes: {} of {seeds} delivered; median {:.1} s, longest {:.1} s; bursts {:.1}, frames {:.1} a session; told wrongly {}",
                      t.len(), t.get(t.len() / 2).unwrap_or(&f64::NAN), t.last().unwrap_or(&f64::NAN), v.iter().map(|v| v.bursts).sum::<usize>() as f64 / seeds as f64,
                      v.iter().map(|v| v.frames).sum::<usize>() as f64 / seeds as f64, v.iter().filter(|v| v.wrong).count());
         }

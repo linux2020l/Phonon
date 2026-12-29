@@ -610,7 +610,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   200 ms instead of 40 (whole files at 1-2 dB more noise, an estimate); PAPR 13 dB for air-1024qam and -4096qam (+3 dB of
   their own noise, waits for the author's word).
 - **Video while it is received** (done 2026-12-29: DECISIONS E15). Left: air-16qam across a room live; HDR videos on Android; a video kept in Storage played there; in the two-way link.
-- **Live camera** (done on the PC, simulated, 2026-12-29: DECISIONS E16). Left: the phone (encoding speed, heat; if too slow, its own hardware encoder); live sound; radios on narrow; sound with it (Opus, a step of its own); the PC's camera.
+- **Live camera** (2026-12-29: DECISIONS E16; live in run 71 it breaks and is 7-11 s late). Proposed, not agreed yet: one continuous signal with short blocks (0.3-0.4 s) and a header each ~1 s, the picture in strips that renew themselves by turns, a modem that bears a hand by default, the device's own video encoder: ~1-1.5 s late, a loss spoils a strip for 1-2 s. Then: sound with it (Opus), radios on narrow.
 - **The short start of air-qpsk and denser** (done, simulated, 2026-12-29: DECISIONS B51, DESIGN E104). Left: **live in a room, required** (the author):
   with the phone in sight of the speaker and not, near and across the room, air-qpsk and air-16qam; if starts get lost, a header of two symbols (0.22 s).
   air-bpsk and room-* keep the long one. A radio (narrow) needs a mark of its own:

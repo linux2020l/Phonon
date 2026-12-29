@@ -17,6 +17,10 @@ const WHOLE_MAX: usize = 4;
 const SNR_UNKNOWN_DB: f64 = -6.0;
 /// What follows a burst's last block (the postamble: half of Step::head_s) when its modem is not of the ladder.
 const TAIL_S: f64 = 1.5;
+/// No header of a long start is told before this, from its start.
+const LONG_START_S: f64 = 1.0;
+/// In hand after an end counted from a short start.
+const TOLD_S: f64 = 0.1;
 /// A postamble this long after the end its burst had said is another burst's.
 const TAIL_LATE_S: f64 = 2.0;
 /// A start seen early (Event::Hint) keeps us silent, but not longer than this: it can be nothing, and fsk256's block is 36 s.
@@ -138,6 +142,11 @@ impl Ear {
                         // (by where the block lay, not by when it was told: the robust QPSK's 0.6 s after its end, fsk16's 0.1)
                         else if mfsk && left > 0.0 { *start as f64 / SR + block_s + left + 0.6 + late_s(st.kind()) }
                         else if mfsk { now }
+                        // (the short start is told sooner than the long one ends: by where it lay, for it is told 0.4 s late, a half of a
+                        // short text's sound)
+                        else if crate::receiver::starts_short(&h.modem) && now - (*start as f64) / SR < LONG_START_S {
+                            *start as f64 / SR + 2.0 * crate::receiver::sync_samples(crate::receiver::header_kind(&h.modem)) as f64 / SR + left + TOLD_S
+                        }
                         else { now + left + step.map_or(TAIL_S, |s| s.head_s / 2.0) };
                     st.busy(self.end);
                     // (an M-FSK block that says it is the last: over too, sooner than the one before it promised)
@@ -660,7 +669,7 @@ mod tests {
         assert_eq!(b.hear(&burst(16, 8, 1)), [Do::Tell(Tell::Received(id))]);
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));
         // its receipt was lost: the partner asks, or sends again; told once
-        assert_eq!(b.hear(&frame(Frame::Ask { session: 5, id, silent: 0 })), []);
+        assert_eq!(b.hear(&frame(Frame::Ask { session: 5, id, silent: 12 })), []);
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));
         assert_eq!(b.hear(&burst(24, 8, 2)), []);
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));

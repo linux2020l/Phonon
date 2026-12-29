@@ -139,8 +139,9 @@ class ModemFoldersTest {
             // hidden ones leave the switch; one alone needs none
             val one = t.rows(room(Settings(hidden = setOf("air-qpsk", "room-move-qpsk", "room-qpsk")))).first { it.modem.id == "room-firm-qpsk" }
             assertTrue(one.modes.isEmpty())
-            val close = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:close" }).single { it.modes.isNotEmpty() }
-            assertEquals(listOf("air-16qam", "room-move-16qam"), close.modes.map { it.first })
+            val close = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:close" }).filter { it.modes.isNotEmpty() }
+            assertEquals(listOf(listOf("air-4096qam", "extreme-4096qam"), listOf("air-16qam", "room-move-16qam")), close.map { x -> x.modes.map { it.first } })
+            assertEquals("air-4096qam", close[0].modem.id, "an extreme one is only picked by hand")
             // ultrasound: the long symbol for the echo, the short one for movement; the denser ones have one kind
             val ultra = t.rows(t.folders("digital", Settings())!!.first { it.key == "ch:ultra" })
             assertEquals(listOf("16qam", "qpsk", "bpsk").map { listOf("ultra-room-$it", "ultra-$it") }, ultra.filter { it.modes.isNotEmpty() }.map { x -> x.modes.map { it.first } })
@@ -184,8 +185,8 @@ class ModemFoldersTest {
         assertEquals("Ultra", name(mod, "mod:QPSK", "ultra-room-qpsk"))
         assertEquals("Ultra", name(mod, "mod:64QAM", "ultra-room-64qam"))
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
-        assertEquals(listOf("16384QAM eXtreme", "4096QAM eXtreme", "4096QAM"), listOf("extreme-16384qam", "extreme-4096qam", "air-4096qam").map { name(ch, "ch:close", it) })
-        assertEquals("eXtreme", name(mod, "mod:4096QAM", "extreme-4096qam"))
+        assertEquals(listOf("16384QAM eXtreme", "4096QAM · eXtreme", "4096QAM"), listOf("extreme-16384qam", "extreme-4096qam", "air-4096qam").map { name(ch, "ch:close", it) })
+        assertEquals("Air · eXtreme", name(mod, "mod:4096QAM", "extreme-4096qam"))
         assertEquals("Room · Echo", name(mod, "mod:QPSK", "room-qpsk"))
         assertEquals("Room", name(mod, "mod:QPSK", "air-qpsk"))
         assertEquals("Air", name(mod, "mod:64QAM", "air-64qam"))

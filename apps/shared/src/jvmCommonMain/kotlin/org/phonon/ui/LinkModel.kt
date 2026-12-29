@@ -664,6 +664,7 @@ object LinkModel {
     private fun news(r: CoreReceiver, e: RxEvent.LinkNews) {
         AppLog.event("link: ${e.what}")                  // (no name: it may be personal)
         if (e.what == "received") return received(r, e)
+        if (e.what == "again") return RxModel.post { again(e) }
         RxModel.post {
             when (e.what) {
                 "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null))
@@ -777,6 +778,18 @@ object LinkModel {
                 Notices.received(Notices.Got("Message", e.name, true, null))
             }
         }
+    }
+
+    /** The partner sent once more what is whole here: it stands at its new place too, as on the partner's side (the author, 2026-12-29).
+     *  The file twice: each line can be taken away with its own. */
+    private fun again(e: RxEvent.LinkNews) {
+        val t = talk ?: Talks.with(e.name.ifEmpty { "?" }).also { talk = it }
+        val l = t.lines.lastOrNull { !it.mine && it.id == e.id && it.state == "" && it.kind in setOf("picture", "file") }
+            // (it came without the link, or is out of the list)
+            ?: return note(trf("%s sent once more what is here already", t.name))
+        val n = add(t, l.kind, l.text, l.copy(file = "", re = 0, edited = false))
+        val f = File(l.file)
+        if (l.file.isNotEmpty()) keep(t, n) { f.copyTo(StorageModel.freeFile(f.parentFile, f.name)) to null }
     }
 
     /** Line [n] answers the message that [w] names. */
