@@ -62,6 +62,24 @@ class VideoTest : RxRig() {
         assertNull(VideoModel.view)
     }
 
+    /** The first frame, before it is made and after; a look has its own size, and the file stays within the modem's rate. */
+    @Test
+    fun firstFrameAndLooks() {
+        val noise = java.util.Random(7)
+        val sizes = listOf("usual", "sharp", "smooth").map { look ->
+            assertNotNull(MovieMaker.make(clip, "air-16qam", look) { true }).let { listOf(it.width, it.height, it.fps) }
+        }
+        assertEquals(listOf(listOf(192, 108, 8), listOf(256, 144, 5), listOf(160, 90, 12)), sizes)
+        Core.str("video_begin", 160, 90, 10, 40_000)
+        repeat(60) { Core.strWith("video_push", arrayOf(ByteArray(160 * 90 * 3).also(noise::nextBytes))) }
+        val ivf = Core.bytes("video_finish")
+        assertTrue(ivf.size in 20_000..30_100 + 1000, "${ivf.size}")
+        assertEquals(160 to 90, assertNotNull(MovieMaker.first(ivf, "a.ivf")).let { it.width to it.height })
+        val p = assertNotNull(MovieMaker.first(clip.readBytes(), "clip.mp4", 320))
+        assertTrue(p.width == 320 && p.height == 180 && (p.argb[0] shr 16 and 255) > 150, "%x".format(p.argb[0]))
+        assertFails { MovieMaker.first("no video".toByteArray(), "x.mp4") }
+    }
+
     /** Every field of the core's answer has its place here, and the start can be shown long before the end. */
     @Test
     fun theStartIsReadyBeforeTheEnd() {

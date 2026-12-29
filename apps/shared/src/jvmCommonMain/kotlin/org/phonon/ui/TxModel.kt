@@ -109,36 +109,44 @@ object TxModel {
     var movieNote by mutableStateOf("")
 
     /** The chosen file is a video that can be made small enough to play while it arrives. */
-    fun canMakeMovie(): Boolean = file != null && org.phonon.app.MovieMaker.isMovie(fileName)
+    fun canMakeMovie(): Boolean = file != null && (org.phonon.app.MovieMaker.isMovie(fileName) || movie != null)
+
+    /** The video made last, while it is the chosen file: what it was made from, for which modem and look. */
+    private class MadeMovie(val ivf: ByteArray, val from: ByteArray, val name: String, val modem: String, val look: String)
+    private var made by mutableStateOf<MadeMovie?>(null)
+    private val movie get() = made?.takeIf { it.ivf === file }
+    /** What the video's bits go to: "usual", "sharp", "smooth" (MovieMaker). */
+    var movieLook by mutableStateOf("usual")
+    /** The chosen file is a video made for just this modem and look. */
+    fun movieIsMade(): Boolean = movie?.let { it.modem == modem && it.look == movieLook } == true
 
     /** The chosen video made small for the chosen modem, in the file's place (off the UI thread; another file chosen stops it). */
     fun makeMovie() {
-        val from = file ?: return
+        val chosen = file ?: return
         if (movieDone != null) return
-        val (name, modem) = fileName to modem
+        val (from, name) = movie?.let { it.from to it.name } ?: (chosen to fileName)
+        val (modem, look) = modem to movieLook
         movieDone = 0f
         movieNote = ""
         kotlin.concurrent.thread(name = "movie", isDaemon = true) {
-            val tmp = java.io.File(org.phonon.app.appDataDir(), "tmp/movie.${name.substringAfterLast('.').lowercase()}")
             val r = runCatching {
-                tmp.parentFile.mkdirs()
-                tmp.writeBytes(from)
                 var said = 0
-                org.phonon.app.MovieMaker.make(tmp, modem) { p ->
+                org.phonon.app.MovieMaker.withFile(from, name) { f -> org.phonon.app.MovieMaker.make(f, modem, look) { p ->
                     if ((p * 100).toInt() > said) { said = (p * 100).toInt(); post { if (movieDone != null) movieDone = p.toFloat().coerceAtMost(1f) } }
-                    file === from
-                }
+                    file === chosen
+                } }
             }
-            tmp.delete()
             post {
                 movieDone = null
-                if (file !== from) return@post
+                if (file !== chosen) return@post
                 r.onSuccess { m ->
                     if (m == null) return@onSuccess
                     file = m.ivf
+                    made = MadeMovie(m.ivf, from, name, modem, look)
                     fileName = name.substringBeforeLast('.') + org.phonon.app.MovieMaker.EXTENSION
                     movieNote = trf("%d×%d, %d frames a second, %.0f s, no sound: plays while it arrives", m.width, m.height, m.fps, m.seconds) +
-                        if (m.cut) " · " + trf("only the first %.0f s", m.seconds) else ""
+                        (if (m.cut) " · " + trf("only the first %.0f s", m.seconds) else "") +
+                        (if (m.slow) " · " + tr("this modem is slower: the video will wait for the sound") else "")
                 }.onFailure { org.phonon.app.AppLog.error("video", it); movieNote = trf("Cannot read this video: %s", it.message ?: it.toString()) }
             }
         }

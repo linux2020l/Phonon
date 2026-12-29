@@ -287,9 +287,10 @@ impl Session {
                 js(&serde_json::json!({ "mark": what, "re": re, "own": own, "text": words }))
             }
             "size_presets" => js(&pictures::size_presets()),
-            // a video to send as a file (core video.rs): video_shape(width, height, bit/s) -> [width, height, frames a second];
+            // a video to send as a file (core video.rs): video_shape(width, height, bit/s, "usual" / "sharp" / "smooth") -> [width, height, frames a second];
             // video_begin(width, height, frames a second, bit/s), video_push(; blobs = [RGB]), video_finish() -> the .ivf file
-            "video_shape" => js(&ic::video::shape(a.field::<u16>(0)?.into(), a.field::<u16>(1)?.into(), a.f64(2)?)),
+            "video_shape" => js(&ic::video::shape(a.field::<u16>(0)?.into(), a.field::<u16>(1)?.into(), a.f64(2)?,
+                                                   ic::video::Look::named(&a.str(3)?).ok_or("usual, sharp or smooth")?)),
             "video_begin" => {
                 let e = ic::video::Encoder::new(a.field(0)?, a.field(1)?, a.field(2)?, a.field(3)?)?;
                 *self.film.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
@@ -302,6 +303,14 @@ impl Session {
             "video_finish" => {
                 let e = self.film.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("no video is begun")?;
                 Out::Bytes(e.finish()?)
+            }
+            // the first frame of a whole .ivf file, as a receiver's "video_next" gives it
+            "video_first" => {
+                let data = blob("the video's bytes are missing")?.clone();
+                let known = vec![true; data.len()];
+                let mut p = ic::video::Player::default();
+                p.update(data, known);
+                Out::Bytes(crate::receiver::next_frame(&mut p))
             }
             _ => return self.transmit(&self.tx, name, a, blobs),
         })

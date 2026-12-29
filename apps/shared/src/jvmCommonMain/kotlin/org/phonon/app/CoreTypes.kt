@@ -587,4 +587,17 @@ data class VideoView(val content: Long, val width: Int, val height: Int, val sec
                      @SerialName("ready_s") val readyS: Double, val whole: Boolean)
 
 /** One frame of it and its time. */
-class VideoFrame(val atS: Double, val pixels: Pixels)
+class VideoFrame(val atS: Double, val pixels: Pixels) {
+    companion object {
+        /** The core's bytes: time (ms), width, height, RGB; none: null. */
+        internal fun of(b: ByteArray): VideoFrame? {
+            if (b.isEmpty()) return null
+            val head = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val at = head.int / 1000.0
+            val p = Pixels(head.short.toInt() and 0xffff, head.short.toInt() and 0xffff)
+            for (i in p.argb.indices) p.argb[i] = (255 shl 24) or ((b[8 + 3 * i].toInt() and 255) shl 16) or
+                ((b[9 + 3 * i].toInt() and 255) shl 8) or (b[10 + 3 * i].toInt() and 255)
+            return VideoFrame(at, p)
+        }
+    }
+}

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -191,12 +192,38 @@ fun PicTag(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? =
         modifier = m.padding(horizontal = if (onClick != null) 10.dp else 5.dp, vertical = if (onClick != null) 6.dp else 2.dp))
 }
 
-/** A video chosen as the file: made small, it plays at the receiver while it still arrives. */
+/** A video chosen as the file: made small for the chosen modem, it plays at the receiver while it still arrives. Its first
+ *  frame below. */
 @Composable
 internal fun MovieChoice() {
     val t = TxModel
     val p = t.movieDone
+    val ivf = t.file?.takeIf { org.phonon.app.MovieMaker.isMade(t.fileName) }
+    if (t.canMakeMovie()) Segmented(null, listOf("usual" to tr("Balanced"), "sharp" to tr("Sharper"), "smooth" to tr("Smoother")), t.movieLook) {
+        if (p == null) t.movieLook = it
+    }
     if (p != null) Text(trf("Making the video: %d %%", (p * 100).toInt()), fontSize = 13.sp)
-    else if (t.canMakeMovie()) AppOutlinedButton(onClick = { t.makeMovie() }) { Text(tr("Make a small video that plays while it arrives")) }
+    else if (t.canMakeMovie() && !t.movieIsMade()) AppOutlinedButton(onClick = { t.makeMovie() }) {
+        Text(if (ivf == null) tr("Make a small video that plays while it arrives") else trf("Make it again for %s", t.modem))
+    }
     if (t.movieNote.isNotEmpty()) Text(t.movieNote, fontSize = 13.sp)
+    val first = firstFrame() ?: return
+    androidx.compose.foundation.Image(first, null, Modifier.heightIn(max = 260.dp).aspectRatio(first.width.toFloat() / first.height),
+        contentScale = androidx.compose.ui.layout.ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
+}
+
+/** The first frame of the video that is the chosen file, as it is now: the large one, then the small one made of it. */
+@Composable
+private fun firstFrame(): androidx.compose.ui.graphics.ImageBitmap? {
+    val maker = org.phonon.app.MovieMaker
+    val file = TxModel.file?.takeIf { maker.isMovie(TxModel.fileName) || maker.isMade(TxModel.fileName) }
+    var shown by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    androidx.compose.runtime.LaunchedEffect(file) {
+        val name = TxModel.fileName
+        // (a video it cannot read says so when it is to be made)
+        shown = file?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { maker.first(it, name) }.onFailure { e -> org.phonon.app.AppLog.event("video: ${e.message}") }.getOrNull()
+        } }?.let(org.phonon.app.PlatformImages::imageBitmap)
+    }
+    return shown
 }

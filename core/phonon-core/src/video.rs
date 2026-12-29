@@ -1,19 +1,16 @@
 //! Video without sound (DECISIONS E15): AV1 in an IVF file (the plain container VLC opens), sent as any file (PROTOCOL 11.1,
 //! 11.5) and shown while it arrives. Nothing new on air.
 //!
-//! [`Encoder`]: rav1e, stretches of [`KEY_SECONDS`], each by itself. [`Player`]: frames one after another out of a file that is still
+//! [`Encoder`]: rav1e, stretches of 2 s (4 at a low rate), each by itself. [`Player`]: frames one after another out of a file that is still
 //! arriving, with holes where codewords were lost: a hole costs the picture up to the next key frame, no more.
 
 use rav1e::prelude::*;
 
 pub const EXTENSION: &str = ".ivf";
-pub const KEY_SECONDS: f64 = 2.0;
 /// The most pixels a frame may claim (a size from the air).
 pub const MAX_PIXELS: usize = 1 << 20;
 /// A longer video is only saved, not shown while it arrives.
 pub const MAX_BYTES: usize = 16 << 20;
-/// rav1e's preset: 0 the slowest, 10 the fastest.
-const SPEED: u8 = 7;
 const HEAD: usize = 32;
 const FRAME_HEAD: usize = 12;
 const MAX_FRAME: usize = 1 << 20;
@@ -25,14 +22,26 @@ pub fn is_video(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(EXTENSION)
 }
 
+/// What a video's bits go to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Look { Usual, Sharp, Smooth }
+
+impl Look {
+    pub fn named(name: &str) -> Option<Look> {
+        match name { "usual" => Some(Look::Usual), "sharp" => Some(Look::Sharp), "smooth" => Some(Look::Smooth), _ => None }
+    }
+}
+
 /// (width, height, frames a second) for a picture of `w` x `h` at `bitrate` bits/s: even sides, never larger than the source.
-pub fn shape(w: usize, h: usize, bitrate: f64) -> (usize, usize, u32) {
-    let (pixels, fps) = match bitrate {
-        b if b >= 150e3 => (426 * 240, 15),
-        b if b >= 80e3 => (320 * 180, 15),
-        b if b >= 40e3 => (256 * 144, 12),
-        _ => (192 * 108, 8),
+pub fn shape(w: usize, h: usize, bitrate: f64, look: Look) -> (usize, usize, u32) {
+    let (usual, sharp, smooth) = match bitrate {
+        b if b >= 80e3 => ((320, 15), (426, 15), (320, 30)),
+        b if b >= 40e3 => ((256, 12), (320, 10), (256, 20)),
+        b if b >= 16e3 => ((192, 8), (256, 5), (160, 12)),
+        _ => ((160, 5), (192, 4), (128, 8)),
     };
+    let (width, fps) = match look { Look::Usual => usual, Look::Sharp => sharp, Look::Smooth => smooth };
+    let pixels = width * width * 9 / 16;
     let s = (pixels as f64 / (w * h).max(1) as f64).sqrt().min(1.0);
     let even = |v: usize| (((v as f64 * s / 2.0).round() as usize) * 2).max(16);
     (even(w), even(h), fps)
@@ -41,9 +50,9 @@ pub fn shape(w: usize, h: usize, bitrate: f64) -> (usize, usize, u32) {
 /// One frame's Y, U, V rows.
 type Yuv = [Vec<u8>; 3];
 
-/// Encodes the frames as they are pushed: every stretch of [`KEY_SECONDS`] by itself, on a thread of its own, at the finest
-/// quantizer that fits its share of the rate. So a changing scene never makes one second heavier than the sound can carry,
-/// and a stretch needs nothing of the one before it.
+/// Encodes the frames as they are pushed, a stretch after a stretch, at the rate the sound carries: up to any moment never
+/// more bytes than it has brought by then, and what a quiet stretch leaves goes to the ones after it. A stretch needs
+/// nothing of the one before it.
 pub struct Encoder {
     w: usize,
     h: usize,
@@ -53,23 +62,37 @@ pub struct Encoder {
     frames: u32,
     /// the stretch being filled
     now: Vec<Yuv>,
-    /// the stretches being encoded, in order
-    work: std::collections::VecDeque<std::thread::JoinHandle<Result<Vec<u8>, String>>>,
+    /// the one being encoded, on a thread of its own
+    work: Option<std::thread::JoinHandle<Result<(Vec<u8>, i32), String>>>,
+    /// bytes the stretches before have left
+    saved: f64,
+    /// what the one being encoded may take of its own time
+    share: f64,
+    /// the last one's quantizer
+    q: i32,
     out: Vec<u8>,
 }
 
 /// The quantizer's ends (AV1: 0..=255): finer than the first is not seen on so small a picture.
 const QUANTIZERS: (i32, i32) = (50, 255);
-/// How many times a stretch is encoded at most to find its quantizer.
-const TRIES: usize = 4;
+/// The quantizers tried at once, around the last stretch's; how many times at most; the part of the bytes that is enough to
+/// stop at (the rest is not lost: the next stretch gets it).
+const TRIED: [i32; 5] = [-20, -9, 0, 9, 20];
+const ROUNDS: usize = 3;
+const ENOUGH: f64 = 0.85;
+/// The most seconds of the rate that may be left for later.
+const SAVED_S: f64 = 6.0;
 
 impl Encoder {
     pub fn new(w: usize, h: usize, fps: u32, bitrate: u32) -> Result<Encoder, String> {
         if w < 16 || h < 16 || w % 2 != 0 || h % 2 != 0 || w * h > MAX_PIXELS || !(1..=60).contains(&fps) || bitrate < 1000 {
             return Err(format!("a video of {w}x{h} at {fps} frames/s, {bitrate} bit/s cannot be encoded"));
         }
-        Ok(Encoder { w, h, fps, rate: bitrate as f64 / 8.0, frames: 0, now: vec![], work: Default::default(), out: vec![] })
+        Ok(Encoder { w, h, fps, rate: bitrate as f64 / 8.0, frames: 0, now: vec![], work: None, saved: 0.0, share: 0.0, q: 130, out: vec![] })
     }
+
+    /// A key frame costs as much as seconds of what follows it: at a low rate it comes less often, and a hole costs more.
+    fn stretch_s(&self) -> f64 { if self.rate < 5000.0 { 4.0 } else { 2.0 } }
 
     /// The next frame, RGB row after row.
     pub fn push(&mut self, rgb: &[u8]) -> Result<(), String> {
@@ -99,26 +122,29 @@ impl Encoder {
         }
         self.now.push([y, u, v]);
         self.frames += 1;
-        if self.now.len() >= (KEY_SECONDS * self.fps as f64) as usize { self.start() } else { Ok(()) }
+        if self.now.len() >= (self.stretch_s() * self.fps as f64) as usize { self.start() } else { Ok(()) }
     }
 
-    /// The filled stretch to a thread; as many at once as there are cores.
+    /// The filled stretch to a thread, once the one before it is done: it says what is left for this one.
     fn start(&mut self) -> Result<(), String> {
+        self.collect()?;
         let frames = std::mem::take(&mut self.now);
         if frames.is_empty() { return Ok(()); }
-        while self.work.len() >= std::thread::available_parallelism().map_or(2, |n| n.get()) {
-            self.collect()?;
-        }
-        let (w, h, fps, first) = (self.w, self.h, self.fps, self.frames as usize - frames.len());
-        let most = (self.rate * frames.len() as f64 / fps as f64) as usize;
-        let job = move || stretch(&frames, w, h, fps, first as u64, most);
-        self.work.push_back(std::thread::Builder::new().name("video".into()).spawn(job).map_err(|e| e.to_string())?);
+        let (w, h, fps, first, q) = (self.w, self.h, self.fps, self.frames as usize - frames.len(), self.q);
+        self.share = self.rate * frames.len() as f64 / fps as f64;
+        // (half of what is left: the next stretch may need it more)
+        let most = (self.share + self.saved / 2.0) as usize;
+        let job = move || stretch(&frames, w, h, fps, first as u64, most, q);
+        self.work = Some(std::thread::Builder::new().name("video".into()).spawn(job).map_err(|e| e.to_string())?);
         Ok(())
     }
 
     fn collect(&mut self) -> Result<(), String> {
-        if let Some(j) = self.work.pop_front() {
-            self.out.extend(j.join().map_err(|_| "the video encoder failed".to_string())??);
+        if let Some(j) = self.work.take() {
+            let (bytes, q) = j.join().map_err(|_| "the video encoder failed".to_string())??;
+            self.saved = (self.saved + self.share - bytes.len() as f64).min(self.rate * SAVED_S);
+            self.q = q;
+            self.out.extend(bytes);
         }
         Ok(())
     }
@@ -126,7 +152,7 @@ impl Encoder {
     /// The whole file.
     pub fn finish(mut self) -> Result<Vec<u8>, String> {
         self.start()?;
-        while !self.work.is_empty() { self.collect()?; }
+        self.collect()?;
         let mut f = b"DKIF\0\0\x20\0AV01".to_vec();
         f.extend((self.w as u16).to_le_bytes());
         f.extend((self.h as u16).to_le_bytes());
@@ -138,31 +164,52 @@ impl Encoder {
     }
 }
 
-/// The frames of one stretch, encoded into at most `most` bytes if the coarsest quantizer allows.
-fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, most: usize) -> Result<Vec<u8>, String> {
+/// The frames of one stretch and their quantizer: the finest found that takes at most `most` bytes (the coarsest one if none
+/// does). `q`: where to look first.
+fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, most: usize, q: i32) -> Result<(Vec<u8>, i32), String> {
     let (mut lo, mut hi) = QUANTIZERS;      // the answer lies between
-    let mut best: Option<Vec<u8>> = None;
-    let mut q = 130;
-    for _ in 0..TRIES {
-        let x = coded(frames, w, h, fps, first, q)?;
-        let fits = x.len() <= most;
-        // (the size halves about every 40 steps)
-        let step = (40.0 * (x.len() as f64 / most.max(1) as f64).log2()).round() as i32;
-        if fits { hi = q - 1 } else { lo = q + 1 }
-        let done = fits && (step > -3 || hi < lo);
-        if fits || best.as_ref().is_none_or(|b| b.len() > most && x.len() < b.len()) { best = Some(x); }
-        if done || hi < lo { break; }
-        q = (q + step + i32::from(!fits)).clamp(lo, hi);
+    let mut best: Option<(Vec<u8>, i32)> = None;
+    let mut tries = TRIED.map(|d| q + d);
+    for _ in 0..ROUNDS {
+        let mut now: Vec<i32> = tries.iter().map(|t| (*t).clamp(lo, hi)).collect();
+        now.dedup();
+        let done: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = now.iter().map(|&q| s.spawn(move || coded(frames, w, h, fps, first, q))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("the video encoder failed".into()))).collect()
+        });
+        // (what is nearest to `most` says where to look next: the size halves about every 40 steps)
+        let (mut near, mut next) = (f64::MAX, q);
+        for (x, &q) in done.into_iter().zip(&now) {
+            let x = x?;
+            let off = 40.0 * (x.len() as f64 / most.max(1) as f64).log2();
+            if off.abs() < near { (near, next) = (off.abs(), q + off.round() as i32); }
+            if x.len() <= most {
+                hi = hi.min(q - 1);
+                if best.as_ref().is_none_or(|b| q < b.1) { best = Some((x, q)); }
+            } else {
+                lo = lo.max(q + 1);
+            }
+        }
+        if hi < lo || best.as_ref().is_some_and(|b| b.0.len() as f64 >= ENOUGH * most as f64) { break; }
+        // (between two ends close together: evenly, for the size may jump where the estimate does not see it)
+        tries = if hi - lo > 40 { TRIED.map(|d| next + d / 2) } else { [1, 2, 3, 4, 5].map(|k| lo + (hi - lo) * k / 6) };
     }
     match best {
-        Some(b) if b.len() <= most => Ok(b),
-        _ => coded(frames, w, h, fps, first, QUANTIZERS.1),
+        Some(b) => Ok(b),
+        None => Ok((coded(frames, w, h, fps, first, QUANTIZERS.1)?, QUANTIZERS.1)),
     }
+}
+
+/// rav1e's preset (0 the slowest, 10 the fastest) for so many pixels a second: a small one has the time for more,
+/// and at its low rate it is seen.
+fn speed(pixels: usize) -> u8 {
+    // (9 for 7: 1 dB for a third of the time; the rates that carry the larger pictures have 41 dB and more)
+    if pixels > 400_000 { 9 } else { 7 }
 }
 
 /// The frames at one quantizer, each behind its IVF head.
 fn coded(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, q: i32) -> Result<Vec<u8>, String> {
-    let mut c = EncoderConfig::with_speed_preset(SPEED);
+    let mut c = EncoderConfig::with_speed_preset(speed(w * h * fps as usize));
     (c.width, c.height, c.time_base, c.quantizer) = (w, h, Rational::new(1, fps as u64), q as usize);
     (c.chroma_sampling, c.pixel_range) = (ChromaSampling::Cs420, PixelRange::Full);
     c.color_description = Some(ColorDescription { color_primaries: ColorPrimaries::BT709,
@@ -435,6 +482,6 @@ mod tests {
             while p.next().is_some() {}
         }
         assert!(Encoder::new(5000, 5000, 15, 100_000).is_err());
-        assert_eq!([shape(1920, 1080, 120e3), shape(1080, 1920, 120e3), shape(100, 60, 120e3)], [(320, 180, 15), (180, 320, 15), (100, 60, 15)]);
+        assert_eq!([shape(1920, 1080, 120e3, Look::Usual), shape(1080, 1920, 120e3, Look::Usual), shape(100, 60, 120e3, Look::Usual)], [(320, 180, 15), (180, 320, 15), (100, 60, 15)]);
     }
 }

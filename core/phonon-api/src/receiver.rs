@@ -384,6 +384,15 @@ pub struct VideoView {
     pub whole: bool,
 }
 
+/// [`Receiver::video_next`]'s bytes.
+pub(crate) fn next_frame(p: &mut ic::video::Player) -> Vec<u8> {
+    let Some(x) = p.next() else { return vec![] };
+    let mut out = ((x.at_s * 1000.0).round() as u32).to_le_bytes().to_vec();
+    [x.planes.width, x.planes.height].iter().for_each(|&v| out.extend((v as u16).to_le_bytes()));
+    out.extend(x.planes.to_rgb());
+    out
+}
+
 impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
@@ -643,13 +652,7 @@ impl Receiver {
 
     /// The next frame of what [`Self::video`] saw: its time (ms, u32), width and height (u16; all little-endian), then RGB.
     /// Empty: none yet.
-    pub fn video_next(&self) -> Vec<u8> {
-        let Some(x) = self.film.lock().player.next() else { return vec![] };
-        let mut out = ((x.at_s * 1000.0).round() as u32).to_le_bytes().to_vec();
-        [x.planes.width, x.planes.height].iter().for_each(|&v| out.extend((v as u16).to_le_bytes()));
-        out.extend(x.planes.to_rgb());
-        out
-    }
+    pub fn video_next(&self) -> Vec<u8> { next_frame(&mut self.film.lock().player) }
 
     pub fn video_rewind(&self) { self.film.lock().player.rewind(); }
 
