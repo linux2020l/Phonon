@@ -1907,7 +1907,8 @@ a file (a document's author, a photo sent as a file) is not touched.
 **Why**: extreme-16384qam carries ~170 kbit/s live, AV1 needs ~100 for a small picture (a synthetic clip of 20 s: 94 kbit/s, 12.6 s on air, on the screen 3.3 s after the start, no waits). A file needs no new codec number, no header field, no version.
 **Rejected**: rav1e's own rate control over the whole video (620 kbit in the second after a scene change for 110 on average; one thread: 14.5 s of work for 3.3); a codec number of its own (nothing gained); WebP frames (many times the bytes).
 **Price**: rav1e and dav1d were in the app already; `windows` 0.54 (cpal's) for Media Foundation. HDR videos are refused on Android.
-**Open**: live; the phone's time to encode.
+**The phone** (Galaxy S23+, 20 s of 1080p H.264): made in 25 s.
+**Open**: live.
 
 ## F. Analog and neural pictures
 
