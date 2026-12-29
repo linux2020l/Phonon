@@ -163,6 +163,7 @@ How to read:
 | E103 | 12-29 | The short start on other modems; live video | 0.12 s is enough for air-qpsk and denser (5.9 dB, in a room 16.5); live pieces pass where files do |
 | E104 | 12-29 | The short start of air in echoes | one peak is never found with no direct sound; the echoes' energy together finds it; the first block is no worse |
 | E105 | 12-29 | A few words by air-qpsk: how short a block may be | 8 codewords as good as 24 with no echo, up to 3 dB worse in echoes; 4 and 2 lost all in a measured room |
+| E106 | 12-29 | For a new live camera: encoders, pieces, blocks | the phone's own AV1 encoder takes 3 ms a frame and holds 10 kbit/s; pieces with a key frame beat a picture renewed in strips; blocks under 2 s lose in measured rooms |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6609,3 +6610,31 @@ The long start was read 7 of 7 at each. In room 3 air-qpsk brings nothing up to 
 200 letters (8 against 24 codewords a block): none 10 and 10 at 12 dB; dense 2 and 9 at 12 dB; room 1 9 and 10 at 20 dB.
 
 **A session with sound** (`link_audio session`, a room of 0.4 s, 12 of each), 18 letters from the tap to "delivered": frames 6.2 s; air-qpsk 4.9 s at 16 dB and at 22 dB with fades of 3 dB; all 12 delivered in each.
+
+### E106 For a new live camera: encoders, pieces, blocks
+
+2026-12-29, after run 71 (DECISIONS E16). One synthetic scene (a photograph under a moving view, another one moving over it), 8 frames a second. Nothing of it is in the app.
+
+**The encoders of the test phone** (Snapdragon 8 Gen 2, Android's MediaCodec), 192x112, a key frame each 2 s, constant rate where it is held. PSNR of the luma, dB:
+
+| encoder | 10 kbit/s | 25 | 50 | 70 | ms a frame |
+|---|---|---|---|---|---|
+| the system's AV1, software (`c2.android.av1.encoder`) | 27.1 | 31.3 | 34.8 | 37.0 | 2.3-4.1 |
+| H.265 of the chip (its "variable" mode) | 26.9 | 31.9 | 35.5 | 37.3 | 3-6 |
+| VP9, software | 26.3 | 31.0 | 34.8 | 36.7 | 3-4 |
+| H.264, software | 27.6 at 14.4 sent | 30.2 | 33.8 | 35.6 | 4-5 |
+
+H.264 of the chip fails: nothing under 128 rows. So AV1 is not too heavy: ours was, which encoded each piece several times to hit its size. Heat over minutes was not measured.
+
+**Pieces or strips** (x264 as a stand-in, 192x108, 22 kbit/s), mean PSNR with 0 / 3 / 14 % of 0.4 s blocks lost: pieces of 1 s 27.0 / 26.4 / 24.7, of 2 s 28.9 / 27.6 / 24.4, of 4 s 30.2 / 27.3 / 21.5; a picture renewed in strips over 2 s 26.2 / 24.7 / 20.9.
+
+**Short blocks in echoes**, the phone at rest, 8 s of codewords, 2 of each; % whole. Dense: 15 ms with no direct sound; rooms 1 and 2 measured:
+
+| modem | block | dense, near its threshold | rooms, the highest SNR |
+|---|---|---|---|
+| air-qpsk | 0.82 / 1.02 / 2.05 s | 94 / 95 / 100 (15 dB) | 50 / 66 / 99 (20 dB) |
+| air-16qam | 0.82 / 1.23 / 2.25 | 52 / 58 / 50 (22) | 46 / 48 / 50 (27) |
+| air-64qam | 0.82 / 1.02 / 2.05 | 57 / 63 / 74 (28) | 14 / 29 / 48 (33) |
+| air-256qam | 0.82 / 1.23 / 1.44 | 18 / 35 / 25 (31) | 0 / 6 / 17 (40) |
+
+**In a hand** (`hand_in_a_room`, 27 dB, swings of 1 and 3 cm, blocks of ~0.8 s): air-qpsk 100 and 99 %, room-move-16qam 95 and 62, air-16qam 81 and 1, air-64qam 0.

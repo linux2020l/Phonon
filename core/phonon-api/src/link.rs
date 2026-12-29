@@ -285,6 +285,8 @@ impl LinkApp {
         if let Some(h) = self.ear.heard.take() {
             // (one that was here already is told of no more)
             if h.lack.is_some_and(|l| l.missing == 0) && self.incoming == Some(h.id) { self.incoming = None; }
+            // (a burst of one M-FSK block is told with its end: the object is begun all the same, before what is said next. Run 72)
+            if h.lack.is_some_and(|l| l.missing > 0) { self.incoming = Some(h.id); }
             let left = h.lack.map_or("nothing of it".to_string(), |l| if l.missing == 0 { "whole".into() } else { format!("missing {} of {} B", l.missing, l.symbol) });
             self.log.push((now, format!("heard a burst of {:04x}: {left}; {} of {} codewords; on a frame's scale {}", h.id, h.blocks.came, h.blocks.of, snr_words(&h.blocks.snrs))));
         }
@@ -713,6 +715,8 @@ mod tests {
         /// tenths of a second of its next burst that nobody hears
         spoilt: std::ops::Range<usize>,
         played: usize,
+        /// how loud the other one hears it
+        gain: f64,
         log: Vec<String>,
     }
 
@@ -720,7 +724,7 @@ mod tests {
     fn app(name: &str, hand: bool) -> App {
         let rx = Home::new().receiver();
         rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false }).unwrap();
-        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, log: vec![] }
+        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, gain: 0.3, log: vec![] }
     }
 
     /// What the two hear of each other, 0.1 s at a time, until `done` or `most` seconds.
@@ -744,9 +748,10 @@ mod tests {
                 }
                 x
             }).collect();
+            let gain = [apps[1].gain, apps[0].gain];
             for (i, a) in apps.iter_mut().enumerate() {
                 // (its own sound is loud in its own microphone)
-                let x: Vec<f64> = (0..STEP).map(|k| (0.3 * sound[1 - i][k] + sound[i][k]).clamp(-1.0, 1.0) + 0.02 * r.normal()).collect();
+                let x: Vec<f64> = (0..STEP).map(|k| (gain[i] * sound[1 - i][k] + sound[i][k]).clamp(-1.0, 1.0) + 0.02 * r.normal()).collect();
                 a.rx.feed(&x);
                 let mut events = vec![];
                 let rx = a.rx.clone();
@@ -940,6 +945,27 @@ mod tests {
         assert_eq!(two[0].texts, long);
         assert_eq!(numbers(&two[1], "delivered"), numbers(&two[0], "received"));
         assert_eq!(sent(&two[1]).len(), 1, "{:?}", sent(&two[1]));
+    }
+
+    /// The first burst of a picture is one M-FSK block, told only with its end: the picture is on its way all the same when the
+    /// text after it comes (run 72: the text stood before it in the talk).
+    #[test]
+    fn a_text_after_a_slow_beginning() {
+        let mut two = [app("a", true), app("b", true)];
+        let mut r = Rng::new(10);
+        for a in &mut two { a.gain = 0.008; }
+        two[0].rx.link_call("b", link::KIND_AIR).unwrap();
+        talk(&mut two, &mut r, 60.0, |a| told(&a[1]).contains(&"ringing"));
+        two[1].rx.link_answer().unwrap();
+        talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"linked") && told(&a[1]).contains(&"linked"));
+        let bytes: Vec<u8> = (0..14_000).map(|_| (r.uniform() * 256.0) as u8).collect();
+        two[0].tx.encode_file(&bytes, "big.bin", false, "room-qpsk", false).unwrap();
+        let id = two[0].rx.link_content(&two[0].tx, "big", "", false).unwrap().items[0].id;
+        talk(&mut two, &mut r, 10.0, |a| a[0].playing);
+        assert_eq!(two[0].rx.link_view().unwrap().items[0].modem, "room-fsk64", "the test needs the slow one");
+        two[0].rx.link_text("після").unwrap();
+        talk(&mut two, &mut r, 90.0, |a| !a[1].texts.is_empty());
+        assert_eq!((two[1].texts.len(), two[1].seen.first().map(|i| i.id)), (1, Some(id)));
     }
 
     /// While a picture comes: a text of its receiver goes at the next receipt, not after the picture; its sender sees which

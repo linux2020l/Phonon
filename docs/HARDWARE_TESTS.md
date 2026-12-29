@@ -352,6 +352,16 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 72 (2026-12-29 21:08-21:43): texts by air-qpsk live, the PC's camera (TX-44 / RX-79 / LINK-4.3)
+
+The phone and the laptop. Recordings: out/hwtest/run72.
+
+1. **The link, 11 minutes**: every message came at the first try. 12 texts by air-qpsk, 79-3697 B, 17.2-25.8 dB: no codeword lost; ~5.5 s from the send to "delivered" for one block, 3697 B 8.8 s. A file and a picture by air-16qam: 144 and 240 codewords, none lost, the picture from the room's far side with people talking.
+2. **A slow beginning**: one frame heard at 3.2 dB (those before it 7.2 and 6.5, those after 14.3 and 10) made the first burst of a picture go by room-fsk64: 17.8 s for one packet of 129. Open (ROADMAP 1).
+3. **The order**: a text sent after that burst stood before the picture in the receiver's talk. That burst is told only with its end, so the picture was not "coming" yet. Fixed, `a_text_after_a_slow_beginning`.
+4. **The PC's camera** works. To the phone: narrow-16qam 3 of 3 blocks whole; extreme-4096qam 7 of 10; extreme-16384qam 0 of 6.
+5. The author: the new start is very good; the longest texts might go faster than air-qpsk (open).
+
 ### Run 71 (2026-12-29 19:26-19:45): the short start across a room, the link, the live camera (TX-44 / RX-79 / LINK-4.2)
 
 The laptop and the phone. Recordings: out/hwtest/run71.
