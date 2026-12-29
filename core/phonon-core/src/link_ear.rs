@@ -23,6 +23,12 @@ const LONG_START_S: f64 = 1.0;
 const TOLD_S: f64 = 0.1;
 /// A postamble this long after the end its burst had said is another burst's.
 const TAIL_LATE_S: f64 = 2.0;
+/// An M-FSK block that does not say how many there are: the next is told a block later, and by so much more at most (run 74: a half of
+/// room-fsk64's block, 9 s, was waited for nothing).
+const NEXT_LATE_S: f64 = 2.0;
+/// After an OFDM burst's last block with packets missing: so long is its end waited for, whose processing can bring them (run 74: "53
+/// missing", a second later whole, and the second receipt sounded over 20 s of packets nobody needed).
+const DONE_LATE_S: f64 = 1.0;
 /// A start seen early (Event::Hint) keeps us silent, but not longer than this: it can be nothing, and fsk256's block is 36 s.
 const HINT_MAX_S: f64 = 6.0;
 
@@ -138,7 +144,7 @@ impl Ear {
                     let same = postamble && self.told == Some(h.image_id) && now <= self.end + TAIL_LATE_S;
                     // (a postamble is told as it ends: that is the end of the burst, whatever its first header promised)
                     self.end = if postamble { now }
-                        else if mfsk && last < 0 { now + 1.5 * block_s }
+                        else if mfsk && last < 0 { now + block_s + (0.5 * block_s).min(NEXT_LATE_S) }
                         // (by where the block lay, not by when it was told: the robust QPSK's 0.6 s after its end, fsk16's 0.1)
                         else if mfsk && left > 0.0 { *start as f64 / SR + block_s + left + 0.6 + late_s(st.kind()) }
                         else if mfsk { now }
@@ -216,6 +222,7 @@ impl Ear {
                 // all its packets are there and the object is not told yet: it comes with the end of the transmission; and
                 // if it does not come then, what was put together is not what was sent
                 Some(l) if l.missing == 0 && !self.closed => return out,
+                Some(_) if !self.closed && now < self.end + DONE_LATE_S && b.blocks.step.and_then(|i| st.ladder().get(i)).is_some_and(|s| !crate::mfsk::is_mfsk(&s.modem)) => return out,
                 Some(l) => Some(Lack { missing: l.missing.max(1), ..l }),
                 None => None,
             }
@@ -342,6 +349,54 @@ mod tests {
             }
         }
         if over.is_finite() { h.st.sent(h.now); }
+    }
+
+    /// Run 74: after the last block "53 missing", the end of the transmission a second later brought the rest, and its receipt sounded over
+    /// packets nobody needed. The end is waited for, not for ever.
+    #[test]
+    fn a_receipt_waits_for_the_end_but_not_long() {
+        let cfg = Config { ladders: ladders(), ways: crate::link::ways(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 30.0, extra: 0.1, margin_db: 2.0 };
+        let told = |modem: &str, end_too: bool| {
+            let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg.clone(), 1), now: 0.0 };
+            let call = Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() };
+            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: 0 })], &b.rx.memory.clone(), &mut b.st);
+            b.st.answer(0.0);
+            let at = b.st.due();
+            b.st.tick(at);
+            b.st.sent(at + 1.4);
+            let step = ladders()[KIND_AIR as usize].iter().find(|s| s.modem == modem).cloned().unwrap();
+            let mut r = crate::channel::Rng::new(3);
+            let noise: Vec<u8> = (0..5 * step.per_block * step.symbol - 60).map(|_| r.next_u64() as u8).collect();
+            let bytes = crate::filedata::wrap(&noise, "a.bin", false, false, false);
+            let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+            let mut p = TxParams::new(&step.modem, Some(&step.fec), None, None).unwrap();
+            (p.end_sound, p.link) = (false, Some(5));
+            let x = TxStream::burst(&[&bytes[..]], &file, CODEC_FILE, &p, &[], 0, 5 * step.per_block, 0).unwrap().collect().unwrap().0;
+            let (mut now, mut closed, mut heard) = (at + 2.0, None, None);
+            let from = now;
+            // (a part of it is silence: packets are missing)
+            let gone = x.len() / 3..x.len() / 2;
+            let x: Vec<f64> = x.iter().enumerate().map(|(i, v)| if gone.contains(&i) { 0.0 } else { *v }).collect();
+            for c in [&x[..], &[0.0; 6 * 48000]].concat().chunks(4800) {
+                b.rx.set_link(b.st.linked_session());
+                b.rx.feed(c);
+                while b.rx.has_jobs() {
+                    while b.rx.running() { std::thread::sleep(std::time::Duration::from_millis(1)); }
+                    b.rx.feed(&[]);
+                }
+                now += c.len() as f64 / 48000.0;
+                let mut ev = b.rx.take_events();
+                if ev.iter().any(|e| matches!(e, StreamEvent::Done(_))) { closed = closed.or(Some(now)); }
+                if !end_too { ev.retain(|e| !matches!(e, StreamEvent::Done(_))); }
+                b.ear.hear(now, &ev, &b.rx.memory.clone(), &mut b.st);
+                if heard.is_none() && b.ear.heard.take().is_some() { heard = Some(now); }
+            }
+            (heard.expect("told") - from, closed.expect("ended") - from, x.len() as f64 / SR)
+        };
+        let (heard, closed, _) = told("air-qpsk", true);
+        assert!((heard - closed).abs() < 0.05, "with the end, {heard} and {closed}");
+        let (heard, _, long) = told("air-qpsk", false);
+        assert!(heard < long + DONE_LATE_S + 0.6, "without it soon too, {heard} of {long}");
     }
 
     /// The ultrasonic robust QPSK's frame looks like the start of an M-FSK block: nobody waits for the end of that.

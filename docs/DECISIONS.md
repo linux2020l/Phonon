@@ -2659,6 +2659,34 @@ the last one alone, as before.
 
 Without noises, at rest and in a hand: the same. **Not helped**: an object sent when only the call was heard (one frame, nothing to choose from).
 
+### J20. A phone that moves: the faster step is tried, not only told by a frame's SNR (2026-12-30, the night's work the author allowed)
+
+**Why**: a room's echo lets a frame read no more than 10-13 dB; room-move-qpsk is told from 12.6 on. In a hand a picture went by room-firm-qpsk to its
+end, as long at 16 dB as at 12. A still phone has such a try (J3's step 5), one that moves had none.
+**Decision** (LINK-4.5, no frame changed; the receiving side alone): after a burst at the slower step that came whole the faster one is told, if the last frame read at
+least 9.6 dB and the rest goes sooner by more than a wrong try costs. The faster one stays while it brings more than the slower would.
+**Checked**: `link_sim room 150 ... held` (a frame reads 12.5 dB at most there), seconds, median / 90 %, a hand that moves all the time:
+
+| | 9 dB | 12 | 16 | 25 |
+|---|---|---|---|---|
+| 21 kB, before | 138 / 161 | 118 / 120 | 118 / 120 | 76 / 99 |
+| 21 kB, now | 139 / 164 | 118 / 133 | 79 / 118 | 76 / 85 |
+| 60 kB, before | 348 / 405 | 292 / 294 | 292 / 294 | 151 / 179 |
+| 60 kB, now | 347 / 411 | 292 / 307 | 159 / 294 | 150 / 159 |
+
+At rest: the same to the second. `stress`: 8000 sessions on new seeds, 0 faults. **Price**: up to 1 % at 9 dB, and at 12 dB the slowest tenth 4-11 % longer: a try that fails.
+**Open**: live, a picture with the phone in a moving hand.
+
+### J21. A receipt waits for the end of the transmission, and for a block that may follow not half a block (2026-12-30, run 74)
+
+**Why**: run 74, 35 minutes, everything delivered; two receipts at the wrong time. (1) A picture's last block was told, the receipt said "53 of 144 missing"; a second
+later the end of the transmission, whose processing goes over the blocks again, brought the rest, and the receipt "whole" sounded over 20 s of packets nobody needed.
+(2) After a room-fsk64 block that does not say how many there are, one and a half blocks were waited for the next: 9 s of silence too many.
+**Decision** (LINK-4.5, `link_ear.rs`, no frame changed): with packets missing after an OFDM burst's last block its end is waited for, 1 s at most; the next M-FSK block for one block
+and 2 s at most.
+**Checked**: run 74's recording through the new ear: one receipt, "whole", 0.5 s after the end; `link_audio session`, 4 channels, old and new: 40 of 40 delivered each, medians the same or
+2.6 s less.
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

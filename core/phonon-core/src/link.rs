@@ -53,7 +53,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 4;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 4;
+pub const LINK_REVISION: u8 = 5;
 
 /// "LINK-4.0", beside TX and RX.
 pub fn version() -> String {
@@ -154,6 +154,8 @@ pub const SNRS: usize = 12;
 /// try a session unless the SNR rises: without these two 40 kB took 113 s for 95 where 256QAM was 1 dB too far (link_audio).
 const CLEAN_BLOCKS: usize = SNRS;
 const TRIAL_DB: f64 = 3.0;
+/// ... of a phone that moves, by the frames' SNR.
+const TRIAL_MOVES_DB: f64 = 2.0;
 /// A few words in one block go at a sturdier step than the one told when that takes at most this much longer.
 const SURE_S: f64 = 2.0;
 /// Words through the air to a partner that hears well go at this step of the ladder (air-qpsk), however few they are and however much
@@ -1729,8 +1731,14 @@ impl Station {
             self.failed = self.failed.and_then(|f| (f.left > 1).then_some(Failed { left: f.left - 1, ..f }));
             if let Some(at) = at {
                 if 2 * b.came < b.of && at > 0 { self.failed = Some(Failed { step: at, left: FAILED_BURSTS, at_db: self.frame_db }); }
-                if whole { step = step.max(at); }
+                // (what came says more than a frame: a room's echo lets that read no more than 10-13 dB, and the faster of the two steps needs
+                // 12.6 with its margin. It was never told there, however good the channel, link_sim room held)
+                if at > step && ladder[at].speed() * b.came as f64 > ladder[step].speed() * b.of as f64 { step = at; }
                 if at > 1 && 2 * b.came >= b.of { self.falls = 0; }
+                // ... so after a burst that came whole it is tried, when that saves more than a wrong try costs
+                let next = at + 1;
+                let pays = |l: Lack| l.symbol == ladder[at].symbol && next < ladder.len() && ladder[at].seconds(l.missing) - ladder[next].seconds(l.missing) > self.short_s() + self.reply_s();
+                if whole && step == at && at > 1 && lack.is_some_and(pays) && self.frame_db >= ladder[next].need_db - TRIAL_MOVES_DB { step = next; }
             }
             if let Some(f) = self.failed { step = step.min(f.step - 1); }
             self.tell_step = set[step] as u8;
@@ -2618,6 +2626,30 @@ mod tests {
         let mut b = Station { frame_db: 9.5, ..by_air() };
         b.choose(&burst(3, 0.1, 5.0, -8.0), None);
         assert_eq!(b.tell_step, firm);
+    }
+
+    /// In a room a frame reads 10-13 dB at most: the faster step for a phone that moves is tried after a burst that came whole, and stays
+    /// while it brings more.
+    #[test]
+    fn a_faster_step_is_tried_amid_a_movement() {
+        let burst = |step, came: usize| Blocks { step: Some(step), snrs: vec![-8.0; 4], turns: vec![3.0; 4], came, of: 40, until: 0.0 };
+        let left = |missing| Some(Lack::of(missing, ladders()[1][8].symbol));
+        let begun = |db| { let mut b = Station { frame_db: db, ..by_air() }; b.choose(&burst(3, 4), left(160)); assert_eq!(b.tell_step, 8); b };
+        let mut b = begun(10.9);
+        b.choose(&burst(8, 40), left(150));
+        assert_eq!(b.tell_step, 9);
+        b.choose(&burst(9, 32), left(120));
+        assert_eq!(b.tell_step, 9, "a fifth lost, and twice as fast");
+        b.choose(&burst(9, 10), left(110));
+        assert_eq!(b.tell_step, 8);
+        b.choose(&burst(8, 40), left(100));
+        assert_eq!(b.tell_step, 8, "it failed a moment ago");
+        // (a few packets are left; a weak signal; not all of it came)
+        for (db, came, missing) in [(10.9, 40, 20), (8.0, 40, 150), (10.9, 39, 150)] {
+            let mut b = begun(db);
+            b.choose(&burst(8, came), left(missing));
+            assert_eq!(b.tell_step, 8, "{db} dB, {came}, {missing}");
+        }
     }
 
     /// Run 66, a phone swung by hand: nothing at all came of the partner's bursts, and it was told 16QAM five times on.

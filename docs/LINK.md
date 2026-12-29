@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-4.4** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-4.5** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
@@ -267,6 +267,8 @@ The one who hears chooses: every receipt names the step for the next burst.
 **A phone that moves** (air). Every block and every room-qpsk-x7 frame says how fast its channel changes, in radians a second, by its pilots (`wiener.rs`; the slow OFDM's, whose band is low, times
 1.5); one that looks like noise says nothing. 1.4 and more in two of the last three: it moves; in none of three: it is still. Of a phone that moves
 - the step is one of 0, 1, 8, 9, by the last frame's SNR (a data block's is 10-20 dB too low there), and what came of a burst: 3 and 5 hold;
+- after a burst at 8 that came whole, 9 is told when the last frame read 9.6 dB or more and the rest goes sooner by more than a wrong try costs; 9 stays while
+  it brings more than 8 would (a room's echo lets a frame read no more than 10-13 dB, and 9 alone needs 12.6);
 - but a step of 2-7 at which the partner's last burst brought more than step 9 can stays;
 - a burst of which nothing came (told by its last header, or by an ask though our last receipt was heard) leads to these steps at once, and from 9 to 8 to 1. The step that brought nothing
   is left alone for 4 bursts, then 8, 16, 32, 64, until one of 8 or 9 comes.
