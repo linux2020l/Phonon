@@ -77,6 +77,7 @@ replaced (text kept at the end).
 | B46 | eXtreme: a start of 0.12 s, nothing at the end, no spare packets | experimental, live (run 69); points 3, 4 changed by B47 | 2026-12-29 |
 | B47 | eXtreme: a picture in less than a second | experimental, simulated | 2026-12-29 |
 | B48 | Long files: "send more" for every object at once; eXtreme: 1 % of repair, a header each 30 s | done, from run 70 | 2026-12-29 |
+| B49 | A change of volume is followed by the 7 kHz tone | done, on recordings | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1117,7 +1118,14 @@ Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose s
 **Price**: 1.4 % of an extreme modem's time.
 **Rejected**: a header each 10 s (nothing on the recordings asks for it).
 **Changes** B45 (one header for all) and B46 (no repair packets), for long contents only.
-**Open**: live; a change of volume while it plays loses the blocks it is in (4 dB in 2 s: 5 blocks): ROADMAP.
+**Open**: live; a change of volume while it plays loses the blocks it is in (4 dB in 2 s: 5 blocks): B49.
+
+### B49. A change of volume is followed by the 7 kHz tone (2026-12-29)
+**Decision** (RX-77, receiver only): a block still lost in the second pass is read once more with its sound evened out: the pilot tone's level over 100 ms, made the same through the block. Only if that level changes by 0.5 dB or more; air and extreme modems.
+**Why**: the volume turned by 4 dB in 2 s gives a block's points two sizes, and a dense modem loses it whole. Run 70, recordings: air-1024qam 22 codewords lost -> 0; extreme-16384qam 498 -> 359 (there were knocks too).
+**Rejected**: evening out all the sound: good blocks of extreme-16384qam lost 1-3 codewords each.
+**Price**: one more reading of a lost block, after the segment's end; a video gets it late.
+**Open**: the ultrasonic modems (their tone is elsewhere in the band); live.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

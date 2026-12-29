@@ -12,6 +12,7 @@ use std::sync::Arc;
 use rustfft::num_complex::Complex64;
 
 use crate::doppler::Again;
+use crate::signals::AIR_PILOT_HZ;
 use crate::echo::{self, EchoBlock};
 use crate::ofdm::OfdmModem;
 use crate::ofdm_rx::DemodResult;
@@ -962,6 +963,18 @@ pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block:
         failed.retain(|&i| !all_ok(&done[i]));
     }
     let RxModem::Ofdm(ofdm) = modem else { return rescue };
+    // Still lost: the volume was turned while the block played: its points have two sizes. The pilot tells it (DECISIONS B49).
+    if ofdm.profile.notch_hz.is_some_and(|(a, b)| a < AIR_PILOT_HZ && AIR_PILOT_HZ < b) {
+        pass.blocks(done, &failed, &mut rescue, |i, x, oks, out, threads| {
+            let from = (x.start - AROUND_BLOCK).max(0);
+            let to = (x.start + block_samples as i64 + AROUND_BLOCK).min(samples.len() as i64);
+            if from >= to { return; }
+            if let Some(audio) = crate::doppler::even_level(&samples[from as usize..to as usize], AIR_PILOT_HZ) {
+                pass.retry(&audio, from, i, x, oks, &[None], df, x.ratio.or(clock_guess), out, threads);
+            }
+        });
+        failed.retain(|&i| !all_ok(&done[i]));
+    }
     // Still lost: in rounds, what is decoded of the block helping to decode the rest (rounds.rs, DECISIONS B37)
     let mut in_vain = 0;
     for &i in &failed {

@@ -6533,6 +6533,6 @@ A little is lost where nearly all was right before (5 symbols, 0 dB), and extrem
 
 **The long file**: the phone itself heard the same (its log: 33324 packets, 16 of 17 parts). Missing: 1 packet of part 7. "Send more" sent 30 % of each part, part after part: part 0 to 6 were served before the sender was stopped.
 
-**09:10**: the level rose by 4 dB from 20.8 to 22.8 s, with knocks (15-25 dB more below 200 Hz): the volume was changed by hand. Within a block the points then have two sizes. The 7 kHz tone shows it (it rose by the same 4 dB), so the receiver could follow it: ROADMAP.
+**09:10**: the level rose by 4 dB from 20.8 to 22.8 s, with knocks (15-25 dB more below 200 Hz): the volume was changed by hand. Within a block the points then have two sizes. The 7 kHz tone shows it (it rose by the same 4 dB), and the receiver follows it since (DECISIONS B49).
 
 **The clock**: 11.4 ppm, constant; the pilot's delay stays within +-0.2 us in windows of 0.5 s. Nothing drifts that a header more often would mend.

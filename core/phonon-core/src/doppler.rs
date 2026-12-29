@@ -280,6 +280,37 @@ const TRACK_STEP: i64 = 480;
 /// a phone lying still is within 0.1.
 pub const STRAIGHT: f64 = 0.1;
 
+/// The audio with the pilot tone at `hz` (whole periods in 1 ms) made as loud everywhere as it is in the middle: somebody
+/// turned the volume while it played (DECISIONS B49). None: it changes by less than LEVEL_CHANGE, or there is no tone.
+pub fn even_level(x: &[f64], hz: f64) -> Option<Vec<f64>> {
+    const MS: usize = 48;
+    // the tone's level each ms, over 100 ms (a Hann window): the nearest carriers are outside of its +-20 Hz
+    let turn: Vec<Complex64> = (0..MS).map(|i| Complex64::from_polar(1.0, -2.0 * PI * hz * i as f64 / FS)).collect();
+    let tone: Vec<Complex64> = x.chunks_exact(MS).map(|c| c.iter().zip(&turn).map(|(&v, t)| t * v).sum()).collect();
+    let half = 50usize;
+    if tone.len() < 4 * half {
+        return None;
+    }
+    let win: Vec<f64> = (0..=2 * half).map(|i| 0.5 - 0.5 * (PI * i as f64 / half as f64).cos()).collect();
+    let level: Vec<f64> = tone.windows(2 * half + 1)
+        .map(|t| t.iter().zip(&win).map(|(t, w)| t * *w).sum::<Complex64>().norm()).collect();
+    let mut sorted = level.clone();
+    sorted.sort_by(f64::total_cmp);
+    let (least, middle, most) = (sorted[0], sorted[sorted.len() / 2], sorted[sorted.len() - 1]);
+    if middle <= 0.0 || most < LEVEL_CHANGE * least.max(1e-12) {
+        return None;
+    }
+    let gain: Vec<f64> = level.iter().map(|l| (middle / l.max(1e-12)).clamp(0.25, 4.0)).collect();
+    Some(x.iter().enumerate().map(|(i, v)| {
+        let at = ((i as f64 / MS as f64) - 0.5 - half as f64).clamp(0.0, (gain.len() - 1) as f64);
+        let k = (at as usize).min(gain.len() - 2);
+        v * (gain[k] + (gain[k + 1] - gain[k]) * (at - k as f64))
+    }).collect())
+}
+
+/// 0.5 dB: less than this between the loudest and the quietest is no change of volume.
+const LEVEL_CHANGE: f64 = 1.06;
+
 /// A stretch of a [`Dewarper`]'s output that can be read once more from the input, with another
 /// delay (DECISIONS B36).
 pub struct Again {

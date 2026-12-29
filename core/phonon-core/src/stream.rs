@@ -2389,6 +2389,43 @@ mod tests {
         assert_eq!(blocks(&events), [(22, true), (23, true)]);
     }
 
+    /// Run 70: the volume turned by 4 dB while blocks played: their points have two sizes, and the pilot tells it (DECISIONS B49).
+    #[test]
+    fn a_change_of_volume_is_followed() {
+        let (payload, mut sig) = extreme(6);
+        let from = 3.0 * SR;
+        for (i, v) in sig.iter_mut().enumerate() {
+            *v *= 10f64.powf(-4.0 / 20.0 * ((i as f64 - from) / (2.0 * SR)).clamp(0.0, 1.0));
+        }
+        let (events, _) = all_of(&sig);
+        let live: Vec<bool> = events.iter().filter_map(|e| match e {
+            StreamEvent::Rx(Event::Block { ok, n, .. }) => Some(ok == n), _ => None }).collect();
+        assert!(live.len() == 6 && live.contains(&false), "the change harms no block: {live:?}");
+        assert_eq!(dones(events).iter().find_map(|d| d.result.as_ref()?.payload().cloned()), Some(payload));
+    }
+
+    /// PROTOCOL 5: a header that says more blocks than a segment has is garbage: nothing is kept for it.
+    #[test]
+    fn a_header_of_too_many_blocks_is_garbage() {
+        let read = |modem: &str, n_blocks: u8| {
+            let h = Header { link: None, modem: modem.into(), fec: "ldpc".into(), depth: if modem.starts_with("extreme") { 129 } else { 64 }, n_blocks, first_block: 0, image_id: 7,
+                             layout: Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 }, total_blocks: 0,
+                             postamble: false, round: 0, rv: 0,
+                             carried: crate::header::Carried { codec: crate::packet::CODEC_FILE, first: 0, rest: 1000 } };
+            let (p, m) = (PartParams::from_header(&h).unwrap(), RxModem::by_name(modem).unwrap());
+            let mut x = crate::header::modulate(&h, header_kind(modem)).unwrap();
+            let before = if modem.starts_with("extreme") { crate::receiver::mark_samples() } else { sync_samples(header_kind(modem)) - x.len() as i64 - (crate::tx::GAP_S * SR) as i64 };
+            x.splice(0..0, vec![0.0; before as usize]);
+            x.extend(vec![0.0; SR as usize]);
+            let s = Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: Some(true), span: None, short: modem.starts_with("extreme") };
+            (p.blocks_per_segment(&m) as u8, crate::receiver::read_header(&x, &s, false, None, &mut vec![]).0.is_some())
+        };
+        for modem in ["extreme-4096qam", "air-1024qam"] {
+            let (most, _) = read(modem, 1);
+            assert_eq!((read(modem, most).1, read(modem, most + 1).1, read(modem, 255).1), (true, false, false), "{modem}, {most}");
+        }
+    }
+
     /// Run 70: a file of many objects lacked ONE packet of one of them, and "send more" began with the others: minutes in vain.
     /// Its first block has something for every object, and the last block of a transmission too.
     #[test]

@@ -254,7 +254,7 @@ on air**.
 
 **Receiver validation** (a header failing any rule is garbage): the CRC matches (plain, or with the mask of the
 session this receiver is in), version = 2, fec <= 2, the modem number names a modem (not a retired one), the
-kind is in `KINDS`, `first_block + n_blocks <= total_blocks` when total_blocks > 0, the layout and its sizes
+kind is in `KINDS`, `n_blocks` <= B (3.2), `first_block + n_blocks <= total_blocks` when total_blocks > 0, the layout and its sizes
 as 16.3 (layouts 4 and 5: strips valid for the height, 10.1, and at least 1 object, but 10.4), an analog or
 neural modem only with layout 1.
 
@@ -1050,7 +1050,9 @@ Not normative, but what the reference receiver relies on:
    with the channel estimate of all the segment's blocks. Still lost, a modem with a Doppler pilot, and the pilot's
    delay over the block is no straight line: the block's audio is read once more from the input, with the nearest
    straight line for a delay, then with one still delay (RX-61, DECISIONS B36); an extreme modem's block however
-   straight the delay is, as the pilot's own tremble costs it codewords (RX-73, DESIGN E99). Still lost, a block of one
+   straight the delay is, as the pilot's own tremble costs it codewords (RX-73, DESIGN E99). Still lost, air and extreme, and
+   the pilot's level changes by 0.5 dB or more over the block: once more with that level made even (RX-77, DECISIONS B49).
+   Still lost, a block of one
    modulation: in rounds, at most 8, every cell a pilot as sure as the soft bits after the LDPC decoder make it
    (RX-61, DECISIONS B37); no more in the segment after 2 blocks it did not help. Still lost (RX-9, DESIGN E26):
    the room's echo beyond the usable prefix is subtracted from a copy of the audio (the

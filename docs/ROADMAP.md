@@ -604,7 +604,6 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   and better data (snapshot 23); a model trained down to 0 dB; neural modems' live test and
   speed on the phone; a "repeats" setting (2-4x, +3 dB per doubling).
 - **eXtreme** (two modems, done 2026-12-29: DECISIONS B45, DESIGN E99; a shorter start: B46, E100; runs 68, 69; a picture in 0.95 s: B47, E101). Left:
-  a change of volume while it plays: the level followed by the 7 kHz tone (E102: 4 dB in 2 s lost 5 blocks);
   the 0.95 s live; still shorter: 3 symbols (0.78 s, 10 kB) with a stronger code or a resend;
   a prefix of 5 ms for 10 (+3 %, better on both channels tried); a test sound at 19-23 kHz with the next live run (does the speaker reach that far?);
   the decoding time on the phone; a cable measured, then a denser modem for it (65536QAM); the 7 kHz pilot smoothed over

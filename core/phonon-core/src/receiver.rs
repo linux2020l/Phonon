@@ -193,6 +193,15 @@ pub fn blocks_per_segment(block_samples: i64) -> i64 {
     ((2 * interval + block_samples) / (2 * block_samples)).clamp(1, 255)
 }
 
+/// No more blocks than a segment has (PROTOCOL 5, validation). The receiver keeps a segment's sound until its end: one of
+/// 255 blocks was 334 s of it.
+fn fits_a_segment(h: &Header) -> bool {
+    match (PartParams::from_header(h), RxModem::by_name(&h.modem)) {
+        (Some(p), Some(m)) => h.n_blocks as i64 <= p.blocks_per_segment(&m),
+        _ => true, // (analog and the neural pictures: their own checks)
+    }
+}
+
 /// A preamble as the receiver uses it (sync.SyncResult with `span` for a postamble
 /// moved to its segment's start).
 #[derive(Debug, Clone, PartialEq)]
@@ -243,7 +252,7 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, link: Option<u16>, ne
             let (h, timing) = header::demodulate(samples, at as usize, df, kind, link, newer);
             if let Some(h) = h {
                 let fast = kind != Kind::Robust;
-                if (header_kind(&h.modem) == kind || (h.postamble && fast)) && is_ultra(&h.modem) == ultra {
+                if (header_kind(&h.modem) == kind || (h.postamble && fast)) && is_ultra(&h.modem) == ultra && fits_a_segment(&h) {
                     return (Some(h), timing);
                 }
             }
@@ -257,7 +266,7 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, link: Option<u16>, ne
             }
             let (h, timing) = header::demodulate(samples, (at + shift) as usize, s.freq_offset_hz, Kind::Robust, link, newer);
             if let Some(h) = h {
-                if header_kind(&h.modem) == Kind::Robust && is_ultra(&h.modem) == ultra {
+                if header_kind(&h.modem) == Kind::Robust && is_ultra(&h.modem) == ultra && fits_a_segment(&h) {
                     return (Some(h), timing + shift as f64);
                 }
             }
