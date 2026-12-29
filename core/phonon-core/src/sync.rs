@@ -45,6 +45,52 @@ pub struct SyncResult {
     pub fast_header: Option<bool>,
 }
 
+/// From this score on a start mark is one (DESIGN E100: 0.57 and more at the speaker, also in 20 dB more noise than there;
+/// at most 0.30 in 213 minutes of recordings without one).
+pub const MARK_THRESHOLD: f64 = 0.42;
+
+/// The extreme modems' start marks (signals::start_mark) in `samples`: (first sample, score), the score = the correlation
+/// with the mark over the powers of both, 0..1. In pieces, each with one FFT there and one back.
+pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
+    const N: usize = 1 << 14;
+    struct Finder { fwd: std::sync::Arc<dyn rustfft::Fft<f64>>, inv: std::sync::Arc<dyn rustfft::Fft<f64>>, mark: Vec<Complex64>, len: usize, power: f64 }
+    static FINDER: std::sync::OnceLock<Finder> = std::sync::OnceLock::new();
+    let f = FINDER.get_or_init(|| {
+        let (mut p, m) = (FftPlanner::new(), crate::signals::start_mark());
+        let mut mark: Vec<Complex64> = m.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+        mark.resize(N, Complex64::new(0.0, 0.0));
+        let (fwd, inv) = (p.plan_fft_forward(N), p.plan_fft_inverse(N));
+        fwd.process(&mut mark);
+        Finder { fwd, inv, mark, len: m.len(), power: m.iter().map(|v| v * v).sum() }
+    });
+    let mut out: Vec<(usize, f64)> = vec![];
+    let mut at = 0;
+    while at + f.len <= samples.len() {
+        let x = &samples[at..samples.len().min(at + N)];
+        let mut b: Vec<Complex64> = x.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+        b.resize(N, Complex64::new(0.0, 0.0));
+        f.fwd.process(&mut b);
+        b.iter_mut().zip(&f.mark).for_each(|(y, m)| *y *= m.conj());
+        f.inv.process(&mut b);
+        let mut power: f64 = x[..f.len].iter().map(|v| v * v).sum();
+        for k in 0..=x.len() - f.len {
+            // (digital silence: no score)
+            let score = b[k].re.abs() / N as f64 / (power.max(1e-9 * f.len as f64) * f.power).sqrt();
+            if score >= MARK_THRESHOLD {
+                match out.last_mut() {
+                    Some(o) if at + k < o.0 + f.len => if score > o.1 { *o = (at + k, score) },
+                    _ => out.push((at + k, score)),
+                }
+            }
+            if k + f.len < x.len() {
+                power = (power + x[k + f.len] * x[k + f.len] - x[k] * x[k]).max(0.0);
+            }
+        }
+        at += N - f.len + 1;
+    }
+    out
+}
+
 fn round_half_even(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
@@ -455,6 +501,23 @@ pub fn find_all_preambles(samples: &[f64], threshold: f64) -> Vec<SyncResult> {
 mod tests {
     use super::*;
     use crate::signals::preamble;
+
+    /// The start mark: found at its sample, across the joints of the pieces too, also 6 dB under a noise; none in noise alone.
+    #[test]
+    fn start_marks() {
+        let mut r = crate::channel::Rng::new(3);
+        let mut x: Vec<f64> = (0..100_000).map(|_| (r.next_u64() >> 11) as f64 / (1u64 << 53) as f64 * 0.2 - 0.1).collect();
+        assert!(find_marks(&x).is_empty());
+        let places = [500usize, 15_000, 16_100, 60_001];
+        for &p in &places {
+            for (i, v) in crate::signals::start_mark().iter().enumerate() {
+                x[p + i] += 0.12 * v;
+            }
+        }
+        let found = find_marks(&x);
+        assert_eq!(found.iter().map(|m| m.0).collect::<Vec<_>>(), places, "{found:?}");
+        assert!(find_marks(&[0.0; 5000]).is_empty() && find_marks(&[0.1; 10]).is_empty());
+    }
 
     /// The ring version gives the very same scores and offsets as keeping every window:
     /// noise with preambles of both kinds at odd places, too short inputs, an exact fit.

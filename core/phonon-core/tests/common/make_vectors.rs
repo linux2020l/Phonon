@@ -131,10 +131,14 @@ pub fn vectors() -> Value {
     let ultra_block = header::repeated_block(&coded, Kind::Ultra);
     put("header_ultra_block", bytes(&ultra_block));
     put("header_ultra", signal(&bare_ofdm("ultra-room", "bpsk").unturned().modulate_block(&ultra_block)));
+    let short_block = header::repeated_block(&coded, Kind::Short);
+    put("header_short_block", bytes(&short_block));
+    put("header_short", signal(&bare_ofdm("air80", "bpsk").unturned().modulate_block(&short_block)));
     // the same header in the two-way link of session 0x1234 (header::link_mask)
     put("header_coded_link", bytes(&header::encode(&Header { link: Some(0x1234), ..vector_header() }).unwrap()));
     put("preamble_robust", signal(&signals::preamble(false)));
     put("preamble_fast", signal(&signals::preamble(true)));
+    put("start_mark", signal(&signals::start_mark()));
     put("wrapped_file", bytes(&filedata::wrap(&b"hello, world\n".repeat(20), "hello.txt", true, false, false)));
 
     // codec 3 (PROTOCOL 10.1): a 64x48 picture in 2 strips of 24 rows at quality 60. The
@@ -285,6 +289,7 @@ pub fn vectors() -> Value {
         let k = match receiver::header_kind(&n) {
             Kind::Air => "air",
             Kind::Ultra => "ultra",
+            Kind::Short => "short",
             Kind::Fast => "fast",
             Kind::Robust => "robust",
         };

@@ -352,6 +352,15 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 68 (2026-12-29): extreme-16384qam for the first time (TX-39 / RX-73)
+
+The PC app -> the S23+ at the speaker, one picture: 1080 x 1920, AV1, a preview of 2367 bytes and 99 177 of the picture.
+Recording: `out/hwtest/run68/a_extreme_first.wav` (not in git).
+
+620 of 620 codewords at the first pass, the SNR shown 38.8-39.7 dB. With noise of the signal's own spectrum added: at -50 dB still
+every codeword, -46 96 %, -44 67 %, -42 11 %: about 5 dB to spare. Found beside it: an 8K picture could not be sent, its preview
+did not fit the header (fixed: TX-40).
+
 ### Run 67 (2026-12-28 20:00-22:08): dense modems near, room-move-16qam, a hand and what is behind the microphone (TX-38 / RX-71)
 
 The laptop's left speaker -> the S23+. Files, recordings, scripts: `out/hwtest/run67/` (not in git).

@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.7.0** (2026-12-26, a pre-release: TX-29 / RX-59: a new format that reads nothing of v0.6.0 and older, the two-way link, wide-room, narrow in eight widths; v0.6.0 2026-12-23: TX-27 / RX-54: M-FSK modems for weak signals and for a room, short texts two to three times shorter, black-and-white documents, the Storage tab, one UI, the fixes of the audit's steps 1-4; v0.5.0 2026-12-15: AV1 pictures with a preview first by default (TX-16 / RX-30), the modem section and Transmit / Listen redone on the phone, Send more on the packet strip; v0.4.1 2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **2 of the new count** (since TX-30 / RX-60; 1: 0.7.0; v8 until 0.6.0), packet v5 | `header.VERSION`, sent in every header |
-| transmitter | **TX-39** | `TX_VERSION` |
-| receiver | **RX-73** | `RX_VERSION` |
+| transmitter | **TX-40** | `TX_VERSION` |
+| receiver | **RX-74** | `RX_VERSION` |
 | two-way link | **LINK-4.2** | `LINK_VERSION`.`LINK_REVISION` in `link.rs`; [LINK.md](LINK.md) 2 |
 | baselines | `margin_rx61.json` (3602 OFDM, 222 M-FSK; its points and the way it takes the noise are new since 2026-12-27: not comparable with any file before). **No live, `sim_` or `db_` baseline yet for the new format** (it reads no recording of the old one: live runs 47-58 are to be cut into a new set). For v0.6.0 and older, RX-58 / TX-28, 2026-12-24: `out/regress/live_rx58.json` (290 recordings, 419 transmissions complete), `sim_rx58.json` (240 complete; `sim ... 60 2`), `margin_rx58.json` (3305 OFDM, 222 M-FSK), `db_rx58_narrow.json`, `_air`, `_room`, `_ultra` (thresholds in dB of every OFDM modem, "hand" for air and ultra; fsk4: `db_rx56.json`). Before: `live_rx55.json`, `sim_rx55.json`, `margin_tx28.json`, `db_tx28.json`, `db_rx55.json`, `db_rx51.json`; `margin_rx55.json` (TX-27), `live_rx54.json`, `sim_rx52.json`, `margin_rx52.json`; `live_rx52.json` (RX-52 and RX-53; 3 transmissions of one recording have 8-16 packets less), the same names with `rx51` (`live_rx51b.json`: equal in complete and codewords), `live_rx51.json` (the old corpus alone, equal to the codeword), `sim_rx35.json` (other cases: not comparable). A change of the transmitter needs new `sim_`, `margin_` and `db_` files | `stream_regress`, `margin` |
 
-Both apps show it as **Phonon v0.7.0 · TX-39 · RX-73 · LINK-4.2 · Rust core**. Full name of a setup:
+Both apps show it as **Phonon v0.7.0 · TX-40 · RX-74 · LINK-4.2 · Rust core**. Full name of a setup:
 **Phonon TX-28 / RX-58 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
@@ -98,6 +98,7 @@ Waiting: a checkpoint for TX-10 / RX-20 after the live room tests with the next 
 | TX-37 | branch exp/moving, 2026-12-28 | 2, packet v5 | air-4096qam has air's long symbol (its id stays: TX-36's is not read any more); a new modem, ultra-room-4096qam (id 56); DECISIONS B42 | `tx_check hash` against TX-36: 511 cases of the other modems identical, only the 15 of air-4096qam differ |
 | TX-38 | branch exp/moving, 2026-12-28 | 2, packet v5 | air-1024qam-lo64 has air's long symbol (its id stays: TX-37's is not read any more); a new modem, room-move-16qam (id 57); ultra-room-256qam sends blocks of 8 codewords and -1024qam of 12 (4 in the link, as before); DECISIONS B43 | the vectors: no other sound changed; `test_spec.py` from PROTOCOL's text |
 | TX-39 | branch exp/moving, 2026-12-29 | 2, packet v5 | two new modems for the microphone at the speaker or a cable, extreme-4096qam (id 58) and extreme-16384qam (59): one preamble and header for up to 255 blocks, depths of their own (DECISIONS B45) | `tx_check hash` against TX-38: all 551 cases of the other modems identical; the vectors: 2 signals and 2 header kinds new, none changed; `test_spec.py` from PROTOCOL's text; simulated only (DESIGN E99) |
+| TX-40 | branch exp/moving, 2026-12-29 | 2, packet v5 | the extreme modems only: a start mark and a header of one symbol, no postamble, no repair packets, blocks fitted to the content, 0.1 s of silence (DECISIONS B46; TX-39's are not read any more). Every modem: an AV1 picture whose preview does not fit the header's 8191 bytes (a detailed 8K one) goes without it instead of an error | the vectors: `start_mark`, `header_short`, `header_short_block` new, of the others only the header kind of the two; `test_spec.py` from PROTOCOL's text; simulated (DESIGN E100) |
 
 ## Receiver
 
@@ -179,6 +180,7 @@ Results of RX-1 .. RX-10 are `live_regress.py` runs of the Python receiver; from
 | RX-71 | branch exp/moving, 2026-12-28 | reads TX-38; a failed block of the air modems is tried in a second window too, 15 ms into the prefix (DECISIONS B43) | runs 65 and 66: 55 of 55 results the same, 76 s for 78; `margin quick` against RX-70: air-* +2 .. +8 % of the codewords, no other old modem changed; lo64 and the two ultra-room at their own new points |
 | RX-72 | branch exp/moving, 2026-12-28 | decodes the same; the SNR shown counts the fades, with its own mark of what a modem needs, and air-1024qam-lo64 no longer says 265 dB (DECISIONS B44) | runs 65, 66 and 67: 130 of 130 results the same, codeword by codeword; the measured SNR differs for lo64 only |
 | RX-73 | branch exp/moving, 2026-12-29 | reads TX-39: a long segment in stretches of 30 s; the other modems as before (DECISIONS B45) | `margin quick` against RX-72: 3101 = 3101 OFDM and 222 = 222 M-FSK codewords; whole simulated files on run 67's channel (DESIGN E99); the live recordings were not run again |
+| RX-74 | branch exp/moving, 2026-12-29 | reads TX-40's extreme modems: the start mark and the short header beside the preambles (DECISIONS B46); the other modems as before | `margin quick` against RX-73, the other modems: 3101 = 3101 OFDM and 222 = 222 M-FSK codewords; the live recordings were not run again |
 
 ## The two-way link
 

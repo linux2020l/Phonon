@@ -95,7 +95,7 @@ profile; the preamble and the segment header are shared by all of them.
 | lead 0.3 s | [lead-in tone] | segment | segment | ... | segment | [postamble] | tail 0.3 s |
 ```
 
-- Lead and tail: silence (`LEAD_SILENCE_S = TAIL_SILENCE_S = 0.3`). Transmitter policy,
+- Lead and tail: silence (`LEAD_SILENCE_S = TAIL_SILENCE_S = 0.3`; an extreme modem 0.1 and 0.1). Transmitter policy,
   but the Doppler pilot (14) runs through them, and the receiver relies on ~0.2 s of
   pilot before the first preamble (14).
 - Lead-in tone (transmitter policy, off by default; `TxParams.lead_in_s`): a steady
@@ -113,16 +113,18 @@ profile; the preamble and the segment header are shared by all of them.
 | preamble 0.39 s | gap 20 ms | segment header | gap 20 ms | block | block | ... |
 ```
 
-- The header is one of four kinds: robust (2.05 s), fast (0.19 s), air (0.80 s), ultra (0.62 s),
+- The header is one of five kinds: robust (2.05 s), fast (0.19 s), air (0.80 s), ultra (0.62 s), short (0.10 s),
   see 5.2; the preamble's blip says robust or not (4).
+- **An extreme modem's segment starts shorter** (DECISIONS B46): `| start mark 20 ms (4.1) | short header 0.10 s | block | ...`,
+  no gaps: 0.12 s (5760 samples) for 1.23.
 - `n_blocks` blocks follow, back to back, each exactly `samples_for_bytes(D * 255)`
   samples of the modem (6). No gaps between blocks or between segments.
 - **Normative** (the receiver places segments whose preamble was lost with it, 15):
   blocks per segment `B = clamp((2 * 1440000 + b) // (2 * b), 1, 255)`, b = block
   samples (1 440 000 = 30 s, `SYNC_INTERVAL_S`; integer division, i.e. 30 s / block
   rounded half UP). Every segment of a part has B blocks except the last, which holds
-  the remainder. **An extreme modem (6.5) has B = 255**, whatever b (DECISIONS B45): one preamble and one header
-  for up to 5.8 minutes (extreme-4096qam) or 6.5 (extreme-16384qam), then the postamble (3.5).
+  the remainder. **An extreme modem (6.5) has B = 255**, whatever b (DECISIONS B45): one start mark and one header
+  for up to 5.8 minutes (extreme-4096qam) or 6.5 (extreme-16384qam), and no postamble (3.5).
 
 ### 3.3 Parts
 
@@ -152,7 +154,8 @@ Receiver behaviour (reference): when a one-segment part's preamble AND postamble
 heard, their distance over the sent one is the clock ratio (error ~3 ppm): a candidate of
 the clock search on the first blocks, and the clock of the second pass if none was found.
 
-Transmitter policy (`TxParams.postamble`, None = auto), not for analog: one postamble, in the
+Transmitter policy (`TxParams.postamble`, None = auto), not for analog and never for the extreme modems
+(DECISIONS B46: who misses their start gets nothing): one postamble, in the
 modem's own kind when that is air or ultra, in the robust kind for narrow's widths that do not hold the
 fast header (6.3: @0.9, @1.5), else in the fast kind (0.60 s), whatever the length. Until TX-18 a transmission of one segment had it in its own header kind, 2.97 s
 for the robust modems (DECISIONS C4).
@@ -189,6 +192,16 @@ phase turn within the tones, then timing from the blip's matched filter, which a
 gives its direction). Details in `sync.rs`'s module comment. A preamble scoring 0.3 or
 more is trusted on its own; one from 0.15 to 0.3 only with a clear blip and a header that
 decodes (RX-34, DESIGN E57: ~4 dB lower, and speech or noise found that weak is dropped).
+
+### 4.1 The extreme modems' start mark
+
+Normative. In the preamble's place: a linear chirp from 1000 up to 16 000 Hz, 20 ms (960 samples),
+`sin(2 pi (f0 t + 0.5 k t^2))`, t = n / 48000, k = 15 000 Hz / 0.02 s, 2 ms (96-sample) fades (4), peak 1.0 before
+`AMPLITUDE`. The short header (5.2) follows at once. Vector `start_mark`; from this text:
+`tests/test_spec.py::test_start_mark_from_spec`.
+
+Receiver behaviour (`sync::find_marks`): the correlation with the mark over the powers of both, 0.42 or more, in the audible
+band; one whose header does not decode is dropped (DESIGN E100). It tells no frequency offset: these modems have the pilot (14).
 
 ## 5. Segment header (`header.rs`)
 
@@ -267,10 +280,12 @@ until 0.6.0 (24 bytes, RS(40, 24), hard bits) it is read 1.6-5 dB lower and a fi
 - **Ultra header** (since 2026-12-26, DECISIONS C14): `ultra-room-bpsk` (6.3, without the carrier turn), one
   block of 3 symbols = 135 bytes: the 32 bytes repeated 4 times, then 7 zero bytes. **0.62 s**, in the
   ultrasonic band (13). Read with frequency offset 0, as the air header.
+- **Short header** (DECISIONS B46): one symbol of the air header's modem = 146 bytes: the 32 bytes repeated 4 times, then 18
+  zero bytes. **0.10 s**. Read with frequency offset 0, as the air header.
 - The receiver adds the copies' soft bits (reference; any combining is allowed).
 - **Which**: `receiver::header_kind(modem)` (normative, the receiver checks it):
   1. every ultrasonic OFDM modem (`ultra-*`, `ultra-room-*`): ultra;
-  2. every `air-*`, `room-*` and `extreme-*` modem: air;
+  2. every `extreme-*` modem: short, after a start mark (4.1); every `air-*` and `room-*` modem: air;
   3. the other modems whose modulation is 16QAM or denser: fast, unless their carriers are fewer than the fast
      header's 88 (narrow @0.9, @1.5): robust;
   4. otherwise robust.
@@ -450,8 +465,8 @@ kind, display) take the main modulation.
 | 55 | ultra-move-bpsk (exp.) | 1071 | ldpc12 | 4 | 20 % | ultra |
 | 56 | ultra-room-4096qam (exp.) | 21073 | ldpc23 | 16 | 20 % | ultra |
 | 57 | room-move-16qam (exp.) | 24800 | ldpc23 | 12 | 30 % | air |
-| 58 | extreme-4096qam (exp., uneven: 6.3) | 194195 | ldpc | 129 | 5 % | air |
-| 59 | extreme-16384qam (exp., uneven: 6.3) | 206865 | ldpc | 155 | 5 % | air |
+| 58 | extreme-4096qam (exp., uneven: 6.3) | 194195 | ldpc | 129 | none | short |
+| 59 | extreme-16384qam (exp., uneven: 6.3) | 206865 | ldpc | 155 | none | short |
 | 4-9, 12, 14-21, 36-39 | retired (acoustic-*, wide-*, room-16qam .. -4096qam: air has them, air-qpsk .. -1024qam of the old shape (B41), wide-64qam, narrow-analog, the DCT air-analog) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice, a depth of `DEPTHS`, 5.1). Default
@@ -462,6 +477,8 @@ extreme-4096qam 129 and -16384qam 155, what 8 and 9 symbols hold (1.36 and 1.53 
 Short content on fsk4 and narrow-\*: when all its packets (source + repair, at
 least 2; on fsk4 1 for a one-packet content, 9) fit into a shallower block than
 the default, D = the smallest of `DEPTHS` that holds them, but a block of at least 8 OFDM symbols.
+On the extreme modems: a content of one block takes the smallest of `EXTREME_DEPTHS` that holds it, from 80 (5 symbols;
+extreme-16384qam from 129, 8 symbols); a longer one on extreme-4096qam the depth of 112 and 129 that takes the fewest symbols.
 
 ## 7. FEC and interleaving
 
@@ -748,7 +765,8 @@ counts the picture stream's objects only. The transmission has `objects + 1` obj
 - **objects 1 .. objects**: the picture stream of 10.1, cut as there; concatenated in object
   order they are the stream of layout 4.
 
-Transmitter policy (`av1_picture::encode_preview`, `tx::object_repairs`, DESIGN E51): the
+Transmitter policy (`av1_picture::encode_preview`, `tx::object_repairs`, DESIGN E51; a preview over the header's
+8191 bytes even at quality 1, of a detailed 8K picture, is left out: layout 4): the
 preview is the picture shrunk (mean of each 4 x 4 block), at the highest quality whose
 bytes stay within `PREVIEW_SHARE` = 2.5 % of the picture stream's (quality 1 when even that
 is over: a small busy picture, e.g. the 640x480 test card at quality 60, gets ~4.6 %); its
@@ -1059,7 +1077,7 @@ Not normative, but what the reference receiver relies on:
    the batch receiver on a thread of its own and its packets join the transmission's
    (RX-33, DECISIONS C11). A segment longer than ~30 s (extreme, 3.2) is decoded in stretches of ~30 s,
    each with its own second pass; a stretch without one codeword ends the transmission. Of an extreme one there is no
-   final batch pass, and who joins it late reads, at its postamble, what is still kept (~60 s) (RX-73).
+   final batch pass, and who joins it late reads nothing (3.5) (RX-73, RX-74).
 6. A picture stream (codec 3 or 4) is decoded around its holes as 10.1 and 10.3 describe.
 
 ## 16. Identifiers and versioning rules
@@ -1155,7 +1173,7 @@ All computed by running the reference code (the Rust core), never typed in:
   a whole packet, the image_id of two objects (8), header (with postamble bit, round and rv 2), the same in a two-way
   link's session (LINK.md 6), the six LDPC codewords (5G NR and regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, air 16QAM, air80 1024QAM, ultra and ultra-room QPSK, room-move and room-firm QPSK, ultra-move BPSK, both extreme ones; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
-  signal, the air and the ultra header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
+  signal, the air, the ultra and the short header's block bytes and signal (no PAPR reduction, unturned), both preambles, the start mark, wrapped file, an AV1 picture
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
   decoded Y / U / V planes of each strip), the header of the same picture with a preview
   (layout 5) and that preview (16x12: its bytes and decoded planes, 10.2), a black-and-white

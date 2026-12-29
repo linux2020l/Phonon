@@ -182,7 +182,7 @@ fn key_of(h: &Header) -> (String, String, u8, u8) {
 
 /// The kind whose header is the longest a preamble's blip allows (blip unclear: robust).
 fn blip_kind(s: &Sync) -> Kind {
-    if s.fast_header == Some(true) { Kind::Air } else { Kind::Robust }
+    if s.short { Kind::Short } else if s.fast_header == Some(true) { Kind::Air } else { Kind::Robust }
 }
 
 /// A "done" result as the stream reports it: the result or None, the reason, and
@@ -595,10 +595,9 @@ impl BandReceiver {
         }
         // weak preambles too (receiver::search_keeps): each caller drops one whose header does
         // not decode (weak_unconfirmed), as the batch receiver does
-        syncmod::find_all_preambles(&b.data[lo as usize..hi as usize], WEAK_PREAMBLE_SCORE).into_iter()
-            .map(|s| Sync { start: s.start as i64 + lo + b.base, score: s.score, freq_offset_hz: s.freq_offset_hz,
-                            fast_header: s.fast_header, span: None })
-            .filter(|s| receiver::search_keeps(s.score, s.fast_header) && lo_abs <= s.start && s.start < hi_abs
+        receiver::find_starts(&b.data[lo as usize..hi as usize], self.ultra).into_iter()
+            .map(|s| Sync { start: s.start + lo + b.base, ..s })
+            .filter(|s| lo_abs <= s.start && s.start < hi_abs
                     && s.start + self.pre_len <= b.end())
             .collect()
     }
@@ -620,7 +619,7 @@ impl BandReceiver {
 
     /// A weak preamble whose header (nor a newer one) did not decode: as if never found.
     fn unconfirmed(&self, s: &Sync, h: &Option<Header>) -> bool {
-        receiver::weak_unconfirmed(s.score, h) && self.newer.is_none()
+        receiver::weak_unconfirmed(s, h) && self.newer.is_none()
     }
 
     fn preamble_event(&self, s: &Sync, h: &Option<Header>) -> Event {
@@ -640,7 +639,7 @@ impl BandReceiver {
                 return false;
             }
             let (h, timing) = self.read_header(&s);
-            self.searched_to = s.start + self.pre_len;
+            self.searched_to = s.start + if s.short { receiver::mark_samples() } else { self.pre_len };
             let again = match &h {
                 Some(h) => self.unwarp(&s, h, sh),
                 None => self.unwarp_unread(&s, sh),
@@ -717,15 +716,15 @@ impl BandReceiver {
     /// stretching, so it is read on the side, from the raw audio.
     fn unwarp_unread(&mut self, s: &Sync, sh: &mut Shared) -> bool {
         let Some(d) = self.front.dewarper() else { return false };
-        if d.stands_still() || !d.moved_after(s.start) {
-            return false;
+        if s.short || d.stands_still() || !d.moved_after(s.start) {
+            return false; // (a mark's modems have the pilot)
         }
         let a = d.input_of(s.start) - (0.1 * SR) as i64;
         let n = sync_samples(blip_kind(s)) + (0.2 * SR) as i64;
         let Some(x) = Self::raw_from(sh, a, n as usize) else { return false };
         for p in syncmod::find_all_preambles(&x, WEAK_PREAMBLE_SCORE) {
             let p = Sync { start: p.start as i64, score: p.score, freq_offset_hz: p.freq_offset_hz,
-                           fast_header: p.fast_header, span: None };
+                           fast_header: p.fast_header, span: None, short: false };
             if let (Some(h), _) = receiver::read_header(&x, &p, false, self.link, &mut vec![]) {
                 return self.unwarp(s, &h, sh);
             }
@@ -1340,7 +1339,7 @@ impl BandReceiver {
     fn no_next_preamble(&mut self, at: i64, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
         let sess = self.session.as_ref().unwrap();
         if sess.n_blocks == sess.part.as_ref().unwrap().bps && !sess.inferred {
-            let ghost = Sync { start: at, score: 0.0, freq_offset_hz: sess.df, fast_header: None, span: None };
+            let ghost = Sync { start: at, score: 0.0, freq_offset_hz: sess.df, fast_header: None, span: None, short: false };
             let (fb, nb) = (sess.first_block + sess.n_blocks as i64, sess.n_blocks);
             self.start_segment(&ghost, fb, nb, 0.0);
             let sess = self.session.as_mut().unwrap();
@@ -2386,7 +2385,7 @@ mod tests {
         (rx.take_events(), longest)
     }
 
-    /// PROTOCOL 3.2: an extreme transmission is one segment, however long (up to 255 blocks): one header, and the end mark. The
+    /// PROTOCOL 3.2: an extreme transmission is one segment, however long (up to 255 blocks): one header, no end mark. The
     /// receiver takes it in stretches of 30 s, and holds no more of it than of another modem's.
     #[test]
     fn an_extreme_transmission_is_one_segment() {
@@ -2396,21 +2395,32 @@ mod tests {
             StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => Some((h.postamble, h.n_blocks, h.first_block)),
             _ => None,
         }).collect();
-        assert_eq!(headers, [(false, 24, 0), (true, 24, 0)]);
+        assert_eq!(headers, [(false, 24, 0)]);
         let blocks: Vec<i64> = events.iter().filter_map(|e| match e { StreamEvent::Rx(Event::Block { block, .. }) => Some(*block), _ => None }).collect();
         assert_eq!(blocks, (0..24).collect::<Vec<i64>>());
         assert_eq!(dones(events).iter().find_map(|d| d.result.as_ref()?.payload().cloned()), Some(payload));
         assert!(longest < 40.0, "{longest:.1} s of {:.0} s kept", sig.len() as f64 / SR);
     }
 
-    /// Its only header lost: the end mark tells where it began, and the kept minute of sound is decoded.
+    /// PROTOCOL 3.2: 0.22 s from the first sound to the first block, one after another without a pause, each received; a start
+    /// mark alone (its header lost) is nothing.
     #[test]
-    fn an_extreme_transmission_is_joined_at_its_end() {
-        let (payload, mut sig) = extreme(24);
-        sig[..(0.3 * SR) as usize + (syncmod::preamble_seconds() * SR) as usize].fill(0.0);
-        let (events, _) = all_of(&sig);
-        assert!(events.iter().all(|e| !matches!(e, StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) if !h.postamble)));
-        assert_eq!(dones(events).iter().find_map(|d| d.result.as_ref()?.payload().cloned()), Some(payload));
+    fn extreme_transmissions_start_short() {
+        let p = TxParams::new("extreme-4096qam", None, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let contents: Vec<Vec<u8>> = (0..3).map(|k| (0..15_000u32).map(|i| (i * 13 % 251) as u8 ^ k).collect()).collect();
+        let mut x = vec![];
+        for c in &contents {
+            let (sig, tl) = transmit_objects(&[c], &raw, CODEC_WEBP, &p, 0, 0.0).unwrap();
+            assert!((tl[0].start as f64) < 0.23 * SR && (sig.len() as f64) < 1.3 * SR, "{} {}", tl[0].start, sig.len());
+            x.extend(sig);
+        }
+        x.extend(vec![0.0; SR as usize / 2]);
+        x.extend(crate::signals::start_mark());
+        let (events, _) = all_of(&x);
+        let starts = events.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count();
+        let got: Vec<Vec<u8>> = dones(events).iter().filter_map(|d| d.result.as_ref()?.payload().cloned()).collect();
+        assert!(starts == 3 && got == contents, "{starts} starts, {} contents", got.len());
     }
 
     /// Its header says 74 s, and the sender stops after 4 s: the receiver does not wait for the rest, and hears the next one.

@@ -252,8 +252,8 @@
   "air-64qam": "air",
   "air-bpsk": "air",
   "air-qpsk": "air",
-  "extreme-16384qam": "air",
-  "extreme-4096qam": "air",
+  "extreme-16384qam": "short",
+  "extreme-4096qam": "short",
   "fsk4": "robust",
   "narrow-1024qam": "fast",
   "narrow-16qam": "fast",
@@ -282,6 +282,21 @@
   "ultra-room-64qam": "ultra",
   "ultra-room-bpsk": "ultra",
   "ultra-room-qpsk": "ultra"
+ },
+ "header_short": {
+  "head": [
+   -0.000051695,
+   -0.000450324,
+   0.000353966,
+   -0.002862259
+  ],
+  "len": 4800,
+  "sha256": "369d89532be16d4e8396c18de908a12d82c1c700f71448f8414be112b61842ed"
+ },
+ "header_short_block": {
+  "head": "bc38c84162afae6ffbc843a08ccffbd6",
+  "len": 146,
+  "sha256": "1f89ebd93e28a554d22e69bb4a360a39209c39b1e5cf8e06432a0ecd926644ba"
  },
  "header_stream_preview": {
   "head": "ee49f480a7e3d9f6d514144b56e3de58",
@@ -682,6 +697,16 @@
   ],
   "len": 69120,
   "sha256": "3700e2f7436af678ec3685c376b06cd6bd9b2c3a23253592025ffd9464eee39d"
+ },
+ "start_mark": {
+  "head": [
+   0.0,
+   0.000035214,
+   0.000281303,
+   0.000941796
+  ],
+  "len": 960,
+  "sha256": "a4986a8d66fd2af6ce36e2dbe753ef187baddd28e6396657ffac9e89e8e3d20c"
  },
  "ultra-room-fsk16_symbols": {
   "head": "0005000e00010008000c000a0003000e",

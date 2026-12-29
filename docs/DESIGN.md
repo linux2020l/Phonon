@@ -157,6 +157,7 @@ How to read:
 | E97 | 12-28 | 4096QAM with the long symbol | passes most rooms with an echo at rest, where the short one passes none; blocks of 16 codewords for ultra |
 | E98 | 12-28 | Longer dense blocks, lo64's long symbol, 16QAM in movement, air's second window | the first two win at rest, 16QAM for a hand by ~20 %; 1024QAM passes a dense echo of 40 ms |
 | E99 | 12-29 | eXtreme: the microphone at the speaker | 164 and 175 kbit/s in the blocks for 108, 1 MB in 56 s for 82; bears 5 and 3 dB more noise than run 67 had; nothing in a room (simulated on that run's channel) |
+| E100 | 12-29 | eXtreme: how short a start can be | a mark of 20 ms and a header of one symbol are read at +22 dB of noise, the data dies at +3..5; 16 kB in 1.2 s; blocks of 3 symbols fail |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6449,3 +6450,27 @@ Blocks of 4 symbols, symbols of 80 ms, pilots 1 in 24: worse. Symbols of 320 ms:
 **6. In white noise and echoes** (`margin cal`, 2/3 of the codewords, dB in 3 kHz): extreme-4096qam 42.75 flat, 46.0 with an echo, 48.0 with a late one; extreme-16384qam 46.75, 49.25, 49.75.
 
 **7. Not in a room**: `hand_rooms` at 45 dB, extreme-4096qam lost whole in 4 rooms of 4, air-4096qam in 1. **A flat cable** (no recording of one yet; prefix 5 ms, ldpc): 4096QAM 179 kbit/s from 36-38 dB, 16384QAM 210 from 44, 65536QAM 240 from 53.
+
+### E100 eXtreme: how short a start can be
+
+2026-12-29. The channel of E99 (run 67's response and residual, raised by 0 .. 22 dB), 11 ppm. DECISIONS B46.
+
+**1. The mark** (a chirp 1-16 kHz; the score is its normalised correlation): at the speaker 0.65 / 0.59 / 0.57 at the least for 10 / 20 / 43 ms, still 0.62 / 0.57 / 0.55 with 20 dB more noise, its place exact; the highest false score in 150 recordings, 213 minutes: 0.41 / 0.30 / 0.24. Taken: 20 ms, threshold 0.42.
+
+**2. The header in one symbol** (4 copies): 12 of 12 read at +10, +14, +18 and +22 dB.
+
+**3. Whole files** without repair packets, 12 seeds (300 kB: 4):
+
+| | on air | kbit/s of content | whole at 0 / 2 / 3 / 4 dB |
+|---|---|---|---|
+| extreme-4096qam, 9 kB (5 symbols, the rest of the block spare) | 1.2 s | 62 | 12 / 12 / 10 / 3 |
+| 16.8 kB (5 symbols) | 1.2 s | 115 | 12 / 7 / 2 / 0 |
+| 27 kB (8 symbols) | 1.7 s | 129 | 12 / 12 / 12 / 8 |
+| 300 kB | 15.3 s | 157 | 4 / 4 / 4 / 4 |
+| extreme-16384qam, 33 kB (9 symbols) | 1.9 s | 143 | 12 / 8 / 0 / 0 |
+
+Blocks of 3 symbols: 0-1 of 12. extreme-16384qam, 80 kB, codewords at 0 dB: blocks of 155 99.8 %, of 129 95 %, of 112 97 %: it keeps 155.
+
+**4. Points by frequency** (extreme-16384qam, blocks of 155, codewords at 0 / 2 / 3 dB): as it is 99 / 76 / 44 %; 16384QAM from 1 kHz 83 / 23 / 2; from 3 to 11 kHz, denser below 1 kHz 99 / 70 / 27. A prefix of 5 ms for 10: 100 / 93 / 57 (2 seeds, one channel).
+
+**5. Run 68's channel by band** (what is left after the known sound with its slow drift followed, dB): 0.3-0.6 kHz 31, 0.6-1 38, 1-4 41-42, 4-6.9 44, 7.1-10 41.5, 10-12 40, 12-14 37, 14-16 35, 16-18 34, 18-20 33. Without following the drift 7-12 kHz read 36: too low. As a model for the simulator it FAILED: 4 % of the codewords for the 100 % live, the cause not found; nothing here rests on it.

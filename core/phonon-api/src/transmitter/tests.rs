@@ -311,6 +311,24 @@ fn av1_picture_with_preview_through_the_api() {
     assert_eq!(pic.rgb, phonon_core::av1_picture::decode(&objects[1], w, h, 2).unwrap().rgb);
 }
 
+/// A preview over the header's 8191 bytes at the lowest quality (a detailed 8K picture's; found by the author, 2026-12-29: "unknown
+/// modem "preview's bytes 15515 does not fit the header"", and no sending): the picture goes without one.
+#[test]
+fn a_preview_too_large_for_the_header_is_left_out() {
+    // noise in cells of 4 x 4, so that a quarter size keeps all of it
+    let (w, h) = (1920usize, 1920usize);
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| {
+        let cell = ((i % w / 4) + (i / w / 4) * w) as u32;
+        [0, 1, 2].map(|c| phonon_core::hash::fmix32(cell * 3 + c) as u8)
+    }).collect();
+    assert!(phonon_core::av1_picture::encode_preview(&rgb, w, h, 100).unwrap().len() > phonon_core::header::MAX_FIRST as usize);
+    let t = Transmitter::new();
+    let set = t.set_picture_av1(&rgb, w, h, 1.0, 1, true).unwrap();
+    assert_eq!(set.parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["picture"]);
+    build(&t, plain("air-4096qam"));
+    assert_eq!(t.tx().layout.mode, 4);
+}
+
 /// Layout 5 cut short: the preview (sent first, with repair) arrived, the picture did not
 /// all: the rows that are not exact show the preview scaled up (near the picture, not
 /// grey) and the exact rows stay the picture's own.

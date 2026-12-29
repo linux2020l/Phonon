@@ -73,7 +73,8 @@ replaced (text kept at the end).
 | B42 | 4096QAM with the long symbol: air-4096qam, ultra-room-4096qam | experimental | 2026-12-28 |
 | B43 | Longer blocks for the dense ultra-room; lo64 with the long symbol; room-move-16qam; air's second window | experimental | 2026-12-28 |
 | B44 | The SNR shown counts the fades | in use (RX-72) | 2026-12-28 |
-| B45 | eXtreme: two modems for the microphone at the speaker or a cable | experimental, not tried live | 2026-12-29 |
+| B45 | eXtreme: two modems for the microphone at the speaker or a cable | experimental, one live success (run 68); points 2, 3 changed by B46 | 2026-12-29 |
+| B46 | eXtreme: a start of 0.12 s, nothing at the end, no spare packets | experimental, simulated | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -1077,7 +1078,19 @@ Of air's old shape only air-1024qam-lo64 is left among the modems (until B43), a
 **Why**: 1 MB in 56 s for air-4096qam's 82; in the blocks 164 and 175 kbit/s of packets for 108.
 **Price**: contact or cable only: in 4 simulated rooms of 4 everything was lost. Who comes after the start reads nothing until the end mark, and then the last ~60 s. 16384QAM gives 8 % of speed for ~3 dB more of signal (whole files up to +3 dB of added noise, 4096QAM up to +5). The app never takes either by itself.
 **Rejected**: symbols of 80 ms or blocks of 4 symbols (slower); of 320 ms (4 % faster, bears less); denser points with ldpc23 (142-146 kbit/s for 164); replacing depth 7 in the common list (it would change what every other modem's header says).
-**Open**: live; the phone's time to decode; a cable measured (65536QAM could pass a flat one: 240 kbit/s from 53 dB); PAPR 13 dB for air-1024qam and -4096qam.
+**Changed by B46**: 5 % of repair and the postamble are gone. **Live** (run 68): the first try whole.
+**Open**: the phone's time to decode; a cable measured (65536QAM could pass a flat one: 240 kbit/s from 53 dB); PAPR 13 dB for air-1024qam and -4096qam.
+
+### B46. eXtreme: a start of 0.12 s, nothing at the end, no spare packets (2026-12-29, the author)
+**Decision** (TX-40 / RX-74, DESIGN E100). Both extreme modems:
+1. A start mark (a chirp of 20 ms, 1-16 kHz) and the header in ONE symbol (4 copies) for the preamble and the air header: 0.12 s for 1.23.
+2. No postamble, and no repair packets by default. The packets keep their numbers: "send more" fills holes as before.
+3. The block fits the content: on extreme-4096qam 5 to 8 symbols; on extreme-16384qam 8 or 9, for it loses codewords in a shorter one.
+4. Silence of 0.1 s at both ends for 0.3.
+**Why** (the author: the data needs a very good SNR, so the start need not bear more): the header was read 12 times of 12 with 22 dB more noise than run 67 had, the data dies at 3-5. 16 kB, a small picture, take 1.2 s in all; 300 kB 15.3 s for 19.4.
+**Price**: one codeword that stays lost is a file with a hole; who misses the first 0.2 s gets nothing; a VOX or a squelch would eat the start (these modems are not for a radio). TX-39's extreme sounds are not read.
+**Rejected**: blocks of 3 symbols (0-1 file of 12 whole); points of other densities: 16384QAM from 1 kHz on lost more on run 67's channel, no layout tried was better there.
+**Open**: a prefix of 5 ms (+3 % of speed, not worse on the one channel tried); the same start for air's dense modems.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

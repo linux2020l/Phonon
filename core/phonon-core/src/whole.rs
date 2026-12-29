@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn a_picture_that_fails_its_check_is_damaged() {
         let raw = crate::header::Layout { mode: crate::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
-        let anchor = crate::receiver::Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: None, span: None };
+        let anchor = crate::receiver::Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: None, span: None, short: false };
         let main = crate::receiver::PartParams { modem: "air-16qam".into(), fec: "ldpc23".into(), block: params("ldpc23", CODEC_WEBP, 1, 0) };
         let result = |st: &SharedState, id: u16| crate::receiver::make_result(&mut st.lock(), &raw, id, 1, 1, &anchor, &main);
         let st = SharedState::default();

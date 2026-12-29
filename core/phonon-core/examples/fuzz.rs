@@ -227,7 +227,7 @@ fn t_packets(r: &mut Rng, c: &Ctx) {
     if l.mode == 3 && l.width > 255 { return }
     st.all_complete(ic::receiver::n_objects(&l));
     for o in st.objects.values_mut() { let _ = (o.masked(false), o.quick_prefix()); if o.prefix().is_some() { c.hit(5) } }
-    let s = ic::receiver::Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: None, span: None };
+    let s = ic::receiver::Sync { start: 0, score: 1.0, freq_offset_hz: 0.0, fast_header: None, span: None, short: false };
     let main = st.main_params.clone().or(st.current_params.clone()).unwrap();
     let _ = ic::receiver::make_result(&mut st, &l, id, 1, 1, &s, &main);
     c.hit(4);

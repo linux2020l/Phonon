@@ -186,6 +186,7 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
         ic::header::Kind::Fast => "fast",
         ic::header::Kind::Air => "air",
         ic::header::Kind::Ultra => "ultra",
+        ic::header::Kind::Short => "short",
     })?;
     d.set_item("airtime_s", airtime)?;
     Ok(d)
@@ -251,6 +252,12 @@ fn fsk_demodulate_block<'py>(py: Python<'py>, samples: Vec<f64>, start: usize, n
 #[pyfunction]
 fn preamble(fast_header: bool) -> Vec<f64> {
     ic::signals::preamble(fast_header)
+}
+
+/// The extreme modems' start mark (PROTOCOL 4.1).
+#[pyfunction]
+fn start_mark() -> Vec<f64> {
+    ic::signals::start_mark()
 }
 
 /// [(start, score, freq_offset_hz, fast_header or None)], as sync.find_all_preambles.
@@ -861,6 +868,7 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fsk_modulate, m)?)?;
     m.add_function(wrap_pyfunction!(fsk_demodulate_block, m)?)?;
     m.add_function(wrap_pyfunction!(preamble, m)?)?;
+    m.add_function(wrap_pyfunction!(start_mark, m)?)?;
     m.add_function(wrap_pyfunction!(find_all_preambles, m)?)?;
     m.add_function(wrap_pyfunction!(receive_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(transmit_measured, m)?)?;

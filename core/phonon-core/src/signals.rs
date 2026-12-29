@@ -128,6 +128,21 @@ pub fn preamble(fast_header: bool) -> Vec<f64> {
     out
 }
 
+pub const MARK_SECONDS: f64 = 0.02;
+pub const MARK_HZ: (f64, f64) = (1000.0, 16000.0);
+
+/// The extreme modems' start mark, in the preamble's place (PROTOCOL 4.1; peak 1.0): a rising chirp over most of their band,
+/// 2 ms fades. As long as a blip, but its time x band is 300: found by its shape alone.
+pub fn start_mark() -> Vec<f64> {
+    let rate = (MARK_HZ.1 - MARK_HZ.0) / MARK_SECONDS;
+    let mut x: Vec<f64> = (0..(MARK_SECONDS * FS).round() as usize).map(|i| {
+        let t = i as f64 / FS;
+        (2.0 * PI * (MARK_HZ.0 * t + 0.5 * rate * t * t)).sin()
+    }).collect();
+    fade(&mut x, (0.002 * FS) as usize);
+    x
+}
+
 pub const AIR_PILOT_HZ: f64 = 7000.0;
 pub const PILOT_AMPLITUDE: f64 = 0.12;
 

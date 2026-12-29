@@ -27,9 +27,9 @@ pub fn search_keeps(score: f64, fast_header: Option<bool>) -> bool {
     score >= MIN_PREAMBLE_SCORE || (score >= WEAK_PREAMBLE_SCORE && fast_header.is_some())
 }
 
-/// A weak preamble whose header did not decode: not a preamble at all.
-pub fn weak_unconfirmed(score: f64, header: &Option<Header>) -> bool {
-    score < MIN_PREAMBLE_SCORE && header.is_none()
+/// A weak preamble (or a start mark, a mere 20 ms) whose header did not decode: not one at all.
+pub fn weak_unconfirmed(s: &Sync, header: &Option<Header>) -> bool {
+    (s.short || s.score < MIN_PREAMBLE_SCORE) && header.is_none()
 }
 pub const GAP_S: f64 = 0.02;
 pub const SYNC_INTERVAL_S: f64 = 30.0;
@@ -70,7 +70,10 @@ pub fn header_kind(modem: &str) -> Kind {
     let base = modem;
     // the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
     // header in 73 of 100 rooms and the robust one in 24, the air header in none)
-    if ["air-", "room-", "extreme-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
+    if ofdm::is_extreme(base) {
+        return Kind::Short;
+    }
+    if ["air-", "room-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
         return Kind::Air;
     }
     if is_ultra(base) && !crate::mfsk::is_mfsk(base) && !crate::slow::is_slow(base) {
@@ -116,7 +119,7 @@ pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
 /// Is the offset taken off already, by the band's own Doppler tone? The preamble's estimate is only worse then: a room's
 /// echo turns it by up to 5 Hz (DESIGN E32).
 fn own_pilot(kind: Kind) -> bool {
-    matches!(kind, Kind::Air | Kind::Ultra)
+    matches!(kind, Kind::Air | Kind::Ultra | Kind::Short)
 }
 
 /// The frequency offset the data blocks are read with: the preamble's, or 0 after an air
@@ -125,9 +128,30 @@ pub fn data_freq_offset(modem: &str, preamble_hz: f64) -> f64 {
     if own_pilot(header_kind(modem)) { 0.0 } else { preamble_hz }
 }
 
-/// Samples from a segment's start to its first block: preamble + gap + header + gap (3.2).
+/// Samples from a segment's start to its first block: preamble + gap + header + gap; the short kind: start mark + header (3.2).
 pub fn sync_samples(kind: Kind) -> i64 {
+    if kind == Kind::Short {
+        return mark_samples() + header::n_samples(kind) as i64;
+    }
     round_i(sync::preamble_seconds() * SR) + 2 * (GAP_S * SR) as i64 + header::n_samples(kind) as i64
+}
+
+pub fn mark_samples() -> i64 {
+    round_i(signals::MARK_SECONDS * SR)
+}
+
+/// Every start in `samples`, in time order: the preambles worth reading a header after, and in the audible band the start marks.
+pub fn find_starts(samples: &[f64], ultra: bool) -> Vec<Sync> {
+    let mut v: Vec<Sync> = sync::find_all_preambles(samples, WEAK_PREAMBLE_SCORE).into_iter()
+        .filter(|s| search_keeps(s.score, s.fast_header))
+        .map(|s| Sync { start: s.start as i64, score: s.score, freq_offset_hz: s.freq_offset_hz, fast_header: s.fast_header,
+                        span: None, short: false }).collect();
+    if !ultra {
+        v.extend(sync::find_marks(samples).into_iter().map(|(at, score)| Sync { start: at as i64, score, freq_offset_hz: 0.0,
+                                                                                fast_header: None, span: None, short: true }));
+        v.sort_by_key(|s| s.start);
+    }
+    v
 }
 
 /// A segment's parameters from its header.
@@ -188,6 +212,8 @@ pub struct Sync {
     pub freq_offset_hz: f64,
     pub fast_header: Option<bool>,
     pub span: Option<i64>,
+    /// a start mark (the extreme modems'), not a preamble
+    pub short: bool,
 }
 
 /// What was too new to read, for the message "update the app" (PROTOCOL 16.2): the
@@ -211,13 +237,15 @@ pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
 /// The header after preamble `s` (PROTOCOL 5): (header or None, timing offset). `link`: header::decode_soft.
 pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, link: Option<u16>, newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
     let _p = crate::profile::span(crate::profile::Stage::Header);
-    let at = s.start + round_i(sync::preamble_seconds() * SR) + (GAP_S * SR) as i64;
+    let at = s.start + if s.short { mark_samples() } else { round_i(sync::preamble_seconds() * SR) + (GAP_S * SR) as i64 };
     let mut kinds = match s.fast_header {
         Some(true) => vec![Kind::Fast, Kind::Air, Kind::Robust],
         _ => vec![Kind::Robust, Kind::Fast, Kind::Air],
     };
     if ultra {
         kinds = vec![Kind::Ultra]; // the ultrasonic modems have one kind, their own
+    } else if s.short {
+        kinds = vec![Kind::Short];
     }
     if at >= 0 {
         for &kind in &kinds {
@@ -458,16 +486,13 @@ enum Target<'a> {
 
 fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
                       ultra: bool, events: &mut Vec<Event>) -> Result<ReceiveResult, ReceiveError> {
-    let found = sync::find_all_preambles(samples, WEAK_PREAMBLE_SCORE).into_iter()
-        .filter(|s| search_keeps(s.score, s.fast_header))
-        .map(|s| Sync { start: s.start as i64, score: s.score, freq_offset_hz: s.freq_offset_hz,
-                        fast_header: s.fast_header, span: None });
+    let found = find_starts(samples, ultra);
     let link = match &target { Target::State { link, .. } => *link, _ => None };
     let (mut syncs, mut headers, mut newer) = (vec![], vec![], vec![]);
     for s in found {
         let mut nv: Vec<Newer> = vec![];
         let h = read_header(samples, &s, ultra, link, &mut nv);
-        if weak_unconfirmed(s.score, &h.0) && nv.is_empty() {
+        if weak_unconfirmed(&s, &h.0) && nv.is_empty() {
             continue; // a weak preamble without a header (nor a newer one): as if never found
         }
         syncs.push(s);

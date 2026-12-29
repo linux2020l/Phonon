@@ -15,6 +15,9 @@ use crate::{fountain, ldpc, mfsk, ofdm};
 
 pub const LEAD_SILENCE_S: f64 = 0.3;
 pub const TAIL_SILENCE_S: f64 = 0.3;
+/// ... of an extreme modem: the pilot's tone, before the header has to be read with it.
+pub const EXTREME_LEAD_S: f64 = 0.1;
+pub const EXTREME_TAIL_S: f64 = 0.1;
 pub const GAP_S: f64 = 0.02;
 pub const AMPLITUDE: f64 = 0.5;
 pub const PREVIEW_REPAIR_FRACTION: f64 = 1.0;
@@ -99,7 +102,7 @@ pub fn default_repair(modem: &str) -> f64 {
     } else if base.starts_with("room-move-") {
         0.3 // (a hand at 10 cm/s takes the codewords of the high part of the band, about 1 in 5)
     } else if ofdm::is_extreme(base) {
-        0.05
+        0.0 // (the author: no spare packets, the file or nothing; DECISIONS B46)
     } else if matches!(base, "air-1024qam-lo64" | "air-4096qam") || base.starts_with("ultra") { 0.2 } else { 0.1 }
 }
 
@@ -288,17 +291,24 @@ impl TxParams {
 
     /// ProtocolParams.postamble_kind: the postamble's header kind, or None.
     pub fn postamble_kind(&self) -> Option<Kind> {
-        if self.postamble == Some(false) {
+        // (the extreme modems have none: DECISIONS B46)
+        if self.postamble == Some(false) || ofdm::is_extreme(&self.modem) {
             return None;
         }
         // (a one-segment transmission had its own header kind here until TX-18: the robust
         // one is 2.97 s, a quarter of a short message's airtime; DECISIONS C4)
         // (a channel narrower than the fast header takes the robust one here too)
         Some(match self.header_kind() {
-            k @ (Kind::Air | Kind::Ultra) => k,
+            k @ (Kind::Air | Kind::Ultra | Kind::Short) => k,
             Kind::Robust if crate::receiver::too_narrow_for_fast(&self.modem) => Kind::Robust,
             _ => Kind::Fast,
         })
+    }
+
+    /// The silence before and after the transmission, samples.
+    pub fn silence_samples(&self) -> (usize, usize) {
+        let (a, b) = if ofdm::is_extreme(&self.modem) { (EXTREME_LEAD_S, EXTREME_TAIL_S) } else { (LEAD_SILENCE_S, TAIL_SILENCE_S) };
+        ((a * SR) as usize, (b * SR) as usize)
     }
 
     /// ProtocolParams.airtime_for_blocks: seconds on air for a transmission (last = false:
@@ -312,7 +322,8 @@ impl TxParams {
         }
         let n_segments = n_blocks.div_ceil(self.blocks_per_segment());
         let kind = if last { self.postamble_kind() } else { None };
-        LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR
+        let (before, after) = self.silence_samples();
+        (before + after + lead) as f64 / SR
             + n_segments as f64 * sync_samples(self.header_kind()) as f64 / SR
             + kind.map_or(0.0, |k| sync_samples(k) as f64 / SR)
             + (n_blocks * self.block_samples()) as f64 / SR
@@ -361,6 +372,8 @@ pub enum TxError {
     Layout(String),
     NotForUltra(&'static str),
     BadModem(String),
+    /// a field that does not fit the header (header::modulate)
+    Header(String),
 }
 
 impl std::fmt::Display for TxError {
@@ -376,6 +389,7 @@ impl std::fmt::Display for TxError {
             TxError::Layout(why) => write!(f, "nobody could receive this: {why}"),
             TxError::NotForUltra(w) => write!(f, "{w}"),
             TxError::BadModem(m) => write!(f, "unknown modem {m:?}"),
+            TxError::Header(why) => write!(f, "{why}"),
         }
     }
 }
@@ -542,7 +556,8 @@ const MIN_FIT_SYMBOLS: usize = 8;
 /// and the length of air's is what its pilots need. A depth the user chose stays.
 fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&[usize]>) -> TxParams {
     let mut p = p.clone();
-    if !p.auto_depth || !(p.modem == "fsk4" || p.modem.starts_with("narrow-")) {
+    let extreme = ofdm::is_extreme(&p.modem);
+    if !p.auto_depth || !(p.modem == "fsk4" || p.modem.starts_with("narrow-") || extreme) {
         return p;
     }
     let need: usize = match n_packets {
@@ -552,6 +567,23 @@ fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&
             k + (k as f64 * r).ceil() as usize
         }).sum(),
     };
+    if extreme {
+        // what fits one block: the shortest that holds it, of 5 symbols at least (3 are not enough to know the channel by:
+        // DESIGN E100). More: the depth that takes the fewest symbols, of the full block and those a symbol or two under it.
+        // (the deeper one of two equal: it bears more)
+        let symbols = |d: usize| need.max(1).div_ceil(d) * TxParams { depth: d, ..p.clone() }.block_samples();
+        // (16384QAM needs its long block: in 8 symbols it lost 5 % of the codewords where 9 lost none)
+        let from = match (p.modem == "extreme-16384qam", need <= p.depth) {
+            (false, true) => 80,
+            (false, false) => 112,
+            (true, true) => 129,
+            (true, false) => 155,
+        };
+        if let Some(d) = header::EXTREME_DEPTHS.iter().map(|&d| d as usize).filter(|&d| d >= from && d <= p.depth).rev().min_by_key(|&d| symbols(d)) {
+            p.depth = d;
+        }
+        return p;
+    }
     let least = if n_packets.is_none() && one_codeword(sizes, &p) { 1 } else { MIN_PACKETS };
     // (only the depths a header can say)
     if let Some(d) = header::DEPTHS.iter().map(|&d| d as usize).find(|&d| d >= need.max(least) && d < p.depth && p.long_enough(d)) {
@@ -637,7 +669,8 @@ pub fn segment_label(h: &header::Header) -> String {
     }
     let Some(p) = TxParams::new(&h.modem, Some(&h.fec), Some(h.depth as usize), None) else { return text };
     let n = (h.total_blocks as i64 - h.first_block as i64).max(0) as usize;
-    let left = p.airtime_for_blocks(n, true) - LEAD_SILENCE_S - TAIL_SILENCE_S;
+    let (before, after) = p.silence_samples();
+    let left = p.airtime_for_blocks(n, true) - (before + after) as f64 / SR;
     format!("{text} of {}, ~{left:.0} s left", h.total_blocks)
 }
 
@@ -775,7 +808,8 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
     // Counted in whole samples, as TxStream lays the signal out, and divided once at the
     // end: a sum of seconds per piece drifts in the last digits (6.9399999 s, not 6.94).
     let lead = if p.lead_in_s != 0.0 { p.lead_in_samples() + (GAP_S * SR) as usize } else { 0 };
-    let mut total = (LEAD_SILENCE_S * SR) as usize + (TAIL_SILENCE_S * SR) as usize + lead;
+    let (before, after) = p.silence_samples();
+    let mut total = before + after + lead;
     let mut all_blocks = 0;
     for (i, part) in part_list.iter().enumerate() {
         let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
@@ -826,7 +860,8 @@ mod tests {
         // the extreme ones: the least protection, blocks that fill their symbols, one segment (DECISIONS B45)
         for (m, depth) in [("extreme-4096qam", 129), ("extreme-16384qam", 155)] {
             let p = TxParams::new(m, None, None, None).unwrap();
-            assert_eq!((p.depth, p.fec.as_str(), p.repair_fraction, p.blocks_per_segment()), (depth, "ldpc", 0.05, 255), "{m}");
+            assert_eq!((p.depth, p.fec.as_str(), p.repair_fraction, p.blocks_per_segment()), (depth, "ldpc", 0.0, 255), "{m}");
+            assert!(p.postamble_kind().is_none());
             assert!(p.link_depths().is_empty() && super::more_robust(m) == "air-1024qam");
         }
         // the least step of at least 7 symbols and a bit (codewords of 2040 bits; data cells x bits a symbol):
@@ -855,6 +890,10 @@ mod tests {
         for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam"] {
             assert_eq!(sent(m, None, 35), (2, 1), "{m}");
         }
+        // the extreme modems (DECISIONS B46), 216 bytes a codeword: 5 symbols at least, a long file in the fewest
+        assert_eq!([1_000, 16_000, 20_000, 27_000, 80_000].map(|n| sent("extreme-4096qam", None, n)),
+                   [(80, 1), (80, 1), (96, 1), (129, 1), (129, 3)]);
+        assert_eq!([1_000, 33_000, 80_000].map(|n| sent("extreme-16384qam", None, n)), [(129, 1), (155, 1), (155, 3)]);
         // one packet on fsk4: one codeword, no repair packet (one_codeword, DESIGN E62)
         assert_eq!(sent("fsk4", None, 35), (1, 1));
         assert_eq!(sent("fsk4", None, 250), (4, 1)); // 3 source packets + 1: as before

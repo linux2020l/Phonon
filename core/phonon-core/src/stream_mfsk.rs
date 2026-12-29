@@ -326,7 +326,7 @@ impl MfskListener {
 
     /// One decoded block.
     fn block(&mut self, f: mfsk::Found, out: &mut Out) {
-        let sync = Sync { start: f.start, score: f.score, freq_offset_hz: f.offset_hz, fast_header: None, span: None };
+        let sync = Sync { start: f.start, score: f.score, freq_offset_hz: f.offset_hz, fast_header: None, span: None, short: false };
         let newer = |what: String, out: &mut Out| {
             out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
                                        header: None, newer: Some(what), fast_header: None });

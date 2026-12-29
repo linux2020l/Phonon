@@ -615,6 +615,14 @@ def test_preamble_from_spec(fast):
     assert len(mine) == len(ref) and np.max(np.abs(mine - ref)) < 1e-9
 
 
+def test_start_mark_from_spec():
+    """The extreme modems' start (4.1): 20 ms from 1 to 16 kHz, then at once the header, one symbol of air80-bpsk (5.2)."""
+    t = np.arange(960) / 48000
+    mine = _fade(np.sin(2 * np.pi * (1000 * t + 0.5 * 15000 / 0.02 * t ** 2)), 96)
+    ref = np.array(core.start_mark())
+    assert len(ref) == 960 and np.max(np.abs(mine - ref)) < 1e-9
+
+
 # --- 10.3 black-and-white picture stream (codec 4) ------------------------------------------
 
 # T.88 Table E.1: Qe, next state after the more / the less probable symbol, switch

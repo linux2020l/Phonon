@@ -400,6 +400,9 @@ pub enum Kind {
     /// one, with its prefix of 8 ms, was lost in a room's echo 5 times of 6 where the data after it would have decoded; the
     /// robust one takes 2 s and dies in a longer echo sooner
     Ultra,
+    /// one symbol of the air kind, the 32 bytes 4 times (0.1 s), right after a start mark and right before the blocks: the
+    /// extreme modems, whose data needs 30 dB more than it (DECISIONS B46)
+    Short,
 }
 
 pub const AIR_HEADER_SYMBOLS: usize = 8;
@@ -407,7 +410,11 @@ pub const ULTRA_HEADER_SYMBOLS: usize = 3;
 
 /// (modem, block bytes) of the air and the ultra kind; the frame goes as many times as it fits.
 fn repeated(kind: Kind) -> (OfdmModem, usize) {
-    let (name, symbols) = if kind == Kind::Ultra { ("ultra-room-bpsk", ULTRA_HEADER_SYMBOLS) } else { ("air80-bpsk", AIR_HEADER_SYMBOLS) };
+    let (name, symbols) = match kind {
+        Kind::Ultra => ("ultra-room-bpsk", ULTRA_HEADER_SYMBOLS),
+        Kind::Short => ("air80-bpsk", 1),
+        _ => ("air80-bpsk", AIR_HEADER_SYMBOLS),
+    };
     let m = OfdmModem::by_name(name).expect("a modem").unturned();
     let n_bytes = symbols * m.row_bits[0] / 8;
     (m, n_bytes)
@@ -418,7 +425,7 @@ pub fn modulate_coded(coded: &[u8], kind: Kind) -> Vec<f64> {
     match kind {
         Kind::Robust => fsk_modulate(coded, &FskParams::header()),
         Kind::Fast => OfdmModem::by_name("narrow-bpsk").expect("narrow-bpsk").unturned().modulate_block(coded),
-        Kind::Air | Kind::Ultra => {
+        Kind::Air | Kind::Ultra | Kind::Short => {
             let (m, _) = repeated(kind);
             m.modulate_block(&repeated_block(coded, kind))
         }
@@ -442,7 +449,7 @@ pub fn n_samples_of(kind: Kind, coded: usize) -> usize {
     match kind {
         Kind::Robust => FskParams::header().samples_for_bytes(coded),
         Kind::Fast => OfdmModem::by_name("narrow-bpsk").unwrap().unturned().samples_for_bytes(coded),
-        Kind::Air | Kind::Ultra => {
+        Kind::Air | Kind::Ultra | Kind::Short => {
             let (m, n_bytes) = repeated(kind);
             m.samples_for_bytes(n_bytes)
         }
@@ -706,7 +713,7 @@ fn coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, n_coded
             let d = m.demodulate_block(samples, start, n_coded, freq_offset_hz, None, None).ok()?;
             Some(Coded { data: d.data, quality: d.quality, timing_offset: d.timing_offset, llr: d.llr })
         }
-        Kind::Air | Kind::Ultra => {
+        Kind::Air | Kind::Ultra | Kind::Short => {
             let (mut m, n_bytes) = repeated(kind);
             let copies = n_bytes / n_coded;
             if early {
@@ -741,7 +748,7 @@ pub fn demodulate(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind
         None => (None, 0.0),
         Some(c) => {
             let h = decode_soft(&c.llr, link, newer);
-            if h.is_none() && matches!(kind, Kind::Air | Kind::Ultra) {
+            if h.is_none() && matches!(kind, Kind::Air | Kind::Ultra | Kind::Short) {
                 // a room whose first arrivals come well before the strongest (DECISIONS B23)
                 if let Some(e) = coded(samples, start, freq_offset_hz, kind, CODED_SIZE, true) {
                     if let Some(h) = decode_soft(&e.llr, link, newer) {
@@ -764,7 +771,7 @@ mod rx_tests {
                          n_blocks: 3, first_block: 0, image_id: 77,
                          layout: Layout { mode: 1, width: 1920, height: 1080, cols: 1, rows: 1 },
                          total_blocks: 3, postamble: false, round: 0, rv: 0, carried: Carried { codec: CODEC_WEBP, first: 0, rest: 123_456 } };
-        for kind in [Kind::Robust, Kind::Fast, Kind::Air, Kind::Ultra] {
+        for kind in [Kind::Robust, Kind::Fast, Kind::Air, Kind::Ultra, Kind::Short] {
             let mut x = vec![0.0; 500];
             x.extend(modulate(&h, kind).unwrap());
             x.extend(vec![0.0; 2000]);

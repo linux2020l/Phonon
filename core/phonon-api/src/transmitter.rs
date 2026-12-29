@@ -431,9 +431,12 @@ impl Transmitter {
             // (the header has 13 bits for its length)
             let target = ((stream.len() as f64 * ic::av1_picture::PREVIEW_SHARE).ceil() as usize).min(ic::header::MAX_FIRST as usize);
             Some(ic::av1_picture::encode_preview(rgb, w, h, target).map_err(invalid)?)
+                // (a detailed 8K picture's is over it even at the lowest quality: the picture goes without one)
+                .filter(|p| p.len() <= ic::header::MAX_FIRST as usize)
         } else {
             None
         };
+        let mode = if pre.is_some() { mode } else { ic::picture::LAYOUT_STREAM };
         let l = Layout { mode, width: w as u16, height: h as u16, cols: 1, rows: strips as u8 };
         let stream_len = stream.len();
         let bytes = stream_len + pre.as_ref().map_or(0, |p| p.len());

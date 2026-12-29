@@ -26,7 +26,7 @@ use crate::receiver::is_ultra;
 use crate::segment::RxModem;
 use crate::signals;
 use crate::tables;
-use crate::tx::{self, BlockOnAir, TxError, TxParams, AMPLITUDE, GAP_S, LEAD_SILENCE_S, TAIL_SILENCE_S};
+use crate::tx::{self, BlockOnAir, TxError, TxParams, AMPLITUDE, GAP_S, TAIL_SILENCE_S};
 
 const SR: f64 = 48000.0;
 
@@ -146,7 +146,7 @@ impl TxStream {
 
     /// The silence and the tone (for a radio's VOX) before a transmission.
     fn lead(p: &TxParams) -> Result<Vec<Piece>, TxError> {
-        let mut pieces = vec![Piece::Zeros((LEAD_SILENCE_S * SR) as usize)];
+        let mut pieces = vec![Piece::Zeros(p.silence_samples().0)];
         if p.lead_in_s != 0.0 {
             if is_ultra(&p.modem) {
                 return Err(TxError::NotForUltra("a lead-in tone is for a radio's VOX, not for the ultra modems"));
@@ -250,7 +250,7 @@ impl TxStream {
             pieces.push(Piece::Zeros((tx::END_SOUND_GAP_S * SR) as usize));
             pieces.push(Piece::EndSound);
         }
-        pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));
+        pieces.push(Piece::Zeros(p.silence_samples().1));
         s.pieces = pieces;
         s.lengths = Vec::with_capacity(s.pieces.len());
         for i in 0..s.pieces.len() {
@@ -384,9 +384,14 @@ impl TxStream {
             Piece::LeadIn(n) => tx::lead_in_tone(*n),
             Piece::EndSound => tx::end_sound(),
             Piece::Sync(h, kind) => {
+                if *kind == Kind::Short {
+                    let mut v = signals::start_mark();
+                    v.extend(header::modulate(h, *kind).map_err(TxError::Header)?);
+                    return Ok((v, true));
+                }
                 let mut v = signals::preamble(*kind != Kind::Robust);
                 v.extend(vec![0.0; gap]);
-                v.extend(header::modulate(h, *kind).map_err(TxError::BadModem)?);
+                v.extend(header::modulate(h, *kind).map_err(TxError::Header)?);
                 v.extend(vec![0.0; gap]);
                 v
             }
@@ -522,8 +527,9 @@ fn sync_piece_len(cache: &mut std::collections::HashMap<(bool, u8), usize>, h: &
     if let Some(&n) = cache.get(&key) {
         return Ok(n);
     }
-    let n = signals::preamble(kind != Kind::Robust).len() + 2 * gap
-        + header::modulate(h, kind).map_err(TxError::BadModem)?.len();
+    let start = if kind == Kind::Short { signals::start_mark().len() } else { signals::preamble(kind != Kind::Robust).len() + 2 * gap };
+    let n = start
+        + header::modulate(h, kind).map_err(TxError::Header)?.len();
     cache.insert(key, n);
     Ok(n)
 }

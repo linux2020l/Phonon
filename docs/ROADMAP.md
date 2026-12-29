@@ -603,10 +603,17 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   integer entropy model (snapshot 19); bigger DeepJSCC trained for days with pause / resume
   and better data (snapshot 23); a model trained down to 0 dB; neural modems' live test and
   speed on the phone; a "repeats" setting (2-4x, +3 dB per doubling).
-- **eXtreme** (two modems, done 2026-12-29: DECISIONS B45, DESIGN E99; simulated only). Left: a live run at the speaker;
+- **eXtreme** (two modems, done 2026-12-29: DECISIONS B45, DESIGN E99; a shorter start: B46, E100; run 68). Left: the new start live;
+  a prefix of 5 ms for 10 (+3 %); a test sound at 19-23 kHz with the next live run (does the speaker reach that far?);
   the decoding time on the phone; a cable measured, then a denser modem for it (65536QAM); the 7 kHz pilot smoothed over
   200 ms instead of 40 (whole files at 1-2 dB more noise, an estimate); PAPR 13 dB for air-1024qam and -4096qam (+3 dB of
   their own noise, waits for the author's word).
+- **Video while it is received, for fun** (the author, 2026-12-29: a night's task after the live tests; the plan first): AV1 without
+  sound over extreme-4096qam, ~320x180 at ~100 kbit/s (an estimate) for 157 of the modem. First a clip of 30 s sent as an ordinary
+  file; then stretches of ~2 s that decode alone, shown on the way. To measure: whether the phone decodes the modem in real time.
+- **The short start for other fast modems** (the author's question, 2026-12-29; waits for a yes): air-256qam and denser would save
+  ~2.2 s in a transmission (the end mark kept, but short); to measure first: rooms with an echo. A radio (narrow) needs a mark of its own:
+  300-2600 Hz, ~80-100 ms by estimate, a way to know an SSB receiver's frequency offset, a tone before it for the VOX; it would save less (0.62 s now).
 - **The second pass at once, block by block** (agreed, the author, 2026-12-28; a timing on the phone first): it saves most of
   what movement breaks, but runs at the end of a transmission; a block's soft rounds take 0.03-0.17 s on the PC.
 - **The two-way link's steps by the shown SNR** (B44): its thresholds measured again on the new scale.
