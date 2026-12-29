@@ -95,6 +95,9 @@ object UiHooks {
     /** Where the device is, asked once (the user is asked for the permission first): the place, or why there is none.
      *  null: this device cannot tell (the PC). */
     var place: ((done: (Place?, why: String) -> Unit) -> Unit)? = null
+    /** The device's camera, opened (the user is asked for the permission first), or why it is not. null: this device has none, or
+     *  this program does not read it (the PC). */
+    var camera: ((done: (org.phonon.app.LiveCamera?, why: String) -> Unit) -> Unit)? = null
     /** Show a place in the device's map program, on the PC in the browser ([Place.page]); false: it has none. */
     var showPlace: ((Place) -> Boolean)? = null
     /** A newer version is out (UpdateCheck): a system notification whose click opens [url]
@@ -862,6 +865,7 @@ object RxModel {
     private fun clear() {
         clearMap()
         VideoModel.reset()
+        LiveModel.reset()
         file = null
         savedFile = null
         unsaved = null
@@ -933,6 +937,14 @@ object RxModel {
         peekAfter(e, r)
         zoomTo(e)
         if (e is org.phonon.app.RxEvent.Block) { pollStatus(r, levelDb ?: -120.0, force = false); return }
+        if (e is org.phonon.app.RxEvent.Live) {
+            receivedSomething(whole = false)
+            pollStatus(r, levelDb ?: -120.0)
+            // (another stream: what was on the screen goes, as at any other content)
+            if (e.new) post(r) { clearMap(); VideoModel.reset(); LiveModel.reset(); picture = null; this.file = null; result = null; savedFile = null; unsaved = null; caption = ""; size = "" }
+            post(r) { LiveModel.arrived(r) }
+            return
+        }
         if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
         when (e) {
             is org.phonon.app.RxEvent.Packet, is org.phonon.app.RxEvent.AnalogProgress,
@@ -1016,6 +1028,7 @@ object RxModel {
                     savedFile = null
                     unsaved = null
                     VideoModel.reset()
+                    LiveModel.reset()
                 }
                 is org.phonon.app.RxEvent.Done -> {
                     val ok = e.ok

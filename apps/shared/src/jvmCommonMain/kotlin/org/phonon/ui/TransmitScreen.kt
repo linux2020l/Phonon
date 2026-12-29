@@ -145,7 +145,7 @@ private fun TransmitButton(modifier: Modifier) {
 @Composable
 private fun StopButton(modifier: Modifier) {
     val t = TxModel
-    val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
+    val total = t.shownAirtime()
     AppButton(onClick = { t.stop() }, modifier = modifier.height(60.dp),
         colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
         Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -363,6 +363,7 @@ private fun TxContent(wide: Boolean = false) {
                     AppOutlinedButton(onClick = { t.keepForLater() }, enabled = t.file != null) { Text(tr("Keep for later")) }
                 }
                 MovieChoice()
+                CameraPart()
             }
             "voice" -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -737,7 +738,7 @@ private fun TxActions(bar: Boolean = false) {
         // one place of a fixed size for the progress and the plan / note / warning, as on
         // the PC's action bar (layout check L2: the bar, the time and the note used to come
         // and go below the buttons and push everything under them)
-        val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
+        val total = t.shownAirtime()
         val onAir = t.playing && total > 0
         LinearProgressIndicator(progress = { if (onAir) (minOf(t.position, total) / total).toFloat() else 0f },
             modifier = Modifier.fillMaxWidth().alpha(if (onAir) 1f else 0f))

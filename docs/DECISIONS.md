@@ -78,6 +78,7 @@ replaced (text kept at the end).
 | B47 | eXtreme: a picture in less than a second | experimental, simulated | 2026-12-29 |
 | B48 | Long files: "send more" for every object at once; eXtreme: 1 % of repair, a header each 30 s | done, from run 70 | 2026-12-29 |
 | B49 | A change of volume is followed by the 7 kHz tone | done, on recordings | 2026-12-29 |
+| B50 | Where the short start is enough: air-qpsk and denser | measured; used by live video only | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -115,6 +116,7 @@ replaced (text kept at the end).
 | E13 | A file's own name is not sent unless the user allows it | active (the apps) | 2026-12-21 |
 | E14 | A picture, its preview and its caption in one object | in use (the link) | 2026-12-25 |
 | E15 | A video without sound, shown while it arrives: AV1 in an ordinary .ivf file, as fast as the modem | experimental, live | 2026-12-29 |
+| E16 | A live camera: pieces of ~2 s, each a transmission of its own | experimental, simulated | 2026-12-29 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -1127,6 +1129,11 @@ Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose s
 **Price**: one more reading of a lost block, after the segment's end; a video gets it late.
 **Open**: the ultrasonic modems (their tone is elsewhere in the band); live.
 
+### B50. Where the short start is enough (2026-12-29)
+**Measured** (DESIGN E103; the author's question: which modems can take it instead of the long one): the start of 0.12 s (B46) is found and read from 5.9 dB in quiet and 16.5 dB in a measured room, 5 dB or more before the data of air-qpsk and denser. air-bpsk and room-* need the long start (their data passes where the short one does not; in a dense echo no chirp is found at all), narrow and ultra a mark of their own.
+**Decision**: only live video takes it now (E16, new on air anyway).
+**Open**: air-qpsk and denser for every content, with a short end mark: a change of the format, waits for the author's yes.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
@@ -1932,7 +1939,20 @@ a file (a document's author, a photo sent as a file) is not touched.
 **The phone** (Galaxy S23+, 20 s of 1080p H.264): made in 25 s.
 **Measured** (30 s of a shaking, panning picture; the whole chain, no channel): on air 29.7 s on air-qpsk (8.7 kbit/s), 30.1 on air-16qam (21.4), 29.7 on air-64qam, 27.8 on extreme-16384qam (159); it starts 3-6 s after the sound and never waits. Luma against the source: 35.1 dB at 16QAM, 42.3 / 41.5 / 40.1 at 152 kbit/s. air-16qam with 0.3 s of sound lost in each 10: nothing lost; with 0.8 s: waits of 1.5 s in all, a repeat fills the holes. Making it: 17-35 s on the PC.
 **Live** (2026-12-29, the author, the first form): plays while it arrives, "surprisingly good".
-**Open**: the new form live; 16QAM across a room; a camera sent as it films (a length not known at the start).
+**Open**: the new form live; 16QAM across a room. A camera sent as it films: E16.
+
+### E16. A live camera: pieces of ~2 s, each a transmission of its own (2026-12-29)
+**Decision** (the author's idea; plan agreed; TX-43 / RX-78, PROTOCOL 10.5): the phone's camera goes on air as it films, no file, no end, no sound.
+1. The film is cut into pieces of 1.3-3 s (3-5 s under 16 kbit/s), each with its own start, header, key frame and image_id, a number and the stream's number (a new kind in the header, layout 6). One can join at any piece; a lost one costs its own time. The short start on air-qpsk and denser (B50), else the modem's usual one.
+2. The length is not a round number of seconds but what whole blocks fill best: blocks cut to fit 2 s were 4-6 symbols long on 4096QAM and lost codewords with no channel at all.
+3. 10 % of repair packets: nobody can ask for a lost one.
+4. A device that does not keep up leaves pieces out, the delay does not grow: one piece waits for the encoder, two for the output. The encoder begins no round of tries that would end after half a piece's time, and takes a faster preset when it was late.
+5. The receiver keeps, saves and repeats nothing of it; the picture's panel says LIVE and how many pieces were lost. The player has 0.6 s in hand; behind, it plays 15 % faster until it is not.
+6. Transmit, File: "Live camera". Android's own Camera2, no new library; the permission is asked for on that tap. The PC only receives.
+**Why own transmissions**: one long one needs its length, and an image_id over all of it, before it begins; its receiver would keep all of it.
+**Price**: 4 % of the time on air-16qam for starts; the picture is seen ~2 pieces and 1 s late (~7 s on air-16qam). An older receiver says a newer version is needed.
+**Measured** (simulated; DESIGN E103): air-16qam 192x108@8, 25 kbit/s: all pieces whole from 18 dB, in a hand that moves +-1 cm from 24; narrow-64qam 160x90@5, 4.4 kbit/s: from 15 dB, in the hand 24-30; extreme-4096qam 320x180@15, 142 kbit/s: from 48 dB, none in a hand's echo, as its files.
+**Open**: everything on the phone (the camera, its encoding speed, heat), live sound, radios. Sound (Opus) is a step of its own; the PC's camera; narrow's own short start.
 
 ## F. Analog and neural pictures
 

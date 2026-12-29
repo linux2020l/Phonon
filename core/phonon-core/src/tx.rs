@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 use crate::header::{self, Kind, Layout};
 use crate::interleave::interleave_by;
 use crate::packet::{self, MAX_ESI, MAX_K};
-use crate::receiver::{header_kind, n_objects, sync_samples};
+use crate::receiver::{n_objects, sync_samples};
 use crate::segment::RxModem;
 use crate::signals::fsk_modulate_blocks;
 use crate::{fountain, ldpc, mfsk, ofdm};
@@ -141,6 +141,8 @@ pub struct TxParams {
     pub rv: u8,
     /// the session of the two-way link this belongs to: only its two receivers read it (header::link_mask)
     pub link: Option<u16>,
+    /// a piece of live video (live.rs): its own start, nothing after its blocks
+    pub live: bool,
 }
 
 impl TxParams {
@@ -163,7 +165,7 @@ impl TxParams {
             modem: modem.to_string(), fec, depth: 4, auto_depth: !matches!(depth, Some(d) if d > 0), repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             auto_repair: repair.is_none(),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
-            end_sound: true, papr_db: None, rv: 0, link: None,
+            end_sound: true, papr_db: None, rv: 0, link: None, live: false,
         };
         p.depth = match depth {
             _ if mfsk => 1,
@@ -241,6 +243,12 @@ impl TxParams {
         }
     }
 
+    /// Is a block of this depth no shorter than the modem's own (the pilots of a few symbols alone tell the channel badly, and a
+    /// knock takes all of it)? An extreme modem's: 4 symbols are enough (DECISIONS B47).
+    pub fn deep_enough(&self) -> bool {
+        self.depth >= if ofdm::is_extreme(&self.modem) { 64 } else { self.default_depth() }
+    }
+
     /// The depths under this one that a few packets may take ([`fit_depth`]): narrow only.
     pub fn shallow_depths(&self) -> Vec<usize> {
         if !self.modem.starts_with("narrow-") { return vec![]; }
@@ -258,7 +266,7 @@ impl TxParams {
     }
 
     pub fn header_kind(&self) -> Kind {
-        header_kind(&self.modem)
+        crate::receiver::kind_of(&self.modem, self.live)
     }
 
     /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
@@ -292,7 +300,7 @@ impl TxParams {
     /// ProtocolParams.postamble_kind: the postamble's header kind, or None.
     pub fn postamble_kind(&self) -> Option<Kind> {
         // (the extreme modems have none: DECISIONS B46)
-        if self.postamble == Some(false) || ofdm::is_extreme(&self.modem) {
+        if self.postamble == Some(false) || self.live || ofdm::is_extreme(&self.modem) {
             return None;
         }
         // (a one-segment transmission had its own header kind here until TX-18: the robust
@@ -307,6 +315,7 @@ impl TxParams {
 
     /// The silence before and after the transmission, samples.
     pub fn silence_samples(&self) -> (usize, usize) {
+        if self.live { return (0, 0); }
         let (a, b) = if ofdm::is_extreme(&self.modem) { (EXTREME_LEAD_S, EXTREME_TAIL_S) } else { (LEAD_SILENCE_S, TAIL_SILENCE_S) };
         ((a * SR) as usize, (b * SR) as usize)
     }

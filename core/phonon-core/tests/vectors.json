@@ -283,6 +283,25 @@
   "ultra-room-bpsk": "ultra",
   "ultra-room-qpsk": "ultra"
  },
+ "header_kind_live_short": [
+  "air-4096qam",
+  "air-analog",
+  "air-1024qam-lo64",
+  "air-jscc-c16-ml",
+  "air-jscc-h16-ml",
+  "air-qpsk",
+  "air-16qam",
+  "air-64qam",
+  "air-256qam",
+  "air-1024qam",
+  "extreme-4096qam",
+  "extreme-16384qam"
+ ],
+ "header_live": {
+  "head": "192e7a824b691b70beede999c07bc397",
+  "len": 32,
+  "sha256": "cad5a2a98f7dadec2dcb6d9dad5408d144f145eb42c18f3cf289f2b1c2f2a327"
+ },
  "header_short": {
   "head": [
    -0.000051695,
@@ -457,6 +476,11 @@
   "head": "053338d09fd0b5d180d188d0b505d0b4",
   "len": 37,
   "sha256": "7063f1df1c1bb434536f8162bed995417b92b2f5f7c015466d7f5319f0868279"
+ },
+ "live_piece": {
+  "head": "c0006c0008036400c8002c0101010101",
+  "len": 612,
+  "sha256": "3df7df2c37dc459842fdf647ef8b44b0350d0589795f9249eb37119147db5d7c"
  },
  "mfsk_description": {
   "head": "0223014000f0001e",

@@ -14,6 +14,8 @@ pub const LAYOUT_PREVIEW: u8 = 2;
 pub const LAYOUT_FILE: u8 = 3;
 /// A picture as one stream of strips (codec 3 or 4, PROTOCOL 10.1, 10.3): grid = (objects << 4) | strips.
 pub const LAYOUT_STREAM: u8 = 4;
+/// A piece of live video (live.rs, PROTOCOL 10.5): width - 1 its number, height - 1 the stream's.
+pub const LAYOUT_LIVE: u8 = 6;
 /// The same with a preview (PROTOCOL 10.2): object 0 = the preview's stream, objects
 /// 1 ..= cols = the picture's stream; grid as layout 4.
 pub const LAYOUT_STREAM_PREVIEW: u8 = 5;

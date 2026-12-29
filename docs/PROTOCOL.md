@@ -222,8 +222,8 @@ Packed without gaps, in this order, each most significant bit first:
 | 16 | total_blocks | blocks in the whole transmission (all parts); 0 = unknown |
 | 16 | image_id | of the content (8) |
 | 4 | kind | layout and codec together, by the place in `KINDS` below (append only) |
-| 13 | width - 1 | pixels; a file: number of objects - 1; raw: 0 |
-| 13 | height - 1 | pixels; a file, raw: 0 |
+| 13 | width - 1 | pixels; a file: number of objects - 1; raw: 0; live video: the piece's number (10.5) |
+| 13 | height - 1 | pixels; a file, raw: 0; live video: the stream's number |
 | 4 | cols | layouts 1 and 2: tiles in a row, 0 reads as 1; layouts 4 and 5: the stream's objects (10.1, 10.2; 0 in layout 5: 10.4) |
 | 4 | rows | layouts 1 and 2: rows of tiles, 0 reads as 1; layouts 4 and 5: the strips |
 | 3 | round | 0 = the transmission itself; "send more" round r (9): ((r - 1) mod 7) + 1; a repeat of a transmission (beacon, "send again") keeps its round and may change rv. In the two-way link: LINK.md 7 |
@@ -231,7 +231,7 @@ Packed without gaps, in this order, each most significant bit first:
 | 23 | rest | the bytes of all other objects together. A layout without a preview: `first x 2^23 + rest` |
 
 `KINDS` (layout, codec): 0 (0, WebP), 1 (1, WebP), 2 (2, WebP), 3 (3, file), 4 (4, AV1), 5 (4,
-black-and-white), 6 (5, AV1), 7 (5, black-and-white), 8 (0, file). Layouts: 10, codecs: 8.1.
+black-and-white), 6 (5, AV1), 7 (5, black-and-white), 8 (0, file), 9 (6, file: live video, since TX-43). Layouts: 10, codecs: 8.1.
 
 **The objects' lengths** (normative; the packets do not repeat them, 8): the objects after the preview are one
 byte string of `rest` bytes cut into n pieces of `ceil(rest / n)` bytes, the last one what is left; n = the
@@ -283,7 +283,8 @@ until 0.6.0 (24 bytes, RS(40, 24), hard bits) it is read 1.6-5 dB lower and a fi
 - **Short header** (DECISIONS B46): one symbol of the air header's modem = 146 bytes: the 32 bytes repeated 4 times, then 18
   zero bytes. **0.10 s**. Read with frequency offset 0, as the air header.
 - The receiver adds the copies' soft bits (reference; any combining is allowed).
-- **Which**: `receiver::header_kind(modem)` (normative, the receiver checks it):
+- **Which**: `receiver::kind_of(modem, live)` (normative, the receiver checks it):
+  0. a piece of live video (layout 6) on an `air-*` modem but air-bpsk: short, after a start mark, and no gaps (3.2);
   1. every ultrasonic OFDM modem (`ultra-*`, `ultra-room-*`): ultra;
   2. every `extreme-*` modem: short, after a start mark (4.1); every `air-*` and `room-*` modem: air;
   3. the other modems whose modulation is 16QAM or denser: fast, unless their carriers are fewer than the fast
@@ -702,6 +703,7 @@ The header's layout fields say how objects form the picture:
 | 3 file | objects 0 .. width-1 = pieces of a wrapped file (11); height 0 |
 | 4 stream | objects 0 .. cols-1 = pieces of ONE picture stream (codec 3: 10.1, codec 4: 10.3); rows = its strips |
 | 5 stream + preview | object 0 = the preview (10.2), objects 1 .. cols = pieces of the picture stream as in layout 4; rows = its strips. cols = 0: one object with a caption, the preview and the stream (10.4) |
+| 6 live | object 0 = one piece of a live video (10.5) |
 
 Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // (2 cols)`,
 y edge j = `(2 j height + rows) // (2 rows)` (i * width / cols rounded half up).
@@ -829,6 +831,29 @@ What the two-way link sends (LINK.md), whose bursts carry one object each; any t
 
 Width, height and rows (the strips) as in 10.1. Its packets go in order, so the words and the preview come first. A black-and-white
 picture (codec 4) has no preview. In a header the object's length is said as in a layout without a preview (5.1). Receiver behaviour: as 10.2, the offsets known once the bytes that say them are.
+
+### 10.5 Live video (`live.rs`, codec 2, layout 6; since TX-43, DECISIONS E16)
+
+A camera's film without a known length: a row of small transmissions, the **pieces**, each with its own segment (3.2) and its own
+image_id. No postamble, no lead or tail silence; the next piece's start may follow at once. Header: width - 1 = the piece's number,
+from 0, after 8191 again 0; height - 1 = the stream's number, any, the same in all its pieces; cols, rows 0 or 1; `rest` = the
+piece's bytes. Not on the M-FSK modems (19), nor the analog and neural ones: garbage there. One object, little-endian:
+
+| offset | size | field |
+|---|---|---|
+| 0 | 2, 2 | the frames' width and height, 1 .. 2^20 pixels together |
+| 4 | 1 | frames a second, 1 .. 60 |
+| 5 | 1 | N = the frames, 1 .. 255 |
+| 6 | 2 N | each frame's length |
+| 6 + 2 N | the rest | the frames, one after the other: each an AV1 temporal unit (what an IVF frame holds), the first a key frame |
+
+A piece needs nothing of another one. The time of frame n of piece i: (i N + n) / fps, N of a full piece (the last one of a stream may be shorter).
+
+Transmitter policy: pieces of 1.3-3 s where the modem carries 2000 bytes a second or more, else 3.2-4.8 s (none under 300); the
+depth and the number of blocks that carry the most in that time, a block never shorter than the modem's own; at least 10 % of repair packets. A piece not ready
+in time: silence; two waiting for the encoder: the older one is left out, its number too.
+Receiver behaviour: a piece is not kept for later, nor "received already", nor saved. Of one with holes the frames before the
+first hole are shown. Numbers that were not heard are lost pieces: the last frame stays for their time.
 
 ## 11. Files, text, voice, encryption, signatures
 
@@ -1158,6 +1183,7 @@ cannot open; a transmitter refuses to send it.
 | picture (layout 1, 2; analog) width, height | 1 .. 8192 each, width x height <= 2^25 | header |
 | file (layout 3) | 1 .. 255 objects, height 0 | header, M-FSK description (19.3) |
 | picture stream (layouts 4, 5) | width, height as pictures; 1 .. 15 objects (0 only in layout 5: 10.4); 1 .. 15 strips with (N - 1) S < height (10.1) | header |
+| live video (layout 6) | width, height 1 .. 8192 (numbers); one object; the piece's own fields as 10.5 | header, piece |
 | the objects' bytes together | a preview < 2^13, the rest of a picture < 2^23, without a preview < 2^32; one object < 2^24 (the whole packet's obj_len) | header |
 | source symbols K of one object | <= 8192; a transmitter cuts a file into objects of <= 2048 (11.1), a receiver takes a file's object up to 8192 as well | packet (obj_len) |
 | blocks of one transmission (or "send more" round) | <= 65535: first_block, total_blocks and the M-FSK block number have 16 bits | header, M-FSK block (19.3) |
@@ -1184,7 +1210,7 @@ All computed by running the reference code (the Rust core), never typed in:
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
   decoded Y / U / V planes of each strip), the header of the same picture with a preview
   (layout 5) and that preview (16x12: its bytes and decoded planes, 10.2), a black-and-white
-  picture (codec 4, 61x45 in 2 strips: its pixels, its stream, the same as a .jb2 file), analog meta frame, analog training values, analog
+  picture (codec 4, 61x45 in 2 strips: its pixels, its stream, the same as a .jb2 file), a piece of live video, its header and the modems that send it short (10.5), analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5.2 "Which"), the M-FSK modems (19: a description, one block's 127 message
   bytes with header C, its frame's tone numbers for each SF, the fsk16 block's audio; the

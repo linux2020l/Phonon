@@ -100,6 +100,14 @@ pub struct Session {
     next: AtomicI64,
     /// the video being encoded (one at a time)
     film: Mutex<Option<ic::video::Encoder>>,
+    /// the camera being sent (one at a time)
+    camera: Mutex<Option<Camera>>,
+}
+
+struct Camera {
+    sender: ic::live::Sender,
+    speaker: String,
+    level: f64,
 }
 
 impl Default for Session {
@@ -111,7 +119,11 @@ impl Default for Session {
 impl Session {
     pub fn new() -> Session {
         Session { station: Station::new(), tx: Transmitter::new(), transmitters: Mutex::new(HashMap::new()),
-                  receivers: Mutex::new(HashMap::new()), next: AtomicI64::new(1), film: Mutex::new(None) }
+                  receivers: Mutex::new(HashMap::new()), next: AtomicI64::new(1), film: Mutex::new(None), camera: Mutex::new(None) }
+    }
+
+    fn camera(&self) -> std::sync::MutexGuard<'_, Option<Camera>> {
+        self.camera.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn station(&self) -> &Station {
@@ -193,6 +205,8 @@ impl Session {
             "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
             "video" => Ok(js(&r.video())),
             "video_next" => Ok(Out::Bytes(r.video_next())),
+            "live" => Ok(js(&r.live())),
+            "live_next" => Ok(Out::Bytes(r.live_next())),
             "video_rewind" => {
                 r.video_rewind();
                 Ok("".into())
@@ -298,6 +312,41 @@ impl Session {
             }
             "video_push" => {
                 self.film.lock().unwrap_or_else(|e| e.into_inner()).as_mut().ok_or("no video is begun")?.push(blob("the frame's RGB bytes are missing")?)?;
+                "".into()
+            }
+            // live video (core live.rs): live_open(modem, the camera's width, height, look, speaker, level, lead-in s) -> what it makes of it;
+            // live_push(; blobs = [RGB of that size]) `fps` times a second; live_read(frames) -> PCM16 stereo (empty: the end, after
+            // live_finish); live_state; live_close
+            "live_plan" => js(&ic::live::Plan::of(&a.str(0)?).map(|p| serde_json::json!({ "bit_rate": p.rate() * 8.0, "piece_s": p.seconds }))),
+            "live_open" => {
+                let id = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) / 100 % ic::live::NUMBERS as u128) as u16;
+                let s = ic::live::Sender::new(&a.str(0)?, a.field::<u16>(1)?.into(), a.field::<u16>(2)?.into(),
+                                              ic::video::Look::named(&a.str(3)?).ok_or("usual, sharp or smooth")?, id, a.f64(6)?)?;
+                let out = js(&serde_json::json!({ "width": s.width, "height": s.height, "fps": s.fps, "piece_s": s.frames as f64 / s.fps as f64,
+                                                  "bit_rate": s.plan().rate() * 8.0 }));
+                *self.camera() = Some(Camera { sender: s, speaker: a.str(4)?, level: a.f64(5)? });
+                out
+            }
+            "live_push" => {
+                let (w, h) = { let c = self.camera(); let s = &c.as_ref().ok_or("no camera is on")?.sender; (s.width, s.height) };
+                let f = ic::live::Sender::frame(blob("the frame's RGB bytes are missing")?, w, h)?;
+                self.camera().as_mut().ok_or("no camera is on")?.sender.push(f)?;
+                "".into()
+            }
+            "live_read" => {
+                let mut c = self.camera();
+                let c = c.as_mut().ok_or("no camera is on")?;
+                let x: Vec<f64> = c.sender.read(a.field::<u32>(0)?.min(48_000) as usize)?.iter().map(|&v| v as f64 * c.level).collect();
+                Out::Bytes(crate::pcm16_stereo(&x, &c.speaker))
+            }
+            "live_state" => js(&self.camera().as_ref().map(|c| serde_json::json!({ "sent": c.sender.sent, "dropped": c.sender.dropped }))),
+            "live_finish" => {
+                if let Some(c) = self.camera().as_mut() { c.sender.finish(); }
+                "".into()
+            }
+            "live_close" => {
+                let c = self.camera().take();
+                drop(c);
                 "".into()
             }
             "video_finish" => {

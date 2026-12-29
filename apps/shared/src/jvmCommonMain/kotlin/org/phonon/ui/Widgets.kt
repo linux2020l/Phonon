@@ -212,6 +212,36 @@ internal fun MovieChoice() {
         contentScale = androidx.compose.ui.layout.ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
 }
 
+/** The camera live on air, without a file (CameraModel); nothing where the device has no camera for it. */
+@Composable
+internal fun CameraPart() {
+    if (UiHooks.camera == null) return
+    val t = TxModel
+    val c = CameraModel
+    var plan by remember { mutableStateOf<org.phonon.app.LivePlan?>(null) }
+    var asked by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(t.modem) {
+        val m = t.modem
+        plan = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.plan(m) }
+        asked = m
+    }
+    if (!c.on) {
+        // (with a video chosen MovieChoice shows the same choice)
+        if (plan != null && !t.canMakeMovie()) Segmented(null, listOf("usual" to tr("Balanced"), "sharp" to tr("Sharper"), "smooth" to tr("Smoother")), t.movieLook) { t.movieLook = it }
+        AppOutlinedButton(onClick = { c.start() }, enabled = plan != null && t.speakerFree) { Text(tr("Live camera")) }
+        val p = plan
+        if (c.note.isNotEmpty()) Text(c.note, fontSize = 13.sp)
+        else if (p != null) Text(trf("no file, no sound, until you stop it; %.0f kbit/s, seen about %.0f s later", p.bitRate / 1000, 2 * p.pieceS + 1), fontSize = 13.sp)
+        else if (asked == t.modem) Text(tr("this modem is too slow for a live camera"), fontSize = 13.sp)
+        return
+    }
+    c.frame?.let {
+        androidx.compose.foundation.Image(it, null, Modifier.heightIn(max = 260.dp).aspectRatio(it.width.toFloat() / it.height),
+            contentScale = androidx.compose.ui.layout.ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
+    }
+    Text(c.note, fontSize = 13.sp, minLines = 2)
+}
+
 /** The first frame of the video that is the chosen file, as it is now: the large one, then the small one made of it. */
 @Composable
 private fun firstFrame(): androidx.compose.ui.graphics.ImageBitmap? {

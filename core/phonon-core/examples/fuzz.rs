@@ -186,7 +186,7 @@ fn t_packets(r: &mut Rng, c: &Ctx) {
                               contents: wild_contents(r), row: *r.pick(&[0, 1364, 1, 60]) };
     let mut st = RxState::default();
     st.listening = r.chance(0.9);
-    st.current_params = Some(ic::receiver::PartParams { modem: "air-16qam".into(), fec: p.fec.into(), block: p });
+    st.current_params = Some(ic::receiver::PartParams { live: false, modem: "air-16qam".into(), fec: p.fec.into(), block: p });
     let id = r.u64() as u16;
     // real objects, whose symbols may come whole, mixed with single wild packets
     let real: Vec<(u8, u8, Vec<u8>)> = (0..r.below(4)).map(|_| {

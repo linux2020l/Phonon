@@ -13,6 +13,17 @@ interface Movie : AutoCloseable {
     fun frame(t: Double, w: Int, h: Int): ByteArray?
 }
 
+/** The camera while it films (Android: Camera2); one thread asks it. */
+interface LiveCamera : AutoCloseable {
+    /** The size of its picture as the device is held when it is opened. */
+    val width: Int
+    val height: Int
+    /** The newest picture as RGB of [w] x [h] (the same one again if there is no newer); null: none yet. */
+    fun frame(w: Int, h: Int): ByteArray?
+    /** Why it films no more (another app took it); null: it films. */
+    val error: String?
+}
+
 /** Opens [file]; throws with words for the screen when this device cannot read it. */
 expect fun openMovie(file: File): Movie
 
@@ -39,8 +50,7 @@ object MovieMaker {
         else withFile(bytes, name) { f -> openMovie(f).use { m ->
             val w = minOf(width, m.width)
             val h = (m.height * w / m.width).coerceAtLeast(1)
-            m.frame(0.0, w, h)?.let { b -> Pixels(w, h).also { p -> for (i in p.argb.indices)
-                p.argb[i] = (255 shl 24) or ((b[3 * i].toInt() and 255) shl 16) or ((b[3 * i + 1].toInt() and 255) shl 8) or (b[3 * i + 2].toInt() and 255) } }
+            m.frame(0.0, w, h)?.let { rgbPixels(it, 0, w, h) }
         } }
 
     /** The systems read a video from a file only. One movie at a time (the PC's reader holds one). */

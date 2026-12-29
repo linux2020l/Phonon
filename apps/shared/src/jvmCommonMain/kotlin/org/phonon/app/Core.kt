@@ -321,6 +321,10 @@ class CoreReceiver(private val listener: RxListener) {
     fun video(): VideoView? = CoreJson.decodeFromString(Core.rxCallStr(handle, "video", "[]"))
     /** The next frame of what [video] saw; null: none yet. */
     fun videoNext(): VideoFrame? = VideoFrame.of(Core.rxCallBytes(handle, "video_next", "[]"))
+    /** The live video heard last; null: none. */
+    fun live(): LiveView? = CoreJson.decodeFromString(Core.rxCallStr(handle, "live", "[]"))
+    /** Its next frame; null: none yet. */
+    fun liveNext(): VideoFrame? = VideoFrame.of(Core.rxCallBytes(handle, "live_next", "[]"))
     fun videoRewind() { Core.rxCallStr(handle, "video_rewind", "[]") }
 
     /** The last block's points (ask only while they are shown; never on the UI thread). */

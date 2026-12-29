@@ -160,6 +160,7 @@ How to read:
 | E100 | 12-29 | eXtreme: how short a start can be | a mark of 20 ms and a header of one symbol are read at +22 dB of noise, the data dies at +3..5; 16 kB in 1.2 s; blocks of 3 symbols fail |
 | E101 | 12-29 | eXtreme: a picture in less than a second | the header's known sound as a first look at the channel: blocks of 4 symbols whole 12 of 12 (run 69's channel), 13.5 kB in 0.95 s; 3 symbols not each time |
 | E102 | 12-29 | Run 70: why long files did not end | one packet of 33 184 missing, "send more" never came to its part; a change of volume cost 5 blocks; the clock stands |
+| E103 | 12-29 | The short start on other modems; live video | 0.12 s is enough for air-qpsk and denser (5.9 dB, in a room 16.5); live pieces pass where files do |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6536,3 +6537,31 @@ A little is lost where nearly all was right before (5 symbols, 0 dB), and extrem
 **09:10**: the level rose by 4 dB from 20.8 to 22.8 s, with knocks (15-25 dB more below 200 Hz): the volume was changed by hand. Within a block the points then have two sizes. The 7 kHz tone shows it (it rose by the same 4 dB), and the receiver follows it since (DECISIONS B49).
 
 **The clock**: 11.4 ppm, constant; the pilot's delay stays within +-0.2 us in windows of 0.5 s. Nothing drifts that a header more often would mend.
+
+### E103 The short start on other modems; live video
+
+2026-12-29. DECISIONS B50, E16. Simulated: SNR in 3 kHz, `average`, a clock error of 30 ppm, 14 noises for each point; rooms 1-3 are measured responses.
+
+**From how many dB 95 % of the starts are found and read** (the mark's length + the header's symbols):
+
+| start | seconds | no room | room 1 | rooms 2, 3 |
+|---|---|---|---|---|
+| 20 ms + 1 (the extreme modems') | 0.12 | 5.9 | 16.5 | the mark never found |
+| 20 ms + 2 | 0.22 | 1.9 | 14.9 | never |
+| 40 ms + 3 | 0.34 | -0.1 | 5.9 | never |
+| 80 ms + 8 | 0.88 | -4.1 | 1.9 | never |
+| as now | 1.23 | -4.1 | 3.8 | 3.3, 11.5 |
+
+**From how many dB half of the codewords come** (no room / room 1): air-bpsk 7.0 / 15.7, air-qpsk 11.0 / 22.4, air-16qam 18.5 / never, air-64qam 25.9 / never, air-256qam 34.7 / -, room-bpsk 3.0 / 11.1, room-qpsk 5.0 / 15.1, room-move-qpsk 9.0 / 18.3, room-firm-qpsk 5.0 / never. In room 2 only room-bpsk (9.1), room-qpsk (12.8) and room-firm-qpsk (11.2) pass, in room 3 none.
+
+So the short start holds 5 dB more than the data of air-qpsk and denser; air-bpsk and room-* pass where it does not.
+
+**Live video**, 6 pieces of a moving synthetic picture, one noise for each point; every start was found at every point below:
+
+| modem | no room | in a still hand's echo | in a hand, +-1 cm |
+|---|---|---|---|
+| air-16qam, 192x108@8 | all from 18 dB (none at 15) | all from 21 | all from 24 |
+| narrow-64qam, 160x90@5 | all from 15 | 4 of 6 at 21, all from 24 | 4 of 6 at 24, all at 30 |
+| extreme-4096qam, 320x180@15 | 3 of 6 at 44, all from 48 | none | none |
+
+The PC makes a piece of 3.0 s of air-16qam in 0.85 s, of 2.85 s of extreme-4096qam in 1.7 s (at most 2.1).

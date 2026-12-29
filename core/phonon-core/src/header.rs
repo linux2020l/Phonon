@@ -26,8 +26,8 @@ pub fn depths(modem: &str) -> &'static [u8; 16] {
     if crate::ofdm::is_extreme(modem) { &EXTREME_DEPTHS } else { &DEPTHS }
 }
 /// (layout, codec) by the header's kind (append only).
-pub const KINDS: [(u8, u8); 9] = [(0, CODEC_WEBP), (1, CODEC_WEBP), (2, CODEC_WEBP), (3, CODEC_FILE), (4, CODEC_AV1), (4, CODEC_BILEVEL),
-                                  (5, CODEC_AV1), (5, CODEC_BILEVEL), (0, CODEC_FILE)];
+pub const KINDS: [(u8, u8); 10] = [(0, CODEC_WEBP), (1, CODEC_WEBP), (2, CODEC_WEBP), (3, CODEC_FILE), (4, CODEC_AV1), (4, CODEC_BILEVEL),
+                                  (5, CODEC_AV1), (5, CODEC_BILEVEL), (0, CODEC_FILE), (6, CODEC_FILE)];
 /// The most bytes of a preview, and of the other objects together (a picture; a file: MAX_REST).
 pub const MAX_FIRST: u32 = (1 << 13) - 1;
 pub const MAX_PICTURE: u32 = (1 << 23) - 1;
@@ -202,6 +202,9 @@ pub fn layout_problem(mode: u8, width: u32, height: u32) -> String {
     if mode == 3 && !((1..=255).contains(&width) && height == 0) {
         return format!("file of {width} objects");
     }
+    if mode == 6 && !((1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height)) {
+        return format!("piece {width} of stream {height}");
+    }
     String::new()
 }
 
@@ -226,6 +229,9 @@ pub fn check_layout(mode: u8, width: u16, height: u16, grid: u8) -> Result<Layou
         return Err(LayoutError::Bad(problem));
     }
     let (cols, rows) = (grid >> 4, grid & 15);
+    if mode == crate::picture::LAYOUT_LIVE && (cols.max(1), rows.max(1)) != (1, 1) {
+        return Err(LayoutError::Bad(format!("a live piece of {cols} x {rows} objects")));
+    }
     if crate::picture::is_stream(mode) && (cols == 0 && mode != crate::picture::LAYOUT_STREAM_PREVIEW || !crate::av1_picture::strips_valid(height as usize, rows as usize)) {
         return Err(LayoutError::Bad(format!("{rows} strips in {cols} objects do not fit {height} rows")));
     }
@@ -328,8 +334,8 @@ pub enum Newer {
     Layout(u8),
 }
 
-/// The highest layout mode this receiver knows (0..=5, PROTOCOL 10).
-const MAX_LAYOUT: u8 = 5;
+/// The highest layout mode this receiver knows (0..=6, PROTOCOL 10).
+const MAX_LAYOUT: u8 = 6;
 
 /// The header of soft bits in the order on air (positive: a 0): CRC and field checks. `link`: the two-way link whose headers
 /// are read too.
@@ -450,7 +456,7 @@ pub struct Lead {
 impl Lead {
     /// Only a [`Kind::Short`] header is right before its blocks and one symbol as wide as they.
     pub fn of(h: &Header, kind: Kind) -> Option<Lead> {
-        (kind == Kind::Short).then(|| Some(Lead { sound: modulate(h, kind).ok()?, fft: repeated(kind).0.profile.fft_size })).flatten()
+        (kind == Kind::Short && crate::ofdm::is_extreme(&h.modem)).then(|| Some(Lead { sound: modulate(h, kind).ok()?, fft: repeated(kind).0.profile.fft_size })).flatten()
     }
 }
 
@@ -529,7 +535,11 @@ mod tests {
                              (5, 64, 48, 0x19), (5, 0, 48, 0x11)] {
             assert!(matches!(check_layout(m, w, h, g), Err(LayoutError::Bad(_))), "layout {m}, {w} x {h}, grid {g:#x}");
         }
-        assert_eq!(check_layout(6, 64, 48, 0), Err(LayoutError::Newer(6)));
+        assert!(ok(6, 8192, 1, 0) && ok(6, 1, 8192, 0x11));
+        for (w, h, g) in [(0, 1, 0), (1, 8193, 0), (1, 1, 0x21)] {
+            assert!(matches!(check_layout(6, w, h, g), Err(LayoutError::Bad(_))), "live, {w} x {h}, grid {g:#x}");
+        }
+        assert_eq!(check_layout(7, 64, 48, 0), Err(LayoutError::Newer(7)));
         for (modem, mode, want) in [("air-analog", 1, true), ("air-analog", 0, false), ("air-analog", 2, false), ("air-analog", 3, false),
                                     ("air-jscc-c16-ml", 1, true), ("air-jscc-c16-ml", 0, false), ("air-16qam", 0, true)] {
             let (width, height) = match mode { 0 => (0, 0), 3 => (64, 0), _ => (64, 48) };

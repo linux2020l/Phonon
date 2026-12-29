@@ -499,6 +499,8 @@ impl RxStatus {
                 FileSeen::Sealed => "encrypted file".to_string(),
                 FileSeen::Unknown => "file".to_string(),
             }
+        } else if crate::receiver::is_live(&l) {
+            return "live video".to_string();
         } else {
             let (w, h) = (l.width as u32, l.height as u32);
             match size_name(w, h) {

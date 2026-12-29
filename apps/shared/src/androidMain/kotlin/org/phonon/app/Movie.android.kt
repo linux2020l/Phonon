@@ -79,49 +79,11 @@ private class CodecMovie(file: File) : Movie {
             val b = next()
             ahead = b
             if (b == null || b.first > t + 1e-3) {
-                now = codec.getOutputImage(a.second)?.use { small(it, w, h) } ?: error("a picture in a form this app does not read")
+                now = codec.getOutputImage(a.second)?.use { smallRgb(it, w, h, turn) } ?: error("a picture in a form this app does not read")
             }
             codec.releaseOutputBuffer(a.second, false)
             if (b == null) return now
         }
-    }
-
-    /** RGB of [w] x [h], turned: every pixel the mean of up to 4 x 4 points of its area. */
-    private fun small(p: Image, w: Int, h: Int): ByteArray {
-        check(p.format == android.graphics.ImageFormat.YUV_420_888) { "HDR video: this app does not read it yet" }
-        val r = p.cropRect
-        val (sw, sh) = if (turn % 2 == 1) r.height() to r.width() else r.width() to r.height()
-        val px = (sw / w).coerceIn(1, 4)
-        val py = (sh / h).coerceIn(1, 4)
-        val (yp, up, vp) = p.planes
-        val (yb, ub, vb) = listOf(yp.buffer, up.buffer, vp.buffer)
-        val out = ByteArray(w * h * 3)
-        var o = 0
-        for (y in 0 until h) for (x in 0 until w) {
-            var a = 0; var b = 0; var c = 0
-            for (j in 0 until py) for (i in 0 until px) {
-                val s = ((x * px + i) * 2 + 1) * sw / (2 * w * px)
-                val v = ((y * py + j) * 2 + 1) * sh / (2 * h * py)
-                val col: Int; val row: Int
-                when (turn) {
-                    0 -> { col = s; row = v }
-                    1 -> { col = v; row = r.height() - 1 - s }
-                    2 -> { col = r.width() - 1 - s; row = r.height() - 1 - v }
-                    else -> { col = r.width() - 1 - v; row = s }
-                }
-                val cx = r.left + col; val cy = r.top + row
-                a += yb.get(cy * yp.rowStride + cx * yp.pixelStride).toInt() and 255
-                b += ub.get(cy / 2 * up.rowStride + cx / 2 * up.pixelStride).toInt() and 255
-                c += vb.get(cy / 2 * vp.rowStride + cx / 2 * vp.pixelStride).toInt() and 255
-            }
-            val n = px * py
-            // (BT.709, video range: what cameras write)
-            val l = 1.164f * (a.toFloat() / n - 16)
-            val u = b.toFloat() / n - 128
-            val v = c.toFloat() / n - 128
-            for (k in floatArrayOf(l + 1.793f * v, l - 0.213f * u - 0.533f * v, l + 2.112f * u)) out[o++] = k.toInt().coerceIn(0, 255).toByte()
-        }
-        return out
     }
 
     override fun close() {
@@ -129,4 +91,44 @@ private class CodecMovie(file: File) : Movie {
         codec.release()
         source.release()
     }
+}
+
+/** RGB of [w] x [h], [turn] quarter turns clockwise: every pixel the mean of up to 4 x 4 points of its area. [camera]: its own
+ *  pictures are full-range BT.601 (JFIF), a file's BT.709 in the video range. */
+internal fun smallRgb(p: Image, w: Int, h: Int, turn: Int, camera: Boolean = false): ByteArray {
+    check(p.format == android.graphics.ImageFormat.YUV_420_888) { "HDR video: this app does not read it yet" }
+    val r = p.cropRect
+    val (sw, sh) = if (turn % 2 == 1) r.height() to r.width() else r.width() to r.height()
+    val px = (sw / w).coerceIn(1, 4)
+    val py = (sh / h).coerceIn(1, 4)
+    val (yp, up, vp) = p.planes
+    val (yb, ub, vb) = listOf(yp.buffer, up.buffer, vp.buffer)
+    val out = ByteArray(w * h * 3)
+    var o = 0
+    for (y in 0 until h) for (x in 0 until w) {
+        var a = 0; var b = 0; var c = 0
+        for (j in 0 until py) for (i in 0 until px) {
+            val s = ((x * px + i) * 2 + 1) * sw / (2 * w * px)
+            val v = ((y * py + j) * 2 + 1) * sh / (2 * h * py)
+            val col: Int; val row: Int
+            when (turn) {
+                0 -> { col = s; row = v }
+                1 -> { col = v; row = r.height() - 1 - s }
+                2 -> { col = r.width() - 1 - s; row = r.height() - 1 - v }
+                else -> { col = r.width() - 1 - v; row = s }
+            }
+            val cx = r.left + col; val cy = r.top + row
+            a += yb.get(cy * yp.rowStride + cx * yp.pixelStride).toInt() and 255
+            b += ub.get(cy / 2 * up.rowStride + cx / 2 * up.pixelStride).toInt() and 255
+            c += vb.get(cy / 2 * vp.rowStride + cx / 2 * vp.pixelStride).toInt() and 255
+        }
+        val n = px * py
+        val l = if (camera) a.toFloat() / n else 1.164f * (a.toFloat() / n - 16)
+        val u = b.toFloat() / n - 128
+        val v = c.toFloat() / n - 128
+        val rgb = if (camera) floatArrayOf(l + 1.402f * v, l - 0.344f * u - 0.714f * v, l + 1.772f * u)
+                  else floatArrayOf(l + 1.793f * v, l - 0.213f * u - 0.533f * v, l + 2.112f * u)
+        for (k in rgb) out[o++] = k.toInt().coerceIn(0, 255).toByte()
+    }
+    return out
 }

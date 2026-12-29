@@ -177,6 +177,7 @@ private fun TxMainArea(modifier: Modifier) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileLabel(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (t.info.isNotEmpty() && t.file != null) Text(contentLine(t.info), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 MovieChoice()
+                CameraPart()
                 if (t.file == null) Hint(tr("Any file, checked by its CRC.") + " " +
                     tr("Drop files on the window or paste them (Ctrl+V)."))
             }
@@ -436,7 +437,7 @@ private fun TxActionBar() {
             Triple(tr("Self-test: listen while sending"), upToDate && t.speakerFree && !RxModel.listening) { RxModel.listen(); t.play() },
         ))
         Spacer(Modifier.width(8.dp))
-        val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
+        val total = t.shownAirtime()
         Column(Modifier.weight(1f)) {
             if (t.playing && total > 0) {
                 LinearProgressIndicator(progress = { (minOf(t.position, total) / total).toFloat() }, modifier = Modifier.fillMaxWidth())

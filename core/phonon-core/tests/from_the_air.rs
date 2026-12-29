@@ -150,12 +150,13 @@ fn mfsk_blocks(l: &Layout, codec: u8, body: &[u8; 300]) -> Vec<f64> {
 }
 
 /// An M-FSK description with a layout that is newer, or no layout at all: checked as a header's. A
-/// grid of 0 divided by zero; layout 6 was shown as a received picture.
+/// grid of 0 divided by zero; an unknown layout was shown as a received picture.
+/// Live video (6) does not go on M-FSK (PROTOCOL 10.5).
 #[test]
 fn an_mfsk_description_is_checked() {
     let picture = |mode, cols, rows| Layout { mode, width: 64, height: 48, cols, rows };
     let (webp, av1) = (ic::packet::CODEC_WEBP, ic::packet::CODEC_AV1);
-    let cases = [(picture(6, 1, 1), webp, true), (picture(200, 0, 0), webp, true), (picture(1, 0, 0), webp, false),
+    let cases = [(picture(7, 1, 1), webp, true), (picture(6, 1, 1), webp, false), (picture(200, 0, 0), webp, true), (picture(1, 0, 0), webp, false),
                  (picture(0, 0, 1), webp, false), (picture(4, 1, 0), av1, false), (picture(4, 1, 9), av1, false)];
     // (each on a thread of its own: 12 s of sound per case)
     std::thread::scope(|s| {

@@ -12,7 +12,7 @@ pub const MAX_PIXELS: usize = 1 << 20;
 /// A longer video is only saved, not shown while it arrives.
 pub const MAX_BYTES: usize = 16 << 20;
 const HEAD: usize = 32;
-const FRAME_HEAD: usize = 12;
+pub(crate) const FRAME_HEAD: usize = 12;
 const MAX_FRAME: usize = 1 << 20;
 /// Bytes known past a gap before it counts as lost, not as late.
 const LATE_BYTES: usize = 4096;
@@ -48,7 +48,35 @@ pub fn shape(w: usize, h: usize, bitrate: f64, look: Look) -> (usize, usize, u32
 }
 
 /// One frame's Y, U, V rows.
-type Yuv = [Vec<u8>; 3];
+pub type Yuv = [Vec<u8>; 3];
+
+/// An RGB picture, row after row, as Y, U, V (4:2:0; even sides).
+pub(crate) fn yuv(rgb: &[u8], w: usize, h: usize) -> Result<Yuv, String> {
+    if rgb.len() != w * h * 3 {
+        return Err("RGB size does not match".into());
+    }
+    let px = |r: usize, c: usize| { let i = (r * w + c) * 3; [rgb[i] as f32, rgb[i + 1] as f32, rgb[i + 2] as f32] };
+    let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+    let mut y = Vec::with_capacity(w * h);
+    for r in 0..h {
+        for c in 0..w {
+            let p = px(r, c);
+            y.push(byte(0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]));
+        }
+    }
+    let (mut u, mut v) = (Vec::with_capacity(w * h / 4), Vec::with_capacity(w * h / 4));
+    for r in (0..h).step_by(2) {
+        for c in (0..w).step_by(2) {
+            let mut m = [0f32; 3];
+            for p in [px(r, c), px(r, c + 1), px(r + 1, c), px(r + 1, c + 1)] {
+                (0..3).for_each(|i| m[i] += p[i] / 4.0);
+            }
+            u.push(byte(128.0 - 0.168_736 * m[0] - 0.331_264 * m[1] + 0.5 * m[2]));
+            v.push(byte(128.0 + 0.5 * m[0] - 0.418_688 * m[1] - 0.081_312 * m[2]));
+        }
+    }
+    Ok([y, u, v])
+}
 
 /// Encodes the frames as they are pushed, a stretch after a stretch, at the rate the sound carries: up to any moment never
 /// more bytes than it has brought by then, and what a quiet stretch leaves goes to the ones after it. A stretch needs
@@ -96,31 +124,7 @@ impl Encoder {
 
     /// The next frame, RGB row after row.
     pub fn push(&mut self, rgb: &[u8]) -> Result<(), String> {
-        let (w, h) = (self.w, self.h);
-        if rgb.len() != w * h * 3 {
-            return Err("RGB size does not match".into());
-        }
-        let px = |r: usize, c: usize| { let i = (r * w + c) * 3; [rgb[i] as f32, rgb[i + 1] as f32, rgb[i + 2] as f32] };
-        let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-        let mut y = Vec::with_capacity(w * h);
-        for r in 0..h {
-            for c in 0..w {
-                let p = px(r, c);
-                y.push(byte(0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]));
-            }
-        }
-        let (mut u, mut v) = (Vec::with_capacity(w * h / 4), Vec::with_capacity(w * h / 4));
-        for r in (0..h).step_by(2) {
-            for c in (0..w).step_by(2) {
-                let mut m = [0f32; 3];
-                for p in [px(r, c), px(r, c + 1), px(r + 1, c), px(r + 1, c + 1)] {
-                    (0..3).for_each(|i| m[i] += p[i] / 4.0);
-                }
-                u.push(byte(128.0 - 0.168_736 * m[0] - 0.331_264 * m[1] + 0.5 * m[2]));
-                v.push(byte(128.0 + 0.5 * m[0] - 0.418_688 * m[1] - 0.081_312 * m[2]));
-            }
-        }
-        self.now.push([y, u, v]);
+        self.now.push(yuv(rgb, self.w, self.h)?);
         self.frames += 1;
         if self.now.len() >= (self.stretch_s() * self.fps as f64) as usize { self.start() } else { Ok(()) }
     }
@@ -134,7 +138,7 @@ impl Encoder {
         self.share = self.rate * frames.len() as f64 / fps as f64;
         // (half of what is left: the next stretch may need it more)
         let most = (self.share + self.saved / 2.0) as usize;
-        let job = move || stretch(&frames, w, h, fps, first as u64, most, q);
+        let job = move || stretch(&frames, w, h, fps, first as u64, most, q, 0, None);
         self.work = Some(std::thread::Builder::new().name("video".into()).spawn(job).map_err(|e| e.to_string())?);
         Ok(())
     }
@@ -165,16 +169,19 @@ impl Encoder {
 }
 
 /// The frames of one stretch and their quantizer: the finest found that takes at most `most` bytes (the coarsest one if none
-/// does). `q`: where to look first.
-fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, most: usize, q: i32) -> Result<(Vec<u8>, i32), String> {
+/// does). `q`: where to look first; `faster`: added to rav1e's preset; `budget`: no round is begun that would end later.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, most: usize, q: i32, faster: u8, budget: Option<std::time::Duration>) -> Result<(Vec<u8>, i32), String> {
     let (mut lo, mut hi) = QUANTIZERS;      // the answer lies between
     let mut best: Option<(Vec<u8>, i32)> = None;
     let mut tries = TRIED.map(|d| q + d);
-    for _ in 0..ROUNDS {
+    let t0 = std::time::Instant::now();
+    for round in 0..ROUNDS as u32 {
+        if budget.is_some_and(|b| round > 0 && t0.elapsed() * (round + 1) / round > b) { break; }
         let mut now: Vec<i32> = tries.iter().map(|t| (*t).clamp(lo, hi)).collect();
         now.dedup();
         let done: Vec<_> = std::thread::scope(|s| {
-            let jobs: Vec<_> = now.iter().map(|&q| s.spawn(move || coded(frames, w, h, fps, first, q))).collect();
+            let jobs: Vec<_> = now.iter().map(|&q| s.spawn(move || coded(frames, w, h, fps, first, q, faster))).collect();
             jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("the video encoder failed".into()))).collect()
         });
         // (what is nearest to `most` says where to look next: the size halves about every 40 steps)
@@ -196,7 +203,7 @@ fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, most: usize
     }
     match best {
         Some(b) => Ok(b),
-        None => Ok((coded(frames, w, h, fps, first, QUANTIZERS.1)?, QUANTIZERS.1)),
+        None => Ok((coded(frames, w, h, fps, first, QUANTIZERS.1, faster)?, QUANTIZERS.1)),
     }
 }
 
@@ -208,8 +215,8 @@ fn speed(pixels: usize) -> u8 {
 }
 
 /// The frames at one quantizer, each behind its IVF head.
-fn coded(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, q: i32) -> Result<Vec<u8>, String> {
-    let mut c = EncoderConfig::with_speed_preset(speed(w * h * fps as usize));
+fn coded(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, q: i32, faster: u8) -> Result<Vec<u8>, String> {
+    let mut c = EncoderConfig::with_speed_preset((speed(w * h * fps as usize) + faster).min(10));
     (c.width, c.height, c.time_base, c.quantizer) = (w, h, Rational::new(1, fps as u64), q as usize);
     (c.chroma_sampling, c.pixel_range) = (ChromaSampling::Cs420, PixelRange::Full);
     c.color_description = Some(ColorDescription { color_primaries: ColorPrimaries::BT709,

@@ -209,6 +209,16 @@ pub fn vectors() -> Value {
     put("ultra_shift_up", signal(&signals::ultra_shift_up(&base)));
     put("pilot_air", signal(&signals::pilot(4800, signals::AIR_PILOT_HZ, signals::PILOT_AMPLITUDE)));
 
+    // live video (PROTOCOL 10.5): piece 299 (from 0) of stream 76, its bytes, its header and that header's kind
+    let frames: Vec<Vec<u8>> = (1..4u8).map(|n| vec![n; 100 * n as usize]).collect();
+    let piece = phonon_core::live::pack(&frames.iter().map(|f| &f[..]).collect::<Vec<_>>(), 192, 108, 8, 1000);
+    put("live_piece", bytes(&piece));
+    let hl = Header { first_block: 0, total_blocks: 1, n_blocks: 1, layout: Layout { mode: phonon_core::picture::LAYOUT_LIVE, width: 300, height: 77, cols: 1, rows: 1 },
+                      carried: Carried { codec: packet::CODEC_FILE, first: 0, rest: piece.len() as u32 }, ..vector_header() };
+    put("header_live", bytes(&header::encode(&hl).unwrap()));
+    let short: Vec<Value> = header::MODEM_IDS.iter().flatten().filter(|n| receiver::kind_of(n, true) == Kind::Short).map(|n| Value::from(*n)).collect();
+    put("header_kind_live_short", Value::Array(short));
+
     // the M-FSK modems (PROTOCOL 19, experimental): one block's 127 message bytes (header C
     // of block 14 of a round of the vector header's transmission: last, round 2, part 2 of
     // its description = the width), their frame's tone numbers per SF (u16 big-endian) and

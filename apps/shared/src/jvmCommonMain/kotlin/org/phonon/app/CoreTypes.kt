@@ -459,6 +459,8 @@ sealed interface RxEvent {
     data class Unknown(val kind: String) : RxEvent
 
     /** The two-way link's (EXPERIMENT exp/two-way, phonon-api link.rs). */
+    /** a piece of live video came or was lost; [new]: the first of another stream (CoreReceiver.live) */
+    @Serializable data class Live(val id: Int = 0, val new: Boolean = false, val pieces: Int = 0, val lost: Int = 0) : RxEvent
     sealed interface OfLink : RxEvent
     /** a frame of a link heard, ours or not */
     @Serializable data class Link(val text: String = "", @SerialName("snr_db") val snrDb: Double? = null) : OfLink
@@ -486,6 +488,7 @@ sealed interface RxEvent {
             "object" -> CoreJson.decodeFromString<ObjectDone>(json)
             "analog_progress" -> CoreJson.decodeFromString<AnalogProgress>(json)
             "block" -> Block
+            "live" -> CoreJson.decodeFromString<Live>(json)
             "link" -> CoreJson.decodeFromString<Link>(json)
             "link_send" -> CoreJson.decodeFromString<LinkSend>(json)
             "link_state" -> LinkState(CoreJson.decodeFromString<LinkView>(json))
@@ -594,10 +597,30 @@ class VideoFrame(val atS: Double, val pixels: Pixels) {
             if (b.isEmpty()) return null
             val head = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             val at = head.int / 1000.0
-            val p = Pixels(head.short.toInt() and 0xffff, head.short.toInt() and 0xffff)
-            for (i in p.argb.indices) p.argb[i] = (255 shl 24) or ((b[8 + 3 * i].toInt() and 255) shl 16) or
-                ((b[9 + 3 * i].toInt() and 255) shl 8) or (b[10 + 3 * i].toInt() and 255)
-            return VideoFrame(at, p)
+            return VideoFrame(at, rgbPixels(b, 8, head.short.toInt() and 0xffff, head.short.toInt() and 0xffff))
         }
     }
 }
+
+/** RGB bytes, from [at] on, as pixels. */
+internal fun rgbPixels(b: ByteArray, at: Int, w: Int, h: Int): Pixels = Pixels(w, h).also { p ->
+    for (i in p.argb.indices) p.argb[i] = (255 shl 24) or ((b[at + 3 * i].toInt() and 255) shl 16) or
+        ((b[at + 1 + 3 * i].toInt() and 255) shl 8) or (b[at + 2 + 3 * i].toInt() and 255)
+}
+
+/** Live video heard (the core's LiveView): another [id] is another stream; [lost]: pieces not whole or not heard at all. */
+@Serializable
+data class LiveView(val id: Int, val width: Int, val height: Int, val fps: Int, val pieces: Int, val lost: Int,
+                    /** seconds of frames that wait to be shown */ @SerialName("waiting_s") val waitingS: Double)
+
+/** What a modem carries of live video (live_plan). */
+@Serializable
+data class LivePlan(@SerialName("bit_rate") val bitRate: Double, @SerialName("piece_s") val pieceS: Double)
+
+/** What a camera is made into (live_open). */
+@Serializable
+data class LiveShape(val width: Int, val height: Int, val fps: Int, @SerialName("piece_s") val pieceS: Double, @SerialName("bit_rate") val bitRate: Double)
+
+/** Pieces sent, and left out because the device was too slow (live_state). */
+@Serializable
+data class LiveSent(val sent: Int, val dropped: Int)

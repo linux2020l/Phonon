@@ -533,7 +533,10 @@ impl Description {
     /// file's (codec 2) as soon as its first object tells it ([`file_layout`]).
     pub fn layout(&self) -> Option<Result<crate::header::Layout, crate::header::LayoutError>> {
         let (a, w, h) = (self.parts[0]?, self.parts[1]?, self.parts[2]?);
-        Some(crate::header::check_layout(a[0], u16::from_be_bytes(w), u16::from_be_bytes(h), a[1]))
+        Some(crate::header::check_layout(a[0], u16::from_be_bytes(w), u16::from_be_bytes(h), a[1]).and_then(|l| {
+            // (a piece of 2 s of video would take minutes)
+            if crate::receiver::is_live(&l) { Err(crate::header::LayoutError::Bad("live video on M-FSK".into())) } else { Ok(l) }
+        }))
     }
 
     /// total_blocks (0 = unknown on the sender's side too).

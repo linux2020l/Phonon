@@ -99,6 +99,8 @@ struct RxApp {
     sstv_on: bool,
     /// a WAV file being read piece by piece (P6): its decoder and 100 ms pieces
     wav: Option<(ic::wav::StreamDecoder, ic::wav::Pieces)>,
+    /// the piece of live video being received; and has it been given to the player
+    live_now: Option<(Layout, bool)>,
     /// the last block's points (one block's, replaced by the next)
     constellation: ConstellationView,
     /// the M-FSK block whose symbols fill the map as they arrive (its start), if any
@@ -158,6 +160,8 @@ pub enum RxEvent {
     Symbols {},
     /// the post-processing's progress
     Post { done: usize, total: usize },
+    /// a piece of live video came or was lost (Receiver::live); new: the stream's first
+    Live { id: u16, new: bool, pieces: usize, lost: usize },
     /// the transmission's end; damaged: all of it was put together, but it is not what was
     /// sent (ReceiveResult::damaged): nothing of it is given as received
     Done { ok: bool, complete: usize, n: usize, damaged: bool, text: String },
@@ -188,6 +192,7 @@ impl RxEvent {
             RxEvent::Block {} => "block",
             RxEvent::Symbols {} => "symbols",
             RxEvent::Post { .. } => "post",
+            RxEvent::Live { .. } => "live",
             RxEvent::Done { .. } => "done",
             RxEvent::SstvStart(_) => "sstv_start",
             RxEvent::SstvProgress(_) => "sstv_progress",
@@ -359,7 +364,26 @@ pub struct Receiver {
     state: Locked<RxApp>,
     /// the video shown while it arrives; its lock never held while taking `state`'s
     film: Locked<Film>,
+    /// live video: the pieces that came, and the player that decodes them (this lock is held while a frame is decoded)
+    live: Locked<ic::live::Watch>,
+    shower: Locked<ic::live::Shower>,
     station: Station,
+}
+
+/// What is known of a live video ([`Receiver::live`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LiveView {
+    /// another number: another stream
+    pub id: u16,
+    pub width: usize,
+    pub height: usize,
+    /// frames a second
+    pub fps: u32,
+    /// pieces whole; not whole or not heard at all
+    pub pieces: usize,
+    pub lost: usize,
+    /// seconds of frames here and not asked for yet
+    pub waiting_s: f64,
 }
 
 /// The video being shown: which bytes of which content the player has.
@@ -386,7 +410,10 @@ pub struct VideoView {
 
 /// [`Receiver::video_next`]'s bytes.
 pub(crate) fn next_frame(p: &mut ic::video::Player) -> Vec<u8> {
-    let Some(x) = p.next() else { return vec![] };
+    p.next().map_or(vec![], frame_bytes)
+}
+
+fn frame_bytes(x: ic::video::Frame) -> Vec<u8> {
     let mut out = ((x.at_s * 1000.0).round() as u32).to_le_bytes().to_vec();
     [x.planes.width, x.planes.height].iter().for_each(|&v| out.extend((v as u16).to_le_bytes()));
     out.extend(x.planes.to_rgb());
@@ -396,11 +423,11 @@ pub(crate) fn next_frame(p: &mut ic::video::Player) -> Vec<u8> {
 impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
-        Receiver { station, film: Locked::new(Film::default()), state: Locked::new(RxApp {
+        Receiver { station, film: Locked::new(Film::default()), live: Default::default(), shower: Default::default(), state: Locked::new(RxApp {
             rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), codec: 0, partial_known: BTreeMap::new(), strips: None, av1_preview: None, av1_front: None, file: None,
             saved: String::new(), save_error: None, saving: false, content: 0, heard: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
-                                                     constellation: Default::default(), live_map: None, link: None }) }
+                                                     live_now: None, constellation: Default::default(), live_map: None, link: None }) }
     }
 
     /// `f` under this receiver's lock.
@@ -445,11 +472,18 @@ impl Receiver {
 
     /// The next waiting event, applied to the receiver's state.
     pub fn next_event(&self) -> Option<RxEvent> {
-        self.with(|r| r.pending.pop_front().map(|e| match e {
-            Pending::Phonon(e) => r.apply(e),
-            Pending::Sstv(e) => r.apply_sstv(e),
-            Pending::Link(e) => e,
-        }))
+        self.with(|r| {
+            while let Some(e) = r.pending.pop_front() {
+                return Some(match e {
+                    // (a piece of live video: only that it came, and the lamps)
+                    Pending::Phonon(e) if r.is_live(&e) => match r.apply_live(e, &self.live) { Some(e) => e, None => continue },
+                    Pending::Phonon(e) => r.apply(e),
+                    Pending::Sstv(e) => r.apply_sstv(e),
+                    Pending::Link(e) => e,
+                });
+            }
+            None
+        })
     }
 
     /// File mode (P6): while the receiver's work waits for one of its threads, wait (the
@@ -655,6 +689,18 @@ impl Receiver {
     pub fn video_next(&self) -> Vec<u8> { next_frame(&mut self.film.lock().player) }
 
     pub fn video_rewind(&self) { self.film.lock().player.rewind(); }
+
+    /// The live video heard last (core live.rs); None: none.
+    pub fn live(&self) -> Option<LiveView> {
+        let w = self.live.lock();
+        let (width, height, fps) = w.head?;
+        Some(LiveView { id: w.id?, width, height, fps, pieces: w.pieces, lost: w.lost, waiting_s: w.waiting_s() })
+    }
+
+    /// Its next frame, as [`Self::video_next`] gives one; the time counts from the first piece heard, lost ones too.
+    pub fn live_next(&self) -> Vec<u8> {
+        self.shower.lock().next(|| self.live.next_piece()).map_or(vec![], frame_bytes)
+    }
 
     /// The last block's points (asked for only while a view shows them).
     pub fn constellation(&self) -> ConstellationView {
@@ -884,6 +930,44 @@ impl RxApp {
         let (d, k) = self.joined()?;
         let (from, to) = ic::picture::joined_at(&d, &k)?;
         (to > from && to <= d.len() && k[from..to].iter().all(|k| *k)).then(|| d[from..to].to_vec())
+    }
+
+    /// Does this event belong to a piece of live video?
+    fn is_live(&mut self, e: &StreamEvent) -> bool {
+        match e {
+            StreamEvent::Rx(Event::Layout(l)) => self.live_now = ic::receiver::is_live(l).then_some((*l, false)),
+            StreamEvent::Rx(Event::Preamble { .. } | Event::Block { .. } | Event::CodewordFailed { .. } | Event::Hint { .. } | Event::Link { .. } | Event::SymbolRows { .. }) => return false,
+            _ => {}
+        }
+        self.live_now.is_some()
+    }
+
+    /// What was received before stays as it is: the player gets the piece, the lamps their event.
+    fn apply_live(&mut self, e: StreamEvent, watch: &Locked<ic::live::Watch>) -> Option<RxEvent> {
+        self.status.set_time(self.now());
+        let (l, given) = self.live_now?;
+        let give = |data: &[u8], whole: bool| {
+            let mut w = watch.lock();
+            let new = w.add(&l, data, whole);
+            Some(RxEvent::Live { id: l.height - 1, new, pieces: w.pieces, lost: w.lost })
+        };
+        match e {
+            StreamEvent::Rx(Event::Object { ref data, .. }) => {
+                let out = give(data, true);
+                self.live_now = Some((l, true));
+                if let StreamEvent::Rx(e) = &e { self.status.event(e); }
+                out
+            }
+            StreamEvent::Rx(e) => { self.status.event(&e); None }
+            StreamEvent::Done(d) => {
+                self.status.done(d.result.as_ref().map(|r| r.ok()), None);
+                self.live_now = None;
+                if given { return None; }
+                let part = d.result.and_then(|mut r| r.partial.remove(&0)).map_or(vec![], |p| p.0);
+                give(&part, false)
+            }
+            StreamEvent::Post { .. } => None,
+        }
     }
 
     fn apply(&mut self, e: StreamEvent) -> RxEvent {
@@ -1439,5 +1523,53 @@ mod tests {
         assert!(!stale, "an old file shown for a new transmission");
         assert_eq!(crc[..2], [Some(true), Some(true)]);
         assert_ne!(crc[2], Some(true), "a wrong CRC passes for right");
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use crate::json::{Args, Out, Session};
+
+    /// A camera sent through the calls the apps use, heard through theirs; what was received before stays.
+    #[test]
+    fn a_camera_from_call_to_call() {
+        let s = Session::new();
+        let call = |name: &str, a: &str, blobs: &[Vec<u8>]| {
+            let a: Vec<serde_json::Value> = serde_json::from_str(a).unwrap();
+            s.call(name, &Args(&a), blobs).unwrap()
+        };
+        let text = |o: Out| match o { Out::Str(t) => t, _ => panic!("no text") };
+        let v: serde_json::Value = serde_json::from_str(&text(call("live_open", r#"["air-16qam",1280,720,"usual","both",0.8,0.0]"#, &[]))).unwrap();
+        let (w, h) = (v["width"].as_u64().unwrap() as usize, v["height"].as_u64().unwrap() as usize);
+        let n = (v["fps"].as_f64().unwrap() * v["piece_s"].as_f64().unwrap()).round() as usize;
+        let mut sound = vec![];
+        for i in 0..2 * n {
+            call("live_push", "[]", &[vec![(40 + 5 * (i / n)) as u8; w * h * 3]]);
+            if i + 1 == n { std::thread::sleep(std::time::Duration::from_millis(1500)); }
+        }
+        call("live_finish", "[]", &[]);
+        loop {
+            let Out::Bytes(b) = call("live_read", "[4800]", &[]) else { panic!() };
+            if b.is_empty() { break; }
+            sound.extend(b.chunks(4).map(|c| i16::from_le_bytes([c[0], c[1]]) as f64 / 32768.0));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(text(call("live_state", "[]", &[])), r#"{"dropped":0,"sent":2}"#);
+        call("live_close", "[]", &[]);
+        let rx = s.station().receiver();
+        let mut kinds = vec![];
+        for c in sound.chunks(4800).chain([&vec![0.0; 48_000][..]]) {
+            rx.feed(c);
+            while let Some(e) = rx.next_event() { kinds.push(e.kind()); }
+        }
+        rx.flush();
+        while let Some(e) = rx.next_event() { kinds.push(e.kind()); }
+        assert_eq!(kinds.iter().filter(|k| **k == "live").count(), 2, "{kinds:?}");
+        assert!(kinds.iter().all(|k| ["preamble", "block", "live"].contains(k)), "{kinds:?}");
+        let l = rx.live().unwrap();
+        assert_eq!((l.width, l.height, l.pieces, l.lost), (w, h, 2, 0));
+        let mut frames = 0;
+        loop { let f = rx.live_next(); if f.is_empty() { break; } assert_eq!(f.len(), 8 + 3 * w * h); frames += 1; }
+        assert_eq!((frames, rx.live().unwrap().waiting_s), (2 * n, 0.0));
     }
 }

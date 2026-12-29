@@ -1047,12 +1047,25 @@ object TxModel {
     private fun linkWarning(): String? =
         if (LinkModel.active) tr("A two-way link is on: this transmission would disturb it. Send from the Link screen.") else null
 
+    internal fun warning(): String? = linkWarning() ?: soundWarning()
+
+    /** The camera went on air, or is off it (CameraModel): the screen's Stop and the notification are the same. */
+    internal fun onAir(on: Boolean) {
+        playing = on
+        position = 0.0
+        playNote = ""
+        Notices.changed()
+    }
+
+    /** The seconds of what plays, or would; 0: not known (a camera has no end). */
+    fun shownAirtime(): Double = if (CameraModel.on) 0.0 else if (playingAirtime > 0) playingAirtime else airtime
+
     /** A warning waiting for an answer (TxWarning): its text and what "Send anyway" does. */
     var pendingWarning by mutableStateOf<Pair<String, () -> Unit>?>(null)
 
     fun play(more: Boolean = false, checked: Boolean = false) {
         if (TxQueue.running) return
-        if (!checked) (linkWarning() ?: soundWarning())?.let { w -> pendingWarning = w to { play(more, checked = true) }; return }
+        if (!checked) warning()?.let { w -> pendingWarning = w to { play(more, checked = true) }; return }
         if (more) {
             val o = runCatching { tx.buildMore(moreRound + 1) }.getOrNull() ?: return
             moreRound++
@@ -1088,6 +1101,7 @@ object TxModel {
 
     /** [why]: what the screen says about it (the output was unplugged); "": the user stopped it. */
     fun stop(why: String = "") {
+        CameraModel.stop(why)
         player.stop()
         if (why.isNotEmpty()) playNote = why
     }

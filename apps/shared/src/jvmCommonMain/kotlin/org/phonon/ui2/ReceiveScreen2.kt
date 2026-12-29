@@ -53,6 +53,7 @@ import org.phonon.ui.Settings
 import org.phonon.ui.SettingsStore
 import org.phonon.ui.StorageModel
 import org.phonon.ui.UiHooks
+import org.phonon.ui.LiveModel
 import org.phonon.ui.VideoModel
 import org.phonon.ui.tr
 import org.phonon.ui.trf
@@ -243,7 +244,8 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
     val t = tok()
     val f = m.file
     Scope(size) {
-        val film = VideoModel.frame
+        val live = LiveModel.view
+        val film = LiveModel.frame ?: VideoModel.frame
         val pic = m.picture
         val message = f?.message?.takeIf { f.text == true && pic == null && it.isNotEmpty() }
         val arriving = f?.complete != true
@@ -256,6 +258,7 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
                 fontSize = 17.sp, lineHeight = 25.sp, color = if (arriving) t.scopeFg else Color.White)
         }
         else Text(when {
+            live != null -> tr("Live camera: the first frames come")
             VideoModel.view != null -> trf("Video: starts with %.0f s received", VideoModel.LEAD_S)
             f != null -> f.name?.takeIf { it.isNotEmpty() } ?: tr("a file")
             m.listening -> tr("Listening… nothing received yet.")
@@ -263,12 +266,18 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
         }, style = monoStyle(13, color = t.scopeFg.copy(alpha = 0.75f)), textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         FrontLine(Modifier.matchParentSize())      // also before any of the picture is drawn
         val v = VideoModel.view
-        if (v != null) PicTag(videoLine(v), Modifier.align(Alignment.BottomStart))
+        if (live != null) PicTag(liveLine(live), Modifier.align(Alignment.BottomStart))
+        else if (v != null) PicTag(videoLine(v), Modifier.align(Alignment.BottomStart))
         else if (m.caption.isNotEmpty()) PicTag(m.caption.uppercase(), Modifier.align(Alignment.BottomStart))
         if (VideoModel.ended) PicTag(tr("Play again"), Modifier.align(Alignment.TopEnd), onClick = { VideoModel.again() })
         if (pic != null) PicTag(tr("Save…"), Modifier.align(Alignment.TopEnd), onClick = { m.savePictureAs() })
     }
 }
+
+/** "LIVE · 192×108 · 12 pieces, 1 lost"; after its end "ended" in LIVE's place. */
+private fun liveLine(v: org.phonon.app.LiveView): String =
+    (if (LiveModel.over) tr("LIVE, ended") else tr("LIVE")) + " · ${v.width}×${v.height} · " +
+        (if (v.lost == 0) trf("%d pieces", v.pieces) else trf("%d pieces, %d lost", v.pieces, v.lost))
 
 /** "0:05 / 0:20 · received to 0:12"; while it waits for more: "… · waiting". */
 private fun videoLine(v: org.phonon.app.VideoView): String {

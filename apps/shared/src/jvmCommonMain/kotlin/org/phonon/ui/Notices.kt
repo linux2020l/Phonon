@@ -37,6 +37,7 @@ object Notices {
             val v = LinkModel.view
             return Sending(tr("Two-way link"), if (v.state == "calling") tr("calling") + " " + v.partner else v.partner, -1.0)
         }
+        if (CameraModel.on) return Sending(tr("Live camera"), tr("until stopped"), -1.0)
         if (TxModel.playing)
             return sendingLine(screenContent(), 0, 0, TxModel.position, TxModel.playingAirtime, loop = TxModel.beacon)
         return null

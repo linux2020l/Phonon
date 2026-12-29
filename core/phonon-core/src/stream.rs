@@ -650,7 +650,7 @@ impl BandReceiver {
             }
             Self::emit(sh, self.preamble_event(&s, &h));
             let Some(h) = h else { continue };
-            if Some(h.image_id) == self.done_image {
+            if Some(h.image_id) == self.done_image && !receiver::is_live(&h.layout) {
                 // The last segments and the postamble of the transmission that gave it (most
                 // pictures are complete before the end): nothing to say. Saying "repeat" there
                 // put "Already received" over the good result, at nearly every reception
@@ -847,7 +847,10 @@ impl BandReceiver {
             return;
         }
         Self::emit(sh, Event::Layout(h.layout));
-        let (st, note) = sh.memory.lock().state(h.image_id, Some(n_objects(&h.layout)), sh.listening);
+        // (a live piece is of now: nothing of it is kept for later)
+        let mut own = RxMemory::default();
+        let n = Some(n_objects(&h.layout));
+        let (st, note) = if receiver::is_live(&h.layout) { own.state(h.image_id, n, sh.listening) } else { sh.memory.lock().state(h.image_id, n, sh.listening) };
         if let Some(note) = note {
             Self::emit(sh, Event::Memory { image_id: h.image_id, note });
         }
@@ -873,7 +876,7 @@ impl BandReceiver {
             return false;
         };
         let bps = params.blocks_per_segment(&modem);
-        let seg_len = sync_samples(header_kind(&h.modem)) + bps * params.block_samples(&modem);
+        let seg_len = sync_samples(params.kind()) + bps * params.block_samples(&modem);
         let sess = self.session.as_mut().unwrap();
         sess.st.lock().current_params = Some(params.clone());
         sess.part = Some(Part { params, modem: std::sync::Arc::new(modem), key: key_of(h), syncs: vec![], j: -1, seg_len,
@@ -899,7 +902,7 @@ impl BandReceiver {
             None
         };
         let df = data_freq_offset(&part.params.modem, s.freq_offset_hz);
-        let data = s.start - base + sync_samples(header_kind(&part.params.modem))
+        let data = s.start - base + sync_samples(part.params.kind())
             + round_i(timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
         let mut dec = SegmentDecoder::new(part.modem.clone(), part.params.block, sess.image_id, data, n_blocks,
                                           first_block, df, ratio, None)
@@ -1390,8 +1393,8 @@ impl BandReceiver {
             post.missing_before = s.objects.values().filter(|o| !o.complete())
                 .map(|o| o.k().saturating_sub(o.decoder.rank())).sum();
         }
-        // (a window is two segments: of an extreme modem's, minutes of audio in memory, and its lost blocks were read again)
-        let long = sess.part.as_ref().is_some_and(|p| crate::ofdm::is_extreme(&p.params.modem));
+        // (a window is two segments: of an extreme modem's, minutes of audio in memory, and its lost blocks were read again; a live piece would come too late)
+        let long = sess.part.as_ref().is_some_and(|p| crate::ofdm::is_extreme(&p.params.modem) || p.params.live);
         post.declined = !complete && !sess.late && (long || !post.worth_it());
         self.searched_to = match resume_at {
             Some(r) => r,

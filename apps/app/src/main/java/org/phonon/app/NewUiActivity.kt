@@ -40,6 +40,7 @@ class NewUiActivity : ComponentActivity() {
     private companion object Waiting {
         var micAnswer: ((Boolean) -> Unit)? = null
         var placeAnswer: ((Boolean) -> Unit)? = null
+        var cameraAnswer: ((Boolean) -> Unit)? = null
         var picked: ((ByteArray?, String?) -> Unit)? = null
         var manyPicked: ((List<Incoming.Item>) -> Unit)? = null
         var streamPicked: ((java.io.InputStream?, String?, Long) -> Unit)? = null
@@ -54,6 +55,10 @@ class NewUiActivity : ComponentActivity() {
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         micAnswer?.invoke(ok)
         micAnswer = null
+    }
+    private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        cameraAnswer?.invoke(ok)
+        cameraAnswer = null
     }
     /** (Android asks: exact, approximate, or not at all; approximate will do) */
     private val askPlace = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
@@ -241,6 +246,11 @@ class NewUiActivity : ComponentActivity() {
             val go = { ok: Boolean -> if (ok) Whereabouts.once(app, done) else done(null, org.phonon.ui.tr("The app may not know the place")) }
             if (may.any { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }) go(true)
             else { placeAnswer = go; askPlace.launch(may.toTypedArray()) }
+        }
+        UiHooks.camera = if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) null else { done ->
+            val go = { ok: Boolean -> if (ok) PhoneCamera.open(this, done) else done(null, org.phonon.ui.tr("The app may not use the camera")) }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) go(true)
+            else { cameraAnswer = go; askCamera.launch(Manifest.permission.CAMERA) }
         }
         UiHooks.showPlace = { p ->
             // (the place twice: the first is where the map goes, the second puts a pin there)
