@@ -182,25 +182,15 @@ impl PartParams {
     }
 
     pub fn blocks_per_segment(&self, m: &RxModem) -> i64 {
-        blocks_per_segment(&self.modem, self.block_samples(m))
-    }
-
-    /// The blocks decoded and held together: about 30 s of them, also in a longer segment (SegmentDecoder::in_stretches).
-    pub fn blocks_at_once(&self, m: &RxModem) -> usize {
-        blocks_in_interval(self.block_samples(m)) as usize
+        blocks_per_segment(self.block_samples(m))
     }
 }
 
-/// 30 s / block rounded half up with integers.
-fn blocks_in_interval(block_samples: i64) -> i64 {
+/// Normative (PROTOCOL 3.2): the blocks behind one preamble and header: 30 s of them (30 s / block rounded half up with
+/// integers).
+pub fn blocks_per_segment(block_samples: i64) -> i64 {
     let interval = (SYNC_INTERVAL_S * 1000.0) as i64 * SR as i64 / 1000;
     ((2 * interval + block_samples) / (2 * block_samples)).clamp(1, 255)
-}
-
-/// Normative (PROTOCOL 3.2): the blocks behind one preamble and header: 30 s of them; of an extreme modem as many as the
-/// header can count, so that a transmission is nearly always one segment (the author, 2026-12-28).
-pub fn blocks_per_segment(modem: &str, block_samples: i64) -> i64 {
-    if ofdm::is_extreme(modem) { 255 } else { blocks_in_interval(block_samples) }
 }
 
 /// A preamble as the receiver uses it (sync.SyncResult with `span` for a postamble
@@ -764,20 +754,13 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
             _ => (df, None),
         };
         let mut dec = SegmentDecoder::new(modem.clone(), pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
-                                          clock_ratio, clock_guess).in_stretches(pp.blocks_at_once(&modem));
+                                          clock_ratio, clock_guess);
         dec.alt_df = alt_df;
         dec.names = (pp.modem.clone(), pp.fec.clone());
         dec.round = anchor_h.round;
         dec.tag = st.new_tag();
-        loop {
-            dec.step(samples, st);
-            let rest = dec.rest();
-            dec.finish(samples, st);
-            match rest {
-                Some(next) => dec = next,
-                None => break,
-            }
-        }
+        dec.step(samples, st);
+        dec.finish(samples, st);
         if st.all_complete(n_objects(layout)) {
             break;
         }

@@ -76,6 +76,7 @@ replaced (text kept at the end).
 | B45 | eXtreme: two modems for the microphone at the speaker or a cable | experimental, one live success (run 68); points 2, 3 changed by B46 | 2026-12-29 |
 | B46 | eXtreme: a start of 0.12 s, nothing at the end, no spare packets | experimental, live (run 69); points 3, 4 changed by B47 | 2026-12-29 |
 | B47 | eXtreme: a picture in less than a second | experimental, simulated | 2026-12-29 |
+| B48 | Long files: "send more" for every object at once; eXtreme: 1 % of repair, a header each 30 s | done, from run 70 | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -112,7 +113,7 @@ replaced (text kept at the end).
 | E12 | Codec 4: black-and-white documents, lossless JBIG2 generic regions in strips; chosen by hand | active (RX-31, the apps TX-17) | 2026-12-16 |
 | E13 | A file's own name is not sent unless the user allows it | active (the apps) | 2026-12-21 |
 | E14 | A picture, its preview and its caption in one object | in use (the link) | 2026-12-25 |
-| E15 | A video without sound, shown while it arrives: AV1 in an ordinary .ivf file | experimental, simulated | 2026-12-29 |
+| E15 | A video without sound, shown while it arrives: AV1 in an ordinary .ivf file, as fast as the modem | experimental, live | 2026-12-29 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -1105,6 +1106,19 @@ Of air's old shape only air-1024qam-lo64 is left among the modems (until B43), a
 **Rejected**: 3 symbols, 10 kB in 0.78 s (whole 13 and 15 of 16 at best, 7 with 3 dB more noise); extreme-16384qam in under 8 symbols (whole 0-10 of 16 in 4); finer noise steps for the channel filter (worse without the header, the same with it).
 **Open**: live.
 
+### B48. Long files: "send more" for every object at once; eXtreme: 1 % of repair, a header each 30 s (2026-12-29)
+**Decision** (TX-42 / RX-76, DESIGN E102):
+1. Every modem: a "send more" round mixes the objects' packets (it went object after object).
+2. Every modem: the packets that fill the last block go to all objects by their size (all went to the first of the largest).
+3. The extreme modems: 1 % of repair packets for a content of more than one block (none before; one block still has none).
+4. The extreme modems: a start mark and a header each ~30 s, as the other modems have (one for the whole transmission before).
+**Why**: run 70: 7 MB in 5.5 minutes on extreme-16384qam came but for ONE packet of 33 184. The last block had 141 spare ones, all for part 0; the missing one was of part 7, and four "send more" rounds, each stopped within 10-35 s, never got past part 6. Now a round's first block (1.5 s) has ~9 for each part.
+Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose start was lost, reads the rest. Not for the timing: that stood within 0.2 us for minutes.
+**Price**: 1.4 % of an extreme modem's time.
+**Rejected**: a header each 10 s (nothing on the recordings asks for it).
+**Changes** B45 (one header for all) and B46 (no repair packets), for long contents only.
+**Open**: live; a change of volume while it plays loses the blocks it is in (4 dB in 2 s: 5 blocks): ROADMAP.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
@@ -1900,15 +1914,17 @@ a file (a document's author, a photo sent as a file) is not touched.
 ### E15. A video without sound, shown while it arrives (2026-12-29)
 **Decision** (the author's idea: for fun; the choices are Claude's, made at night). Nothing new on air:
 1. The video is a FILE (codec 2), stored, not zipped, its name ending in `.ivf`: AV1 in the plain IVF container. An older receiver saves it, VLC plays it.
-2. Encoded in stretches of 2 s, each by itself (its own key frame) at the finest quantizer that fits 70 % of the modem's rate: no second is heavier than the sound can carry, a lost codeword costs one stretch at most, all cores work.
-3. 320x180 at 15 frames a second from 80 kbit/s, 426x240 from 150, 256x144 at 12 from 40, less below; at most 60 s.
+2. Encoded for the chosen modem, to play as fast as it arrives: 88 % of its measured rate (start, header and a little reserve take the rest), from air-qpsk up. Stretches of 2 s (4 s below 40 kbit/s: a key frame costs as much as seconds of what follows), each with its own key frame, at the finest quantizer that fits: its share of the time and half of what the stretches before left. Up to any moment never more bytes than the sound has brought.
+3. A look, the author's choice of "clearer / smoother" (2026-12-29), at the same rate: usual / sharp / smooth from 80 kbit/s 320x180@15 / 426x240@15 / 320x180@30, from 40 256x144@12 / 320x180@10 / 256x144@20, from 16 (air-16qam, the one that crosses a room) 192x108@8 / 256x144@5 / 160x90@12, below 160x90@5 / 192x108@4 / 128x72@8. At most 60 s. Transmit shows its first frame, before and after it is made.
 4. The receiver reports a file's bytes with their holes as they come if the file is a video; the player starts with 3 s in hand, waits when it runs dry, skips to the next key frame after a hole. "Play again" from the start.
 5. A video file (mp4, mov, ...) is read by the system: Media Foundation on the PC, MediaCodec on Android. No sound in it: the modem's own sound fills the air.
 **Why**: extreme-16384qam carries ~170 kbit/s live, AV1 needs ~100 for a small picture (a synthetic clip of 20 s: 94 kbit/s, 12.6 s on air, on the screen 3.3 s after the start, no waits). A file needs no new codec number, no header field, no version.
-**Rejected**: rav1e's own rate control over the whole video (620 kbit in the second after a scene change for 110 on average; one thread: 14.5 s of work for 3.3); a codec number of its own (nothing gained); WebP frames (many times the bytes).
+**Rejected**: 70 % of the rate and nothing carried over (the first form: 60-80 % of the air time was used, and live it came much faster than it played); rav1e's own rate control over the whole video (620 kbit in the second after a scene change for 110 on average; one thread: 14.5 s of work for 3.3); a codec number of its own (nothing gained); WebP frames (many times the bytes).
 **Price**: rav1e and dav1d were in the app already; `windows` 0.54 (cpal's) for Media Foundation. HDR videos are refused on Android.
 **The phone** (Galaxy S23+, 20 s of 1080p H.264): made in 25 s.
-**Open**: live.
+**Measured** (30 s of a shaking, panning picture; the whole chain, no channel): on air 29.7 s on air-qpsk (8.7 kbit/s), 30.1 on air-16qam (21.4), 29.7 on air-64qam, 27.8 on extreme-16384qam (159); it starts 3-6 s after the sound and never waits. Luma against the source: 35.1 dB at 16QAM, 42.3 / 41.5 / 40.1 at 152 kbit/s. air-16qam with 0.3 s of sound lost in each 10: nothing lost; with 0.8 s: waits of 1.5 s in all, a repeat fills the holes. Making it: 17-35 s on the PC.
+**Live** (2026-12-29, the author, the first form): plays while it arrives, "surprisingly good".
+**Open**: the new form live; 16QAM across a room; a camera sent as it films (a length not known at the start).
 
 ## F. Analog and neural pictures
 

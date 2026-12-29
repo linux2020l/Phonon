@@ -352,6 +352,14 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 70 (2026-12-29 08:56-09:19): video, and files of minutes (TX-41 / RX-75)
+
+The laptop's speaker, the phone's microphone at it. Recordings: out/hwtest/run70. Analysis: DESIGN E102.
+
+- **Video while it is received**: 548 kB on extreme-4096qam and on air-1024qam, received three times; it played while it arrived, faster than needed (the author: looks surprisingly good). Its bitrate follows the modem since (E15).
+- **7 MB on extreme-16384qam**, 5.5 minutes: 99.6 % of the codewords live, 33183 of 33184 packets in the end, and yet no file: the one missing packet was never sent again, for "send more" began with the other parts. Fixed: DECISIONS B48.
+- The volume was changed during one transmission: 5 blocks lost. Leave it alone while it plays.
+
 ### Run 69 (2026-12-29 02:20-02:28): the short start live, and which volume (TX-40 / RX-74)
 
 The PC app -> the S23+ at the speaker, extreme-16384qam, 16 recordings in `out/hwtest/run69/` (not in git). The start of 0.12 s was read

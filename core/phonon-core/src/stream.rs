@@ -158,8 +158,6 @@ struct Session {
     rescan_fixed: bool,
     /// where the open segment's preamble starts (also a guessed one's)
     seg_from: i64,
-    /// where what its decoder has begins: there too, or in a long segment at its stretch (SegmentDecoder::rest)
-    stretch_from: i64,
     /// where its last header heard starts, the postamble's too
     head_at: i64,
     /// [start, end) of the segments the live pass decoded whole, every codeword good: the
@@ -267,7 +265,7 @@ struct SecondRun {
     run: JoinHandle<(Vec<DoneBlock>, Rescue)>,
     /// the band buffer's base when the segment ended (dec's positions are relative to it)
     base: i64,
-    stretch_from: i64,
+    seg_from: i64,
 }
 
 /// One window of a post-processing on its own thread: the picture's state after it and
@@ -442,7 +440,7 @@ impl BandReceiver {
         }
         let base = self.buf.base;
         let Some(sess) = self.session.as_mut() else { return };
-        let mut keep_from = sess.stretch_from.min(sess.rescan_from.unwrap_or(i64::MAX));
+        let mut keep_from = sess.seg_from.min(sess.rescan_from.unwrap_or(i64::MAX));
         if let Some(dec) = sess.dec.as_ref() {
             keep_from = keep_from.min(dec.earliest() + base);
         }
@@ -857,7 +855,7 @@ impl BandReceiver {
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
-            rescan_from: None, cut_searched: 0, seg_from: s.start, stretch_from: s.start, head_at: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
+            rescan_from: None, cut_searched: 0, seg_from: s.start, head_at: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
             back: None, header_fo: s.freq_offset_hz, link: h.link,
         });
         if !self.start_part(s, h, timing) {
@@ -871,7 +869,6 @@ impl BandReceiver {
     }
 
     fn start_part(&mut self, s: &Sync, h: &Header, timing: f64) -> bool {
-        let lead = crate::header::Lead::of(h, header_kind(&h.modem));
         let (Some(params), Some(modem)) = (PartParams::from_header(h), RxModem::by_name(&h.modem)) else {
             return false;
         };
@@ -881,14 +878,11 @@ impl BandReceiver {
         sess.st.lock().current_params = Some(params.clone());
         sess.part = Some(Part { params, modem: std::sync::Arc::new(modem), key: key_of(h), syncs: vec![], j: -1, seg_len,
                                 bps: bps as usize });
-        self.start_segment(s, h.first_block as i64, h.n_blocks as usize, timing);
-        if let Some(sess) = self.session.as_mut() {
-            sess.dec = sess.dec.take().map(|d| d.after(lead));
-        }
+        self.start_segment(s, h.first_block as i64, h.n_blocks as usize, timing, Some(h));
         true
     }
 
-    fn start_segment(&mut self, s: &Sync, first_block: i64, n_blocks: usize, timing: f64) {
+    fn start_segment(&mut self, s: &Sync, first_block: i64, n_blocks: usize, timing: f64, h: Option<&Header>) {
         let base = self.buf.base;
         let sess = self.session.as_mut().unwrap();
         let part = sess.part.as_mut().unwrap();
@@ -908,7 +902,8 @@ impl BandReceiver {
         let data = s.start - base + sync_samples(header_kind(&part.params.modem))
             + round_i(timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
         let mut dec = SegmentDecoder::new(part.modem.clone(), part.params.block, sess.image_id, data, n_blocks,
-                                          first_block, df, ratio, None).in_stretches(part.params.blocks_at_once(&part.modem));
+                                          first_block, df, ratio, None)
+            .after(h.and_then(|h| crate::header::Lead::of(h, header_kind(&h.modem))));
         dec.names = (part.params.modem.clone(), part.params.fec.clone());
         dec.round = part.key.3;
         dec.tag = sess.st.lock().new_tag();
@@ -926,7 +921,6 @@ impl BandReceiver {
         sess.df = df;
         sess.inferred = false;
         sess.seg_from = s.start;
-        sess.stretch_from = s.start;
     }
 
     /// A neural picture's decoder thread that has ended: its picture is taken in, like the
@@ -1102,24 +1096,9 @@ impl BandReceiver {
                 sess.dec = Some(dec);
                 return false;
             }
-            let rest = dec.rest();
-            if rest.is_some() && good == 0 {
-                // nothing in half a minute of a longer segment: its sender stopped, or the phone went away (its
-                // end mark, if one comes, gets what is still kept)
-                self.note_empty_tail(&dec);
-                self.finalize(None, sh, results);
-                return true;
-            }
             let base = self.buf.base;
             self.session.as_mut().unwrap().next_at = dec.start + base; // the next segment starts here
             self.finish_segment(dec, sh);
-            if let Some(mut rest) = rest {
-                rest.pilot_locked = self.front.locked();
-                let sess = self.session.as_mut().unwrap();
-                sess.stretch_from = sess.next_at;
-                sess.dec = Some(rest);
-                return true;
-            }
         }
         self.next_segment(sh, results)
     }
@@ -1131,9 +1110,9 @@ impl BandReceiver {
         self.second_poll(true, sh);
         let base = self.buf.base;
         let sess = self.session.as_mut().unwrap();
-        let stretch_from = sess.stretch_from;
+        let seg_from = sess.seg_from;
         let Some(mut job) = dec.second_pass_job(&self.buf.data) else {
-            Self::segment_done(sess, dec, None, base, stretch_from, sh);
+            Self::segment_done(sess, dec, None, base, seg_from, sh);
             return;
         };
         let has_pilot = sess.part.as_ref().is_some_and(|p| crate::rx_status::has_pilot(&p.params.modem));
@@ -1148,8 +1127,8 @@ impl BandReceiver {
             }
         }
         match std::thread::Builder::new().name("phonon-second".into()).spawn(move || job.run()) {
-            Ok(run) => sess.second = Some(SecondRun { dec, run, base, stretch_from }),
-            Err(_) => Self::segment_done(sess, dec, None, base, stretch_from, sh), // (no thread: no 2nd pass)
+            Ok(run) => sess.second = Some(SecondRun { dec, run, base, seg_from }),
+            Err(_) => Self::segment_done(sess, dec, None, base, seg_from, sh), // (no thread: no 2nd pass)
         }
     }
 
@@ -1168,14 +1147,14 @@ impl BandReceiver {
         let r = sess.second.take().unwrap();
         // (a panic on the thread: the blocks are gone, the segment ends without them)
         let out = r.run.join().ok();
-        Self::segment_done(sess, r.dec, out, r.base, r.stretch_from, sh);
+        Self::segment_done(sess, r.dec, out, r.base, r.seg_from, sh);
         true
     }
 
-    /// A segment (or a stretch of a long one) with its second pass done: its rescued codewords into the state, the
+    /// A segment with its second pass done: its rescued codewords into the state, the
     /// codewords still lost reported, the empty tail and a whole segment noted.
     fn segment_done(sess: &mut Session, mut dec: SegmentDecoder, out: Option<(Vec<DoneBlock>, Rescue)>, base: i64,
-                    stretch_from: i64, sh: &mut Shared) {
+                    seg_from: i64, sh: &mut Shared) {
         let st = sess.st.clone();
         let (done, rescue) = out.unwrap_or_else(|| (std::mem::take(&mut dec.done), Rescue::default()));
         dec.finish_with(done, rescue, &mut st.lock());
@@ -1185,7 +1164,7 @@ impl BandReceiver {
             sess.rescan_from = if bad > 0 { Some(dec.done[dec.done.len() - bad].start + base) } else { None };
         }
         if dec.done.len() == dec.n_blocks && dec.done.iter().all(|x| x.oks.iter().all(|&o| o)) {
-            sess.clean.push((stretch_from, dec.start + base));
+            sess.clean.push((seg_from, dec.start + base));
         }
     }
 
@@ -1312,7 +1291,7 @@ impl BandReceiver {
                     return true;
                 }
                 if key_of(&h) == sess.part.as_ref().unwrap().key {
-                    self.start_segment(&s, h.first_block as i64, h.n_blocks as usize, timing);
+                    self.start_segment(&s, h.first_block as i64, h.n_blocks as usize, timing, Some(&h));
                 } else if !self.start_part(&s, &h, timing) {
                     self.finalize(None, sh, results);
                 }
@@ -1326,7 +1305,7 @@ impl BandReceiver {
                 // the preamble's own tried on the first block
                 let own = data_freq_offset(&sess.part.as_ref().unwrap().params.modem, s.freq_offset_hz);
                 let s = Sync { freq_offset_hz: sess.header_fo, ..s };
-                self.start_segment(&s, fb, nb, 0.0);
+                self.start_segment(&s, fb, nb, 0.0, None);
                 if let Some(dec) = self.session.as_mut().and_then(|x| x.dec.as_mut()) {
                     dec.alt_df = Some(own);
                 }
@@ -1345,7 +1324,7 @@ impl BandReceiver {
         if sess.n_blocks == sess.part.as_ref().unwrap().bps && !sess.inferred {
             let ghost = Sync { start: at, score: 0.0, freq_offset_hz: sess.df, fast_header: None, span: None, short: false };
             let (fb, nb) = (sess.first_block + sess.n_blocks as i64, sess.n_blocks);
-            self.start_segment(&ghost, fb, nb, 0.0);
+            self.start_segment(&ghost, fb, nb, 0.0, None);
             let sess = self.session.as_mut().unwrap();
             sess.part.as_mut().unwrap().syncs.pop(); // a guessed position must not steer the clock
             sess.inferred = true;
@@ -2389,21 +2368,42 @@ mod tests {
         (rx.take_events(), longest)
     }
 
-    /// PROTOCOL 3.2: an extreme transmission is one segment, however long (up to 255 blocks): one header, no end mark. The
-    /// receiver takes it in stretches of 30 s, and holds no more of it than of another modem's.
+    /// PROTOCOL 3.2: a start mark and a header each 30 s, no end mark; who comes late, or lost the start, reads from the next
+    /// one on (DECISIONS B48).
     #[test]
-    fn an_extreme_transmission_is_one_segment() {
+    fn an_extreme_transmission_can_be_joined() {
         let (payload, sig) = extreme(24);
         let (events, longest) = all_of(&sig);
-        let headers: Vec<(bool, u8, u16)> = events.iter().filter_map(|e| match e {
+        let headers = |events: &[StreamEvent]| -> Vec<(bool, u8, u16)> { events.iter().filter_map(|e| match e {
             StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => Some((h.postamble, h.n_blocks, h.first_block)),
             _ => None,
-        }).collect();
-        assert_eq!(headers, [(false, 24, 0)]);
-        let blocks: Vec<i64> = events.iter().filter_map(|e| match e { StreamEvent::Rx(Event::Block { block, .. }) => Some(*block), _ => None }).collect();
-        assert_eq!(blocks, (0..24).collect::<Vec<i64>>());
+        }).collect() };
+        let blocks = |events: &[StreamEvent]| -> Vec<(i64, bool)> { events.iter().filter_map(|e| match e {
+            StreamEvent::Rx(Event::Block { block, ok, n, .. }) => Some((*block, ok == n)), _ => None }).collect() };
+        assert_eq!(headers(&events), [(false, 22, 0), (false, 2, 22)]);
+        assert_eq!(blocks(&events), (0..24).map(|b| (b, true)).collect::<Vec<_>>());
         assert_eq!(dones(events).iter().find_map(|d| d.result.as_ref()?.payload().cloned()), Some(payload));
         assert!(longest < 40.0, "{longest:.1} s of {:.0} s kept", sig.len() as f64 / SR);
+        let (events, _) = all_of(&sig[4 * SR as usize..]);
+        assert_eq!(headers(&events), [(false, 2, 22)]);
+        assert_eq!(blocks(&events), [(22, true), (23, true)]);
+    }
+
+    /// Run 70: a file of many objects lacked ONE packet of one of them, and "send more" began with the others: minutes in vain.
+    /// Its first block has something for every object, and the last block of a transmission too.
+    #[test]
+    fn a_round_brings_every_object_at_once() {
+        let p = TxParams::new("extreme-4096qam", None, None, None).unwrap();
+        let data: Vec<Vec<u8>> = (0..5usize).map(|o| (0..40_000).map(|i| (i * 13 % 251 + o) as u8).collect()).collect();
+        let objects: Vec<&[u8]> = data.iter().map(|d| &d[..]).collect();
+        let l = Layout { mode: crate::picture::LAYOUT_FILE, width: 5, height: 0, cols: 1, rows: 1 };
+        let blocks = |more: usize| crate::tx_stream::TxStream::new(&objects, &l, crate::packet::CODEC_FILE, &p, more, 0.3).unwrap().timeline()
+            .iter().map(|b| (0..5).map(|o| b.packets.iter().filter(|x| x.0 == o).count()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let first = &blocks(1)[0];
+        assert!(first.iter().all(|&n| n >= p.depth / 5 - 5), "{first:?}");
+        let sent: Vec<usize> = (0..5).map(|o| blocks(0).iter().map(|b| b[o]).sum()).collect();
+        let k = crate::packet::n_source(40_000, p.symbol_size());
+        assert!(sent.iter().all(|&n| n >= k + 2 && n - sent.iter().min().unwrap() <= 1), "{sent:?} of {k}");
     }
 
     /// PROTOCOL 3.2: 0.22 s from the first sound to the first block, one after another without a pause, each received; a start

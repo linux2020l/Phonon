@@ -254,7 +254,7 @@ impl TxParams {
     }
 
     pub fn blocks_per_segment(&self) -> usize {
-        crate::receiver::blocks_per_segment(&self.modem, self.block_samples() as i64) as usize
+        crate::receiver::blocks_per_segment(self.block_samples() as i64) as usize
     }
 
     pub fn header_kind(&self) -> Kind {
@@ -429,16 +429,21 @@ pub fn schedule(sizes: &[usize], repairs: &[f64], p: &TxParams, first_esi: Optio
         let e0 = first_esi.map_or(0, |f| f[o]);
         counts.push(e0 + n);
         match rank {
-            Some(rk) if p.sequential => entries.extend((0..n).map(|i| ((rk[o] as i64, i as f64), o, e0 + i))),
+            // ("send more": every object at once, for one of them may lack a single packet: DECISIONS B48)
+            Some(rk) if p.sequential && first_esi.is_none() => entries.extend((0..n).map(|i| ((rk[o] as i64, i as f64), o, e0 + i))),
             _ => entries.extend((0..n).map(|i| ((-1, (i as f64 + 0.5) / n as f64), o, e0 + i))),
         }
     }
     entries.sort_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     let mut order: Vec<(usize, usize)> = entries.into_iter().map(|(_, o, e)| (o, e)).collect();
-    let big = (0..sizes.len()).fold(0, |b, i| if sizes[i] > sizes[b] { i } else { b }); // first max
+    // whole blocks: the rest of the last one to all objects, each by its size (the largest first)
+    let mut spare = vec![0usize; sizes.len()];
     while order.len() % p.depth != 0 {
-        order.push((big, counts[big]));
-        counts[big] += 1;
+        let share = |i: usize| (spare[i] + 1) as f64 / sizes[i].max(1) as f64;
+        let o = (0..sizes.len()).fold(0, |b, i| if share(i) < share(b) { i } else { b });
+        order.push((o, counts[o]));
+        counts[o] += 1;
+        spare[o] += 1;
     }
     if counts.iter().max().copied().unwrap_or(0) as i64 - 1 > MAX_ESI as i64 {
         return Err(TxError::EsiOverflow);
@@ -516,6 +521,9 @@ pub fn mfsk_block_samples(objects: &[&[u8]], l: &Layout, p: &TxParams) -> usize 
     mfsk::block_samples(sf, b)
 }
 
+/// Repair packets of an extreme modem's content of more than one block (one of one block has none: DECISIONS B46, B48).
+pub const EXTREME_LONG_REPAIR: f64 = 0.01;
+
 /// Repair fraction per object (PROTOCOL 9): the preview of a hybrid picture (layout 2) or
 /// of an AV1 picture (layout 5) gets extra protection; none for a one-packet content on
 /// an FSK modem ([`one_codeword`]).
@@ -523,7 +531,12 @@ pub fn object_repairs(l: &Layout, sizes: &[usize], p: &TxParams) -> Vec<f64> {
     if one_codeword(sizes, p) {
         return vec![0.0; sizes.len()];
     }
-    let mut r = vec![p.repair_fraction; sizes.len()];
+    let mut fraction = p.repair_fraction;
+    if p.auto_repair && ofdm::is_extreme(&p.modem) && sizes.iter().map(|&n| packet::n_source(n, p.symbol_size())).sum::<usize>() > p.depth {
+        // (one codeword of thousands lost made a file of 5 minutes useless: run 70)
+        fraction = EXTREME_LONG_REPAIR;
+    }
+    let mut r = vec![fraction; sizes.len()];
     if (l.mode == LAYOUT_PREVIEW || l.mode == crate::picture::LAYOUT_STREAM_PREVIEW) && !sizes.is_empty() {
         let k = packet::n_source(sizes[0], p.symbol_size()) as f64;
         r[0] = PREVIEW_REPAIR_FRACTION.max(PREVIEW_MIN_REPAIR / k).max(p.repair_fraction);
@@ -857,10 +870,10 @@ mod tests {
             assert!(p.depth == 64 || p.block_samples() >= 8 * o.profile.symbol(), "{m}");
             assert_eq!(p.repair_fraction, 0.2, "{m}");
         }
-        // the extreme ones: the least protection, blocks that fill their symbols, one segment (DECISIONS B45)
+        // the extreme ones: the least protection, blocks that fill their symbols (DECISIONS B45)
         for (m, depth) in [("extreme-4096qam", 129), ("extreme-16384qam", 155)] {
             let p = TxParams::new(m, None, None, None).unwrap();
-            assert_eq!((p.depth, p.fec.as_str(), p.repair_fraction, p.blocks_per_segment()), (depth, "ldpc", 0.0, 255), "{m}");
+            assert_eq!((p.depth, p.fec.as_str(), p.repair_fraction, p.blocks_per_segment()), (depth, "ldpc", 0.0, if depth == 129 { 22 } else { 20 }), "{m}");
             assert!(p.postamble_kind().is_none());
             assert!(p.link_depths().is_empty() && super::more_robust(m) == "air-1024qam");
         }

@@ -123,8 +123,8 @@ profile; the preamble and the segment header are shared by all of them.
   blocks per segment `B = clamp((2 * 1440000 + b) // (2 * b), 1, 255)`, b = block
   samples (1 440 000 = 30 s, `SYNC_INTERVAL_S`; integer division, i.e. 30 s / block
   rounded half UP). Every segment of a part has B blocks except the last, which holds
-  the remainder. **An extreme modem (6.5) has B = 255**, whatever b (DECISIONS B45): one start mark and one header
-  for up to 5.8 minutes (extreme-4096qam) or 6.5 (extreme-16384qam), and no postamble (3.5).
+  the remainder. An extreme modem (6.5) has them too (22 blocks of extreme-4096qam, 20 of -16384qam; B = 255 until TX-41),
+  but no postamble (3.5).
 
 ### 3.3 Parts
 
@@ -679,12 +679,14 @@ Systematic random linear code, one per object: over GF(256) for K <= 2048, over 
   Gaussian elimination (receiver's choice).
 - Transmitter policy: K source symbols then `ceil(K * repair)` repair symbols per object
   (repair default 10 %, air and ultra 20 %; the preview of layouts 2 and 5 100 %, at least 3), the
-  total rounded up to whole blocks with more repair symbols of the largest object. Since
+  total rounded up to whole blocks with more repair symbols: each to the object that has had the fewest of these for its
+  size (the largest first; until TX-41 all to the largest). An extreme modem: none for a content of one block, else 1 %. Since
   TX-21 (DECISIONS D3, DESIGN E62): a content of ONE source symbol in all (a short text) on
   fsk4 / fsk16 / fsk64 / fsk256 gets no repair symbol unless the user chose a repair
   fraction: one codeword, half the airtime, measured 0 dB cost (fsk16 +0.7..0.8 dB).
   "Send more" round r sends `ceil(0.3 K)` NEW repair symbols per object (esi values no
-  earlier round used), same image_id, so a receiver adds them to what it kept.
+  earlier round used), same image_id, so a receiver adds them to what it kept. The objects' packets are mixed evenly, so the
+  first block has some for each (TX-42, DECISIONS B48).
 - Test vectors: `fountain_repair_symbol` (K <= 2048), `fountain_repair_symbol_bits` (above; 17); the coefficients from this text:
   `tests/test_spec.py::test_fountain_from_spec`.
 
@@ -1075,10 +1077,9 @@ Not normative, but what the reference receiver relies on:
    transmission ends incomplete. When the first header heard is not the transmission's
    first (first_block > 0), the kept audio before it (up to ~60 s) is decoded at once by
    the batch receiver on a thread of its own and its packets join the transmission's
-   (RX-33, DECISIONS C11). A segment longer than ~30 s (extreme, 3.2) is decoded in stretches of ~30 s,
-   each with its own second pass; a stretch without one codeword ends the transmission. Of an extreme one there is no
-   final batch pass, and who joins it late reads nothing (3.5) (RX-73, RX-74).
-   Its first block comes right behind the short header, whose sound is known once it is read: that sound's last
+   (RX-33, DECISIONS C11). Of an extreme one there is no final batch pass;
+   who joins it late reads from the next segment on (RX-76).
+   A segment's first block comes right behind the short header, whose sound is known once it is read: that sound's last
    symbol, received divided by sent, is the channel at every second carrier, and joins the block's pilots as one more
    symbol before it (turned to their phase and delay). First in a block of up to 5 symbols; in a longer one, or when
    codewords are lost, the other way is tried too (RX-75, DECISIONS B47).

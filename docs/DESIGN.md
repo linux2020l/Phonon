@@ -159,6 +159,7 @@ How to read:
 | E99 | 12-29 | eXtreme: the microphone at the speaker | 164 and 175 kbit/s in the blocks for 108, 1 MB in 56 s for 82; bears 5 and 3 dB more noise than run 67 had; nothing in a room (simulated on that run's channel) |
 | E100 | 12-29 | eXtreme: how short a start can be | a mark of 20 ms and a header of one symbol are read at +22 dB of noise, the data dies at +3..5; 16 kB in 1.2 s; blocks of 3 symbols fail |
 | E101 | 12-29 | eXtreme: a picture in less than a second | the header's known sound as a first look at the channel: blocks of 4 symbols whole 12 of 12 (run 69's channel), 13.5 kB in 0.95 s; 3 symbols not each time |
+| E102 | 12-29 | Run 70: why long files did not end | one packet of 33 184 missing, "send more" never came to its part; a change of volume cost 5 blocks; the clock stands |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6517,3 +6518,21 @@ A little is lost where nearly all was right before (5 symbols, 0 dB), and extrem
 (4 and 5 symbols: with the end of 0.05 s, the others before it.)
 
 **Other ways**: noise values below 0.001 in the filter: worse without the header (3 symbols 292 -> 255), the same with it. extreme-16384qam in 3, 4, 5 symbols with the header: 2, 10, 14 whole of 16 at best. 2 symbols of 4096QAM, 6 kB in 0.6 s: 11-13 of 16.
+
+### E102 Run 70: why long files did not end
+
+2026-12-29. The phone's recordings, decoded again on the PC block by block. DECISIONS B48.
+
+| recording | what | codewords |
+|---|---|---|
+| 08:56 | video, extreme-4096qam, 20 blocks | 2576 of 2580 |
+| 08:58 | video, air-1024qam, 58 blocks | 3562 of 3584; all 22 lost in one block, where the level fell by 4 dB |
+| 09:10 | 7 MB, extreme-16384qam, stopped after 23 s | blocks 0-8 whole; 9-12 and 14 lost |
+| 09:11 | the same from the start, 215 blocks, 330 s | 33193 of 33325: 126 in one block (a knock, saved by the second pass), 6 single ones |
+| 09:16-09:19 | four "send more" rounds and two fresh starts, each stopped by hand | all that was sent, but for the block each stop cut |
+
+**The long file**: the phone itself heard the same (its log: 33324 packets, 16 of 17 parts). Missing: 1 packet of part 7. "Send more" sent 30 % of each part, part after part: part 0 to 6 were served before the sender was stopped.
+
+**09:10**: the level rose by 4 dB from 20.8 to 22.8 s, with knocks (15-25 dB more below 200 Hz): the volume was changed by hand. Within a block the points then have two sizes. The 7 kHz tone shows it (it rose by the same 4 dB), so the receiver could follow it: ROADMAP.
+
+**The clock**: 11.4 ppm, constant; the pilot's delay stays within +-0.2 us in windows of 0.5 s. Nothing drifts that a header more often would mend.
