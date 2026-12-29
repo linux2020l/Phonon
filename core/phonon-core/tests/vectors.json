@@ -284,9 +284,9 @@
   "ultra-room-qpsk": "ultra"
  },
  "header_live": {
-  "head": "192e7a824b691b70beede999c07bc397",
+  "head": "41a4c4f57397b4cae4d6693d625be5be",
   "len": 32,
-  "sha256": "cad5a2a98f7dadec2dcb6d9dad5408d144f145eb42c18f3cf289f2b1c2f2a327"
+  "sha256": "12ba306c26b268e52b94fb09cf765bb8246b455d019e6000680eefee87d44644"
  },
  "header_short": {
   "head": [
@@ -463,10 +463,10 @@
   "len": 37,
   "sha256": "7063f1df1c1bb434536f8162bed995417b92b2f5f7c015466d7f5319f0868279"
  },
- "live_piece": {
-  "head": "c0006c0008036400c8002c0101010101",
-  "len": 612,
-  "sha256": "3df7df2c37dc459842fdf647ef8b44b0350d0589795f9249eb37119147db5d7c"
+ "live_block": {
+  "head": "2d012200ffffffffffffffffffffffff",
+  "len": 400,
+  "sha256": "ddc6f1e79b977885c882585643cf2e5e4c2ef784f4d6d3df9a38a45a37bd2ece"
  },
  "mfsk_description": {
   "head": "0223014000f0001e",

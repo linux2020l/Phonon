@@ -232,8 +232,11 @@ internal fun androidx.compose.foundation.layout.ColumnScope.CameraPart(box: Modi
     // (what is on air stays as it began)
     Column(Modifier.alpha(if (c.on) 0.38f else 1f)) {
         Segmented(null, listOf("usual" to tr("Balanced"), "sharp" to tr("Sharper"), "smooth" to tr("Smoother")), t.movieLook) { if (!c.on) t.movieLook = it }
+        Segmented(tr("Delay"), listOf("short" to tr("Small"), "usual" to tr("Moderate"), "long" to tr("Large")), SettingsStore.current.liveDelay) { v ->
+            if (!c.on) SettingsStore.update { it.copy(liveDelay = v) }
+        }
     }
-    Hint(tr("No sound. Goes on until Stop."))
+    Hint(tr("No sound. Goes on until Stop. A longer delay: a better picture, and an echo spoils less."))
 }
 
 /** The first frame of the video that is the chosen file, as it is now: the large one, then the small one made of it. */

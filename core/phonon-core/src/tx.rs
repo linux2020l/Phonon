@@ -815,6 +815,17 @@ impl PartPlan {
     }
 }
 
+/// A block that is one object, number `obj` of its transmission (live.rs): its source packets, then repair packets.
+pub(crate) fn object_block(p: &TxParams, m: &ofdm::OfdmModem, object: &[u8], obj: u8, codec: u8, image_id: u16) -> Vec<u8> {
+    let source = fountain::split_source(object, p.symbol_size());
+    let words: Vec<Vec<u8>> = (0..p.depth).map(|esi| {
+        let sym = fountain::encode_symbol(&source, image_id, esi as u16);
+        p.fec_encode(&packet::build_packet(codec, image_id, obj, object.len() as u32, esi as u32, &sym).expect("checked sizes"))
+    }).collect();
+    let refs: Vec<&[u8]> = words.iter().map(|v| v.as_slice()).collect();
+    interleave_by(&refs, m.words_row())
+}
+
 pub(crate) fn modulate_blocks(m: &RxModem, blocks: &[Vec<u8>]) -> Vec<f64> {
     match m {
         RxModem::Ofdm(o) => blocks.iter().flat_map(|b| o.modulate_block(b)).collect(),

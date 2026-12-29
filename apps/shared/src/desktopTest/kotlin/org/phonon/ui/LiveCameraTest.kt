@@ -24,7 +24,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The camera live on air and seen at the other end (DECISIONS E16). The camera and the sound card are the test's own. */
+/** The camera live on air and seen at the other end (DECISIONS E17). The camera and the sound card are the test's own. */
 @OptIn(ExperimentalTestApi::class)
 class LiveCameraTest : RxRig() {
     private val before = TxModel.modem to TxModel.content
@@ -120,7 +120,7 @@ class LiveCameraTest : RxRig() {
             shot(onRoot().captureToImage(), "camera_before.png")
             onNodeWithText("Transmit").performClick()
             TxModel.pendingWarning?.let { TxModel.pendingWarning = null; it.second() }
-            until("two pieces", 20_000) { waitForIdle(); "2 pieces" in CameraModel.note }
+            until("some blocks", 25_000) { waitForIdle(); Regex("([6-9]) blocks").containsMatchIn(CameraModel.note) }
             assertTrue(TxModel.playing && CameraModel.on && assertNotNull(CameraModel.frame).width > 100)
             assertEquals("Live camera", Notices.sending()?.title)
             waitForIdle()
@@ -135,10 +135,9 @@ class LiveCameraTest : RxRig() {
         assertTrue(camera.closed && !TxModel.playing)
         decode(recording("live.wav", synchronized(card.heard) { card.heard.toByteArray() }))
         until("a frame") { LiveModel.frame != null }
-        until("the last piece") { RxModel.post { }; (LiveModel.view?.pieces ?: 0) >= 2 }
+        until("the last block") { RxModel.post { }; (LiveModel.view?.blocks ?: 0) >= 4 }
         val v = assertNotNull(LiveModel.view)
-        // (stopped in the middle of the third piece)
-        assertTrue(v.lost <= 1 && v.width == assertNotNull(LiveModel.frame).width, "$v")
+        assertTrue(v.lost == 0 && v.width == assertNotNull(LiveModel.frame).width, "$v")
         val c = assertNotNull(LiveModel.frame).asSkiaBitmap().getColor(20, 20)
         assertTrue(c and 255 in 130..190 && (c shr 8 and 255) < 60, "%x".format(c))
         assertNull(RxModel.result)
@@ -171,6 +170,7 @@ class LiveCameraTest : RxRig() {
         CameraModel.show()
         until("why") { CameraModel.note == "no" }
         assertNull(CameraModel.plan("fsk64"))
-        assertNotNull(CameraModel.plan("narrow-64qam"))
+        assertNull(CameraModel.plan("narrow-64qam"))
+        assertNotNull(CameraModel.plan("air-qpsk"))
     }
 }

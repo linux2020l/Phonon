@@ -229,7 +229,8 @@ pub fn check_layout(mode: u8, width: u16, height: u16, grid: u8) -> Result<Layou
         return Err(LayoutError::Bad(problem));
     }
     let (cols, rows) = (grid >> 4, grid & 15);
-    if mode == crate::picture::LAYOUT_LIVE && (cols.max(1), rows.max(1)) != (1, 1) {
+    // (rows: the piece's blocks, each an object of its own)
+    if mode == crate::picture::LAYOUT_LIVE && cols > 1 {
         return Err(LayoutError::Bad(format!("a live piece of {cols} x {rows} objects")));
     }
     if crate::picture::is_stream(mode) && (cols == 0 && mode != crate::picture::LAYOUT_STREAM_PREVIEW || !crate::av1_picture::strips_valid(height as usize, rows as usize)) {

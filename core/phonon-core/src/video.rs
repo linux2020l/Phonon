@@ -138,7 +138,7 @@ impl Encoder {
         self.share = self.rate * frames.len() as f64 / fps as f64;
         // (half of what is left: the next stretch may need it more)
         let most = (self.share + self.saved / 2.0) as usize;
-        let job = move || stretch(&frames, w, h, fps, first as u64, most, q, 0, None);
+        let job = move || stretch(&frames, w, h, fps, first as u64, most, q);
         self.work = Some(std::thread::Builder::new().name("video".into()).spawn(job).map_err(|e| e.to_string())?);
         Ok(())
     }
@@ -169,19 +169,16 @@ impl Encoder {
 }
 
 /// The frames of one stretch and their quantizer: the finest found that takes at most `most` bytes (the coarsest one if none
-/// does). `q`: where to look first; `faster`: added to rav1e's preset; `budget`: no round is begun that would end later.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, most: usize, q: i32, faster: u8, budget: Option<std::time::Duration>) -> Result<(Vec<u8>, i32), String> {
+/// does). `q`: where to look first.
+fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, most: usize, q: i32) -> Result<(Vec<u8>, i32), String> {
     let (mut lo, mut hi) = QUANTIZERS;      // the answer lies between
     let mut best: Option<(Vec<u8>, i32)> = None;
     let mut tries = TRIED.map(|d| q + d);
-    let t0 = std::time::Instant::now();
-    for round in 0..ROUNDS as u32 {
-        if budget.is_some_and(|b| round > 0 && t0.elapsed() * (round + 1) / round > b) { break; }
+    for _ in 0..ROUNDS {
         let mut now: Vec<i32> = tries.iter().map(|t| (*t).clamp(lo, hi)).collect();
         now.dedup();
         let done: Vec<_> = std::thread::scope(|s| {
-            let jobs: Vec<_> = now.iter().map(|&q| s.spawn(move || coded(frames, w, h, fps, first, q, faster))).collect();
+            let jobs: Vec<_> = now.iter().map(|&q| s.spawn(move || coded(frames, w, h, fps, first, q))).collect();
             jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("the video encoder failed".into()))).collect()
         });
         // (what is nearest to `most` says where to look next: the size halves about every 40 steps)
@@ -203,7 +200,7 @@ pub(crate) fn stretch(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, 
     }
     match best {
         Some(b) => Ok(b),
-        None => Ok((coded(frames, w, h, fps, first, QUANTIZERS.1, faster)?, QUANTIZERS.1)),
+        None => Ok((coded(frames, w, h, fps, first, QUANTIZERS.1)?, QUANTIZERS.1)),
     }
 }
 
@@ -214,23 +211,89 @@ fn speed(pixels: usize) -> u8 {
     if pixels > 400_000 { 9 } else { 7 }
 }
 
-/// The frames at one quantizer, each behind its IVF head.
-fn coded(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, q: i32, faster: u8) -> Result<Vec<u8>, String> {
-    let mut c = EncoderConfig::with_speed_preset((speed(w * h * fps as usize) + faster).min(10));
-    (c.width, c.height, c.time_base, c.quantizer) = (w, h, Rational::new(1, fps as u64), q as usize);
+fn colours(c: &mut EncoderConfig) {
     (c.chroma_sampling, c.pixel_range) = (ChromaSampling::Cs420, PixelRange::Full);
     c.color_description = Some(ColorDescription { color_primaries: ColorPrimaries::BT709,
         transfer_characteristics: TransferCharacteristics::SRGB, matrix_coefficients: MatrixCoefficients::BT601 });
+}
+
+fn send(ctx: &mut Context<u8>, x: &Yuv, w: usize) -> Result<(), String> {
+    let mut f = ctx.new_frame();
+    for (plane, (data, stride)) in f.planes.iter_mut().zip(x.iter().zip([w, w / 2, w / 2])) {
+        plane.copy_from_raw_u8(data, stride, 1);
+    }
+    ctx.send_frame(f).map_err(|e| e.to_string())
+}
+
+/// A coded frame: its number, whether it is a key frame, an AV1 temporal unit.
+pub type Coded = (u16, bool, Vec<u8>);
+
+/// Frames as they come, each coded once, at a steady rate (a live camera, live.rs). A frame comes out some frames later.
+pub struct OnePass {
+    ctx: Context<u8>,
+    w: usize,
+    h: usize,
+    /// the numbers of the frames inside, the encoder's own number of the first
+    inside: std::collections::VecDeque<u16>,
+    first: u64,
+}
+
+impl OnePass {
+    /// `keys`: a key frame each so many frames.
+    pub fn new(w: usize, h: usize, fps: u32, bitrate: f64, keys: usize) -> Result<OnePass, String> {
+        // (9: 5-10 ms a frame of 192x112 on a PC, 0.5 dB under preset 7 at 1.8 times its time: DESIGN E107)
+        let mut c = EncoderConfig::with_speed_preset(9);
+        (c.width, c.height, c.time_base, c.bitrate, c.low_latency) = (w, h, Rational::new(1, fps as u64), bitrate as i32, true);
+        // (with a bit rate the quantizer is the coarsest allowed: at its default 10 kbit/s became 42)
+        (c.quantizer, c.min_quantizer) = (255, 0);
+        (c.min_key_frame_interval, c.max_key_frame_interval) = (0, keys as u64);
+        c.reservoir_frame_delay = Some((keys as i32).max(12));
+        c.speed_settings.scene_detection_mode = SceneDetectionSpeed::None;
+        c.speed_settings.rdo_lookahead_frames = 1;
+        colours(&mut c);
+        let ctx = Config::new().with_encoder_config(c).with_threads(1).new_context().map_err(|e| e.to_string())?;
+        Ok(OnePass { ctx, w, h, inside: Default::default(), first: 0 })
+    }
+
+    pub fn push(&mut self, number: u16, x: &Yuv) -> Result<Vec<Coded>, String> {
+        if x[0].len() != self.w * self.h { return Err("the frame's size does not match".into()); }
+        send(&mut self.ctx, x, self.w)?;
+        self.inside.push_back(number);
+        self.take()
+    }
+
+    /// What is still inside.
+    pub fn finish(&mut self) -> Result<Vec<Coded>, String> {
+        self.ctx.flush();
+        self.take()
+    }
+
+    fn take(&mut self) -> Result<Vec<Coded>, String> {
+        let mut out = vec![];
+        loop {
+            match self.ctx.receive_packet() {
+                Ok(p) => {
+                    while self.first < p.input_frameno { self.inside.pop_front(); self.first += 1; }
+                    let n = *self.inside.front().ok_or("a frame that was not sent")?;
+                    out.push((n, p.frame_type == FrameType::KEY, p.data));
+                }
+                Err(EncoderStatus::Encoded) => {}
+                Err(EncoderStatus::NeedMoreData | EncoderStatus::LimitReached) => return Ok(out),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+}
+
+/// The frames at one quantizer, each behind its IVF head.
+fn coded(frames: &[Yuv], w: usize, h: usize, fps: u32, first: u64, q: i32) -> Result<Vec<u8>, String> {
+    let mut c = EncoderConfig::with_speed_preset(speed(w * h * fps as usize));
+    (c.width, c.height, c.time_base, c.quantizer) = (w, h, Rational::new(1, fps as u64), q as usize);
+    colours(&mut c);
     // (one key frame, the first)
     (c.min_key_frame_interval, c.max_key_frame_interval) = (frames.len() as u64, frames.len() as u64);
     let mut ctx: Context<u8> = Config::new().with_encoder_config(c).with_threads(1).new_context().map_err(|e| e.to_string())?;
-    for x in frames {
-        let mut f = ctx.new_frame();
-        for (plane, (data, stride)) in f.planes.iter_mut().zip(x.iter().zip([w, w / 2, w / 2])) {
-            plane.copy_from_raw_u8(data, stride, 1);
-        }
-        ctx.send_frame(f).map_err(|e| e.to_string())?;
-    }
+    for x in frames { send(&mut ctx, x, w)?; }
     ctx.flush();
     let mut out = vec![];
     loop {

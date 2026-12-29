@@ -374,6 +374,13 @@ impl OfdmModem {
         self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, None, None, lead.as_deref())
     }
 
+    /// [`Self::demodulate_block`] with what the blocks before it showed of every carrier (0: nothing): a block of 4 symbols has one
+    /// pilot a carrier.
+    pub fn demodulate_after(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64, clock_ratio: Option<f64>,
+                            channel: &[Complex64]) -> Result<DemodResult, DemodError> {
+        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, None, None, Some(channel))
+    }
+
     /// The channel at this modem's carriers by the known `sound` that ends where the block starts (0: not seen there).
     /// Divided by the sound as it was sent, clipped peaks and all: the transmitter's own noise is no error here.
     fn seen_through(&self, samples: &[f64], start: usize, sound: &[f64], n: usize) -> Option<Vec<Complex64>> {

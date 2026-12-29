@@ -37,6 +37,8 @@ import kotlinx.coroutines.delay
 
 /** What the platform shell provides (Android: permission, foreground service, file picker). */
 object UiHooks {
+    /** The device's own encoder for a live camera; null: it has none, the core's is taken. */
+    var liveCoder: (org.phonon.app.LiveShape) -> org.phonon.app.LiveCoder? = { null }
     /** Ask for the microphone; the answer goes to the callback (the PC: always yes). */
     var requestMic: (onResult: (Boolean) -> Unit) -> Unit = { it(true) }
     /** Listening started / stopped (Android: the foreground service that keeps it alive). */

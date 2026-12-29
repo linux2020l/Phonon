@@ -274,10 +274,10 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
     }
 }
 
-/** "LIVE · 192×108 · 12 pieces, 1 lost"; after its end "ended" in LIVE's place. */
+/** "LIVE · 192×108 · 12 blocks, 1 lost"; after its end "ended" in LIVE's place. */
 private fun liveLine(v: org.phonon.app.LiveView): String =
     (if (LiveModel.over) tr("LIVE, ended") else tr("LIVE")) + " · ${v.width}×${v.height} · " +
-        (if (v.lost == 0) trf("%d pieces", v.pieces) else trf("%d pieces, %d lost", v.pieces, v.lost))
+        (if (v.lost == 0) trf("%d blocks", v.blocks) else trf("%d blocks, %d lost", v.blocks, v.lost))
 
 /** "0:05 / 0:20 · received to 0:12"; while it waits for more: "… · waiting". */
 private fun videoLine(v: org.phonon.app.VideoView): String {

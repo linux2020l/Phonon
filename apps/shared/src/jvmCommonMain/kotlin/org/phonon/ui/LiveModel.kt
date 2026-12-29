@@ -10,11 +10,16 @@ import org.phonon.app.PlatformImages
 import kotlin.concurrent.thread
 
 /**
- * A camera heard live (the core's live.rs, DECISIONS E16), in the picture's panel. Its pieces come whole, each of ~2 s, so
- * the first waits [LEAD_S] for the next one's delays; a lost piece keeps the last frame until the next. Nothing is saved.
+ * A camera heard live (the core's live.rs, DECISIONS E17), in the picture's panel. A block's frames come together, a key frame takes
+ * longer than the others: a frame that is late moves the clock, so that the next ones wait as long; what waits longer than it
+ * must for some seconds is shown a little faster. After a loss the last frame stays until the next key frame. Nothing is saved.
  */
 object LiveModel {
-    private const val LEAD_S = 0.6
+    /** The least that waits, once the clock has settled, and how long it is watched before it runs faster. */
+    private const val SPARE_S = 0.15
+    private const val WATCH_S = 8.0
+    /** No frame waits longer: a jump in the numbers is not waited out. */
+    private const val MOST_S = 10.0
     /** Nothing new for so long: it is over. */
     private const val OVER_S = 12.0
 
@@ -23,7 +28,7 @@ object LiveModel {
         private set
     var view by mutableStateOf<LiveView?>(null)
         private set
-    /** No more pieces come. */
+    /** No more comes. */
     var over by mutableStateOf(false)
         private set
 
@@ -31,7 +36,7 @@ object LiveModel {
     private var turn = 0
     private var playing: CoreReceiver? = null
 
-    /** A piece came to [r], or is known to be lost (its decoder thread). */
+    /** A block came to [r] (its decoder thread). */
     fun arrived(r: CoreReceiver) {
         val v = runCatching { r.live() }.getOrNull() ?: return
         val me = synchronized(lock) {
@@ -60,6 +65,9 @@ object LiveModel {
         var zero = 0L                           // when second 0 of the stream was on the screen
         var last = System.nanoTime()            // the last frame came
         var id = -1
+        var least = Double.MAX_VALUE            // the shortest a frame waited since [since]
+        var since = last
+        var faster = 0.0                        // s to make up
         while (mine(me)) {
             val f = r.liveNext()
             if (f == null) {
@@ -68,12 +76,18 @@ object LiveModel {
                 continue
             }
             val v = r.live() ?: return
-            if (v.id != id) { id = v.id; zero = System.nanoTime() + ((LEAD_S - f.atS) * 1e9).toLong() }
-            // more than a piece and a half waits (a pause in this program, another clock): a little faster until it does not
-            if (RxModel.listening && v.waitingS > 1.5 * PIECE_S) zero -= (0.15e9 / v.fps).toLong()
+            if (v.id != id) { id = v.id; zero = System.nanoTime() - (f.atS * 1e9).toLong(); least = Double.MAX_VALUE; since = System.nanoTime(); faster = 0.0 }
             val pic = PlatformImages.imageBitmap(f.pixels)
-            val late = System.nanoTime() - zero - (f.atS * 1e9).toLong()
-            if (late > 300_000_000) zero += late else if (late < 0) Thread.sleep(-late / 1_000_000)
+            // (a recording comes faster than it is seen: nothing to catch up with)
+            if (RxModel.listening && faster > 0) { val s = 0.15 / v.fps; zero -= (s * 1e9).toLong(); faster -= s }
+            val early = (zero + (f.atS * 1e9).toLong() - System.nanoTime()) / 1e9
+            least = minOf(least, early)
+            if (System.nanoTime() - since > WATCH_S * 1e9) {
+                faster = maxOf(0.0, least - SPARE_S)
+                least = Double.MAX_VALUE; since = System.nanoTime()
+            }
+            if (early > MOST_S) { zero -= (early * 1e9).toLong(); faster = 0.0 }
+            else if (early < 0) { zero += ((SPARE_S - early) * 1e9).toLong(); faster = 0.0 } else Thread.sleep((early * 1000).toLong())
             last = System.nanoTime()
             RxModel.post {
                 if (mine(me)) {
@@ -84,6 +98,4 @@ object LiveModel {
             }
         }
     }
-
-    private const val PIECE_S = 2.5
 }

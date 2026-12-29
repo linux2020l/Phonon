@@ -164,6 +164,7 @@ How to read:
 | E104 | 12-29 | The short start of air in echoes | one peak is never found with no direct sound; the echoes' energy together finds it; the first block is no worse |
 | E105 | 12-29 | A few words by air-qpsk: how short a block may be | 8 codewords as good as 24 with no echo, up to 3 dB worse in echoes; 4 and 2 lost all in a measured room |
 | E106 | 12-29 | For a new live camera: encoders, pieces, blocks | the phone's own AV1 encoder takes 3 ms a frame and holds 10 kbit/s; pieces with a key frame beat a picture renewed in strips; blocks under 2 s lose in measured rooms |
+| E107 | 12-29 | The new live camera: one pass of the encoder, short blocks helped by those before, delays | rav1e in one pass holds 10-70 kbit/s at 5-10 ms a frame; 0.8 s blocks lose nearly as little as 2 s ones |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6638,3 +6639,47 @@ H.264 of the chip fails: nothing under 128 rows. So AV1 is not too heavy: ours w
 | air-256qam | 0.82 / 1.23 / 1.44 | 18 / 35 / 25 (31) | 0 / 6 / 17 (40) |
 
 **In a hand** (`hand_in_a_room`, 27 dB, swings of 1 and 3 cm, blocks of ~0.8 s): air-qpsk 100 and 99 %, room-move-16qam 95 and 62, air-16qam 81 and 1, air-64qam 0.
+
+### E107 The new live camera: one pass, short blocks helped by those before, delays
+
+2026-12-29. DECISIONS E17, B52.
+
+**rav1e in one pass** (the PC; low latency, quantizer up to 255, no scene detection), E106's scene, 192x112 at 8 frames a second:
+
+| speed | PSNR at 10 / 25 / 50 / 70 kbit/s, dB | ms a frame |
+|---|---|---|
+| 7 | 28.4 / 33.2 / 36.6 / 38.3 | 9-18 |
+| 9 (taken) | 28.2 / 32.7 / 36.1 / 37.9 | 4.7 / 6.3 / 8.5 / 9.9 |
+| 10 | 27.0 / 31.1 / 34.6 / 36.5 | - |
+
+The rate is held. Its default quantizer limit (100) is not enough: 42 kbit/s came where 10 were asked. It holds 4 frames back.
+The phone's own encoder: E106; its frames, without the separate settings buffer, are read by our decoder from any key frame (144 of 144).
+
+**The channel of the last 3 blocks** (B52), measured rooms 1 and 2, the phone at rest; % of codewords whole, without -> with:
+
+| modem | block | lower SNR | higher SNR | a 2 s block |
+|---|---|---|---|---|
+| air-qpsk (17 / 20 dB) | 0.82 s | 1 -> 9 | 50 -> 56 | 48 / 99 |
+| | 1.02 s | 38 -> 46 | 66 -> 67 | |
+| air-16qam (27 / 30 dB) | 0.82 s | 46 -> 49 | 90 -> 94 | 50 / 94 |
+| air-64qam (33 / 36 dB) | 0.82 s | 14 -> 36 | 48 -> 50 | 48 / 60 |
+| | 1.02 s | 29 -> 45 | 50 -> 55 | |
+
+**What a modem carries** (`live.rs`, test `plans`), one of each delay:
+
+| modem, delay | block | kbit/s | camera to screen, estimated |
+|---|---|---|---|
+| air-qpsk Small / Large | 0.82 / 2.05 s | 10.2 / 9.5 | 3.0 / 6.2 s |
+| air-16qam Small / Moderate | 0.82 / 1.23 | 21.6 / 21.5 | 2.7 / 3.9 |
+| air-4096qam Small | 0.82 | 66.4 | 2.7 |
+| extreme-4096qam Small | 0.68 | 143 | 2.4 |
+
+**Delays** through the live receiver, in real time, no noise; from the frame's time to its being decoded:
+
+| modem, delay | frames | half within | the last | estimated |
+|---|---|---|---|---|
+| air-16qam Small | 96 of 96 | 2.10 s | 2.58 | 2.69 |
+| air-qpsk Moderate | 60 of 60 | 3.20 | 4.40 | 3.80 |
+| extreme-4096qam Moderate | 180 of 180 | 2.13 | 2.67 | 3.44 |
+
+The sound card's and the microphone's own buffers come on top. **Not live yet.**

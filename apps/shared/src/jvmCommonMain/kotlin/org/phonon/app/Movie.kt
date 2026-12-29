@@ -24,6 +24,12 @@ interface LiveCamera : AutoCloseable {
     val error: String?
 }
 
+/** A video encoder of the device's own for the live camera (Android: the system's AV1); one thread asks it. */
+interface LiveCoder : AutoCloseable {
+    /** A frame, RGB, and its number; [out] gets the frames that are ready. */
+    fun push(rgb: ByteArray, number: Int, out: (number: Int, key: Boolean, data: ByteArray) -> Unit)
+}
+
 /** Opens [file]; throws with words for the screen when this device cannot read it. */
 expect fun openMovie(file: File): Movie
 

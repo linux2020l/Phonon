@@ -257,6 +257,7 @@ class NewUiActivity : ComponentActivity() {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) go(true)
             else { cameraAnswer = go; askCamera.launch(Manifest.permission.CAMERA) }
         }
+        UiHooks.liveCoder = { PhoneAv1.open(it) }
         UiHooks.showPlace = { p ->
             // (the place twice: the first is where the map goes, the second puts a pin there)
             val uri = android.net.Uri.parse("geo:${p.degrees}?q=${p.degrees}")

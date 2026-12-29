@@ -80,6 +80,7 @@ replaced (text kept at the end).
 | B49 | A change of volume is followed by the 7 kHz tone | done, on recordings | 2026-12-29 |
 | B50 | Where the short start is enough: air-qpsk and denser | measured, incomplete (echoes with no direct sound: B51) | 2026-12-29 |
 | B51 | air-qpsk and denser: the short start for every content | experimental, simulated; a live test in a room is required | 2026-12-29 |
+| B52 | A short block is read with the channel the blocks before it showed | active (RX-80), simulated | 2026-12-29 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -117,7 +118,8 @@ replaced (text kept at the end).
 | E13 | A file's own name is not sent unless the user allows it | active (the apps) | 2026-12-21 |
 | E14 | A picture, its preview and its caption in one object | in use (the link) | 2026-12-25 |
 | E15 | A video without sound, shown while it arrives: AV1 in an ordinary .ivf file, as fast as the modem | experimental, live | 2026-12-29 |
-| E16 | A live camera: pieces of ~2 s, each a transmission of its own | experimental, simulated | 2026-12-29 |
+| E16 | A live camera: pieces of ~2 s, each a transmission of its own | replaced by E17 | 2026-12-29 |
+| E17 | A live camera without a pause: a row of frames cut into blocks, the delay a choice | experimental, simulated; not live yet | 2026-12-29 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -1147,6 +1149,14 @@ Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose s
 **Rejected**: reading the header at other shifts from the mark (1 start more of 14); a lower threshold or a longer window (more false marks, no more headers read).
 **Live** (run 71, across the room): 4 of 4 air-16qam transmissions whole, 13.2-14.9 dB; two of the starts were found with a score near the threshold (0.47-0.48). **Open**: turned away, in a moving hand. If starts get lost there: a header of two symbols, 0.22 s.
 
+### B52. A short block is read with the channel the blocks before it showed (2026-12-29)
+**Problem**: a block of 4 symbols has one pilot on each carrier, so the channel is as noisy as the data. Live video wants such blocks (E17), and in measured rooms they lost far more than blocks of 2 s.
+**Decision** (RX-80): a block of at most 6 symbols that lost codewords is read once more, with what the last 3 blocks showed of the channel as one more pilot row. They need not have decoded: their pilots are enough. In live video the last block of a piece helps the first of the next.
+**Why it cannot harm**: only after a loss, and only codewords whose CRC is right are taken from it.
+**Rejected**: the known end of the block before as a training sound: it helps only where that block decoded, which is not where help is needed.
+**Measured** (DESIGN E107), whole codewords in two measured rooms: air-qpsk 0.82 s at 17 / 20 dB 1 / 50 -> 9 / 56 %, air-64qam 0.82 s at 33 / 36 dB 14 / 48 -> 36 / 50 %. The live recordings: 175 the same, 22 -> 19 lost in the first pass of one. In noise alone (`margin quick`) the dense modems, whose blocks are this short, gain too: air-1024qam +12 %, air-4096qam +11 % of codewords near the threshold, no case worse.
+**Price**: one more reading of a short block that lost something.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
@@ -1968,6 +1978,21 @@ a file (a document's author, a photo sent as a file) is not touched.
 **Live** (run 71, the phone in a hand to the laptop): poor. 10 of ~19, 0 of 10 and 3 of 17 pieces whole; a piece is one block over all its codewords, so it comes whole or not at all: whole under ~1 cm/s of the hand, lost above ~1.3 cm/s; air-256qam lost all even at 29 dB.
 The phone's encoder left 0.6-1.7 s of silence between pieces. The delay of 7-11 s is built into the scheme. A new one is proposed, not decided (ROADMAP).
 **Open**: sound (Opus) is a step of its own; radios; narrow's own short start.
+**Replaced** by E17 (TX-45 / RX-80).
+
+### E17. A live camera without a pause: a row of frames cut into blocks (2026-12-29, the author)
+**Problem** (runs 71 and 72): E16's picture came 7-11 s late and broke off. A piece had to be filmed, then encoded several times to hit its size, then heard whole; the phone did not keep up and left silence between pieces; one lost codeword took the whole piece.
+**Decision** (plan agreed; TX-45 / RX-80, PROTOCOL 10.5):
+1. One signal without a pause. The coded frames are a row of bytes; each block takes the next part of it, is an object of its own and is used the moment it is decoded. A start and a header each ~4 s, to join at. A lost block costs what is up to the next key frame.
+2. The encoder goes through the film once and holds the rate itself: on the phone the system's AV1 (MediaCodec, `PhoneAv1`), where there is none, or on the PC, our rav1e in one pass. When it falls behind, frames are left out; the delay does not grow.
+3. The delay is the user's choice: Small, Moderate, Large. It sets the blocks' length and how often a key frame comes.
+4. Modems: air-qpsk to air-4096qam with the symbol and prefix they have, and extreme-*. No new rows in the list: with the camera chosen all others, and folders of nothing else, are dark and cannot be chosen; a chosen one that cannot carry it gives way to air-16qam and comes back after.
+5. The player shows a frame when it is due; one that comes late moves the clock, and what waits longer than it must for 8 s is made up a little faster.
+**Why AV1 still**: on the phone it takes 3 ms a frame and holds 10 kbit/s, the chip's H.265 is no better and gives nothing under its own rate control, H.264 of the chip refuses so small a picture (DESIGN E106); every receiver has the decoder.
+**Rejected**: a picture renewed in strips instead of key frames (worse at each loss, E106); a shorter symbol (the author: the echoes come first); a fight against movement (the same).
+**Price**: 3 % of the time for starts, 10 % for repair; a short block in echoes loses more than a long one (B52 takes back most of it). The PC's encoder holds 4 frames back, 0.5 s at 8 a second. RX-79 and older do not read it, RX-80 does not read E16's.
+**Measured** (simulated, from the camera to the frame decoded; DESIGN E107): air-16qam Small half of the frames within 2.1 s, the last 2.6; air-qpsk Moderate 3.2 and 4.4; extreme-4096qam Moderate 2.1 and 2.7. No frame lost.
+**Open**: live; the phone's heat over minutes; sound; narrow and ultrasonic (postponed, the author).
 
 ## F. Analog and neural pictures
 

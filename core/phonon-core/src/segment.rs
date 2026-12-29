@@ -227,6 +227,8 @@ pub struct SegmentDecoder {
     per_symbol: bool,
     /// other_ways: blocks each way did not help (timing, window, average)
     way_tries: [usize; 3],
+    /// the channel and its looks in the last block of the live piece before this one
+    pub before: Option<(Vec<Complex64>, Vec<f64>)>,
 }
 
 impl SegmentDecoder {
@@ -239,7 +241,7 @@ impl SegmentDecoder {
             modem, lead: None, led: false, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
             done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, tag: 0, alt_df: None,
-            per_symbol, way_tries: [0; 3],
+            per_symbol, way_tries: [0; 3], before: None,
         }
     }
 
@@ -292,6 +294,26 @@ impl SegmentDecoder {
             return m.demodulate_led(samples, self.start as usize, self.p.block_bytes(), df, ratio, (&l.sound, l.fft)).map_err(|_| ());
         }
         self.modem.demodulate(samples, self.start, self.p.block_bytes(), df, ratio, prior)
+    }
+
+    /// The channel the last blocks showed, whether they decoded or not, when this one has too few symbols to tell it alone: a
+    /// block of 4 has one pilot a carrier, and as much noise in the channel as in the data (DECISIONS B52).
+    fn shown_before(&self) -> Option<Vec<Complex64>> {
+        const FEW_SYMBOLS: usize = 6;
+        const BLOCKS: usize = 3;
+        let RxModem::Ofdm(m) = &*self.modem else { return None };
+        if m.n_symbols(self.p.block_bytes()) > FEW_SYMBOLS { return None; }
+        let own = self.done.iter().filter(|x| has_channel(&x.demod)).map(|x| (&x.demod.channel, &x.demod.channel_looks));
+        let all: Vec<_> = self.before.iter().map(|(h, l)| (h, l)).chain(own).collect();
+        if all.is_empty() { return None; }
+        let last: Vec<_> = all[all.len().saturating_sub(BLOCKS)..].iter().map(|(h, l)| ((*h).clone(), (*l).clone())).collect();
+        let (h, looks) = channel_prior(&last);
+        Some(h.iter().zip(&looks).map(|(h, &l)| if l > 0.0 { *h } else { Complex64::new(0.0, 0.0) }).collect())
+    }
+
+    fn demod_after(&self, samples: &[f64], ratio: Option<f64>, before: &[Complex64]) -> Result<DemodResult, ()> {
+        let RxModem::Ofdm(m) = &*self.modem else { return Err(()) };
+        m.demodulate_after(samples, self.start as usize, self.p.block_bytes(), self.df, ratio, before).map_err(|_| ())
     }
 
     fn decode(&self, d: &DemodResult) -> Vec<(Option<Vec<u8>>, i64)> {
@@ -458,6 +480,13 @@ impl SegmentDecoder {
             }
             let Ok(mut d) = self.demod(samples, self.df, ratio, None) else { return };
             let mut results = self.decode(&d);
+            if n_ok(&results) < results.len() {
+                if let Some(Ok(d2)) = self.shown_before().map(|b| self.demod_after(samples, ratio, &b)) {
+                    let r2 = self.decode(&d2);
+                    if n_ok(&r2) > n_ok(&results) { d = d2; }
+                    take_lost(&mut results, r2);
+                }
+            }
             if self.blk == 0 && self.lead.is_some() && n_ok(&results) < results.len() {
                 self.led = !self.led;
                 match self.demod(samples, self.df, ratio, None).map(|d2| (self.decode(&d2), d2)) {

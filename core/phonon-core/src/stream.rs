@@ -26,6 +26,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+use rustfft::num_complex::Complex64;
+
 use crate::doppler::Dewarper;
 use crate::header::{Header, Kind, Layout};
 use crate::receiver::{self, data_freq_offset, header_kind, make_result, n_objects, sync_samples, PartParams,
@@ -353,6 +355,8 @@ struct BandReceiver {
     /// all look backs together (samples), and the end of the last one (look_from)
     looked: i64,
     looked_to: i64,
+    /// the modem and the channel of the last block of live video: the next piece comes right after it
+    live_channel: Option<(String, (Vec<Complex64>, Vec<f64>))>,
 }
 
 /// A receiver closed (or replaced) with a post-processing window running: the window
@@ -372,7 +376,7 @@ impl BandReceiver {
         BandReceiver {
             link: None, analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
-            at_end: false, done_image: None, done_last: None, session: None, newer: None, post: None, closing: None, floor: 0, looked: 0, looked_to: 0,
+            at_end: false, done_image: None, done_last: None, session: None, newer: None, post: None, closing: None, floor: 0, looked: 0, looked_to: 0, live_channel: None,
         }
     }
 
@@ -854,6 +858,8 @@ impl BandReceiver {
         if let Some(note) = note {
             Self::emit(sh, Event::Memory { image_id: h.image_id, note });
         }
+        // (its id is no sum over its bytes, which are not made yet when its header goes out)
+        if receiver::is_live(&h.layout) { st.lock().unchecked = true; }
         let n_before = st.lock().n_before;
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
@@ -909,6 +915,7 @@ impl BandReceiver {
             .after(h.and_then(|h| crate::header::Lead::of(h, header_kind(&h.modem))));
         dec.names = (part.params.modem.clone(), part.params.fec.clone());
         dec.round = part.key.3;
+        if part.params.live { dec.before = self.live_channel.take().filter(|c| c.0 == dec.names.0).map(|c| c.1); }
         dec.tag = sess.st.lock().new_tag();
         dec.pilot_locked = self.front.locked();
         if let Some(d) = self.front.dewarper() {
@@ -1074,6 +1081,9 @@ impl BandReceiver {
         if let Some(mut dec) = sess.dec.take() {
             dec.step(&self.buf.data, &mut st.lock());
             Self::drain(sh, &st);
+            if let (true, Some(b)) = (sess.part.as_ref().is_some_and(|p| p.params.live), dec.done.last()) {
+                self.live_channel = Some((dec.names.0.clone(), (b.demod.channel.clone(), b.demod.channel_looks.clone())));
+            }
             if self.cut_off(&dec, sh, results) {
                 return true;
             }
@@ -1114,7 +1124,9 @@ impl BandReceiver {
         let base = self.buf.base;
         let sess = self.session.as_mut().unwrap();
         let seg_from = sess.seg_from;
-        let Some(mut job) = dec.second_pass_job(&self.buf.data) else {
+        // (live video: what comes later than the next block is not seen any more)
+        let live = sess.part.as_ref().is_some_and(|p| p.params.live);
+        let Some(mut job) = (!live).then(|| dec.second_pass_job(&self.buf.data)).flatten() else {
             Self::segment_done(sess, dec, None, base, seg_from, sh);
             return;
         };

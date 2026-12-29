@@ -1,361 +1,528 @@
-//! Live video (PROTOCOL 10.5, DECISIONS E16): a camera's frames sent as they come. The film is cut into pieces of ~2 s (~4 at
-//! a low rate), each a small transmission of its own: its start, one header, its blocks, nothing after. So one can join at any
-//! piece, a lost one costs its own seconds only, and nobody needs to know how long it will be.
+//! Live video (PROTOCOL 10.5, DECISIONS E17): a camera's frames sent as they come. The coded frames are one row of bytes, cut
+//! into blocks of ~0.8 to 2 s; each block is an object of its own, so it is there the moment it is decoded, and a lost one costs
+//! what is up to the next key frame. Every ~4 s a short start and a header: there one can join.
 //!
-//! [`Sender`]: frames in, sound out, without a pause; a phone that is too slow leaves pieces out, the delay does not grow.
-//! [`Watch`]: the pieces that came, their frames in order.
+//! [`Sender`]: frames in (or frames a phone's own encoder made), sound out, without a pause; frames are left out when more wait
+//! than can be sent, so the delay does not grow. [`Watch`]: the blocks that came, their frames in order.
 
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use crate::header::Layout;
+use crate::header::{self, Carried, Header, Kind, Layout};
 use crate::packet::CODEC_FILE;
 use crate::picture::LAYOUT_LIVE;
 use crate::receiver::sync_samples;
-use crate::tx::TxParams;
-use crate::tx_stream::TxStream;
-use crate::video::{shape, stretch, yuv, Frame, Look, Yuv, FRAME_HEAD, MAX_PIXELS};
+use crate::segment::RxModem;
+use crate::signals;
+use crate::tx::{self, TxParams, AMPLITUDE};
+use crate::video::{shape, yuv, Coded, Frame, Look, OnePass, Yuv, MAX_PIXELS};
 
 const SR: f64 = 48000.0;
 /// A stream's number and a piece's: 13 bits each, from 0 (the header's width - 1 and height - 1).
 pub const NUMBERS: u16 = 1 << 13;
-/// width, height (u16), frames a second, frames (u8); then every frame's length (u16). All little-endian.
-const HEAD: usize = 6;
+/// A block's number and where its first frame begins (u16 each, little-endian, as all here).
+const BLOCK_HEAD: usize = 4;
+/// ... none begins in it
+const NO_FRAME: u16 = 0xFFFF;
+/// What stands before a frame's bytes: a kind, the length (u16), then the frame's number: its low byte; of a key frame all of it
+/// (u16), the width and height (u16) and the frames a second (u8).
+const REST: u8 = 0;
+const FRAME: u8 = 1;
+const KEY: u8 = 2;
+const FRAME_HEAD: usize = 4;
+const KEY_HEAD: usize = 10;
 /// Slower than this (bytes a second) a picture says nothing.
-const LEAST_RATE: f64 = 300.0;
-/// From here on pieces of about 2 s; under it a key frame that often would take it all.
+const LEAST_RATE: f64 = 800.0;
+/// Under this a key frame comes less often: it would take it all.
 const FAST_RATE: f64 = 2000.0;
-/// A piece's length: the one whose blocks carry the most.
-const FAST_S: (f64, f64) = (1.3, 3.0);
-const SLOW_S: (f64, f64) = (3.2, 4.8);
+/// A start and a header each so many seconds, about.
+const PIECE_S: f64 = 4.0;
 /// The packets sent for each 10 that are needed: nobody can ask for a lost one again.
 const SPARE: f64 = 0.1;
+/// The part of the rate the encoder is given: it holds it over seconds only, and two devices' clocks differ.
+const SHARE: f64 = 0.95;
+/// The next block is built when so much sound is left (s), twice the time the slowest of the last ones took: what is built early is old when
+/// it is heard.
+const AHEAD_S: (f64, f64) = (0.05, 0.6);
+/// A sound card that takes much at once waits so long for the block being built: a silence amid a block loses it.
+const WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
-/// How a modem carries the pieces.
+/// No block is shorter: 3 symbols have no pilot on every carrier.
+const SHORTEST_S: f64 = 0.5;
+
+/// How far behind the camera the picture may be: a shorter delay takes shorter blocks (an echo costs them more) and more key frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delay { Short, Usual, Long }
+
+impl Delay {
+    pub fn named(name: &str) -> Option<Delay> {
+        match name { "short" => Some(Delay::Short), "usual" => Some(Delay::Usual), "long" => Some(Delay::Long), _ => None }
+    }
+
+    /// A block's length, from and to.
+    fn block_s(self) -> (f64, f64) {
+        match self { Delay::Short => (0.5, 0.95), Delay::Usual => (0.95, 1.3), Delay::Long => (1.4, 2.3) }
+    }
+
+    fn key_s(self, rate: f64) -> f64 {
+        match (self, rate >= FAST_RATE) { (Delay::Short, true) => 1.0, (Delay::Short, false) | (Delay::Usual, true) => 2.0, (Delay::Usual, false) => 3.0, (Delay::Long, _) => 4.0 }
+    }
+}
+
+/// How a modem carries it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    /// a full piece on air, and a little: two sound cards' clocks, and the camera's
-    pub seconds: f64,
     pub depth: usize,
+    /// a block's seconds
+    pub block_s: f64,
+    /// blocks after one header
     pub blocks: usize,
-    /// the bytes a piece holds
+    /// a block's bytes, its head with them
     pub bytes: usize,
+    pub key_s: f64,
+    rate: f64,
 }
 
 impl Plan {
-    /// None: an unknown modem, or one too slow.
-    pub fn of(modem: &str) -> Option<Plan> {
+    /// None: an unknown modem, one too slow, or not for live video (the narrow and the ultrasonic ones: later).
+    pub fn of(modem: &str, delay: Delay) -> Option<Plan> {
         let p = params(modem, None)?;
-        let sync = sync_samples(p.header_kind());
-        let all: Vec<Plan> = crate::header::depths(&p.modem).iter().map(|&d| TxParams { depth: d as usize, ..p.clone() }).filter(|q| q.deep_enough())
-            .flat_map(|q| {
-                let one = q.block_samples() as i64;
-                (1..=q.blocks_per_segment() as i64).map_while(move |n| {
-                    let seconds = (sync + n * one) as f64 / SR * 1.002;
-                    let packets = n as f64 * q.depth as f64;
-                    let source = packets - (packets * SPARE / (1.0 + SPARE)).ceil();
-                    (seconds <= SLOW_S.1).then(|| Plan { seconds, depth: q.depth, blocks: n as usize, bytes: source as usize * q.symbol_size() })
-                })
-            }).collect();
-        [(FAST_S, FAST_RATE), (SLOW_S, LEAST_RATE)].iter().find_map(|((from, to), least)| {
-            all.iter().filter(|x| (*from..=*to).contains(&x.seconds)).max_by(|a, b| a.rate().total_cmp(&b.rate())).filter(|x| x.rate() >= *least).cloned()
-        })
+        let (from, to) = delay.block_s();
+        let all: Vec<Plan> = header::depths(&p.modem).iter().map(|&d| TxParams { depth: d as usize, ..p.clone() }).filter_map(|q| {
+            let block_s = q.block_samples() as f64 / SR;
+            if !(SHORTEST_S..=to).contains(&block_s) { return None; }
+            let source = q.depth - (q.depth as f64 * SPARE / (1.0 + SPARE)).ceil() as usize;
+            let (bytes, blocks) = (source * q.symbol_size(), ((PIECE_S / block_s).round() as usize).clamp(1, 15));
+            let seconds = sync_samples(q.header_kind()) as f64 / SR + blocks as f64 * block_s;
+            let rate = (blocks * bytes.checked_sub(BLOCK_HEAD)?) as f64 / seconds;
+            Some(Plan { depth: q.depth, block_s, blocks, bytes, key_s: delay.key_s(rate), rate })
+        }).collect();
+        // (the densest modems' blocks end at 64 codewords: for a long delay the longest there is)
+        let from = from.min(all.iter().map(|x| x.block_s).fold(0.0, f64::max));
+        all.into_iter().filter(|x| x.block_s >= from).max_by(|a, b| a.rate.total_cmp(&b.rate)).filter(|x| x.rate >= LEAST_RATE)
     }
 
-    pub fn rate(&self) -> f64 { self.bytes as f64 / self.seconds }
+    /// Bytes a second.
+    pub fn rate(&self) -> f64 { self.rate }
+
+    /// A row of bytes in a block.
+    fn room(&self) -> usize { self.bytes - BLOCK_HEAD }
+
+    /// From the camera to the screen, about: the encoder, a block fills, is on air, is decoded; a key frame takes longer.
+    pub fn delay_s(&self) -> f64 { 2.0 * self.block_s + 0.35 * self.key_s + 0.7 }
 }
 
 fn params(modem: &str, depth: Option<usize>) -> Option<TxParams> {
-    if crate::mfsk::is_mfsk(modem) || crate::analog::is_analog(modem) { return None; }
+    if !modem.starts_with("air-") && !crate::ofdm::is_extreme(modem) || crate::analog::is_analog(modem) { return None; }
     let mut p = TxParams::new(modem, None, depth, Some(0.0))?;
     (p.live, p.auto_depth) = (true, false);
-    Some(p)
+    (p.header_kind() == Kind::Short).then_some(p)
 }
 
-/// A piece's bytes (PROTOCOL 10.5): the frames that fit into `most`.
-pub fn pack(frames: &[&[u8]], w: usize, h: usize, fps: u32, most: usize) -> Vec<u8> {
-    let (mut n, mut size) = (0, HEAD);
-    while n < frames.len().min(255) && frames[n].len() <= u16::MAX as usize && size + 2 + frames[n].len() <= most {
-        size += 2 + frames[n].len();
-        n += 1;
+/// A frame in the row of bytes (PROTOCOL 10.5); None: longer than its length can say.
+pub fn frame_bytes(n: u16, key: bool, w: u16, h: u16, fps: u8, data: &[u8]) -> Option<Vec<u8>> {
+    let mut b = vec![if key { KEY } else { FRAME }];
+    b.extend(u16::try_from(data.len()).ok()?.to_le_bytes());
+    if key {
+        [n, w, h].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        b.push(fps);
+    } else {
+        b.push(n as u8);
     }
-    let mut out = Vec::with_capacity(size);
-    out.extend((w as u16).to_le_bytes());
-    out.extend((h as u16).to_le_bytes());
-    out.extend([fps as u8, n as u8]);
-    frames[..n].iter().for_each(|f| out.extend((f.len() as u16).to_le_bytes()));
-    frames[..n].iter().for_each(|f| out.extend_from_slice(f));
-    out
+    b.extend(data);
+    Some(b)
 }
 
-/// What a piece says (from the air: every number is checked), as far as its bytes go.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Piece {
-    pub width: usize,
-    pub height: usize,
-    pub fps: u32,
-    /// how many frames it was sent with
-    pub sent: usize,
-    pub frames: Vec<Vec<u8>>,
-}
-
-impl Piece {
-    /// `b`: the piece, or its first bytes.
-    pub fn read(b: &[u8]) -> Option<Piece> {
-        let head = b.get(..HEAD)?;
-        let (width, height) = (u16::from_le_bytes([head[0], head[1]]) as usize, u16::from_le_bytes([head[2], head[3]]) as usize);
-        let (fps, sent) = (head[4] as u32, head[5] as usize);
-        if width == 0 || height == 0 || width * height > MAX_PIXELS || !(1..=60).contains(&fps) || sent == 0 { return None; }
-        let sizes: Vec<usize> = b.get(HEAD..HEAD + 2 * sent)?.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as usize).collect();
-        let (mut at, mut frames) = (HEAD + 2 * sent, vec![]);
-        for n in sizes {
-            let Some(f) = b.get(at..at + n) else { break };
-            frames.push(f.to_vec());
-            at += n;
-        }
-        Some(Piece { width, height, fps, sent, frames })
-    }
-
-    pub fn seconds(&self) -> f64 { self.sent as f64 / self.fps as f64 }
+/// Block `number` of the stream: a piece of the row, its first frame beginning at `first` ([`NO_FRAME`]: none does).
+pub fn block_bytes(number: u16, first: u16, row: &[u8], bytes: usize) -> Vec<u8> {
+    let mut b = Vec::with_capacity(bytes);
+    b.extend(number.to_le_bytes());
+    b.extend(first.to_le_bytes());
+    b.extend(row);
+    b.resize(bytes, REST);
+    b
 }
 
 // ------------------------------------------------------------------ the sender
 
-type Work = std::thread::JoinHandle<Result<(Vec<f32>, i32, f64), String>>;
+/// The coded frames on their way into blocks, and the sound on its way out.
+#[derive(Default)]
+struct Air {
+    row: VecDeque<u8>,
+    /// where frames begin in the row, counted from the stream's first byte; how much is gone
+    begins: VecDeque<u64>,
+    gone: u64,
+    sound: VecDeque<f32>,
+    /// samples the sound card takes at once
+    asks: usize,
+    /// the next frame's number
+    next: u16,
+    /// a block's time of frames is coded: the first block may go, full or not
+    enough: bool,
+    begun: bool,
+    /// no more frames; the last sound is made; nobody listens
+    ended: bool,
+    over: bool,
+    closed: bool,
+    sent: usize,
+    dropped: usize,
+}
+
+type Shared = Arc<(Mutex<Air>, Condvar)>;
+
+fn locked(s: &Shared) -> MutexGuard<'_, Air> { s.0.lock().unwrap_or_else(|e| e.into_inner()) }
 
 pub struct Sender {
     plan: Plan,
-    modem: String,
     pub width: usize,
     pub height: usize,
     pub fps: u32,
-    /// frames in a piece
-    pub frames: usize,
-    id: u16,
-    /// the piece being filled: its number and frames
-    number: u16,
-    now: Vec<Yuv>,
-    /// the full one that waits for the encoder
-    waiting: Option<(u16, Vec<Yuv>)>,
-    work: Option<Work>,
-    /// sound to be played, and how much of the first is played
-    ready: VecDeque<Vec<f32>>,
-    at: usize,
-    lead: Option<f64>,
-    q: i32,
-    /// added to the encoder's preset: this device is slow
-    faster: u8,
-    ended: bool,
-    /// pieces given as sound, and left out
-    pub sent: usize,
-    pub dropped: usize,
+    air: Shared,
+    /// our own encoder, made with the first frame it gets
+    coder: Mutex<Option<OnePass>>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
-/// The most pieces of sound that wait: more is delay.
-const MOST_READY: usize = 2;
-
 impl Sender {
-    /// `w` x `h`: the camera's picture; `id`: the stream's number (any; another for each stream); `lead_in_s`: a tone first, for
-    /// a radio's VOX.
-    pub fn new(modem: &str, w: usize, h: usize, look: Look, id: u16, lead_in_s: f64) -> Result<Sender, String> {
-        let plan = Plan::of(modem).ok_or_else(|| format!("{modem} is too slow for live video"))?;
+    /// `w` x `h`: the camera's picture; `id`: the stream's number (any; another for each stream).
+    pub fn new(modem: &str, w: usize, h: usize, look: Look, delay: Delay, id: u16) -> Result<Sender, String> {
+        let plan = Plan::of(modem, delay).ok_or_else(|| format!("{modem} is not for live video"))?;
         let (width, height, fps) = shape(w, h, plan.rate() * 8.0, look);
-        let frames = ((plan.seconds * fps as f64).ceil() as usize).min(255);
-        Ok(Sender { frames, plan, modem: modem.into(), width, height, fps, id: id % NUMBERS, number: 0, now: vec![], waiting: None, work: None,
-                    ready: VecDeque::new(), at: 0, lead: Some(lead_in_s), q: 130, faster: 0, ended: false, sent: 0, dropped: 0 })
+        let air = Shared::default();
+        let sound = Sound::new(modem, &plan, id % NUMBERS)?;
+        let (theirs, p) = (air.clone(), plan.clone());
+        let worker = std::thread::Builder::new().name("live".into()).spawn(move || build(&theirs, &p, sound)).map_err(|e| e.to_string())?;
+        Ok(Sender { plan, width, height, fps, air, coder: Mutex::new(None), worker: Some(worker) })
     }
 
     pub fn plan(&self) -> &Plan { &self.plan }
 
-    /// A frame of `width` x `height` for [`Self::push`] (made without the sender: it takes a while).
-    pub fn frame(rgb: &[u8], w: usize, h: usize) -> Result<Yuv, String> { yuv(rgb, w, h) }
-
-    /// The next frame; they come `fps` a second.
-    pub fn push(&mut self, f: Yuv) -> Result<(), String> {
-        if f[0].len() != self.width * self.height { return Err("the frame's size does not match".into()); }
-        if self.ended { return Ok(()); }
-        self.now.push(f);
-        if self.now.len() >= self.frames { self.full(); }
-        self.poll()
+    /// What an encoder is told: bits a second, a key frame each so many frames.
+    pub fn orders(&self) -> (f64, usize) {
+        let heads = (FRAME_HEAD as u32 * self.fps) as f64 + KEY_HEAD as f64 / self.plan.key_s;
+        ((self.plan.rate() * SHARE - heads) * 8.0, (self.plan.key_s * self.fps as f64).round() as usize)
     }
 
-    /// No more frames: what there is goes out, then [`Self::read`] gives nothing.
-    pub fn finish(&mut self) {
-        if !self.ended && !self.now.is_empty() { self.full(); }
-        self.ended = true;
+    /// The number for the next frame, asked `fps` times a second; None: leave it out, too much waits already.
+    pub fn number(&self) -> Option<u16> {
+        let mut a = locked(&self.air);
+        let n = a.next;
+        a.next = n.wrapping_add(1);
+        // (a block may be filling, and a key frame just have come)
+        let most = self.plan.rate() * (self.plan.block_s + 0.7 * self.plan.key_s);
+        if a.row.len() as f64 > most { a.dropped += 1; return None; }
+        Some(n)
     }
 
-    fn full(&mut self) {
-        let x = (self.number, std::mem::take(&mut self.now));
-        self.number = (self.number + 1) % NUMBERS;
-        // (the older one goes: the newer is nearer to now)
-        if self.waiting.replace(x).is_some() { self.dropped += 1; }
-    }
-
-    fn poll(&mut self) -> Result<(), String> {
-        if self.work.as_ref().is_some_and(|w| w.is_finished()) {
-            let (sound, q, took) = self.work.take().unwrap().join().map_err(|_| "the video encoder failed".to_string())??;
-            // (near the piece's own length the next one would come late)
-            if took > 0.7 * self.plan.seconds { self.faster = (self.faster + 1).min(3); }
-            self.q = q;
-            self.ready.push_back(sound);
+    /// The next frame, RGB of `width` x `height`; they come `fps` a second.
+    pub fn push(&self, rgb: &[u8]) -> Result<(), String> {
+        let Some(n) = self.number() else { return Ok(()) };
+        let x: Yuv = yuv(rgb, self.width, self.height)?;
+        let mut c = self.coder.lock().unwrap_or_else(|e| e.into_inner());
+        if c.is_none() {
+            let (bits, keys) = self.orders();
+            *c = Some(OnePass::new(self.width, self.height, self.fps, bits, keys)?);
         }
-        if self.work.is_none() && self.ready.len() < MOST_READY {
-            if let Some((number, frames)) = self.waiting.take() {
-                let (plan, modem, w, h, fps, id, q, faster) = (self.plan.clone(), self.modem.clone(), self.width, self.height, self.fps, self.id, self.q, self.faster);
-                let lead = self.lead.take();
-                let job = move || {
-                    let t0 = Instant::now();
-                    let (piece, q) = encode(&frames, w, h, fps, &plan, q, faster)?;
-                    let x = sound(&piece, &modem, &plan, id, number, lead)?;
-                    Ok((x, q, t0.elapsed().as_secs_f64()))
-                };
-                self.work = Some(std::thread::Builder::new().name("live".into()).spawn(job).map_err(|e| e.to_string())?);
-            }
-        }
+        for f in c.as_mut().unwrap().push(n, &x)? { self.put(f)?; }
         Ok(())
     }
 
-    /// The next `n` samples; silence where no piece is ready. Empty: the end.
-    pub fn read(&mut self, n: usize) -> Result<Vec<f32>, String> {
-        self.poll()?;
-        let mut out = Vec::with_capacity(n);
-        while out.len() < n {
-            let Some(x) = self.ready.front() else { break };
-            let to = x.len().min(self.at + n - out.len());
-            out.extend_from_slice(&x[self.at..to]);
-            self.at = to;
-            if to == x.len() {
-                self.ready.pop_front();
-                self.at = 0;
-                self.sent += 1;
-            }
+    /// A frame already coded: AV1, its number from [`Self::number`].
+    pub fn put(&self, (n, key, data): Coded) -> Result<(), String> {
+        let bytes = frame_bytes(n, key, self.width as u16, self.height as u16, self.fps as u8, &data).ok_or("a frame over 64 kB")?;
+        let mut a = locked(&self.air);
+        if a.ended { return Ok(()); }
+        let at = a.gone + a.row.len() as u64;
+        a.begins.push_back(at);
+        a.row.extend(bytes);
+        a.enough |= (n as f64 + 1.0) / self.fps as f64 >= self.plan.block_s;
+        self.air.1.notify_all();
+        Ok(())
+    }
+
+    /// No more frames: what there is goes out, then [`Self::read`] gives nothing.
+    pub fn finish(&self) -> Result<(), String> {
+        let rest = match self.coder.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { Some(c) => c.finish()?, None => vec![] };
+        for f in rest { self.put(f)?; }
+        locked(&self.air).ended = true;
+        self.air.1.notify_all();
+        Ok(())
+    }
+
+    /// Blocks made into sound, frames left out.
+    pub fn counts(&self) -> (usize, usize) { let a = locked(&self.air); (a.sent, a.dropped) }
+
+    /// The next `n` samples; silence before the first block and where none is ready. Empty: the end.
+    pub fn read(&self, n: usize) -> Vec<f32> {
+        let mut a = locked(&self.air);
+        a.asks = n;
+        self.air.1.notify_all();
+        let until = std::time::Instant::now() + WAIT;
+        while a.begun && !a.over && a.sound.len() < n {
+            let Some(left) = until.checked_duration_since(std::time::Instant::now()) else { break };
+            a = self.air.1.wait_timeout(a, left).map_or_else(|e| e.into_inner().0, |x| x.0);
         }
-        if out.is_empty() && self.ended && self.work.is_none() && self.waiting.is_none() { return Ok(out); }
+        if a.over && a.sound.is_empty() { return vec![]; }
+        let have = n.min(a.sound.len());
+        let mut out: Vec<f32> = a.sound.drain(..have).collect();
         out.resize(n, 0.0);
-        Ok(out)
+        self.air.1.notify_all();
+        out
     }
 }
 
-/// The frames as a piece of at most the plan's bytes, and their quantizer.
-fn encode(frames: &[Yuv], w: usize, h: usize, fps: u32, plan: &Plan, q: i32, faster: u8) -> Result<(Vec<u8>, i32), String> {
-    let most = plan.bytes.saturating_sub(HEAD + 2 * frames.len());
-    let budget = Duration::from_secs_f64(0.5 * plan.seconds);
-    // (`stretch` counts each frame with its IVF head)
-    let (ivf, q) = stretch(frames, w, h, fps, 0, most + FRAME_HEAD * frames.len(), q, faster, Some(budget))?;
-    let (mut at, mut parts) = (0, vec![]);
-    while at + FRAME_HEAD <= ivf.len() {
-        let n = u32::from_le_bytes(ivf[at..at + 4].try_into().unwrap()) as usize;
-        parts.push(&ivf[at + FRAME_HEAD..at + FRAME_HEAD + n]);
-        at += FRAME_HEAD + n;
+impl Drop for Sender {
+    fn drop(&mut self) {
+        locked(&self.air).closed = true;
+        self.air.1.notify_all();
+        if let Some(w) = self.worker.take() { let _ = w.join(); }
     }
-    let piece = pack(&parts, w, h, fps, plan.bytes);
-    if piece[5] == 0 { return Err("the picture does not fit this modem".into()); }
-    Ok((piece, q))
 }
 
-/// The piece's transmission; `lead`: it is the first, with silence and a tone of so many seconds before.
-fn sound(piece: &[u8], modem: &str, plan: &Plan, id: u16, number: u16, lead: Option<f64>) -> Result<Vec<f32>, String> {
-    let mut p = params(modem, Some(plan.depth)).ok_or("an unknown modem")?;
-    p.lead_in_s = lead.unwrap_or(0.0);
-    // the packets fill whole blocks: as many blocks as the piece and its spare packets need, no more
-    let k = crate::packet::n_source(piece.len(), p.symbol_size());
-    let blocks = ((k as f64 * (1.0 + SPARE)) / plan.depth as f64).ceil().min(plan.blocks as f64);
-    p.repair_fraction = ((blocks * plan.depth as f64 - 0.5) / k as f64 - 1.0).max(0.0);
-    let l = Layout { mode: LAYOUT_LIVE, width: number + 1, height: id + 1, cols: 1, rows: 1 };
-    let mut s = TxStream::new(&[piece], &l, CODEC_FILE, &p, 0, 0.0).map_err(|e| e.to_string())?;
-    let mut out = if lead.is_some() { vec![0.0; (crate::tx::LEAD_SILENCE_S * SR) as usize] } else { vec![] };
+/// The sender's own thread: a block each time the sound runs short.
+fn build(air: &Shared, plan: &Plan, mut sound: Sound) {
+    let mut took = 0.0f64;
     loop {
-        let x = s.read(1 << 14).map_err(|e| e.to_string())?;
-        if x.is_empty() { return Ok(out); }
-        out.extend(x.iter().map(|&v| v as f32));
+        let block = {
+            let mut a = locked(air);
+            loop {
+                if a.closed { return; }
+                if a.ended && a.row.is_empty() { a.over = true; air.1.notify_all(); return; }
+                let due = a.sound.len() < a.asks + ((2.0 * took).clamp(AHEAD_S.0, AHEAD_S.1) * SR) as usize && (a.begun || a.ended);
+                if due || !a.begun && (a.enough || a.row.len() >= plan.room()) { break; }
+                a = air.1.wait(a).unwrap_or_else(|e| e.into_inner());
+            }
+            a.begun = true;
+            let take = plan.room().min(a.row.len());
+            let row: Vec<u8> = a.row.drain(..take).collect();
+            let from = a.gone;
+            a.gone += take as u64;
+            let mut first = NO_FRAME;
+            while let Some(&b) = a.begins.front().filter(|&&b| b < from + take as u64) {
+                if first == NO_FRAME { first = (b - from) as u16; }
+                a.begins.pop_front();
+            }
+            (first, row)
+        };
+        let t0 = std::time::Instant::now();
+        let x = sound.block(block.0, &block.1);
+        took = t0.elapsed().as_secs_f64().max(0.9 * took);
+        let mut a = locked(air);
+        a.sound.extend(x);
+        a.sent += 1;
+        air.1.notify_all();
+    }
+}
+
+/// Blocks into sound, a start and a header before each `plan.blocks` of them.
+struct Sound {
+    params: TxParams,
+    modem: RxModem,
+    plan: Plan,
+    id: u16,
+    /// the piece, the block in it, the block of all
+    piece: u16,
+    at: usize,
+    number: u16,
+    pilot_hz: Option<f64>,
+    /// samples made
+    made: u64,
+}
+
+impl Sound {
+    fn new(modem: &str, plan: &Plan, id: u16) -> Result<Sound, String> {
+        let params = params(modem, Some(plan.depth)).ok_or("an unknown modem")?;
+        let m = RxModem::by_name(modem).ok_or("an unknown modem")?;
+        let pilot_hz = if crate::rx_status::has_pilot(modem) { crate::tx_stream::notch_hz(&m) } else { None };
+        let s = Sound { params, modem: m, plan: plan.clone(), id, piece: 0, at: 0, number: 0, pilot_hz, made: 0 };
+        header::modulate(&s.header(), Kind::Short)?;    // (all it can refuse is the same in every one)
+        Ok(s)
+    }
+
+    /// The piece's id on air: no sum over its bytes, which are not there yet.
+    fn image_id(&self) -> u16 {
+        crate::packet::make_image_id(&[&self.id.to_le_bytes(), &self.piece.to_le_bytes()])
+    }
+
+    fn header(&self) -> Header {
+        let n = self.plan.blocks;
+        Header {
+            modem: self.params.modem.clone(), fec: self.params.fec.clone(), depth: self.plan.depth as u8, n_blocks: n as u8, first_block: 0,
+            image_id: self.image_id(), layout: Layout { mode: LAYOUT_LIVE, width: self.piece + 1, height: self.id + 1, cols: 1, rows: n as u8 },
+            total_blocks: n as u16, postamble: false, round: header::round_of(0), rv: self.params.rv,
+            carried: Carried { codec: CODEC_FILE, first: 0, rest: (n * self.plan.bytes) as u32 }, link: None,
+        }
+    }
+
+    fn block(&mut self, first: u16, row: &[u8]) -> Vec<f32> {
+        let mut x = vec![];
+        if self.at == 0 {
+            x.extend(signals::start_mark());
+            x.extend(header::modulate(&self.header(), Kind::Short).expect("checked in new"));
+        }
+        let b = block_bytes(self.number, first, row, self.plan.bytes);
+        let RxModem::Ofdm(m) = &self.modem else { unreachable!("params: OFDM only") };
+        x.extend(m.modulate_block(&tx::object_block(&self.params, m, &b, self.at as u8, CODEC_FILE, self.image_id())));
+        self.number = self.number.wrapping_add(1);
+        self.at += 1;
+        if self.at == self.plan.blocks { (self.at, self.piece) = (0, (self.piece + 1) % NUMBERS); }
+        let from = self.made;
+        self.made += x.len() as u64;
+        x.iter().enumerate().map(|(i, v)| {
+            // (without a gap from block to block; its first 20 ms rise)
+            let n = from + i as u64;
+            let tone = self.pilot_hz.map_or(0.0, |hz| (std::f64::consts::TAU * (hz * n as f64 / SR).fract()).cos() * signals::PILOT_AMPLITUDE * (n as f64 / 960.0).min(1.0));
+            ((v + tone) * AMPLITUDE) as f32
+        }).collect()
     }
 }
 
 // ------------------------------------------------------------------ the receiver
 
-/// The most pieces kept for a player that is behind (a recording is read faster than it is shown): ~2 MB.
-const MOST_KEPT: usize = 64;
+/// The most bytes and frames kept for a player that is behind (a recording is read faster than it is shown).
+const MOST_KEPT: (usize, usize) = (4 << 20, 4000);
 
-/// The pieces of one stream as they come.
+/// A frame on its way to the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shot {
+    /// counted from the first one heard (0), the missing ones too
+    pub number: u64,
+    pub key: bool,
+    pub width: usize,
+    pub height: usize,
+    pub fps: u32,
+    pub data: Vec<u8>,
+}
+
+/// The blocks of one stream as they come.
 #[derive(Default)]
 pub struct Watch {
     /// the stream's number on air
     pub id: Option<u16>,
     last: Option<u16>,
-    /// the first heard is 0; goes on past [`NUMBERS`]
-    index: u64,
-    pub pieces: usize,
-    /// not heard at all, or not whole
+    /// the row of bytes without a hole so far: a frame's beginning
+    row: Vec<u8>,
+    /// the row goes on in the next block
+    whole: bool,
+    /// the last frame's number on air and counted; None: no key frame since the last hole
+    frame: Option<(u16, u64)>,
+    counted: Option<(u16, u64)>,
+    pub blocks: usize,
+    /// blocks not heard
     pub lost: usize,
     pub head: Option<(usize, usize, u32)>,
-    kept: VecDeque<(u64, Piece)>,
+    kept: VecDeque<Shot>,
+    bytes: usize,
 }
 
 impl Watch {
-    /// A piece ended: `data`, its first bytes (all of them, or up to a hole). true: another stream begins.
-    pub fn add(&mut self, l: &Layout, data: &[u8], whole: bool) -> bool {
-        let (number, id) = (l.width - 1, l.height - 1);
+    /// A block came. true: another stream begins.
+    pub fn add(&mut self, l: &Layout, data: &[u8]) -> bool {
+        let id = l.height.wrapping_sub(1);
         let new = self.id != Some(id);
         if new { *self = Watch { id: Some(id), ..Watch::default() }; }
-        if let Some(last) = self.last {
-            let step = (number + NUMBERS - last) % NUMBERS;
-            // (0: the same again; far ahead: an old one, or another sender with this number)
-            if step == 0 { return new; }
-            self.index += step as u64;
-            self.lost += step as usize - 1;
-        }
+        let Some((head, row)) = data.split_at_checked(BLOCK_HEAD) else { return new };
+        let (number, first) = (u16::from_le_bytes([head[0], head[1]]), u16::from_le_bytes([head[2], head[3]]));
+        let step = self.last.map_or(1, |l| number.wrapping_sub(l));
+        // (the same again, or one from before)
+        if step == 0 || step >= 1 << 15 { return new; }
         self.last = Some(number);
-        if !whole { self.lost += 1; }
-        if let Some(p) = Piece::read(data).filter(|p| !p.frames.is_empty()) {
-            self.pieces += usize::from(whole);
-            self.head = Some((p.width, p.height, p.fps));
-            self.kept.push_back((self.index, p));
-            if self.kept.len() > MOST_KEPT { self.kept.pop_front(); }
-        }
+        self.blocks += 1;
+        self.lost += step as usize - 1;
+        if step > 1 { self.hole(); }
+        let from = if self.whole { 0 } else { first as usize };
+        // (nothing begins in it: it goes on with a frame whose beginning is lost)
+        let Some(row) = row.get(from..) else { return new };
+        self.whole = true;
+        self.row.extend_from_slice(row);
+        if self.frames().is_none() { self.hole(); }
         new
     }
 
-    /// Seconds waiting to be shown.
-    pub fn waiting_s(&self) -> f64 { self.kept.iter().map(|x| x.1.seconds()).sum() }
+    fn hole(&mut self) {
+        self.row.clear();
+        self.whole = false;
+        self.frame = None;
+    }
 
-    fn next_piece(&mut self) -> Option<(u64, Piece)> { self.kept.pop_front() }
+    /// The whole frames out of the row; None: it is none of ours.
+    fn frames(&mut self) -> Option<()> {
+        let mut at = 0;
+        while let Some(&kind) = self.row.get(at) {
+            let r = &self.row[at..];
+            let head = match kind {
+                // (the rest of the block is nothing)
+                REST => { at = self.row.len(); break; }
+                FRAME => FRAME_HEAD,
+                KEY => KEY_HEAD,
+                _ => return None,
+            };
+            if r.len() < head { break; }
+            let u16_at = |i: usize| u16::from_le_bytes([r[i], r[i + 1]]);
+            let Some(data) = r.get(head..head + u16_at(1) as usize) else { break };
+            let (n, seen) = if kind == KEY {
+                let (w, h, fps) = (u16_at(5) as usize, u16_at(7) as usize, r[9] as u32);
+                if w == 0 || h == 0 || w * h > MAX_PIXELS || !(1..=60).contains(&fps) { return None; }
+                self.head = Some((w, h, fps));
+                (u16_at(3), self.counted)
+            } else {
+                // (without a key frame it shows nothing)
+                let Some((last, count)) = self.frame else { at += head + data.len(); continue };
+                (last.wrapping_add(r[3].wrapping_sub(last as u8) as u16), Some((last, count)))
+            };
+            let count = seen.map_or(0, |(last, c)| c + n.wrapping_sub(last) as u64);
+            (self.frame, self.counted) = (Some((n, count)), Some((n, count)));
+            let (width, height, fps) = self.head?;
+            self.bytes += data.len();
+            self.kept.push_back(Shot { number: count, key: kind == KEY, width, height, fps, data: data.to_vec() });
+            at += head + data.len();
+        }
+        self.row.drain(..at);
+        // (what is shown next must begin with a key frame)
+        while self.bytes > MOST_KEPT.0 || self.kept.len() > MOST_KEPT.1 {
+            loop {
+                let Some(x) = self.kept.pop_front() else { break };
+                self.bytes -= x.data.len();
+                if self.kept.front().is_none_or(|n| n.key) { break; }
+            }
+        }
+        Some(())
+    }
+
+    /// Seconds waiting to be shown.
+    pub fn waiting_s(&self) -> f64 { self.head.map_or(0.0, |h| self.kept.len() as f64 / h.2 as f64) }
+
+    fn next_shot(&mut self) -> Option<Shot> {
+        let x = self.kept.pop_front()?;
+        self.bytes -= x.data.len();
+        Some(x)
+    }
 }
 
 /// Decodes what a [`Watch`] keeps, frame after frame; apart from it, for a frame takes a while.
 #[derive(Default)]
 pub struct Shower {
-    now: Option<(u64, Piece, usize, crate::av1::Decoder)>,
-    /// a whole piece's seconds (the last one of a stream is shorter)
-    seconds: f64,
+    decoder: Option<crate::av1::Decoder>,
 }
 
 impl Shower {
-    /// The next frame; `at_s` counts from the first piece heard, lost ones too. `take`: the next piece ([`Watch`]).
-    pub fn next(&mut self, mut take: impl FnMut() -> Option<(u64, Piece)>) -> Option<Frame> {
+    /// The next frame. `take`: the next one kept ([`Watch`]).
+    pub fn next(&mut self, mut take: impl FnMut() -> Option<Shot>) -> Option<Frame> {
         loop {
-            if self.now.is_none() {
-                let (i, p) = take()?;
-                self.seconds = self.seconds.max(p.seconds());
-                self.now = Some((i, p, 0, crate::av1::Decoder::new(MAX_PIXELS)?));
-            }
-            let (i, p, n, d) = self.now.as_mut().unwrap();
-            let shown = p.frames.get(*n).and_then(|f| d.push(f)).filter(|x| (x.width, x.height) == (p.width, p.height));
-            match shown {
-                Some(planes) => {
-                    let at_s = *i as f64 * self.seconds + *n as f64 / p.fps as f64;
-                    *n += 1;
-                    return Some(Frame { at_s, planes });
-                }
-                // its end (or a frame that is no picture: the rest needs it)
-                None => self.now = None,
+            let s = take()?;
+            if s.key { self.decoder = crate::av1::Decoder::new(MAX_PIXELS); }
+            let Some(d) = self.decoder.as_mut() else { continue };
+            match d.push(&s.data).filter(|x| (x.width, x.height) == (s.width, s.height)) {
+                Some(planes) => return Some(Frame { at_s: s.number as f64 / s.fps as f64, planes }),
+                // (no picture: the rest needs it)
+                None => self.decoder = None,
             }
         }
     }
 }
 
 impl crate::rx::Locked<Watch> {
-    pub fn next_piece(&self) -> Option<(u64, Piece)> { self.lock().next_piece() }
+    pub fn next_shot(&self) -> Option<Shot> { self.lock().next_shot() }
 }
 
 #[cfg(test)]
@@ -373,125 +540,142 @@ mod tests {
         }).collect()
     }
 
-    /// `frames` of the stream as sound, read as they come, and the sender.
-    fn stream(modem: &str, frames: usize) -> (Vec<f64>, Sender) {
-        let (mut x, mut s) = (vec![], Sender::new(modem, 640, 360, Look::Usual, 77, 0.0).unwrap());
-        for n in 0..frames {
-            let f = Sender::frame(&picture(s.width, s.height, n), s.width, s.height).unwrap();
-            // (frames come faster here than a camera's: the encoder is waited for)
-            s.push(f).unwrap();
-            if n + 1 == frames { s.finish(); }
-            while s.work.is_some() || s.waiting.is_some() {
-                s.poll().unwrap();
-                while let Some(p) = s.ready.pop_front() { s.sent += 1; x.extend(p.iter().map(|&v| v as f64)); }
-                std::thread::sleep(Duration::from_millis(5));
-            }
+    fn sender(modem: &str, delay: Delay) -> Sender { Sender::new(modem, 640, 360, Look::Usual, delay, 77).unwrap() }
+
+    /// `seconds` of the stream as a sound card takes it: a frame, then the sound of its time. The sound, when each frame was
+    /// taken (samples), the sender.
+    fn stream(modem: &str, delay: Delay, seconds: f64) -> (Vec<f64>, Sender) {
+        let s = sender(modem, delay);
+        let (mut x, n) = (vec![], (seconds * s.fps as f64) as usize);
+        for i in 0..n {
+            s.push(&picture(s.width, s.height, i)).unwrap();
+            let to = ((i + 1) as f64 / s.fps as f64 * SR) as usize;
+            x.extend(s.read(to - x.len()).iter().map(|&v| v as f64));
         }
-        (x, s)
+        s.finish().unwrap();
+        loop {
+            let y = s.read(4800);
+            if y.is_empty() { return (x, s); }
+            x.extend(y.iter().map(|&v| v as f64));
+        }
     }
 
-    /// What is seen of `x`: the frames' times, whether each looks as it was sent, and the watch.
-    fn seen(x: &[f64], first: usize) -> (Vec<f64>, Watch) {
+    /// What is seen of `x`: each frame's number and how long after it was filmed it came (s), and the watch.
+    fn seen(x: &[f64], from_s: f64) -> (Vec<(usize, f64)>, Watch) {
         let mut rx = StreamReceiver::new(true, false, None);
         rx.set_wait(true);
-        let (mut w, mut now, mut d, mut times) = (Watch::default(), None, Shower::default(), vec![]);
-        let mut done = false;
-        for c in x.chunks(4800).chain([&vec![0.0; 96_000][..]]) {
+        let (mut w, mut now, mut d, mut out) = (Watch::default(), None, Shower::default(), vec![]);
+        let mut first = None;
+        for (i, c) in x.chunks(4800).chain([&vec![0.0; 96_000][..]]).enumerate() {
             rx.feed(c);
             rx.settle();
             for e in rx.take_events() {
                 match e {
-                    StreamEvent::Rx(Event::Layout(l)) => { assert_eq!(l.mode, LAYOUT_LIVE); (now, done) = (Some(l), false); }
-                    StreamEvent::Rx(Event::Object { data, .. }) => { w.add(&now.unwrap(), &data, true); done = true; }
-                    StreamEvent::Done(r) => if !done { let part = r.result.and_then(|r| r.partial.get(&0).map(|p| p.0.clone())); w.add(&now.unwrap(), &part.unwrap_or_default(), false); },
+                    StreamEvent::Rx(Event::Layout(l)) => { assert_eq!(l.mode, LAYOUT_LIVE); now = Some(l); }
+                    StreamEvent::Rx(Event::Object { data, .. }) => { w.add(&now.unwrap(), &data); }
                     StreamEvent::Rx(Event::Memory { .. } | Event::Repeat { .. }) => panic!("a live piece was kept: {e:?}"),
                     _ => {}
                 }
             }
-            while let Some(f) = d.next(|| w.next_piece()) {
-                let (_, _, fps) = w.head.unwrap();
-                let n = first + (f.at_s * fps as f64).round() as usize;
-                let (a, b) = (f.planes.to_rgb(), picture(f.planes.width, f.planes.height, n));
-                let off = a.iter().zip(&b).map(|(x, y)| (*x as f64 - *y as f64).powi(2)).sum::<f64>() / a.len() as f64;
-                assert!(off < 100.0, "frame {n} at {:.2} s: {off:.0}", f.at_s);
-                times.push(f.at_s);
+            while let Some(f) = d.next(|| w.next_shot()) {
+                let fps = w.head.unwrap().2 as f64;
+                let a = f.planes.to_rgb();
+                let off = |n: usize| a.iter().zip(&picture(f.planes.width, f.planes.height, n)).map(|(x, y)| (*x as f64 - *y as f64).powi(2)).sum::<f64>() / a.len() as f64;
+                // (which one the first is: the picture tells)
+                let first = *first.get_or_insert_with(|| (0..150).min_by(|&p, &q| off(p).total_cmp(&off(q))).unwrap());
+                let n = first + (f.at_s * fps).round() as usize;
+                let off = off(n);
+                assert!(off < 100.0, "frame {n}: {off:.0}");
+                out.push((n, from_s + (i + 1) as f64 * 0.1 - n as f64 / fps));
             }
         }
-        (times, w)
+        (out, w)
     }
 
     #[test]
     fn plans() {
-        for (modem, from, to, least) in [("air-qpsk", 3.2, 4.8, 9e3), ("air-16qam", 1.3, 3.0, 21e3), ("air-1024qam", 1.3, 3.0, 55e3),
-                                          ("extreme-4096qam", 1.3, 3.0, 140e3), ("narrow-64qam", 3.2, 4.8, 3.8e3)] {
-            let p = Plan::of(modem).unwrap();
-            assert!((from..=to).contains(&p.seconds) && p.rate() * 8.0 >= least, "{modem}: {p:?}, {:.0} bit/s", p.rate() * 8.0);
+        for (modem, delay, block, least) in [("air-qpsk", Delay::Short, 0.95, 8e3), ("air-qpsk", Delay::Long, 2.3, 9e3), ("air-16qam", Delay::Short, 0.95, 20e3), ("air-16qam", Delay::Usual, 1.3, 21e3),
+                                             ("air-4096qam", Delay::Short, 0.95, 55e3), ("extreme-4096qam", Delay::Short, 0.95, 100e3)] {
+            let p = Plan::of(modem, delay).unwrap();
+            println!("{modem} {delay:?}: {p:?}, {:.1} kbit/s, {:.1} s", p.rate() * 8e-3, p.delay_s());
+            assert!(p.block_s <= block && p.rate() * 8.0 >= least, "{modem}: {p:?}, {:.0} bit/s", p.rate() * 8.0);
         }
-        assert_eq!((Plan::of("narrow-bpsk"), Plan::of("fsk64"), Plan::of("air-analog"), Plan::of("nothing")), (None, None, None, None));
+        // (a modem is for all three delays or for none: the app greys it by the one chosen now)
+        for m in header::MODEM_IDS.iter().flatten() {
+            let fits = [Delay::Short, Delay::Usual, Delay::Long].map(|d| Plan::of(m, d).is_some());
+            assert!(fits.iter().all(|f| *f == fits[0]), "{m}: {fits:?}");
+            if fits[0] { print!("{m} "); }
+        }
+        println!();
+        for m in ["narrow-64qam", "room-16qam", "ultra-16qam", "air-bpsk", "fsk64", "air-analog", "nothing"] { assert_eq!(Plan::of(m, Delay::Long), None, "{m}"); }
     }
 
-    /// Every frame of every piece, through noise and a clock error; each piece takes no longer than its frames.
+    /// Every frame, through noise and a clock error, in time.
     #[test]
     fn a_camera_is_seen_as_it_films() {
-        for (modem, snr) in [("air-16qam", 32.0), ("extreme-4096qam", 60.0), ("narrow-64qam", 30.0)] {
-            let (fps, n) = { let s = Sender::new(modem, 640, 360, Look::Usual, 1, 0.0).unwrap(); (s.fps as usize, s.frames) };
-            let frames = 3 * n + n / 2;
-            let (x, s) = stream(modem, frames);
-            assert_eq!((s.sent, s.dropped), (4, 0), "{modem}");
-            assert!(x.len() as f64 / SR <= 4.0 * n as f64 / fps as f64 + 0.5, "{modem}: {:.2} s", x.len() as f64 / SR);
+        for (modem, delay, snr) in [("air-16qam", Delay::Short, 32.0), ("air-qpsk", Delay::Usual, 25.0), ("extreme-4096qam", Delay::Usual, 60.0)] {
+            let (x, s) = stream(modem, delay, 12.0);
             let power = crate::channel::active_power(&x);
             let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: power, clock_ppm: 30.0, ..Default::default() }, &x);
-            let (times, w) = seen(&y, 0);
-            assert_eq!(times.len(), frames, "{modem}: {} pieces, {} lost", w.pieces, w.lost);
-            assert!(times.iter().enumerate().all(|(i, t)| (t * fps as f64 - i as f64).abs() < 1e-6), "{modem}");
-            assert_eq!((w.pieces, w.lost, w.id), (4, 0, Some(77)), "{modem}");
+            let (got, w) = seen(&y, 0.0);
+            let n = 12 * s.fps as usize;
+            let (sent, dropped) = s.counts();
+            let mut all: Vec<f64> = got.iter().map(|g| g.1).collect();
+            all.sort_by(f64::total_cmp);
+            let late = all[all.len() - 1];
+            println!("{modem} {delay:?}: {} of {n} frames, {dropped} left out, {sent} blocks, half within {:.2} s, the latest {late:.2} s, said {:.2}", got.len(), all[all.len() / 2], s.plan.delay_s());
+            assert_eq!((got.len() + dropped, w.lost, w.blocks, w.id), (n, 0, sent, Some(77)), "{modem}");
+            assert!(dropped * 20 <= n && late < s.plan.delay_s() + 0.8, "{modem}: {dropped} left out, {late:.2} s");
         }
     }
 
-    /// Joined in the middle of the second piece, with the fourth's start mark lost: the others are whole, the time goes on.
+    /// Joined in the first piece: from the second one's start on; a block lost in the third: from the next key frame.
     #[test]
-    fn joined_late_and_with_a_piece_lost() {
-        let s = Sender::new("air-16qam", 640, 360, Look::Usual, 1, 0.0).unwrap();
-        let n = s.frames;
-        let (mut x, s) = stream("air-16qam", 5 * n);
-        let lead = (crate::tx::LEAD_SILENCE_S * SR) as usize;
-        let one = (x.len() - lead) / 5;
-        x[lead + 3 * one - 200..lead + 3 * one + 3000].fill(0.0);
-        let (times, w) = seen(&x[lead + one + one / 2..], 2 * n);
-        let fps = s.fps as f64;
-        assert_eq!(times, (0..n).chain(2 * n..3 * n).map(|i| i as f64 / fps).collect::<Vec<_>>());
-        assert_eq!((w.pieces, w.lost), (2, 1));
+    fn joined_late_and_with_a_block_lost() {
+        let (mut x, s) = stream("air-16qam", Delay::Short, 14.0);
+        let begin = x.iter().position(|v| v.abs() > 1e-3).unwrap();
+        let (p, sync) = (&s.plan, sync_samples(Kind::Short) as usize);
+        let block = (p.block_s * SR).round() as usize;
+        let third = begin + 2 * (sync + p.blocks * block);
+        x[third + sync + block..third + sync + 2 * block].fill(0.0);
+        let from = begin + sync + block / 2;
+        let (got, w) = seen(&x[from..], from as f64 / SR);
+        assert_eq!(w.lost, 1);
+        let (keys, last) = (s.orders().1, 14 * s.fps as usize - 1);
+        let gaps: Vec<(usize, usize)> = got.windows(2).filter(|g| g[1].0 != g[0].0 + 1).map(|g| (g[0].0, g[1].0)).collect();
+        println!("from {} to {}, a gap {gaps:?}, a key frame each {keys}", got[0].0, got.last().unwrap().0);
+        // (from a key frame of the second piece; the gap ends with a key frame, a block's frames and a stretch at most are gone)
+        assert!(got[0].0 % keys == 0 && got[0].0 <= (2.0 * PIECE_S * s.fps as f64) as usize && got.last().unwrap().0 == last);
+        assert!(gaps.len() == 1 && gaps[0].1 % keys == 0 && gaps[0].1 - gaps[0].0 <= 2 * keys + 1, "{gaps:?}");
     }
 
-    /// A piece of any bytes, whole or cut: no panic, nothing beyond its own sizes.
+    /// Any bytes: no panic, no frame without a key frame, nothing kept without a bound.
     #[test]
-    fn a_piece_from_the_air_is_checked() {
-        let frames: Vec<Vec<u8>> = (1..9).map(|n| vec![n as u8; 40 * n]).collect();
-        let refs: Vec<&[u8]> = frames.iter().map(|f| &f[..]).collect();
-        let b = pack(&refs, 192, 108, 8, 1 << 20);
-        let p = Piece::read(&b).unwrap();
-        assert_eq!((p.width, p.height, p.fps, p.sent, &p.frames), (192, 108, 8, 8, &frames));
-        assert_eq!((0..b.len()).filter_map(|n| Piece::read(&b[..n])).map(|p| p.frames.len()).max(), Some(7));
-        assert_eq!(Piece::read(&pack(&refs, 192, 108, 8, 200)).unwrap().sent, 2);
+    fn a_block_from_the_air_is_checked() {
         let mut r = crate::channel::Rng::new(3);
-        for n in 0..2000 {
-            let d: Vec<u8> = (0..n % 300).map(|_| r.next_u64() as u8).collect();
-            if let Some(p) = Piece::read(&d) { assert!(p.width * p.height <= MAX_PIXELS && p.frames.len() <= p.sent); }
+        let l = Layout { mode: LAYOUT_LIVE, width: 1, height: 1, cols: 1, rows: 1 };
+        let mut w = Watch::default();
+        for n in 0..4000u32 {
+            let mut d: Vec<u8> = (0..r.next_u64() % 300).map(|_| r.next_u64() as u8 % if n % 2 == 0 { 255 } else { 3 }).collect();
+            if d.len() >= 4 { d[..2].copy_from_slice(&(n as u16).to_le_bytes()); d[2..4].copy_from_slice(&((r.next_u64() % 20) as u16).to_le_bytes()); }
+            w.add(&l, &d);
+            assert!(w.row.len() <= KEY_HEAD + 0xFFFF + 300 && w.kept.len() <= MOST_KEPT.1 && w.kept.iter().map(|k| k.data.len()).sum::<usize>() == w.bytes);
+            if n % 5 == 0 { w.next_shot(); }
         }
     }
 
-    /// An encoder that does not keep up: pieces are left out, never piled up, and the sound does not wait.
+    /// More comes than can be sent: frames are left out, the row does not grow; and a sender that is dropped ends its thread.
     #[test]
-    fn a_slow_device_leaves_pieces_out() {
-        let mut s = Sender::new("air-16qam", 640, 360, Look::Usual, 5, 0.0).unwrap();
-        let f = Sender::frame(&picture(s.width, s.height, 0), s.width, s.height).unwrap();
-        let n = s.frames;
-        for _ in 0..20 * n { s.push(f.clone()).unwrap(); }
-        assert!(s.dropped >= 10 && s.ready.len() <= MOST_READY, "{} left out", s.dropped);
-        assert_eq!(s.read(4800).unwrap().len(), 4800);
-        s.finish();
-        let mut total = 0;
-        loop { let x = s.read(48_000).unwrap(); if x.is_empty() { break; } total += x.len(); std::thread::sleep(Duration::from_millis(20)); }
-        assert!(total > 0 && s.sent + s.dropped == 20, "{} + {}", s.sent, s.dropped);
+    fn too_much_is_left_out() {
+        let s = sender("air-qpsk", Delay::Short);
+        for _ in 0..400 {
+            if let Some(n) = s.number() { s.put((n, false, vec![1; 900])).unwrap(); }
+            s.read(480);
+        }
+        let most = s.plan.rate() * (s.plan.block_s + s.plan.key_s);
+        assert!(s.counts().1 > 300 && (locked(&s.air).row.len() as f64) < most + 1000.0, "{:?}", s.counts());
+        s.finish().unwrap();
+        let t = std::time::Instant::now();
+        while !s.read(4800).is_empty() { std::thread::sleep(std::time::Duration::from_millis(1)); assert!(t.elapsed().as_secs() < 60); }
     }
 }

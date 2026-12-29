@@ -76,6 +76,8 @@ data class Settings(
     val longAirtimeMin: Int = 10,
     val bigSizes: Boolean = false,             // 2K, 4K and 8K among the size limits (long on air; the author: off, 2K since 2026-12-05)
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions
+    // the live camera's delay: short | usual | long (the core's live.rs, Delay)
+    val liveDelay: String = "usual",
     // the radio (old screens' options, kept by DECISIONS I5): a tone before each
     // transmission keys a VOX and opens a slow squelch (0 = none; ultra never takes one),
     // and the FM pre-emphasis compensation (the radio lifts the top carriers ~8 dB into

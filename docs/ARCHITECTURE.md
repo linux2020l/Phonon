@@ -120,8 +120,8 @@ Events go up as they happen; pictures and files are decoded to pixels above the 
 Playing one while it arrives: rx.rs reports the known parts -> `video.rs` `Player` in the core -> `VideoModel` (Kotlin) shows
 the frames by its clock.
 
-**The live camera** (DECISIONS E16). Sent: `PhoneCamera` (Camera2) -> `CameraModel` (Kotlin; the pace) -> `live.rs` `Sender` (AV1 and sound on its own thread) -> the player reads `live_read`.
-Seen: `live.rs` `Watch` (the pieces) -> `Shower` (decodes) -> `LiveModel` (Kotlin; the pace).
+**The live camera** (DECISIONS E17). Sent: `PhoneCamera` (Camera2) -> `CameraModel` (Kotlin; the pace) -> `PhoneAv1` (the system's encoder; without one `OnePass` in the core) -> `live.rs` `Sender` (blocks and sound on its own thread) -> the player reads `live_read`.
+Seen: `live.rs` `Watch` (the blocks) -> `Shower` (decodes) -> `LiveModel` (Kotlin; the pace).
 
 ## 4. Threads and ownership
 

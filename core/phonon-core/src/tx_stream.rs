@@ -548,7 +548,7 @@ fn blocks_len(m: &RxModem, p: &TxParams, n: usize) -> usize {
 }
 
 /// The middle of the notch, the audible Doppler pilot's place, of a modem whose band holds it.
-fn notch_hz(modem: &RxModem) -> Option<f64> {
+pub(crate) fn notch_hz(modem: &RxModem) -> Option<f64> {
     let RxModem::Ofdm(m) = modem else { return None };
     let (n0, n1) = m.profile.notch_hz?;
     let c = (n0 + n1) / 2.0;

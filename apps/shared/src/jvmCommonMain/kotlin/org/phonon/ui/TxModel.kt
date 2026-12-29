@@ -88,11 +88,23 @@ object TxModel {
         get() = contentState
         set(v) {
             contentState = v
+            if (v == "camera") modemForCamera()
+            else if (beforeCamera != null) { modem = beforeCamera!!; beforeCamera = null }
             if (!canCarry(modem)) {
                 modem = lastDataModem
                 if (family == "neural" || family == "sstv") family = "digital"
             }
         }
+    /** The modem that waits while the camera, which it cannot carry, has another. */
+    private var beforeCamera: String? = null
+
+    /** The camera is chosen (or it is known now which modems carry it): one that does. */
+    internal fun modemForCamera() {
+        if (content != "camera" || canCarry(modem)) return
+        if (beforeCamera == null) beforeCamera = modem
+        modem = "air-16qam"
+        family = "digital"
+    }
     // a voice message: the recorded Ogg/Opus bytes, the name it is sent under, its length
     var voice by mutableStateOf<ByteArray?>(null)
     var voiceName by mutableStateOf("")
@@ -676,7 +688,7 @@ object TxModel {
         else -> !picturesOnly(id)
     }
     /** Why some modems of the list are grey. */
-    fun greyNote(): String = if (content == "camera") tr("Greyed out: too slow for the camera.") else tr("Greyed out: these modes carry a picture only.")
+    fun greyNote(): String = if (content == "camera") tr("Greyed out: not for the camera.") else tr("Greyed out: these modes carry a picture only.")
 
     /** The camera among the contents, where the device can have one. */
     fun cameraTab(): List<Pair<String, String>> = if (UiHooks.camera == null) emptyList() else listOf("camera" to tr("Camera"))

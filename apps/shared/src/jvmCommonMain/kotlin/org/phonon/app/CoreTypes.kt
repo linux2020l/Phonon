@@ -459,8 +459,8 @@ sealed interface RxEvent {
     data class Unknown(val kind: String) : RxEvent
 
     /** The two-way link's (EXPERIMENT exp/two-way, phonon-api link.rs). */
-    /** a piece of live video came or was lost; [new]: the first of another stream (CoreReceiver.live) */
-    @Serializable data class Live(val id: Int = 0, val new: Boolean = false, val pieces: Int = 0, val lost: Int = 0) : RxEvent
+    /** a block of live video came; [new]: the first of another stream (CoreReceiver.live) */
+    @Serializable data class Live(val id: Int = 0, val new: Boolean = false, val blocks: Int = 0, val lost: Int = 0) : RxEvent
     sealed interface OfLink : RxEvent
     /** a frame of a link heard, ours or not */
     @Serializable data class Link(val text: String = "", @SerialName("snr_db") val snrDb: Double? = null) : OfLink
@@ -608,19 +608,20 @@ internal fun rgbPixels(b: ByteArray, at: Int, w: Int, h: Int): Pixels = Pixels(w
         ((b[at + 1 + 3 * i].toInt() and 255) shl 8) or (b[at + 2 + 3 * i].toInt() and 255)
 }
 
-/** Live video heard (the core's LiveView): another [id] is another stream; [lost]: pieces not whole or not heard at all. */
+/** Live video heard (the core's LiveView): another [id] is another stream; [lost]: blocks that did not come. */
 @Serializable
-data class LiveView(val id: Int, val width: Int, val height: Int, val fps: Int, val pieces: Int, val lost: Int,
+data class LiveView(val id: Int, val width: Int, val height: Int, val fps: Int, val blocks: Int, val lost: Int,
                     /** seconds of frames that wait to be shown */ @SerialName("waiting_s") val waitingS: Double)
 
 /** What a modem carries of live video (live_plan). */
 @Serializable
-data class LivePlan(@SerialName("bit_rate") val bitRate: Double, @SerialName("piece_s") val pieceS: Double)
+data class LivePlan(@SerialName("bit_rate") val bitRate: Double, @SerialName("delay_s") val delayS: Double)
 
-/** What a camera is made into (live_open). */
+/** What a camera is made into (live_open); an encoder of the device's own is told [coderRate] bits a second and a key frame each [keyFrames]. */
 @Serializable
-data class LiveShape(val width: Int, val height: Int, val fps: Int, @SerialName("piece_s") val pieceS: Double, @SerialName("bit_rate") val bitRate: Double)
+data class LiveShape(val width: Int, val height: Int, val fps: Int, @SerialName("delay_s") val delayS: Double, @SerialName("bit_rate") val bitRate: Double,
+                     @SerialName("coder_rate") val coderRate: Int, @SerialName("key_frames") val keyFrames: Int)
 
-/** Pieces sent, and left out because the device was too slow (live_state). */
+/** Blocks sent, and frames left out because more came than can be sent (live_state). */
 @Serializable
 data class LiveSent(val sent: Int, val dropped: Int)
