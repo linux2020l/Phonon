@@ -174,6 +174,8 @@ struct Session {
     header_fo: f64,
     /// the two-way link it is of: whoever reads its headers again needs it (their CRC has it)
     link: Option<u16>,
+    /// a piece of live video: its header (heard, or known from the piece before)
+    live: Option<Header>,
 }
 
 fn key_of(h: &Header) -> (String, String, u8, u8) {
@@ -667,6 +669,10 @@ impl BandReceiver {
                 Self::emit(sh, Event::Repeat { image_id: h.image_id, until: 0, link: h.link.is_some() });
                 continue;
             }
+            // (live video has none: whatever came through the checksum)
+            if h.postamble && receiver::is_live(&h.layout) {
+                continue;
+            }
             if h.postamble {
                 self.late_join(&s, h, sh, results);
                 return true;
@@ -866,6 +872,7 @@ impl BandReceiver {
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
             rescan_from: None, cut_searched: 0, seg_from: s.start, head_at: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
             back: None, header_fo: s.freq_offset_hz, link: h.link,
+            live: receiver::is_live(&h.layout).then(|| h.clone()),
         });
         if !self.start_part(s, h, timing) {
             // a modem or FEC the core lacks: report the transmission as not received
@@ -1089,7 +1096,8 @@ impl BandReceiver {
             }
             let sess = self.session.as_mut().unwrap();
             let layout = sess.layout;
-            if st.lock().all_complete(n_objects(&layout)) {
+            // (a live piece ends at its last block: the next one begins right there)
+            if sess.live.is_none() && st.lock().all_complete(n_objects(&layout)) {
                 Self::drain(sh, &st); // (the last object's event came with the check)
                 self.finish_segment(dec, sh);
                 self.finalize(None, sh, results);
@@ -1099,6 +1107,12 @@ impl BandReceiver {
             // and after: that needed the last segment's second pass waited for, on the
             // feed: ~2 s, stability plan C3a)
             let good = dec.done.iter().map(|b| b.oks.iter().filter(|&&o| o).count()).sum::<usize>();
+            if sess.live.is_some() && sess.inferred && good == 0 && (dec.blk >= 2 || dec.finished()) {
+                // a live piece known from the one before, but nothing there: the stream is over; what else came is looked for
+                let from = sess.seg_from + receiver::mark_samples();
+                self.finalize(Some(from), sh, results);
+                return true;
+            }
             if sess.inferred && dec.blk >= 2 && good == 0 {
                 // a segment guessed after a lost preamble, its first two blocks gave nothing
                 self.note_empty_tail(&dec);
@@ -1264,9 +1278,40 @@ impl BandReceiver {
         false
     }
 
+    /// The piece of live video after this one starts at `at`, without a gap, and all its header says is known: it is received
+    /// whether or not its start is heard (near a loud last block's echo the mark was lost in one piece of four, run 73). A header
+    /// read there counts more than what was expected.
+    fn next_live(&mut self, at: i64, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
+        let sess = self.session.as_ref().unwrap();
+        let Some(was) = sess.live.clone() else { return false };
+        let s = Sync { start: at, score: 0.0, freq_offset_hz: sess.header_fo, fast_header: None, span: None, short: true };
+        if !self.header_ready(&s) {
+            return false;
+        }
+        let (heard, timing) = self.read_header(&s);
+        let next = crate::live::next_header(&was);
+        let read = heard.is_some();
+        let h = match heard {
+            Some(h) if receiver::is_live(&h.layout) && !h.postamble => h,
+            // (something else begins there: found as any other)
+            Some(_) => { self.finalize(Some(at), sh, results); return true; }
+            None => next,
+        };
+        self.finalize(Some(at + receiver::mark_samples()), sh, results);
+        if read { Self::emit(sh, self.preamble_event(&s, &Some(h.clone()))); }
+        self.start_session(&s, &h, if read { timing } else { 0.0 }, sh, results);
+        if let (false, Some(sess)) = (read, self.session.as_mut()) {
+            (sess.inferred, sess.syncs, sess.headers) = (true, 0, 0);
+        }
+        true
+    }
+
     fn next_segment(&mut self, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
         let tol = (NEXT_TOLERANCE_S * SR) as i64;
         let at = self.session.as_ref().unwrap().next_at;
+        if self.session.as_ref().unwrap().live.is_some() {
+            return self.next_live(at, sh, results);
+        }
         if self.buf.end() < at + self.pre_len + tol {
             return false; // wait for the audio
         }

@@ -258,7 +258,7 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
                 fontSize = 17.sp, lineHeight = 25.sp, color = if (arriving) t.scopeFg else Color.White)
         }
         else Text(when {
-            live != null -> tr("Live camera: the first frames come")
+            live != null -> tr("Live: the first frames come")
             VideoModel.view != null -> trf("Video: starts with %.0f s received", VideoModel.LEAD_S)
             f != null -> f.name?.takeIf { it.isNotEmpty() } ?: tr("a file")
             m.listening -> tr("Listening… nothing received yet.")
@@ -274,9 +274,9 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
     }
 }
 
-/** "LIVE · 192×108 · 12 blocks, 1 lost"; after its end "ended" in LIVE's place. */
+/** "Live 16QAM · 192×108 · 12 blocks, 1 lost"; after its end "LIVE, ended" in the name's place. */
 private fun liveLine(v: org.phonon.app.LiveView): String =
-    (if (LiveModel.over) tr("LIVE, ended") else tr("LIVE")) + " · ${v.width}×${v.height} · " +
+    (if (LiveModel.over) tr("LIVE, ended") else org.phonon.ui.TxModel.liveName(v.modem)) + " · ${v.width}×${v.height} · " +
         (if (v.lost == 0) trf("%d blocks", v.blocks) else trf("%d blocks, %d lost", v.blocks, v.lost))
 
 /** "0:05 / 0:20 · received to 0:12"; while it waits for more: "… · waiting". */

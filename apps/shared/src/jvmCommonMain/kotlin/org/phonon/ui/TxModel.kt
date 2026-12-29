@@ -53,7 +53,7 @@ data class ModemChoice(val id: String, val label: String, val family: String, va
     }
     /** The name in a list of [tab] ("digital", "sstv", "fav", ...): in the favourites, which
      *  mix every kind, an SSTV mode says that it is one. */
-    fun shownName(tab: String): String = if (tab == "fav" && family == "sstv") "SSTV $listName" else listName
+    fun shownName(tab: String): String = if (tab == "fav" && family == "sstv") "SSTV $listName" else TxModel.liveNameNow(id) ?: listName
     val rawText: String get() = rawKbps?.let {
         when {
             it >= 10 -> "%.0f kbit/s".format(java.util.Locale.US, it)
@@ -379,7 +379,7 @@ object TxModel {
         // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = "-ml"
         org.phonon.app.CoreModems.choices().filter { it.first !in NOT_OFFERED }.map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
             // (QPSK ×N and FSK: each a block of its own after the other modems, see blockTitles)
-            .sortedWith(compareBy<ModemChoice> { if (it.rawKbps == null) 3 else if (isFsk(it.id)) 2 else if (isRepeated(it.id)) 1 else 0 }.thenByDescending { it.rawKbps ?: -1.0 }) +
+            .sortedWith(compareBy<ModemChoice> { if (isFsk(it.id)) 2 else if (isRepeated(it.id)) 1 else 0 }.thenByDescending { it.rawKbps ?: -1.0 }) +
             org.phonon.app.CoreModems.sstvChoices().map { (id, l, fam) -> ModemChoice(id, l, "sstv", fam) }
     }
 
@@ -390,9 +390,8 @@ object TxModel {
 
     // the channel folders in their order, and the modem each one starts with before the user
     // chose one in it (the author, 2026-12-10)
-    private val channelFolders = listOf("radio" to "Radio", "room" to "Room", "close" to "Close range", "ultra" to "Ultrasound")
-    private val channelDefaults = mapOf("ch:radio" to "narrow-bpsk", "ch:room" to "air-qpsk",
-        "ch:close" to "air-16qam", "ch:ultra" to "ultra-room-bpsk")
+    private val channelFolders = listOf("radio" to "Radio", "close" to "Close range", "ultra" to "Ultrasound")
+    private val channelDefaults = mapOf("ch:radio" to "narrow-bpsk", "ch:close" to "air-16qam", "ch:ultra" to "ultra-room-bpsk")
     // by modulation: the densest (fastest) first, as the modes inside (the author,
     // 2026-12-10), the analog line scan last
     private val modulationFolders = listOf("16384QAM", "4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", REPEATED, "FSK", "Analog")
@@ -423,7 +422,7 @@ object TxModel {
             id.removePrefix("ultra-room-").uppercase()
         id.startsWith("ultra-") -> prefix + id.removePrefix("ultra-").uppercase()
         // the room variant the same way: "room-FSK64" in the lists, "Room FSK64" in the FSK
-        // folder, nothing in the Room folder ([prefix] names the ultra one: said for room)
+        // folder, nothing in Close range ([prefix] names the ultra one: said for room)
         id.startsWith("room-") -> prefix.replace("ultra", "room").replace("Ultra", "Room") + id.removePrefix("room-").uppercase()
         else -> id.uppercase()
     }
@@ -433,9 +432,10 @@ object TxModel {
      *  name in a folder by channel and by modulation. On air and in the settings each stays the modem it is. */
     class ModeGroup(val byChannel: String, val byModulation: String, val modes: List<Pair<String, String>>)
     internal val modeGroups = listOf(
-        ModeGroup("QPSK", "Room", listOf("air-qpsk" to "Usual", "room-move-qpsk" to "Movement", "room-qpsk" to "Echo", "room-firm-qpsk" to "Sturdy")),
+        ModeGroup("QPSK", "Air", listOf("air-qpsk" to "Usual", "room-move-qpsk" to "Movement", "room-qpsk" to "Echo", "room-firm-qpsk" to "Sturdy")),
         ModeGroup("4096QAM", "Air", listOf("air-4096qam" to "Usual", "extreme-4096qam" to "eXtreme")),
         ModeGroup("16QAM", "Air", listOf("air-16qam" to "Usual", "room-move-16qam" to "Movement")),
+        ModeGroup("BPSK", "Air", listOf("air-bpsk" to "Usual", "room-bpsk" to "Echo")),
         ModeGroup("16QAM", "Ultra", listOf("ultra-room-16qam" to "Usual", "ultra-16qam" to "Movement")),
         ModeGroup("QPSK", "Ultra", listOf("ultra-room-qpsk" to "Usual", "ultra-qpsk" to "Movement")),
         ModeGroup("BPSK", "Ultra", listOf("ultra-room-bpsk" to "Usual", "ultra-bpsk" to "Movement")))
@@ -462,13 +462,11 @@ object TxModel {
     }
 
     /** The channel folder of a Phonon modem: every audible FSK and narrow = Radio, every
-     *  ultra (its FSK too) = Ultrasound, every room (its FSK too, room-fsk*) and air-qpsk = Room, the rest of air (with
-     *  lo64 and the analog line scan) and the extreme ones = Close range. */
+     *  ultra (its FSK too) = Ultrasound, all that goes through the air (air, extreme, room with its FSK) = Close range: the
+     *  Room folder is gone (the author, 2026-12-30). */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
-        // (a setting of air-16qam: beside it)
-        id == "room-move-16qam" -> "close"
-        id.startsWith("room-") || id == "air-qpsk" -> "room"
+        id.startsWith("room-") -> "close"
         isFsk(id) || id.startsWith("narrow-") -> "radio"
         else -> "close"
     }
@@ -541,6 +539,7 @@ object TxModel {
      *  modulation the profile, in an SSTV family the mode ("PD" -> "120"). */
     fun nameInFolder(f: ModemFolder, m: ModemChoice): String {
         val id = m.id
+        liveNameNow(id)?.let { return it }
         groupOf(id)?.takeIf { !f.key.startsWith("sstv:") }?.let { g ->
             val base = if (f.key.startsWith("ch:")) g.byChannel else g.byModulation
             return if (id == g.modes[0].first) base else base + " · " + tr(g.modes.first { it.first == id }.second)
@@ -688,10 +687,17 @@ object TxModel {
         else -> !picturesOnly(id)
     }
     /** Why some modems of the list are grey. */
-    fun greyNote(): String = if (content == "camera") tr("Greyed out: not for the camera.") else tr("Greyed out: these modes carry a picture only.")
+    fun greyNote(): String = if (content == "camera") tr("Greyed out: too slow for live video.") else tr("Greyed out: these modes carry a picture only.")
+
+    /** A modem's name while it carries live video ("Live 16QAM"): the same modem, but a mode of its own on air (DECISIONS E17). */
+    fun liveName(id: String): String = "Live " + modulationOf(id) + modemParts(id).drop(2).joinToString("") { " $it" } +
+        (groupOf(id)?.modes?.drop(1)?.firstOrNull { it.first == id }?.let { " · " + tr(it.second) } ?: "")
+
+    /** [liveName] on the Live tab, for the modems that can; else null. */
+    internal fun liveNameNow(id: String): String? = if (content == "camera" && CameraModel.fits?.contains(id) == true) liveName(id) else null
 
     /** The camera among the contents, where the device can have one. */
-    fun cameraTab(): List<Pair<String, String>> = if (UiHooks.camera == null) emptyList() else listOf("camera" to tr("Camera"))
+    fun cameraTab(): List<Pair<String, String>> = if (UiHooks.camera == null) emptyList() else listOf("camera" to tr("Live"))
 
     /** Extensions longer than 4 characters that are kept by [airName] (a longer "extension" may
      *  be a part of the name: "report.Smith"). */
@@ -775,8 +781,7 @@ object TxModel {
                         val img = image ?: return@submit
                         val neural = org.phonon.app.Neural.isNeural(modem)
                         val o = pictureSettings().encode(tx, img, modem, edit, keep = true)
-                        // (the preview is made at display size already: Pictures.encodePicture)
-                        val pic = PlatformImages.decode(o.previewPng())?.let { PlatformImages.imageBitmap(it) }
+                        val pic = SentPicture.take(o.previewPng())
                         val orig = o.orig!!
                         val sent = o.sent!!
                         val text = "${orig[0]}×${orig[1]} → ${sent[0]}×${sent[1]} · " +
@@ -829,7 +834,7 @@ object TxModel {
         val version = encodeVersion
         previewer.submit {
             val pic = runCatching {
-                PlatformImages.decode(tx.neuralPreview().png())?.let { PlatformImages.imageBitmap(it) }
+                SentPicture.take(tx.neuralPreview().png())
             }.getOrNull()
             post {
                 if (encodeVersion == version && encodeKey() == snapshot) {

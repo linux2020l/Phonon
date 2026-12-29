@@ -60,6 +60,18 @@ class NewUiActivity : ComponentActivity() {
         cameraAnswer?.invoke(ok)
         cameraAnswer = null
     }
+    /** One photo by the phone's own camera app, into one file of ours. The answer needs nothing kept in memory: this
+     *  app may be closed behind the camera and started again for it. */
+    private val photo get() = java.io.File(appDataDir(), "photo/photo.jpg")
+    private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        thread {
+            val bytes = photo.takeIf { taken && it.length() > 0 }?.let { f -> runCatching { f.readBytes() }.onFailure { AppLog.error("photo", it) }.getOrNull() }
+            photo.delete()
+            if (bytes != null) org.phonon.ui.TxModel.post {
+                org.phonon.ui.IncomingContent.accept(org.phonon.ui.Incoming.Picture(bytes, org.phonon.ui.PhotoTaker.name() + ".jpg"))
+            }
+        }
+    }
     /** (Android asks: exact, approximate, or not at all; approximate will do) */
     private val askPlace = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         placeAnswer?.invoke(got.values.any { it })
@@ -258,6 +270,19 @@ class NewUiActivity : ComponentActivity() {
             else { cameraAnswer = go; askCamera.launch(Manifest.permission.CAMERA) }
         }
         UiHooks.liveCoder = { PhoneAv1.open(it) }
+        // (an app that names the camera among its permissions may ask the camera app only once it has it)
+        UiHooks.takePhoto = if (UiHooks.camera == null) null else ({
+            val go = { ok: Boolean ->
+                if (!ok) org.phonon.ui.TxModel.incomingNote = org.phonon.ui.tr("The app may not use the camera")
+                else runCatching {
+                    photo.parentFile?.mkdirs()
+                    takePhoto.launch(androidx.core.content.FileProvider.getUriForFile(app, "$packageName.report", photo))
+                }.onFailure { org.phonon.ui.TxModel.incomingNote = org.phonon.ui.tr("This device has no camera") }
+                Unit
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) go(true)
+            else { cameraAnswer = go; askCamera.launch(Manifest.permission.CAMERA) }
+        })
         UiHooks.showPlace = { p ->
             // (the place twice: the first is where the map goes, the second puts a pin there)
             val uri = android.net.Uri.parse("geo:${p.degrees}?q=${p.degrees}")

@@ -90,14 +90,14 @@ internal fun fitQuality(srcW: Float, srcH: Float, boxW: Float, boxH: Float): Fil
  * A picture full-screen on black (the author, 2026-12-20): pinch to zoom up to 8x, double tap
  * 1x <-> 3x, drag to pan; on the PC the wheel zooms around the cursor, a drag pans, Esc closes
  * (the Android back button closes too: the Dialog's dismiss). One tap hides or shows the
- * name / details / actions strips. Zoom and pan are plain state read while drawing, so a
+ * name / details / actions strips. [preview]: a picture to be sent, not one of Storage: only this line under it, no actions. Zoom and pan are plain state read while drawing, so a
  * gesture redraws the picture and composes nothing.
  *
  * Our own gestures rather than the Telephoto library: it was not checked against the pinned
  * Compose Multiplatform 1.9.3 (no Gradle run was possible while this was written), and ~60 lines do it.
  */
 @Composable
-internal fun PictureViewer(item: StorageModel.Item, outbox: Boolean, onClose: () -> Unit) {
+internal fun PictureViewer(item: StorageModel.Item, outbox: Boolean, preview: String? = null, onClose: () -> Unit) {
     // the big picture: decoded off the UI thread, sampled to at most VIEWER_MAX_SIDE; the thumb
     // (already in memory) stands in meanwhile, with a spinner
     val loaded by produceState<Pair<Boolean, ImageBitmap?>>(false to null, item.file.path, item.time) {
@@ -164,11 +164,13 @@ internal fun PictureViewer(item: StorageModel.Item, outbox: Boolean, onClose: ()
             if (chrome) {
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0x99000000)).safeDrawingPadding()
                     .padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.name, Modifier.weight(1f), style = monoStyle(13, FontWeight.SemiBold, Color.White),
+                    Text(if (preview != null) tr("RX PREVIEW") else item.name, Modifier.weight(1f), style = monoStyle(13, FontWeight.SemiBold, Color.White),
                         maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis)
                     IconBtn(Ico.Close, tr("Close"), Color.White, onClose)
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000)).safeDrawingPadding()
+                if (preview != null) Text(preview, Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000)).safeDrawingPadding()
+                    .padding(12.dp), style = monoStyle(13, FontWeight.SemiBold, Color.White))
+                else Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000)).safeDrawingPadding()
                     .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // the picture's pixels in the bottom corner (the author, 2026-12-21)
                     Row(verticalAlignment = Alignment.Bottom) {

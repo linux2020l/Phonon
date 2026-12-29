@@ -165,6 +165,7 @@ How to read:
 | E105 | 12-29 | A few words by air-qpsk: how short a block may be | 8 codewords as good as 24 with no echo, up to 3 dB worse in echoes; 4 and 2 lost all in a measured room |
 | E106 | 12-29 | For a new live camera: encoders, pieces, blocks | the phone's own AV1 encoder takes 3 ms a frame and holds 10 kbit/s; pieces with a key frame beat a picture renewed in strips; blocks under 2 s lose in measured rooms |
 | E107 | 12-29 | The new live camera: one pass of the encoder, short blocks helped by those before, delays | rav1e in one pass holds 10-70 kbit/s at 5-10 ms a frame; 0.8 s blocks lose nearly as little as 2 s ones |
+| E108 | 12-30 | Run 73 of the live camera: lost starts, the mark and the pilot, delays, the phone's time | a start on a loud echo is missed in 1 of 4; the mark threw the pilot by 0.29 samples, now 0.0017; 2.5 s of reserve holds every stream |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6683,3 +6684,37 @@ The phone's own encoder: E106; its frames, without the separate settings buffer,
 | extreme-4096qam Moderate | 180 of 180 | 2.13 | 2.67 | 3.44 |
 
 The sound card's and the microphone's own buffers come on top. **Not live yet.**
+
+### E108 Run 73 of the live camera: lost starts, the mark and the pilot, delays, the phone's time
+The recordings of the phone, run 73 (HARDWARE_TESTS), read again on the PC.
+
+**Lost starts.** In a stream without gaps the mark lies on the echo of the block before it: scores 0.43-0.57 against 0.42 needed, and the piece is lost
+if one of two searches misses it. With the next piece known from the one before (E18), whole blocks and frames, RX-80 -> RX-81:
+
+| recording | whole blocks | frames shown |
+|---|---|---|
+| air-1024qam, air-4096qam, extreme-16384qam, 0.3 m and nearer | 139 -> 164 | 1136 -> 1315 |
+| air-16qam across the room | 29 -> 34 | 254 -> 318 |
+
+**The mark and the pilot.** A tone of 7 kHz (0.12) and the mark (peak 1): the tracker's delay is thrown by 0.293 samples at most, 35 degrees at 16 kHz.
+Taking off the fit of the tone times 1, u, u^2: one term 0.0168 samples, three 0.0017-0.0020; 99.2 % of the energy is left. A hole of 3 kHz in the spectrum does as much
+to the pilot, but spreads the mark in time. A live stream with noise only, the last block of each of 3 pieces, codewords of 64 (extreme) or 48 whole:
+
+| modem, SNR | hole of 3 kHz | six signals taken off (TX-46) |
+|---|---|---|
+| extreme-16384qam, 48 dB | 0, 0, 0 (35.6-36.1 dB) | 32, 12, 12 (37.8-38.7 dB); the other blocks 0-55 |
+| air-4096qam, 42 dB | all (30.5-32.7 dB) | all (32.4-32.7 dB) |
+
+**Delays.** How much later than the promptest frame of its stream one came, and how many are too late for a player that holds back R seconds:
+
+| stream | spread | R 1.5 | R 2.0 | R 2.5 |
+|---|---|---|---|---|
+| air-16qam D32 | 2.95 s | 14 of 318 | 0 | 0 |
+| air-1024qam D64 / D32 | 2.22 / 1.33 | 2 / 0 | 0 | 0 |
+| air-4096qam D64 / D48 | 2.57 / 1.52 | 63 / 1 of 248 / 216 | 16 / 0 | 0 |
+| extreme-16384qam D64 | 0.87 | 0 | 0 | 0 |
+
+The rule (a block + 0.7 of a key frame's time) gives 1.5-3.4 s for the same shapes: more than was needed, and it is what the sender itself keeps to.
+
+**The phone's time.** The same receiver in a bare program on the S23+: 37 s for 286 s of sound, the longest step 0.47 s for 0.1 s. "The limit of iterations at once"
+is codewords that cannot be saved, not a phone that is too slow. Inside the app, with the picture and the waterfall, it was not measured.

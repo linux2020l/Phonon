@@ -101,6 +101,9 @@ struct RxApp {
     wav: Option<(ic::wav::StreamDecoder, ic::wav::Pieces)>,
     /// the piece of live video being received; and has it been given to the player
     live_now: Option<Layout>,
+    live_modem: String,
+    /// how the last piece of it that was there ended: picture whole, share of codewords
+    live_end: (Option<bool>, Option<f64>),
     /// the last block's points (one block's, replaced by the next)
     constellation: ConstellationView,
     /// the M-FSK block whose symbols fill the map as they arrive (its start), if any
@@ -384,6 +387,10 @@ pub struct LiveView {
     pub lost: usize,
     /// seconds of frames here and not asked for yet
     pub waiting_s: f64,
+    /// how much later than the promptest frame one may come: what a player holds back
+    pub reserve_s: f64,
+    /// what it comes by
+    pub modem: String,
 }
 
 /// The video being shown: which bytes of which content the player has.
@@ -427,7 +434,7 @@ impl Receiver {
             rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), codec: 0, partial_known: BTreeMap::new(), strips: None, av1_preview: None, av1_front: None, file: None,
             saved: String::new(), save_error: None, saving: false, content: 0, heard: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
-                                                     live_now: None, constellation: Default::default(), live_map: None, link: None }) }
+                                                     live_now: None, live_modem: String::new(), live_end: (None, None), constellation: Default::default(), live_map: None, link: None }) }
     }
 
     /// `f` under this receiver's lock.
@@ -692,9 +699,10 @@ impl Receiver {
 
     /// The live video heard last (core live.rs); None: none.
     pub fn live(&self) -> Option<LiveView> {
+        let modem = self.with(|r| r.live_modem.clone());
         let w = self.live.lock();
         let (width, height, fps) = w.head?;
-        Some(LiveView { id: w.id?, width, height, fps, blocks: w.blocks, lost: w.lost, waiting_s: w.waiting_s() })
+        Some(LiveView { id: w.id?, width, height, fps, blocks: w.blocks, lost: w.lost, waiting_s: w.waiting_s(), reserve_s: w.reserve_s, modem })
     }
 
     /// Its next frame, as [`Self::video_next`] gives one; the time counts from the first piece heard, lost ones too.
@@ -936,6 +944,7 @@ impl RxApp {
     fn is_live(&mut self, e: &StreamEvent) -> bool {
         match e {
             StreamEvent::Rx(Event::Layout(l)) => self.live_now = ic::receiver::is_live(l).then_some(*l),
+            StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) if ic::receiver::is_live(&h.layout) => { self.live_modem = h.modem.clone(); return false; }
             StreamEvent::Rx(Event::Preamble { .. } | Event::Block { .. } | Event::CodewordFailed { .. } | Event::Hint { .. } | Event::Link { .. } | Event::SymbolRows { .. }) => return false,
             _ => {}
         }
@@ -957,7 +966,13 @@ impl RxApp {
             }
             StreamEvent::Rx(e) => { self.status.event(&e); None }
             StreamEvent::Done(d) => {
-                self.status.done(d.result.as_ref().map(|r| r.ok()), None);
+                // (a piece that was only expected, and nothing came: the stream ended with the one before)
+                let r = d.result.as_ref();
+                if r.is_none_or(|r| r.headers_ok > 0 || r.codewords_failed < r.codewords_total) {
+                    self.live_end = (r.map(|r| r.ok()), r.filter(|r| r.codewords_total > 0)
+                        .map(|r| (r.codewords_total - r.codewords_failed.min(r.codewords_total)) as f64 / r.codewords_total as f64));
+                }
+                self.status.done(self.live_end.0, self.live_end.1);
                 self.live_now = None;
                 None
             }

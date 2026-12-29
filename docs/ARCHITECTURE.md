@@ -121,7 +121,7 @@ Playing one while it arrives: rx.rs reports the known parts -> `video.rs` `Playe
 the frames by its clock.
 
 **The live camera** (DECISIONS E17). Sent: `PhoneCamera` (Camera2) -> `CameraModel` (Kotlin; the pace) -> `PhoneAv1` (the system's encoder; without one `OnePass` in the core) -> `live.rs` `Sender` (blocks and sound on its own thread) -> the player reads `live_read`.
-Seen: `live.rs` `Watch` (the blocks) -> `Shower` (decodes) -> `LiveModel` (Kotlin; the pace).
+Seen: `stream.rs` `next_live` (each piece from the one before) -> `live.rs` `Watch` (the blocks) -> `Shower` (decodes) -> `LiveModel` (Kotlin; the pace: a constant delay, E18).
 
 ## 4. Threads and ownership
 

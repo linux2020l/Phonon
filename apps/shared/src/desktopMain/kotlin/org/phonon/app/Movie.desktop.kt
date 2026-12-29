@@ -28,10 +28,10 @@ private class PcCamera(info: CameraInfo) : LiveCamera {
 @kotlinx.serialization.Serializable
 private class CameraInfo(val width: Int, val height: Int)
 
-/** [done]: the camera while it films, or why it does not (another thread). */
-fun openPcCamera(done: (LiveCamera?, String) -> Unit) {
+/** [photo]: at its largest size, not the live video's. [done]: the camera while it films, or why it does not (another thread). */
+fun openPcCamera(photo: Boolean, done: (LiveCamera?, String) -> Unit) {
     kotlin.concurrent.thread(name = "camera-open", isDaemon = true) {
-        runCatching { PcCamera(CoreJson.decodeFromString(Core.str("camera_open"))) }
+        runCatching { PcCamera(CoreJson.decodeFromString(Core.str("camera_open", photo))) }
             .fold({ done(it, "") }, { done(null, org.phonon.ui.tr(it.message ?: "$it")) })
     }
 }

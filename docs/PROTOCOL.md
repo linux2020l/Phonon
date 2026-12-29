@@ -196,7 +196,9 @@ decodes (RX-34, DESIGN E57: ~4 dB lower, and speech or noise found that weak is 
 ### 4.1 The start mark (extreme modems, air from QPSK up)
 
 Normative. In the preamble's place: a linear chirp from 1000 up to 16 000 Hz, 20 ms (960 samples),
-`sin(2 pi (f0 t + 0.5 k t^2))`, t = n / 48000, k = 15 000 Hz / 0.02 s, 2 ms (96-sample) fades (4), peak 1.0 before
+`sin(2 pi (f0 t + 0.5 k t^2))`, t = n / 48000, k = 15 000 Hz / 0.02 s, 2 ms (96-sample) fades (4). From the faded chirp its
+least-squares fit by the six signals `u^p cos(2 pi 7000 t)`, `u^p sin(2 pi 7000 t)`, p = 0, 1, 2, u = n / 480 - 1, is taken away
+(since TX-46: else a receiver following the pilot (14) takes that part for it), then it is scaled to peak 1.0, before
 `AMPLITUDE`. The short header (5.2) follows at once. Vector `start_mark`; from this text:
 `tests/test_spec.py::test_start_mark_from_spec`.
 
@@ -835,7 +837,7 @@ What the two-way link sends (LINK.md), whose bursts carry one object each; any t
 Width, height and rows (the strips) as in 10.1. Its packets go in order, so the words and the preview come first. A black-and-white
 picture (codec 4) has no preview. In a header the object's length is said as in a layout without a preview (5.1). Receiver behaviour: as 10.2, the offsets known once the bytes that say them are.
 
-### 10.5 Live video (`live.rs`, codec 2, layout 6; since TX-45, DECISIONS E17)
+### 10.5 Live video (`live.rs`, codec 2, layout 6; since TX-45, DECISIONS E17, E18)
 
 A camera's film without a known length. Its coded frames are one row of bytes, cut into the **blocks**; every few blocks a new
 **piece** begins, a segment (3.2) with its own start, header and image_id, where a receiver can join. No postamble, no silence between
@@ -844,7 +846,8 @@ pieces: the next one's start follows the last block at once. Only on the modems 
 Header: width - 1 = the piece's number, from 0, after 8191 again 0; height - 1 = the stream's number, any, the same in all its
 pieces; cols 0 or 1; rows = the piece's blocks, 1 .. 15; `rest` = the bytes of all its objects. Object n (from 0) is the content of
 block n, all of the same length `rest / rows`, and every packet of block n is of object n: a block is read without the others.
-The image_id is any number, another one for each piece: no sum over the bytes, which do not exist yet when the header goes out.
+The image_id is `make_image_id` (7) over the stream's number and the piece's (u16 little-endian each): no sum over the bytes, which
+do not exist yet when the header goes out. So a receiver knows the next piece's whole header, and its place.
 
 An object, little-endian:
 
@@ -861,7 +864,7 @@ The row, one record after another, across blocks and pieces:
 | 1 | kind: 0 the rest of this block is nothing; 1 a frame; 2 a key frame; others: garbage |
 | 2 | L, the length of the frame's data |
 | kind 1: 1 | the low byte of the frame's number |
-| kind 2: 2, 2, 2, 1 | the frame's number; width, height (1 .. 2^20 pixels together); frames a second, 1 .. 60 |
+| kind 2: 2, 2, 2, 1, 1 | the frame's number; width, height (1 .. 2^20 pixels together); frames a second, 1 .. 60; the reserve in 0.1 s (since TX-46): how much later than the promptest frame another may come |
 | L | the frame: an AV1 temporal unit (what an IVF frame holds) |
 
 A frame's time is its number / the frames a second; a number that is not there was left out by the sender. A frame of kind 1 needs
@@ -870,8 +873,9 @@ all since the last key frame.
 Transmitter policy: a block of 0.5-0.95, 0.95-1.3 or 1.4-2.3 s (the user's choice of the delay; the modem's longest where it has
 none so long), of the depths that carry the most; at least 10 % of repair packets in each block; pieces of ~4 s; a key frame each
 1, 2 or 4 s (2, 3, 4 under 2000 bytes a second); not on a modem under 800 bytes a second. Frames are left out when more waits than
-a block and 0.7 of a key frame's time.
-Receiver behaviour: a piece is not kept for later, nor "received already", nor saved, nor read a second time. After a block that did
+a block and 0.7 of a key frame's time, which is also the reserve said.
+Receiver behaviour: the next piece is read at its place whether or not its start or header is heard there; two blocks of one that
+was not heard, without a good codeword: the stream is over. A player begins the reserve after the promptest frame. A piece is not kept for later, nor "received already", nor saved, nor read a second time. After a block that did
 not come the row begins again at the next block's first frame, and nothing is shown until a key frame. The channel that the last
 blocks showed helps a short one (DECISIONS B52), across the start of a piece too.
 

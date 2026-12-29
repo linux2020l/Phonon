@@ -307,8 +307,7 @@ private fun TxContent(wide: Boolean = false) {
                     .clip(RoundedCornerShape(10.dp)).background(sig.scope),
                     contentAlignment = Alignment.Center) {
                     val p = t.preview
-                    if (p != null) Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-                        filterQuality = FilterQuality.Medium)
+                    if (p != null) SentPreview(p, Modifier.fillMaxSize())
                     else Text(tr("Pick a picture"), color = sig.scopeFg)
                     PicTag(tr("RX PREVIEW"), Modifier.align(Alignment.BottomStart))
                     if (t.previewPending) PicTag(tr("network preview…"), Modifier.align(Alignment.TopEnd))
@@ -324,6 +323,7 @@ private fun TxContent(wide: Boolean = false) {
                     AppButton(onClick = { IncomingContent.pick("image/*") }) {
                         Text(tr("Pick picture"))
                     }
+                    if (PhotoTaker.can) AppOutlinedButton(onClick = { PhotoTaker.take() }) { Text(tr("Take photo")) }
                     AppOutlinedButton(onClick = { t.editing = true }, enabled = img != null) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }

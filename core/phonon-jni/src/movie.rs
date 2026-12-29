@@ -4,7 +4,7 @@
 //! open(path) -> {"width", "height", "seconds"} (as shown: turned); frame(t, w, h) -> RGB of the frame shown at `t` seconds,
 //! t never going back (empty: the end); close(). One at a time.
 //!
-//! The PC's camera the same way (DECISIONS I14): camera_open() -> {"width", "height"}; camera_frame(w, h) -> RGB of its newest picture
+//! The PC's camera the same way (DECISIONS I14): camera_open(photo) -> {"width", "height"}; camera_frame(w, h) -> RGB of its newest picture
 //! (empty: none yet); camera_close().
 
 #[cfg(windows)]
@@ -202,6 +202,8 @@ mod imp {
         error: Option<String>,
         stop: bool,
     }
+    /// The most pixels of a camera's picture (a photo: 4K has 8 M).
+    const MAX_PHOTO: usize = 1 << 24;
     /// Held while a camera films: opened again at once, it waits until the last one is let go.
     static FILMING: Mutex<()> = Mutex::new(());
     static CAMERA: Mutex<Option<std::sync::Arc<Mutex<Seen>>>> = Mutex::new(None);
@@ -214,8 +216,8 @@ mod imp {
         }
     }
 
-    /// The first camera of this PC, giving RGB32 of a size near 640 x 360.
-    fn camera_reader() -> Result<IMFSourceReader, String> {
+    /// The first camera of this PC, giving RGB32 of a size near 640 x 360; `photo`: of its largest.
+    fn camera_reader(photo: bool) -> Result<IMFSourceReader, String> {
         let e = camera_text;
         // SAFETY: Media Foundation calls on objects made here; the list it allocates is read for the count it says, then freed
         unsafe {
@@ -239,7 +241,8 @@ mod imp {
                 let (size, rate) = (t.GetUINT64(&MF_MT_FRAME_SIZE).ok()?, t.GetUINT64(&MF_MT_FRAME_RATE).ok()?);
                 let (w, h) = ((size >> 32) as i64, size as u32 as i64);
                 let fps = (rate >> 32) as f64 / (rate as u32).max(1) as f64;
-                (h >= 288 && fps > 14.0).then(|| ((w * 9 - h * 16).abs() * 10 / h + (h - 360).abs() / 10, t))
+                let far = if photo { -(w * h).min(MAX_PHOTO as i64) } else { (w * 9 - h * 16).abs() * 10 / h + (h - 360).abs() / 10 };
+                (h >= 288 && fps > if photo { 4.0 } else { 14.0 }).then_some((far, t))
             }).min_by_key(|x| x.0);
             if let Some((_, t)) = best { reader.SetCurrentMediaType(STREAM, None, &t).map_err(e)?; }
             let want = MFCreateMediaType().map_err(e)?;
@@ -253,11 +256,11 @@ mod imp {
     fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
     /// The camera's own thread: every picture as it comes, the newest kept.
-    fn film(seen: &Mutex<Seen>, opened: &std::sync::mpsc::Sender<Result<(usize, usize), String>>) -> Result<(), String> {
+    fn film(photo: bool, seen: &Mutex<Seen>, opened: &std::sync::mpsc::Sender<Result<(usize, usize), String>>) -> Result<(), String> {
         init();
         let _one = lock(&FILMING);
         if lock(seen).stop { return Ok(()); }
-        let reader = camera_reader()?;
+        let reader = camera_reader(photo)?;
         // SAFETY: calls on the reader made above; the buffer is locked for as long as its bytes are copied
         unsafe {
             let mut f = form(&reader.GetCurrentMediaType(STREAM).map_err(camera_text)?)?;
@@ -282,13 +285,13 @@ mod imp {
         Ok(())
     }
 
-    pub fn camera_open() -> Result<String, String> {
+    pub fn camera_open(photo: bool) -> Result<String, String> {
         camera_close();
         let seen = std::sync::Arc::new(Mutex::new(Seen::default()));
         let (tx, rx) = std::sync::mpsc::channel();
         let mine = seen.clone();
         std::thread::Builder::new().name("pc-camera".into()).spawn(move || {
-            if let Err(why) = film(&mine, &tx) {
+            if let Err(why) = film(photo, &mine, &tx) {
                 lock(&mine).error = Some(why.clone());
                 let _ = tx.send(Err(why));
             }
@@ -304,7 +307,7 @@ mod imp {
     }
 
     pub fn camera_frame(w: usize, h: usize) -> Result<Vec<u8>, String> {
-        if w == 0 || h == 0 || w * h > phonon_core::video::MAX_PIXELS { return Err(format!("a frame of {w}x{h}")); }
+        if w == 0 || h == 0 || w.saturating_mul(h) > MAX_PHOTO { return Err(format!("a frame of {w}x{h}")); }
         let seen = lock(&CAMERA).clone().ok_or("no camera is open")?;
         let s = lock(&seen);
         if let Some(why) = &s.error { return Err(why.clone()); }
@@ -348,7 +351,7 @@ pub fn frame(_: f64, _: usize, _: usize) -> Result<Vec<u8>, String> { Err("no vi
 #[cfg(not(windows))]
 pub fn close() {}
 #[cfg(not(windows))]
-pub fn camera_open() -> Result<String, String> { Err("Android has its own camera".into()) }
+pub fn camera_open(_: bool) -> Result<String, String> { Err("Android has its own camera".into()) }
 #[cfg(not(windows))]
 pub fn camera_frame(_: usize, _: usize) -> Result<Vec<u8>, String> { Err("no camera is open".into()) }
 #[cfg(not(windows))]

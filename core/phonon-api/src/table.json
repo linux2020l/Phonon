@@ -526,6 +526,6 @@
    "info": "OFDM QPSK (ultra, room), 480 carriers x 6.25 Hz, 17400-20394 Hz, prefix 45 ms\nFEC by default: ldpc12, ultra header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
   }
  },
- "rx_version": "RX-80",
- "tx_version": "TX-45"
+ "rx_version": "RX-81",
+ "tx_version": "TX-46"
 }

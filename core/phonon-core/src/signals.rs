@@ -132,7 +132,9 @@ pub const MARK_SECONDS: f64 = 0.02;
 pub const MARK_HZ: (f64, f64) = (1000.0, 16000.0);
 
 /// The extreme modems' start mark, in the preamble's place (PROTOCOL 4.1; peak 1.0): a rising chirp over most of their band,
-/// 2 ms fades. As long as a blip, but its time x band is 300: found by its shape alone.
+/// 2 ms fades. As long as a blip, but its time x band is 300: found by its shape alone. What of it the receiver's filter around
+/// the pilot would take for the pilot is taken out ([`AIR_PILOT_HZ`] times 1, u, u^2 over its length, by least squares): it threw
+/// the measured delay by 0.3 samples, a third of a turn at 16 kHz, 30 ms to either side (DESIGN E108). It keeps 99 % of its energy.
 pub fn start_mark() -> Vec<f64> {
     let rate = (MARK_HZ.1 - MARK_HZ.0) / MARK_SECONDS;
     let mut x: Vec<f64> = (0..(MARK_SECONDS * FS).round() as usize).map(|i| {
@@ -140,6 +142,24 @@ pub fn start_mark() -> Vec<f64> {
         (2.0 * PI * (MARK_HZ.0 * t + 0.5 * rate * t * t)).sin()
     }).collect();
     fade(&mut x, (0.002 * FS) as usize);
+    let n = x.len() as f64;
+    let mut basis: Vec<Vec<f64>> = vec![];
+    for (power, quarter) in [(0, 0.25), (0, 0.0), (1, 0.25), (1, 0.0), (2, 0.25), (2, 0.0)] {
+        let mut b: Vec<f64> = (0..x.len()).map(|i| (2.0 * i as f64 / n - 1.0).powi(power)
+            * (2.0 * PI * (AIR_PILOT_HZ * i as f64 / FS + quarter)).sin()).collect();
+        // (each at a right angle to those before it: then one after another is all of them together)
+        for o in &basis {
+            let d: f64 = b.iter().zip(o).map(|(p, q)| p * q).sum();
+            b.iter_mut().zip(o).for_each(|(p, q)| *p -= d * q);
+        }
+        let len = b.iter().map(|v| v * v).sum::<f64>().sqrt();
+        b.iter_mut().for_each(|v| *v /= len);
+        let d: f64 = x.iter().zip(&b).map(|(p, q)| p * q).sum();
+        x.iter_mut().zip(&b).for_each(|(p, q)| *p -= d * q);
+        basis.push(b);
+    }
+    let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    x.iter_mut().for_each(|v| *v /= peak);
     x
 }
 

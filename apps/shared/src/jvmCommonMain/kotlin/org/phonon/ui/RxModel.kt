@@ -37,6 +37,10 @@ import kotlinx.coroutines.delay
 
 /** What the platform shell provides (Android: permission, foreground service, file picker). */
 object UiHooks {
+    /** The system's own camera screen for one photo, which comes back through [IncomingContent.accept] (Android). */
+    var takePhoto: (() -> Unit)? = null
+    /** The camera at its largest size, for a photo taken in this app's own window (the PC); null: there is none. */
+    var photoCamera: ((onResult: (org.phonon.app.LiveCamera?, String) -> Unit) -> Unit)? = null
     /** The device's own encoder for a live camera; null: it has none, the core's is taken. */
     var liveCoder: (org.phonon.app.LiveShape) -> org.phonon.app.LiveCoder? = { null }
     /** Ask for the microphone; the answer goes to the callback (the PC: always yes). */

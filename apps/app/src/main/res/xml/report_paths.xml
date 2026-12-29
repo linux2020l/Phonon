@@ -2,7 +2,7 @@
 <!-- What the FileProvider may hand to another app, one file at a time and only to the app
      the user picked in the share sheet (a grant per URI): the bug-report folder (the zip of
      the last recording, BugReport.zipRecording), and what the user shares from Storage (a
-     received item, a recording). Never the keys (they live in the private files dir's
+     received item, a recording), and the one file the camera app writes a photo into. Never the keys (they live in the private files dir's
      keys/, not listed here). appDataDir() is the external files dir, or the internal one
      when there is none. -->
 <paths>
@@ -12,4 +12,6 @@
     <files-path name="received_internal" path="received/" />
     <external-files-path name="recordings" path="recordings/" />
     <files-path name="recordings_internal" path="recordings/" />
+    <external-files-path name="photo" path="photo/" />
+    <files-path name="photo_internal" path="photo/" />
 </paths>

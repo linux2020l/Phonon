@@ -42,7 +42,7 @@ class ModeSwitchTest {
         n.performClick()
     }
 
-    private fun check(name: String, w: Int, h: Int, opened: String = "ch:room", usual: String = "air-qpsk", move: String = "room-move-qpsk", mode: String = "Рух", screen: @Composable () -> Unit) = runDesktopComposeUiTest(w, h) {
+    private fun check(name: String, w: Int, h: Int, opened: String = "ch:close", usual: String = "air-qpsk", move: String = "room-move-qpsk", mode: String = "Рух", screen: @Composable () -> Unit) = runDesktopComposeUiTest(w, h) {
         val t = TxModel
         val (modem, family, folder) = Triple(t.modem, t.family, t.openedFolder)
         val lang = Lang.code

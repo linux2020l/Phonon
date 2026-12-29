@@ -610,14 +610,21 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   200 ms instead of 40 (whole files at 1-2 dB more noise, an estimate); PAPR 13 dB for air-1024qam and -4096qam (+3 dB of
   their own noise, waits for the author's word).
 - **Video while it is received** (done 2026-12-29: DECISIONS E15). Left: air-16qam across a room live; HDR videos on Android; a video kept in Storage played there; in the two-way link.
-- **Live camera** (new form 2026-12-29: DECISIONS E17, DESIGN E107; simulated). Left: a **live test** (phone to laptop and back, each delay, across the room by air-qpsk and air-16qam); the phone's heat over minutes; sound with it (Opus); the 4 frames the PC's encoder holds back; narrow and ultrasonic later (the author).
+- **Live camera** (new form 2026-12-29: DECISIONS E17; run 73 and what it led to: E18, DESIGN E108). Left: a **live test** of E18 (is the delay constant; across the room by air-qpsk); the phone's heat over minutes; sound with it (Opus); the 4 frames the PC's encoder holds back; narrow and ultrasonic later (the author).
 - **The longest texts** faster than air-qpsk at a high SNR (the author, run 72): to be chosen.
 - **The short start of air-qpsk and denser** (done, simulated, 2026-12-29: DECISIONS B51, DESIGN E104). Left: **live in a room, required** (the author):
   with the phone in sight of the speaker and not, near and across the room, air-qpsk and air-16qam; if starts get lost, a header of two symbols (0.22 s).
-  air-bpsk and room-* keep the long one. A radio (narrow) needs a mark of its own:
+  air-bpsk and room-* keep the long one. **For the radio modes too** (the author, 2026-12-30), for a narrower band; the condition: the header at least
+  a little sturdier than the data. A radio (narrow) needs a mark of its own:
   300-2600 Hz, ~80-100 ms by estimate, a way to know an SSB receiver's frequency offset, a tone before it for the VOX; it would save less (0.62 s now).
 - **The second pass at once, block by block** (agreed, the author, 2026-12-28; a timing on the phone first): it saves most of
   what movement breaks, but runs at the end of a transmission; a block's soft rounds take 0.03-0.17 s on the PC.
+- **The two-way link over air into a good state, before the radios** (the author, 2026-12-30: the radios and their cables come about 2027-01-01, then
+  the link by radio is the work).
+- **The program has become too complex** (the author, 2026-12-30: "most release functions are there, if not all"; the architecture of what came after v0.7.0
+  was never discussed). First a review with numbers and a proposal of what to put together, what to split and what to drop; then the author's yes.
+  Since v0.7.0: 44 commits, 15 files each on average; the core 34.5 -> 38.8 thousand lines. Most often changed: `link.rs` (3621 lines), `TxModel.kt`,
+  `tx.rs`, `stream.rs` (2816), `segment.rs`, `header.rs`. The longest function: `ofdm_rx.rs` `demodulate_inner`, ~450 lines.
 - **The two-way link's steps by the shown SNR** (B44): its thresholds measured again on the new scale.
 - **Try harder** after Stop (moved out of 1.0 by the author 2026-12-04): deep
   post-processing of the saved audio on request or automatically. A plain batch pass over

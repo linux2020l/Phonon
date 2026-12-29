@@ -611,7 +611,8 @@ internal fun rgbPixels(b: ByteArray, at: Int, w: Int, h: Int): Pixels = Pixels(w
 /** Live video heard (the core's LiveView): another [id] is another stream; [lost]: blocks that did not come. */
 @Serializable
 data class LiveView(val id: Int, val width: Int, val height: Int, val fps: Int, val blocks: Int, val lost: Int,
-                    /** seconds of frames that wait to be shown */ @SerialName("waiting_s") val waitingS: Double)
+                    /** seconds of frames that wait to be shown */ @SerialName("waiting_s") val waitingS: Double,
+                    /** how much later than the promptest frame one may come */ @SerialName("reserve_s") val reserveS: Double, val modem: String)
 
 /** What a modem carries of live video (live_plan). */
 @Serializable

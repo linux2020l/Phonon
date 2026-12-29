@@ -111,6 +111,7 @@ private fun TxToolbar() {
     val outputs = remember { AudioDevices.outputs().map { it.label } }
     var fromStorage by remember { mutableStateOf(false) }
     if (fromStorage) FromStorageDialog(pictures = t.content == "picture") { fromStorage = false }
+    if (PhotoTaker.open) PhotoDialog()
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DeskTabs(listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")) + t.cameraTab(),
@@ -120,6 +121,7 @@ private fun TxToolbar() {
             "picture" -> {
                 DeskButton(tr("Pick picture…"), { IncomingContent.pick("image/*") },
                     primary = true)
+                if (PhotoTaker.can) DeskButton(tr("Take photo"), { PhotoTaker.take() }, enabled = !t.editing)
                 // always there, greyed out without a picture or while cropping (layout check
                 // L4: it came and went, and Paste beside it jumped)
                 DeskButton(if (t.edit.identity) tr("Crop") else tr("Crop ✓"), { t.editing = true },
@@ -163,8 +165,7 @@ private fun TxMainArea(modifier: Modifier) {
                 } else Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(sig.scope),
                     contentAlignment = Alignment.Center) {
                     val p = t.preview
-                    if (p != null) Image(p, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit,
-                        filterQuality = FilterQuality.Medium)
+                    if (p != null) SentPreview(p, Modifier.fillMaxSize().padding(4.dp))
                     else Text(tr("Pick, drop or paste a picture"), color = sig.scopeFg)
                     Text(tr("RX PREVIEW"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.TopStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))

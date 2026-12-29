@@ -81,6 +81,7 @@ replaced (text kept at the end).
 | B50 | Where the short start is enough: air-qpsk and denser | measured, incomplete (echoes with no direct sound: B51) | 2026-12-29 |
 | B51 | air-qpsk and denser: the short start for every content | experimental, simulated; a live test in a room is required | 2026-12-29 |
 | B52 | A short block is read with the channel the blocks before it showed | active (RX-80), simulated | 2026-12-29 |
+| B53 | The start mark without what the pilot's filter hears of it | in use (TX-46), simulated | 2026-12-30 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -119,7 +120,8 @@ replaced (text kept at the end).
 | E14 | A picture, its preview and its caption in one object | in use (the link) | 2026-12-25 |
 | E15 | A video without sound, shown while it arrives: AV1 in an ordinary .ivf file, as fast as the modem | experimental, live | 2026-12-29 |
 | E16 | A live camera: pieces of ~2 s, each a transmission of its own | replaced by E17 | 2026-12-29 |
-| E17 | A live camera without a pause: a row of frames cut into blocks, the delay a choice | experimental, simulated; not live yet | 2026-12-29 |
+| E17 | A live camera without a pause: a row of frames cut into blocks, the delay a choice | experimental, live (run 73); points 3, 5 changed by E18 | 2026-12-29 |
+| E18 | Live video: the next piece needs no start, a constant delay | experimental, on run 73's recordings and simulated | 2026-12-30 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -493,6 +495,12 @@ as the beta updates (the apps announce new versions, I9).
 new-receiver half, but adds a decision that a bad first block can get wrong and needs
 TX-14 recordings to test (ROADMAP, postponed); a transmitter version in the header (a
 format change for this alone).
+
+### B53. The start mark without what the pilot's filter hears of it (2026-12-30, the author)
+**Problem** (run 73): the block before a start was lost far more often than others: extreme-16384qam 0-5 of 64 codewords, in the 1.35 MB file 16 and 17 of 155. The mark sweeps through 7 kHz, where the receiver follows the pilot; that threw the measured delay by 0.29 samples, 35 degrees at 16 kHz, from ~30 ms before the mark to ~45 ms after.
+**Decision** (TX-46): what of the mark lies on a tone of 7 kHz whose amplitude and phase change slowly (six signals, PROTOCOL 4.1) is taken out of it.
+**Why so**: it keeps 99.2 % of its energy, so it is found as before, by older receivers too; a hole of 3 kHz cut in its spectrum smears it in time and lost more codewords. The receiver needs no change.
+**Measured** (simulated, DESIGN E108): the throw 0.293 -> 0.0017 samples. The last block of a piece, extreme-16384qam at 48 dB: 36 -> 38-38.7 dB and 0 -> 12-32 of 64 codewords, as good as the others.
 
 ## C. Framing and sync
 
@@ -1992,7 +2000,17 @@ The phone's encoder left 0.6-1.7 s of silence between pieces. The delay of 7-11 
 **Rejected**: a picture renewed in strips instead of key frames (worse at each loss, E106); a shorter symbol (the author: the echoes come first); a fight against movement (the same).
 **Price**: 3 % of the time for starts, 10 % for repair; a short block in echoes loses more than a long one (B52 takes back most of it). The PC's encoder holds 4 frames back, 0.5 s at 8 a second. RX-79 and older do not read it, RX-80 does not read E16's.
 **Measured** (simulated, from the camera to the frame decoded; DESIGN E107): air-16qam Small half of the frames within 2.1 s, the last 2.6; air-qpsk Moderate 3.2 and 4.4; extreme-4096qam Moderate 2.1 and 2.7. No frame lost.
-**Open**: live; the phone's heat over minutes; sound; narrow and ultrasonic (postponed, the author).
+**Open**: the phone's heat over minutes; sound; narrow and ultrasonic (postponed, the author).
+
+### E18. Live video: the next piece needs no start, a constant delay (2026-12-30, the author)
+**Problem** (run 73): a piece whose start was not heard, or heard and not found again when it was looked for a second time, was lost whole, 4 s of film: 3 of 13 at 30 dB. The start lies on the loud last block's echo. And the frames came 0 to 2.9 s apart from the promptest one with nothing lost at all (a key frame, a block being filled), so the player's delay grew at each late one and was made up again: "very unpredictable delays".
+**Decision** (TX-46 / RX-81, PROTOCOL 10.5):
+1. The pieces follow each other without a gap, so after the first one the receiver knows where the next begins and all its header says (its image_id is a sum over the stream's and the piece's number). It reads the header there; if it cannot, it goes on with what it knows. Two blocks with nothing good: the stream is over.
+2. A key frame says the reserve: how much later than the promptest frame another may come. It is what the sender lets wait before it leaves frames out: a block and 0.7 of the time between key frames. The player begins that much after the promptest frame it has and keeps the delay. A frame later still moves it once.
+3. On the Live tab and at the receiver the modems are called "Live 16QAM" ...: the same modems, a mode of its own on air; no new rows in the list.
+**Rejected**: a lower threshold for the mark (more false starts for every content, and pieces are lost still); a player that learns the reserve by itself (it must be late once to know).
+**Price**: the picture is as late from the first second as it used to become at its worst: air-16qam Moderate ~5 s, Small ~3.2 s; one byte in a key frame.
+**Measured** on run 73: 1315 frames of air-1024qam and denser for 1136, 318 of air-16qam across the room for 254; 2.5 s of reserve is enough for each of its 6 streams (DESIGN E108).
 
 ## F. Analog and neural pictures
 
@@ -2445,6 +2463,7 @@ ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam left the
 **Evidence**: `ModemFoldersTest`, `ModeSwitchTest.ultrasound`. Not tried live.
 
 ### I14. The camera is a content of its own; a modem's kind is one of its settings (2026-12-29, the author)
+**Changed by I15**: the content is called Live.
 **Decision**:
 1. Transmit has a fifth content, Camera, beside Picture, File, Text and Voice, where the device has a camera. Opening it shows the picture, nothing goes on air; Transmit starts it, Stop ends it. It was a button inside File, which the author did not find, and it went on air at once.
 2. The PC has it too: the first camera Windows names, through Media Foundation (`phonon-jni/src/movie.rs`, no new library). Its light is on only while the content is open.
@@ -2452,6 +2471,15 @@ ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam left the
 4. air-4096qam and extreme-4096qam are one row, 4096QAM, with the kinds Usual and eXtreme. extreme-16384qam has no usual twin and stays a row.
 **What does not change**: ids, names on air, favourites, the recent row; nothing in what is sent.
 **Evidence**: `LiveCameraTest`, `ModeSwitchTest`, `ModemFoldersTest`. The PC's camera itself is not opened by any test.
+
+### I15. Live, a photo, no Room folder, a preview that opens (2026-12-30, the author)
+**Decision**:
+1. The content Camera is called **Live** ("Лайв").
+2. Picture has "Take photo": on the phone its own camera app, on the PC a small window with the camera at its largest size. The photo is an ordinary picture from there on (crop, size, quality).
+3. The preview opens over the whole screen by a tap, as the pictures of Storage do. On the Transmit screen itself stands a copy of at most 1600 px: an AV1 or black-and-white preview used to be drawn at its full size, 130 MB for an 8K photo. The whole one waits in a file.
+4. No Room folder: air-qpsk with its kinds goes into Close range, and with it all that was there. BPSK too is one row with the kinds Usual (air-bpsk) and Echo (room-bpsk). QPSK xN and the room's FSK stand in blocks of their own at the folder's end.
+**What does not change**: ids, names on air, favourites, the recent row.
+**Evidence**: `SentPictureTest`, `ModemFoldersTest`, `LiveCameraTest`. The phone's camera app and the PC's camera are opened by no test.
 
 ## J. The two-way link (2026-12-25, experimental)
 

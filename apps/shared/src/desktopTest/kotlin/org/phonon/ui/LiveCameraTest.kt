@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -96,9 +97,10 @@ class LiveCameraTest : RxRig() {
         TxModel.content = "text"; TxModel.modem = "air-16qam"; TxModel.family = "digital"
         runDesktopComposeUiTest(1280, 760) {
             setContent { org.phonon.ui2.V2Theme { Surface(Modifier.fillMaxSize()) { TransmitDesktop() } } }
-            onNodeWithText("Camera").performClick()
+            onNodeWithText("Live").performClick()
             waitUntil(timeoutMillis = 10_000) { CameraModel.frame != null && "kbit/s" in CameraModel.note && CameraModel.fits != null }
             waitForIdle()
+            assertTrue(onAllNodesWithText("Live 16QAM").fetchSemanticsNodes().isNotEmpty())
             onNodeWithText("Paste").assertDoesNotExist()
             assertTrue(!CameraModel.on && !TxModel.playing)
             shot(onRoot().captureToImage(), "camera_pc.png")
@@ -112,7 +114,7 @@ class LiveCameraTest : RxRig() {
         TxModel.content = "text"; TxModel.modem = "air-16qam"; TxModel.family = "digital"
         runDesktopComposeUiTest(412, 1100) {
             setContent { org.phonon.ui2.V2Theme { Surface(Modifier.fillMaxSize()) { TransmitScreen(false) } } }
-            onNodeWithText("Camera").performClick()
+            onNodeWithText("Live").performClick()
             // seen, and nothing on air until Transmit
             waitUntil(timeoutMillis = 10_000) { CameraModel.frame != null && "kbit/s" in CameraModel.note && CameraModel.fits != null }
             waitForIdle()
@@ -122,7 +124,7 @@ class LiveCameraTest : RxRig() {
             TxModel.pendingWarning?.let { TxModel.pendingWarning = null; it.second() }
             until("some blocks", 25_000) { waitForIdle(); Regex("([6-9]) blocks").containsMatchIn(CameraModel.note) }
             assertTrue(TxModel.playing && CameraModel.on && assertNotNull(CameraModel.frame).width > 100)
-            assertEquals("Live camera", Notices.sending()?.title)
+            assertEquals("Live", Notices.sending()?.title)
             waitForIdle()
             shot(onRoot().captureToImage(), "camera_on.png")
             TxModel.stop()
@@ -144,7 +146,7 @@ class LiveCameraTest : RxRig() {
         assertTrue(saved().isEmpty(), "${saved()}")
         runDesktopComposeUiTest(412, 1100) {
             setContent { org.phonon.ui2.V2Theme { Surface(Modifier.fillMaxSize()) { org.phonon.ui2.ReceiveScreen2(false) } } }
-            onNodeWithText("LIVE", substring = true).assertExists()
+            onNodeWithText("Live 16QAM", substring = true).assertExists()
             shot(onRoot().captureToImage(), "camera_seen.png")
         }
         // another content: the camera's picture goes

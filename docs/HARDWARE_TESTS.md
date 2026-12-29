@@ -352,6 +352,15 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 73 (2026-12-29 23:29-23:41): the new live camera, eXtreme files (TX-45 / RX-80)
+
+PC to phone, the author; recordings and block lists in `out/hwtest/run73/`. Analysed in DESIGN E108.
+
+- **Live near the speaker**: 1024QAM, 4096QAM and extreme-16384QAM all shown, "better than it was, but very unpredictable delays". Starts of pieces 3, 5, 8 of 13 not found at 30 dB, 4 s of film each.
+- **Live 16QAM across the room**: nothing for 33 s at 9-12 dB (it needs ~13; run 71 had 13-15 there), then 20-24 dB and every block whole, but two pieces with a header and no blocks.
+- **Files, the phone at the speaker**: extreme-16384qam 4 kB whole (40.6 dB) and 1.35 MB whole (39.6 dB, 285 of 6355 codewords failed first); extreme-4096qam 1.35 MB not whole (36.7 dB, 3 of 4 objects). The block before each new start lost most.
+- Led to E18 (the next piece known, a constant delay) and B53 (the mark).
+
 ### Run 72 (2026-12-29 21:08-21:43): texts by air-qpsk live, the PC's camera (TX-44 / RX-79 / LINK-4.3)
 
 The phone and the laptop. Recordings: out/hwtest/run72.

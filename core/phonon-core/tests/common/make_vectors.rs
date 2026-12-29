@@ -211,7 +211,7 @@ pub fn vectors() -> Value {
 
     // live video (PROTOCOL 10.5): block 301 of stream 76, the end of a frame, a key frame and one after it, the rest nothing; the
     // header of piece 299 (from 0), 3 such blocks
-    let live = |n: u16, key, len| phonon_core::live::frame_bytes(n, key, 192, 108, 8, &vec![n as u8; len]).unwrap();
+    let live = |n: u16, key, len| phonon_core::live::frame_bytes(n, key, 192, 108, 8, 3.4, &vec![n as u8; len]).unwrap();
     let row = [&live(511, false, 90)[60..], &live(512, true, 200), &live(513, false, 40)].concat();
     let block = phonon_core::live::block_bytes(301, 34, &row, 400);
     put("live_block", bytes(&block));

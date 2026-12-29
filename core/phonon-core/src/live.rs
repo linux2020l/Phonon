@@ -25,12 +25,12 @@ const BLOCK_HEAD: usize = 4;
 /// ... none begins in it
 const NO_FRAME: u16 = 0xFFFF;
 /// What stands before a frame's bytes: a kind, the length (u16), then the frame's number: its low byte; of a key frame all of it
-/// (u16), the width and height (u16) and the frames a second (u8).
+/// (u16), the width and height (u16), the frames a second (u8) and how much later than the promptest frame one may come (u8, 0.1 s).
 const REST: u8 = 0;
 const FRAME: u8 = 1;
 const KEY: u8 = 2;
 const FRAME_HEAD: usize = 4;
-const KEY_HEAD: usize = 10;
+const KEY_HEAD: usize = 11;
 /// Slower than this (bytes a second) a picture says nothing.
 const LEAST_RATE: f64 = 800.0;
 /// Under this a key frame comes less often: it would take it all.
@@ -108,8 +108,12 @@ impl Plan {
     /// A row of bytes in a block.
     fn room(&self) -> usize { self.bytes - BLOCK_HEAD }
 
-    /// From the camera to the screen, about: the encoder, a block fills, is on air, is decoded; a key frame takes longer.
-    pub fn delay_s(&self) -> f64 { 2.0 * self.block_s + 0.35 * self.key_s + 0.7 }
+    /// What may wait to go on air, s: a block may be filling, and a key frame just have come. Beyond it frames are left out, so none
+    /// comes to the receiver much later than this after the promptest one: a player that holds so much never stops (DESIGN E108).
+    pub fn reserve_s(&self) -> f64 { self.block_s + 0.7 * self.key_s }
+
+    /// From the camera to the screen, about: a block fills, is on air and is decoded, then what the player holds.
+    pub fn delay_s(&self) -> f64 { 1.5 * self.block_s + 0.4 + self.reserve_s() }
 }
 
 fn params(modem: &str, depth: Option<usize>) -> Option<TxParams> {
@@ -120,12 +124,12 @@ fn params(modem: &str, depth: Option<usize>) -> Option<TxParams> {
 }
 
 /// A frame in the row of bytes (PROTOCOL 10.5); None: longer than its length can say.
-pub fn frame_bytes(n: u16, key: bool, w: u16, h: u16, fps: u8, data: &[u8]) -> Option<Vec<u8>> {
+pub fn frame_bytes(n: u16, key: bool, w: u16, h: u16, fps: u8, reserve_s: f64, data: &[u8]) -> Option<Vec<u8>> {
     let mut b = vec![if key { KEY } else { FRAME }];
     b.extend(u16::try_from(data.len()).ok()?.to_le_bytes());
     if key {
         [n, w, h].iter().for_each(|v| b.extend(v.to_le_bytes()));
-        b.push(fps);
+        b.extend([fps, (reserve_s * 10.0).round().clamp(0.0, 255.0) as u8]);
     } else {
         b.push(n as u8);
     }
@@ -208,8 +212,7 @@ impl Sender {
         let mut a = locked(&self.air);
         let n = a.next;
         a.next = n.wrapping_add(1);
-        // (a block may be filling, and a key frame just have come)
-        let most = self.plan.rate() * (self.plan.block_s + 0.7 * self.plan.key_s);
+        let most = self.plan.rate() * self.plan.reserve_s();
         if a.row.len() as f64 > most { a.dropped += 1; return None; }
         Some(n)
     }
@@ -229,7 +232,7 @@ impl Sender {
 
     /// A frame already coded: AV1, its number from [`Self::number`].
     pub fn put(&self, (n, key, data): Coded) -> Result<(), String> {
-        let bytes = frame_bytes(n, key, self.width as u16, self.height as u16, self.fps as u8, &data).ok_or("a frame over 64 kB")?;
+        let bytes = frame_bytes(n, key, self.width as u16, self.height as u16, self.fps as u8, self.plan.reserve_s(), &data).ok_or("a frame over 64 kB")?;
         let mut a = locked(&self.air);
         if a.ended { return Ok(()); }
         let at = a.gone + a.row.len() as u64;
@@ -339,10 +342,7 @@ impl Sound {
         Ok(s)
     }
 
-    /// The piece's id on air: no sum over its bytes, which are not there yet.
-    fn image_id(&self) -> u16 {
-        crate::packet::make_image_id(&[&self.id.to_le_bytes(), &self.piece.to_le_bytes()])
-    }
+    fn image_id(&self) -> u16 { piece_id(self.id, self.piece) }
 
     fn header(&self) -> Header {
         let n = self.plan.blocks;
@@ -377,7 +377,16 @@ impl Sound {
     }
 }
 
+/// A piece's image_id: no sum over its bytes, which are not there yet when its header goes out.
+fn piece_id(stream: u16, piece: u16) -> u16 { crate::packet::make_image_id(&[&stream.to_le_bytes(), &piece.to_le_bytes()]) }
+
 // ------------------------------------------------------------------ the receiver
+
+/// The header of the piece after `h`'s: all of it is known before it comes. A stream does not change while it is on air.
+pub fn next_header(h: &Header) -> Header {
+    let (stream, piece) = (h.layout.height.wrapping_sub(1), h.layout.width % NUMBERS);
+    Header { image_id: piece_id(stream, piece), layout: Layout { width: piece + 1, ..h.layout }, ..h.clone() }
+}
 
 /// The most bytes and frames kept for a player that is behind (a recording is read faster than it is shown).
 const MOST_KEPT: (usize, usize) = (4 << 20, 4000);
@@ -411,6 +420,8 @@ pub struct Watch {
     /// blocks not heard
     pub lost: usize,
     pub head: Option<(usize, usize, u32)>,
+    /// how much later than the promptest frame one may come, s (as its sender says)
+    pub reserve_s: f64,
     kept: VecDeque<Shot>,
     bytes: usize,
 }
@@ -463,7 +474,7 @@ impl Watch {
             let (n, seen) = if kind == KEY {
                 let (w, h, fps) = (u16_at(5) as usize, u16_at(7) as usize, r[9] as u32);
                 if w == 0 || h == 0 || w * h > MAX_PIXELS || !(1..=60).contains(&fps) { return None; }
-                self.head = Some((w, h, fps));
+                (self.head, self.reserve_s) = (Some((w, h, fps)), r[10] as f64 / 10.0);
                 (u16_at(3), self.counted)
             } else {
                 // (without a key frame it shows nothing)
@@ -544,8 +555,9 @@ mod tests {
 
     /// `seconds` of the stream as a sound card takes it: a frame, then the sound of its time. The sound, when each frame was
     /// taken (samples), the sender.
-    fn stream(modem: &str, delay: Delay, seconds: f64) -> (Vec<f64>, Sender) {
-        let s = sender(modem, delay);
+    fn stream(modem: &str, delay: Delay, seconds: f64) -> (Vec<f64>, Sender) { film(sender(modem, delay), seconds) }
+
+    fn film(s: Sender, seconds: f64) -> (Vec<f64>, Sender) {
         let (mut x, n) = (vec![], (seconds * s.fps as f64) as usize);
         for i in 0..n {
             s.push(&picture(s.width, s.height, i)).unwrap();
@@ -623,6 +635,14 @@ mod tests {
             let mut all: Vec<f64> = got.iter().map(|g| g.1).collect();
             all.sort_by(f64::total_cmp);
             let late = all[all.len() - 1];
+            // (a player as LiveModel.kt: it holds the reserve after the promptest frame that came before it shows the first)
+            let mut hold = f64::MAX;
+            for g in &got {
+                if g.0 as f64 / s.fps as f64 + g.1 > got[0].0 as f64 / s.fps as f64 + hold { break; }
+                hold = hold.min(g.1 + w.reserve_s);
+            }
+            println!("  the player's delay {hold:.2} s, {} frames later than it", all.iter().filter(|l| **l > hold).count());
+            assert!((w.reserve_s - s.plan.reserve_s()).abs() < 0.06 && late <= hold && (hold - s.plan.delay_s()).abs() < 0.5, "{modem}: {late:.2} of {hold:.2}");
             println!("{modem} {delay:?}: {} of {n} frames, {dropped} left out, {sent} blocks, half within {:.2} s, the latest {late:.2} s, said {:.2}", got.len(), all[all.len() / 2], s.plan.delay_s());
             assert_eq!((got.len() + dropped, w.lost, w.blocks, w.id), (n, 0, sent, Some(77)), "{modem}");
             assert!(dropped * 20 <= n && late < s.plan.delay_s() + 0.8, "{modem}: {dropped} left out, {late:.2} s");
@@ -647,6 +667,37 @@ mod tests {
         // (from a key frame of the second piece; the gap ends with a key frame, a block's frames and a stretch at most are gone)
         assert!(got[0].0 % keys == 0 && got[0].0 <= (2.0 * PIECE_S * s.fps as f64) as usize && got.last().unwrap().0 == last);
         assert!(gaps.len() == 1 && gaps[0].1 % keys == 0 && gaps[0].1 - gaps[0].0 <= 2 * keys + 1, "{gaps:?}");
+    }
+
+    /// The third piece's start is not heard, nor the fourth's: they are known from the second. The stream ends in the middle of a
+    /// piece: what follows is heard.
+    #[test]
+    fn a_start_not_heard_costs_nothing() {
+        let (mut x, s) = stream("air-16qam", Delay::Usual, 18.0);
+        let begin = x.iter().position(|v| v.abs() > 1e-3).unwrap();
+        let (p, sync) = (&s.plan, sync_samples(Kind::Short) as usize);
+        let piece = sync + p.blocks * (p.block_s * SR).round() as usize;
+        let mut r = crate::channel::Rng::new(5);
+        for k in [2, 3] { x[begin + k * piece..][..sync].iter_mut().for_each(|v| *v = ((r.next_u64() >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.3); }
+        let (got, w) = seen(&x, 0.0);
+        assert_eq!((got.len() + s.counts().1, w.lost, w.blocks), (18 * s.fps as usize, 0, s.counts().0));
+        // cut in its fourth piece, another stream 0.3 s later
+        x.truncate(begin + 3 * piece + sync + (1.5 * p.block_s * SR) as usize);
+        x.extend(vec![0.0; 14_400]);
+        let (y, t) = film(Sender::new("air-qpsk", 640, 360, Look::Usual, Delay::Usual, 78).unwrap(), 6.0);
+        x.extend(&y);
+        let mut rx = StreamReceiver::new(true, false, None);
+        rx.set_wait(true);
+        x.chunks(4800).chain([&vec![0.0; 96_000][..]]).for_each(|c| { rx.feed(c); rx.settle(); });
+        let (mut now, mut w) = (None, Watch::default());
+        for e in rx.take_events() {
+            match e {
+                StreamEvent::Rx(Event::Layout(l)) => now = Some(l),
+                StreamEvent::Rx(Event::Object { data, .. }) => { w.add(&now.unwrap(), &data); }
+                _ => {}
+            }
+        }
+        assert_eq!((w.blocks, w.lost), (t.counts().0, 0));
     }
 
     /// Any bytes: no panic, no frame without a key frame, nothing kept without a bound.
