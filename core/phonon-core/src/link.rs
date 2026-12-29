@@ -53,7 +53,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 4;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 3;
+pub const LINK_REVISION: u8 = 4;
 
 /// "LINK-4.0", beside TX and RX.
 pub fn version() -> String {
@@ -650,6 +650,9 @@ const AIR: [Row; 8] = [("room-fsk64", -12.0, 0.0, 0.0, f64::INFINITY), ("room-qp
                        ("air-16qam", 15.4, -4.2, 10.4, 19.6), ("air-64qam", 19.8, -5.0, 10.6, 23.2), ("air-256qam", 24.3, -5.8, 9.1, 27.5)];
 /// ... and over the first two of these for a phone that moves (DECISIONS J15): the other modems' symbols are too long for it.
 const AIR_MOVES: [Row; 2] = [("room-firm-qpsk", 4.8, -2.9, 5.1, 10.4), ("room-move-qpsk", 9.2, -2.4, 9.3, 12.0)];
+/// The first step is told by the best of so many frames, none older than this.
+const FRAMES: usize = 3;
+const FRAMES_S: f64 = 60.0;
 /// A channel that changes faster than this, radians a second, moves (Event::Block's `turns`; DESIGN E92: of 157 blocks of a still phone
 /// none, 54 of 63 at 5 cm/s, 67 of 68 at 10-20), and how fast is fast.
 const TURNS_MOVE: f64 = 1.4;
@@ -955,6 +958,8 @@ pub struct Station {
     lost: Option<Failed>,
     /// the SNR of the partner's last frame
     frame_db: f64,
+    /// its last [`FRAMES`]: when each was heard, its SNR
+    frames: VecDeque<(f64, f64)>,
     /// a step over the two slowest brought nothing, and none has since: which of those two goes now and its bursts in a row
     fell: Option<(usize, u32)>,
     /// the fastest step of ours the partner has got something at, this session
@@ -974,7 +979,7 @@ impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
         Station { name: name.into(), unasked: false, asked: None, falls: 0, state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, aired_at: f64::NEG_INFINITY, gone: None, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
-                  heard: BTreeMap::new(), settled: Default::default(), last: None, snrs: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None,
+                  heard: BTreeMap::new(), settled: Default::default(), last: None, snrs: VecDeque::new(), frames: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None,
                   turns: VecDeque::new(), moving: false, tell_moves: false, send_moves: false, stalls_before: 0 }
     }
 
@@ -1282,7 +1287,7 @@ impl Station {
             _ => false,
         };
         let told = self.told.map(|t| t.0);
-        self.frame_db = snr_db;
+        self.frame_heard(now, snr_db);
         self.heard(now);
         self.follow(way, lost);
         // (its data say more than a frame of 1.4 s)
@@ -1389,7 +1394,14 @@ impl Station {
         self.moving = if self.moving { over > 0 || self.turns.len() < TURNS } else { over >= 2 };
     }
 
-    /// The step told by a frame's SNR alone, when no data say more. A frame's SNR is right amid a movement too; a data block's is
+    fn frame_heard(&mut self, now: f64, snr_db: f64) {
+        self.frame_db = snr_db;
+        self.frames.retain(|f| f.0 > now - FRAMES_S);
+        if self.frames.len() == FRAMES { self.frames.pop_front(); }
+        self.frames.push_back((now, snr_db));
+    }
+
+    /// The step told by the frames' SNR alone, when no data say more. A frame's SNR is right amid a movement too; a data block's is
     /// 10-20 dB too low there.
     fn choose_by_frame(&mut self) {
         // (the partner's last burst came whole and faster than anything for movement: it stays)
@@ -1401,7 +1413,9 @@ impl Station {
         let ladder: Vec<Step> = set.iter().map(|&i| all[i].clone()).collect();
         // (one frame is not enough to believe a movement, but enough not to hurry)
         let calm = self.turns.back().is_none_or(|&t| t < TURNS_MOVE);
-        let step = if calm { first_step } else { step_for }(&ladder, self.frame_db, self.cfg.margin_db) as usize;
+        // (a noise beside one frame is not the channel: the best of the last ones. Run 72: one at 3.2 dB among 6.5-14 cost 17.8 s)
+        let step = if calm { first_step(&ladder, self.frames.iter().map(|f| f.1).fold(self.frame_db, f64::max), self.cfg.margin_db) }
+            else { step_for(&ladder, self.frame_db, self.cfg.margin_db) } as usize;
         self.tell_step = set[self.failed.map_or(step, |f| step.min(f.step - 1))] as u8;
     }
 
@@ -1621,7 +1635,7 @@ impl Station {
             return if missing == 0 && self.heard.insert(id, 0) != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
         }
         if matches!(self.state, State::Linked | State::Sending) {
-            self.frame_db = snr_db;
+            self.frame_heard(now, snr_db);
             self.choose_by_frame();
         }
         self.arrived(now, id, lack, &Blocks::default())
@@ -1972,7 +1986,8 @@ impl Station {
         if !to.is_empty() && !same_name(to, &self.name) { return vec![]; }
         let still: Vec<Step> = ladder.iter().filter(|s| !s.moves).cloned().collect();
         let step = step_for(&still, snr_db, self.cfg.margin_db);
-        (self.call_at, self.frame_db) = (now, snr_db);
+        self.call_at = now;
+        self.frame_heard(now, snr_db);
         // the step to send at until the partner tells one: it hears us about as we hear it, a step less to be safe
         let guess = step.saturating_sub(1);
         match self.state {
@@ -2551,6 +2566,21 @@ mod tests {
 
     fn by_air() -> Station {
         Station { kind: KIND_AIR, frame_db: 25.0, ..Station::new("B", Config { ladders: ladders(), ways: ways(), ..cfg() }, 1) }
+    }
+
+    /// Run 72: heard at 7.2, 6.5 and 3.2 dB, the last beside a noise; told step 0, 17.8 s a packet.
+    #[test]
+    fn one_bad_frame_does_not_choose_the_first_step() {
+        let told = |frames: &[(f64, f64)]| {
+            let mut b = Station { frame_db: 0.0, ..by_air() };
+            for &(at, db) in frames { b.frame_heard(at, db); b.choose_by_frame(); }
+            b.tell_step
+        };
+        assert_eq!(told(&[(2.5, 7.2), (8.8, 6.5), (33.2, 3.2)]), told(&[(2.5, 7.2)]));
+        assert_eq!(told(&[(33.2, 3.2)]), 0);
+        // (what was heard long ago says nothing, nor what came before three weak ones)
+        assert_eq!(told(&[(2.5, 7.2), (90.0, 3.2)]), 0);
+        assert_eq!(told(&[(2.5, 7.2), (8.0, 3.2), (14.0, 3.2), (20.0, 3.2)]), 0);
     }
 
     /// One block says falsely that the phone moves, a hand rests for a moment: neither changes what is believed. By radio nobody asks.

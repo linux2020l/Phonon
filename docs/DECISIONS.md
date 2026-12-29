@@ -2590,6 +2590,22 @@ In practice whole blocks are lost, which a map tells well; single packets lost h
 **Price**: a block of 8 needs up to 3 dB more than one of 24 in echoes; 4 codewords or fewer lost everything in a measured room, so none are used. Two receipts lost in a row can still pass for a repeat: 13 of 15,000 harsh sessions, a line too many.
 **Evidence**: `link::tests::words_go_by_air_qpsk`, `sent_once_more`; `link_sim stress 15000`; `LinkTest.theSamePictureAgain`. Not tried live.
 
+### J19. The first step by the best of the last frames, not by the last one (2026-12-29, the author)
+
+**Why**: run 72: frames at 7.2, 6.5 and 3.2 dB, the last beside a noise; step 0 was told, and a picture began with one room-fsk64 packet, 17.8 s.
+**Decision** (LINK-4.4, no frame changed): before any data the step is told by the best SNR of the last 3 frames, none older than 60 s. Amid a movement
+the last one alone, as before.
+**Checked**: `link_sim room ... noises` (a few words, then an object; 1 frame in 5 reads 3-9 dB less), 1500 sessions a row, seconds, median / 90 %:
+
+| | 9 dB | 12 | 16 | 25 |
+|---|---|---|---|---|
+| 2 kB, before | 21 / 43 | 21 / 42 | 12 / 22 | 12 / 21 |
+| 2 kB, now | 21 / 36 | 21 / 27 | 12 / 21 | 12 / 12 |
+| 14 kB, before | 80 / 104 | 56 / 77 | 22 / 30 | 22 / 30 |
+| 14 kB, now | 80 / 104 | 56 / 74 | 22 / 30 | 22 / 22 |
+
+Without noises, at rest and in a hand: the same. **Not helped**: an object sent when only the call was heard (one frame, nothing to choose from).
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

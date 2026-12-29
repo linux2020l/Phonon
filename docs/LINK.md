@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-4.3** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-4.4** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
@@ -250,8 +250,8 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 ## 11. The choice of speed
 
 The one who hears chooses: every receipt names the step for the next burst.
-0. Before any data: by the last frame's SNR, 2 dB in hand (`margin_db`). A room's own echo keeps that SNR at 10-13 dB where the data's is 23: a step of the whole band (air-qpsk) is named
-   5 dB sooner, from 9.9 dB on, unless that frame says that the channel moves.
+0. Before any data: by the best SNR of the last 3 frames (none older than 60 s: a noise beside one is not the channel; the last one alone when it says that the channel moves), 2 dB in hand (`margin_db`). A room's own echo keeps that SNR at 10-13 dB where the data's is 23: a step of the whole band (air-qpsk) is named
+   5 dB sooner, from 9.9 dB on, unless the last frame says that the channel moves.
 1. From the SNRs of the last 12 blocks: the step that would have brought the most through them (its speed x the share of the blocks over its threshold and 1 dB).
    A block within 3 dB of the most its modem lets be told says only "at least this": it is forgotten once a burst of a denser modem has told more.
 2. Of a wider band only its slowest modem, until something came in that band.
