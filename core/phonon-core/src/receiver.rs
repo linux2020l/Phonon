@@ -98,7 +98,8 @@ pub use crate::modems::is_ultra;
 /// analog and the neural pictures): its profile's band; ultra: shifted up by
 /// ULTRA_SHIFT_HZ, as it is sent (PROTOCOL 13). None: a name this core does not know.
 pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
-    if crate::mfsk::is_mfsk(modem) {
+    // (the link's frames too, which are in no list of modems)
+    if modems::of(modem).is_some_and(|m| matches!(m.kind, modems::Kind::Mfsk | modems::Kind::Repeated)) {
         return Some(crate::mfsk::band_hz(is_ultra(modem)));
     }
     if modem == "fsk4" {
@@ -953,6 +954,10 @@ mod tests {
         assert_eq!(on_air_band_hz("narrow-qpsk"), Some((400.0, 2600.0)));
         assert_eq!(on_air_band_hz("narrow-64qam"), Some((400.0, 2625.0)));
         assert_eq!(on_air_band_hz("ultra-bpsk"), Some((17400.0, 20400.0)));
+        // the link's frames, which are in no list of modems: where their tones and carriers are, not all of the room's band
+        assert_eq!(on_air_band_hz("room-fsk16"), Some((500.0, 2500.0)));
+        assert_eq!(on_air_band_hz("room-qpsk-x7"), Some((500.0, 2500.0)));
+        assert_eq!(on_air_band_hz("ultra-qpsk-x7"), Some((17500.0, 19500.0)));
         assert_eq!(on_air_band_hz("nothing"), None);
     }
 
