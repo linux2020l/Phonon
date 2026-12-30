@@ -458,9 +458,12 @@ impl Receiver {
             let own = r.link.as_ref().is_some_and(|l| l.deaf(r.now())).then(|| vec![0.0; x.len()]);
             let x = own.as_deref().unwrap_or(x);
             r.rx.set_link(r.link.as_ref().and_then(|l| l.session()));
+            let seek = r.link.as_ref().and_then(|l| l.seek());
+            let linked = seek.is_some();
+            r.rx.set_seek(seek);
             r.rx.feed(x);
             r.gather();
-            if r.sstv_on {
+            if r.sstv_on && !linked {
                 r.sstv.feed(x);
                 r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
             }

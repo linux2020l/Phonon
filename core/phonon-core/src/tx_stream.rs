@@ -114,9 +114,17 @@ impl TxStream {
         Self::frames(&[record], way, p)
     }
 
+    /// The link's receipt "all of it is here" ([`crate::link::Frame::receipt`]) in its short block.
+    pub fn receipt(receipt: [u8; 6], way: Way, four: bool, p: &TxParams) -> Result<TxStream, TxError> {
+        Self::blocks(&[crate::mfsk::receipt_message(receipt)], way.receipt_block(is_ultra(&p.modem), four), p)
+    }
+
     /// Several of them one after another (a short text).
     pub fn frames(records: &[[u8; crate::mfsk::RECORD_BYTES]], way: Way, p: &TxParams) -> Result<TxStream, TxError> {
-        let (sf, block) = way.block(is_ultra(&p.modem));
+        Self::blocks(records, way.block(is_ultra(&p.modem)), p)
+    }
+
+    fn blocks(records: &[[u8; crate::mfsk::RECORD_BYTES]], (sf, block): (u32, crate::mfsk::Block), p: &TxParams) -> Result<TxStream, TxError> {
         let mut pieces = Self::lead(p)?;
         pieces.extend(records.iter().map(|r| Piece::Record(*r, sf, block)));
         pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));

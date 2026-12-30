@@ -218,8 +218,8 @@ impl Session {
             }
             "parts" => Ok(js(&r.parts())),
             // the two-way link (link.rs, EXPERIMENT); all but take answer the link's view
-            // link_open(name, pause_s, lead_in_s, hand, fm_comp, closes, rings)
-            "link_open" => Ok(js(&r.link_open(LinkSettings { name: a.str(0)?, pause_s: a.f64(1)?, lead_in_s: a.f64(2)?, hand: a.bool(3), fm_comp: a.bool(4), closes: a.field(5)?, rings: a.bool(6) })?)),
+            // link_open(name, pause_s, lead_in_s, hand, fm_comp, closes, rings, receipts, waits)
+            "link_open" => Ok(js(&r.link_open(LinkSettings { name: a.str(0)?, pause_s: a.f64(1)?, lead_in_s: a.f64(2)?, hand: a.bool(3), fm_comp: a.bool(4), closes: a.field(5)?, rings: a.bool(6), receipts: a.field(7)?, waits: a.field(8)? })?)),
             "link_close" => {
                 r.link_close();
                 Ok("".into())

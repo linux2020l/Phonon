@@ -440,16 +440,20 @@ private fun NowCard() {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn2(tr("Call"), { LinkModel.call(to) }, Modifier.weight(1f), BtnKind.Primary, enabled = s.linkName.isNotBlank() && v.state == "idle" && !RxModel.stopping)
                     // (the same place and width for both words: nothing jumps)
-                    if (RxModel.listening) Btn2(tr("Stop listening"), { RxModel.stop() }, Modifier.weight(1f), BtnKind.Stop)
-                    else Btn2(tr("Wait for a call"), { RxModel.listen() }, Modifier.weight(1f), BtnKind.Soft, enabled = s.linkName.isNotBlank())
+                    if (RxModel.byLink) Btn2(tr("Stop listening"), { RxModel.stop() }, Modifier.weight(1f), BtnKind.Stop)
+                    else Btn2(tr("Wait for a call"), { RxModel.take(calls = true) { RxModel.listen(calls = true) } }, Modifier.weight(1f), BtnKind.Soft, enabled = s.linkName.isNotBlank())
                 }
                 if (LinkModel.said.isNotEmpty()) Text(LinkModel.said, fontSize = 15.sp)
-                Sub(if (RxModel.listening && s.linkName.isNotBlank()) trf("Listening: you can be called as %s", s.linkName) else tr("Not listening: nobody can call you"))
+                Sub(if (!RxModel.listening || s.linkName.isBlank()) tr("Not listening: nobody can call you")
+                    else if (RxModel.forCalls) trf("Waiting for a call as %s: ", s.linkName) + waitWords(s.linkWaits)
+                    else trf("The Receive tab is listening: you can be called as %s", s.linkName))
             }
         }
         if (LinkModel.error.isNotEmpty()) Notice(LinkModel.error, bad = true)
     }
 }
+
+private fun waitWords(kind: Int): String = if (kind < 0) tr("in every way") else wayWords(kind)
 
 private fun wayWords(kind: Int?): String = when (kind) { LinkModel.RADIO -> tr("by radio"); LinkModel.ULTRA -> tr("by ultrasound"); else -> tr("through the air") }
 
@@ -485,9 +489,16 @@ private fun Setup() {
                 if (radio) minOf(s.linkCloses, LinkModel.CLOSES.size - 2) else s.linkCloses, { v -> set { it.copy(linkCloses = v) } })
         }
         Sub(tr("The shorter time of the two stations holds."))
+        Labelled(tr("Wait for calls")) {
+            Seg2(listOf(-1 to tr("In every way"), LinkModel.AIR to tr("Air"), LinkModel.RADIO to tr("Radio"), LinkModel.ULTRA to tr("Ultrasound")), s.linkWaits, { v -> set { it.copy(linkWaits = v) } })
+        }
+        Sub(tr("One way: less work for the device, and a call made another way is not heard."))
         // (by radio nothing goes out without the user's hand)
         if (s.linkWay != LinkModel.RADIO) Switch2(tr("Say that it rings"), tr("a call here is answered by a short sound at once: the caller knows that you are being called"), s.linkRings) { v ->
             set { it.copy(linkRings = v) }
+        }
+        if (s.linkWay != LinkModel.RADIO) Labelled(tr("Receipt that all has come")) {
+            Seg2(listOf(5 to "0.9 " + tr("s"), 4 to "0.72 " + tr("s"), 0 to "1.4 " + tr("s")), s.linkReceipts, { v -> set { it.copy(linkReceipts = v) } })
         }
         if (s.linkWay == LinkModel.RADIO) {
             Labelled(tr("How the radio is switched to transmit")) {

@@ -167,6 +167,7 @@ How to read:
 | E107 | 12-29 | The new live camera: one pass of the encoder, short blocks helped by those before, delays | rav1e in one pass holds 10-70 kbit/s at 5-10 ms a frame; 0.8 s blocks lose nearly as little as 2 s ones |
 | E108 | 12-30 | Run 73 of the live camera: lost starts, the mark and the pilot, delays, the phone's time | a start on a loud echo is missed in 1 of 4; the mark threw the pilot by 0.29 samples, now 0.0017; 2.5 s of reserve holds every stream |
 | E109 | 12-30 | False short blocks of M-FSK that made the detector deaf | 77 words of the code without their CRC in 2.5 h of live recordings; the CRC inside the detector: 0 |
+| E110 | 12-30 | Short receipts through the real detectors | half the time without a loss; QPSK in 0.72 s loses 0.5-1 dB, in 0.90 s nothing |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6739,3 +6740,17 @@ The price: 6 % more tries (the detector is no longer deaf), 38 ms of work for a 
 | fsk16 | -7.9 | -8.2 | no more | |
 
 2.7 for room fsk16 alone: no candidate in 14 h of white noise, and on the live recordings 4 times as many, each held to its CRC (without RX-82 it would have been 148 false words instead of 77).
+### E110 Short receipts through the real detectors
+Half heard / 90 % heard, dB in 3 kHz (average power), white noise, 100 frames a point, 30 ppm, any start against the detector's frames.
+
+| frame | long | short |
+|---|---|---|
+| air QPSK | 1.44 s: -8.0 / -7.1 | 0.90 s: -8.1 / -7.1; 0.72 s: -7.1 / -5.8 |
+| ultrasonic QPSK | 1.44 s: -7.6 / -6.3 | 0.90 s: -7.5 / -6.1; 0.72 s: -7.1 / -5.6 |
+| fsk16 | 1.38 s: -7.9 / -7.1 | 0.69 s: -8.0 / -7.1 |
+| room fsk16, air | 2.53 s: -9.3 / -8.3 | 1.15 s: -9.5 / -8.6 |
+| room fsk16, ultrasound | 2.53 s: -9.3 / -8.5 | 1.15 s: -9.5 / -8.5 |
+| room fsk64 | 5.50 s: -14.0 / -13.3 | 2.75 s: -13.9 / -13.1 |
+
+Four measured rooms, 15 dB, a device moving at 0-50 cm/s: the short ones are heard as often as the long; air QPSK at 50 cm/s, of 32: long 8, 0.90 s 19. By ultrasound QPSK fails in movement at any length (long 79 of 128, 0.90 s 75, 0.72 s 71).
+QPSK is taken from a score of 7, not 10 (10 costs 2 dB). 2.5 h of live recordings: no false receipt.

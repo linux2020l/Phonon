@@ -163,6 +163,51 @@ class LinkTest : RxRig() {
      *  handed to the station twice). */
     private fun user(tap: () -> Unit) = javax.swing.SwingUtilities.invokeAndWait(tap)
 
+    /** The two tabs share one receiver: the other one listens only when the user says so; a link is ended first. The Link tab
+     *  waits for a call alone, the Receive tab hears a call too. */
+    @Test
+    fun oneTabListens() {
+        val p = Partner("Ivan")
+        val receive = { RxModel.take(calls = false) { RxModel.listen() } }
+        val wait = { RxModel.take(calls = true) { RxModel.listen(calls = true) } }
+        user(receive)
+        until("listening") { RxModel.listening }
+        assertEquals(null to false, RxModel.switch to RxModel.byLink)
+        // asked, and refused: nothing changes; a call asks too
+        user(wait)
+        assertEquals(true, RxModel.switch?.calls)
+        user { RxModel.keepAsItIs() }
+        user { LinkModel.call("Ivan") }
+        assertEquals(true to "idle", (RxModel.switch != null) to LinkModel.view.state)
+        user { RxModel.keepAsItIs() }
+        assertEquals(true to false, RxModel.listening to RxModel.byLink)
+        // agreed: it waits for a call, and hears one
+        user(wait); user { RxModel.switchOver() }
+        until("waiting") { RxModel.listening && RxModel.forCalls && RxModel.byLink }
+        assertEquals(null, RxModel.switch)
+        talk(p, "a second of quiet", done = { RxModel.recordedS > 1.0 })
+        p.rx.linkCall("оля", LinkModel.AIR)
+        talk(p, "the call") { LinkModel.view.state == "ringing" }
+        user { LinkModel.answer() }
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" }
+        // the Receive tab in the midst of a link: goodbye first
+        user(receive)
+        assertEquals(false, RxModel.switch?.calls)
+        assertTrue(LinkModel.linked)
+        user { RxModel.switchOver() }
+        talk(p, "the Receive tab listens") { RxModel.listening && !RxModel.forCalls }
+        talk(p, "the partner knows") { p.view.state == "idle" }
+        assertEquals("idle" to false, LinkModel.view.state to RxModel.byLink)
+        // the same amid our own call: there is no goodbye to wait for
+        user { LinkModel.call("Nobody") }
+        user { RxModel.switchOver() }
+        talk(p, "our call") { LinkModel.view.state == "calling" }
+        user(receive); user { RxModel.switchOver() }
+        talk(p, "the Receive tab again") { RxModel.listening && !RxModel.forCalls && LinkModel.view.state == "idle" }
+        assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
     private fun lines() = LinkModel.talk?.lines.orEmpty()
     private fun mine() = lines().filter { it.mine }
     private fun theirs() = lines().filter { !it.mine && it.kind != "note" }

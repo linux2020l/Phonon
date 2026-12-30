@@ -891,7 +891,7 @@ def _long_message():
     return body + zlib.crc32(body).to_bytes(4, "big")
 
 
-def slow_block(message, q, n_sym):
+def slow_block(message, q, n_sym, only=None):
     """PROTOCOL 20: one block, no PAPR reduction, an ultrasonic one before its shift."""
     fft, cp = 7680, 960
     bins = range(math.ceil(500 * fft / 48000), math.floor(2500 * fft / 48000) + 1)
@@ -899,6 +899,9 @@ def slow_block(message, q, n_sym):
     cw = core.ldpc_encode(message, "ldpc12" if len(message) == 127 else "short192")
     size = 8 * len(cw)
     perm, i, bodies = _interleaver(size), 0, []
+    if only is not None:                                    # a receipt: the bits its known zeros leave open
+        perm = [b for b in perm if b in only]
+        size = len(perm)
 
     def value(i):
         b = perm[(i + 577 * (i // size)) % size]
@@ -953,6 +956,28 @@ def test_link_from_spec():
     marked = msg[:-4] + (int.from_bytes(msg[-4:], "big") ^ 0x5A1234).to_bytes(4, "big")
     assert _sha(marked) == stored["mfsk_message_link"]["sha256"]
     assert _same_signal(slow_block(receipt, 105, 8), stored["room_qpsk_x7_block"])
+
+    # the receipt "all of it is here": 8 bytes, zeros, and of its word only the bits they leave open
+    whole = session + two(0xBEEF) + bytes([2 << 4 | 5, 1 << 7])
+    whole += two(crc16(whole)) + bytes(16)
+    assert _sha(whole) == stored["link_receipt"]["sha256"]
+    any_bit = np.bitwise_or.reduce([np.frombuffer(core.ldpc_encode((1 << 191 - k).to_bytes(24, "big"), "short192"), np.uint8) for k in range(64)])
+    live = [int(b) for b in np.flatnonzero(np.unpackbits(any_bit))]
+    word = np.unpackbits(np.frombuffer(core.ldpc_encode(whole, "short192"), np.uint8))
+    sent = [int(word[live[p]]) for p in _interleaver(232)]
+    plain = ((1, 4, 0, 5, 6, 3, 2), (4, 3, 6, 1, 2, 0, 5), (2, 3, 1, 5, 4, 6, 0), (6, 0, 3, 5, 4, 1, 2))
+    room = ((6, 0, 2, 1, 4, 5, 3), (5, 2, 0, 6, 1, 4, 3), (1, 3, 6, 2, 0, 5, 4), (3, 5, 2, 6, 0, 1, 4))
+    for bits, m, arrays, name in ((4, 16, plain, "link_receipt_symbols"), (2, 16, room, "link_receipt_room16_symbols"), (4, 64, room, "link_receipt_room_symbols")):
+        tone_of = {s ^ (s >> 1): s for s in range(1 << bits)}
+        labels = [tone_of[int("".join(map(str, sent[k:k + bits])), 2)] for k in range(0, 232, bits)]
+        tones = []
+        for a, array in enumerate(arrays):
+            tones += [(2 * c + 1) * m // 14 for c in array]
+            for label in labels[len(labels) * a // 4:len(labels) * (a + 1) // 4]:
+                tones.append((len(tones) % 4 * (m // 4) if arrays is room else 0) + label)
+        assert _sha(b"".join(two(t) for t in tones)) == stored[name]["sha256"], name
+    for q, n_sym, name in ((106, 5, "qpsk5"), (107, 4, "qpsk4"), (116, 5, "ultra_qpsk5"), (117, 4, "ultra_qpsk4")):
+        assert _same_signal(slow_block(whole, q, n_sym, set(live)), stored[f"link_receipt_{name}_block"]), name
 
     cw, perm = core.ldpc_encode(receipt, "short192"), _interleaver(576)
     air = [cw[b // 8] >> (7 - b % 8) & 1 for b in perm]

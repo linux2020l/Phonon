@@ -1508,6 +1508,10 @@ robust per bit).
 
 ## 6. Before the format freeze
 
+- **Short headers inside a two-way link** (postponed, no date; the author 2026-12-30: "when all the rest is sorted out"). The partner knows the ladder, the
+  object and, after the first burst, its sizes: ~40-60 bits of fields for 152, half the time on air. The CRC of 24 bits stays (16 would save 5 % and let 256 times more
+  chance headers through). Gain: narrow-bpsk / -qpsk 2.05 -> ~1 s, room-* 0.80 and ultra 0.62 -> 0.2-0.4 s, nothing for air-qpsk and up; 1-3 % of a long burst, more of a
+  short one. Cost: a second header format, and the full one until the partner has heard one. Estimated, not measured.
 - **A shorter header** (the author 2026-12-17: the gain goes into a SHORTER header, not a
   stronger one; it must not be the bottleneck, and there is no point in it being stronger
   than the data). Step 1: repack the 24 bytes to ~19 (version + flags, fec + rv, layout +

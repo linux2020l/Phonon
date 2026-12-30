@@ -463,6 +463,66 @@
   "len": 24,
   "sha256": "7b92b3aeab162e8eef59c01042493a0b84de68a828fcd9b05457cdbe0efc6cac"
  },
+ "link_receipt": {
+  "head": "1234beef2580ad2c0000000000000000",
+  "len": 24,
+  "sha256": "eef76c434c30976ad7ade9daf28bae05d86ca9dea43eed2756fd1822ca4142e8"
+ },
+ "link_receipt_qpsk4_block": {
+  "head": [
+   -0.000051245,
+   -0.000442124,
+   -0.001034469,
+   -0.001399518
+  ],
+  "len": 34560,
+  "sha256": "8d778a92eb1c41f02ff00406254fc72532992c3d7119483307aff89ae0ed0dff"
+ },
+ "link_receipt_qpsk5_block": {
+  "head": [
+   0.000035014,
+   0.000508347,
+   0.001878323,
+   0.004369985
+  ],
+  "len": 43200,
+  "sha256": "f1da25742fc83e41d59cae49a97bddefa4a9f2d792c9841d0f8183879e312888"
+ },
+ "link_receipt_room16_symbols": {
+  "head": "000e000100050003000a000c0008000c",
+  "len": 288,
+  "sha256": "067140f722484720992edb151257a0245b3c4ded89d1737f8384084e7217acd7"
+ },
+ "link_receipt_room_symbols": {
+  "head": "003b00040016000d0029003200200031",
+  "len": 172,
+  "sha256": "fe7e59ab0955f8af6b2d6097ba88cf6fd5327b09dc01b5633b338679aea08bf5"
+ },
+ "link_receipt_symbols": {
+  "head": "0003000a0001000c000e000800050001",
+  "len": 172,
+  "sha256": "b3f6a494648f5eed1fc31fa2e9f9bc59b06c943bbbf095587fc33231142a6638"
+ },
+ "link_receipt_ultra_qpsk4_block": {
+  "head": [
+   -0.000068752,
+   -0.000628496,
+   -0.00152575,
+   -0.002099421
+  ],
+  "len": 34560,
+  "sha256": "6cc315945fa5a1b5b9a80b3fbb387ebf756806e5d948ee25abc561fb5053e3bc"
+ },
+ "link_receipt_ultra_qpsk5_block": {
+  "head": [
+   0.000103128,
+   0.000998311,
+   0.002851229,
+   0.005491969
+  ],
+  "len": 43200,
+  "sha256": "f1e5bb232c1d7f9ca01e3e592c4d82f43c11b6a411be6b3e05da46407b073c8b"
+ },
  "link_texts_object": {
   "head": "053338d09fd0b5d180d188d0b505d0b4",
   "len": 37,

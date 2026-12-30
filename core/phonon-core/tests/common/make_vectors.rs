@@ -292,6 +292,18 @@ pub fn vectors() -> Value {
         put(name, bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
 
+    // "all of it is here" in half the time: its message, the blocks' symbols, the slow OFDM's audio (5 symbols, 4, 5 by ultrasound)
+    let whole = Frame::Receipt { session: s, id: 0xBEEF, missing: 0, symbol: 0, step: 5, moves: phonon_core::link::Moves::Slowly, want: true, last: false, more: false, map: link::NO_MAP };
+    let whole = mfsk::receipt_message(whole.receipt().unwrap());
+    put("link_receipt", bytes(&whole));
+    for (sf, b, name) in [(4, mfsk::Block::Receipt, "link_receipt_symbols"), (4, mfsk::Block::RoomReceipt, "link_receipt_room16_symbols"), (6, mfsk::Block::RoomReceipt, "link_receipt_room_symbols")] {
+        let syms = mfsk::frame_symbols(&mfsk::data_symbols(&whole, sf, b).unwrap(), sf, b);
+        put(name, bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
+    }
+    for (sf, name) in [(106, "link_receipt_qpsk5_block"), (107, "link_receipt_qpsk4_block"), (116, "link_receipt_ultra_qpsk5_block"), (117, "link_receipt_ultra_qpsk4_block")] {
+        put(name, signal(&slow::modulate_block_plain(&whole, sf).unwrap()));
+    }
+
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
     // ones send the air header by their own rule)
     let names: Vec<String> = header::MODEM_IDS.iter().flatten()

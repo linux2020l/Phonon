@@ -102,6 +102,11 @@ pub const COSTAS_ROOM_SHORT: [[u8; 7]; N_ARRAYS] = [
     [2, 3, 0, 6, 5, 1, 4],
     [5, 0, 4, 2, 1, 3, 6],
 ];
+/// ... of the link's receipt, plain and hopping (LINK.md 3): at most 4 and 5 of their 28 cells coincide with any other block's, at any shift.
+pub const COSTAS_RECEIPT: [[u8; 7]; N_ARRAYS] = [[1, 4, 0, 5, 6, 3, 2], [4, 3, 6, 1, 2, 0, 5], [2, 3, 1, 5, 4, 6, 0], [6, 0, 3, 5, 4, 1, 2]];
+pub const COSTAS_ROOM_RECEIPT: [[u8; 7]; N_ARRAYS] = [[6, 0, 2, 1, 4, 5, 3], [5, 2, 0, 6, 1, 4, 3], [1, 3, 6, 2, 0, 5, 4], [3, 5, 2, 6, 0, 1, 4]];
+/// The bits of a receipt on air: the first of those its known zeros leave open ([`receipt_open`]).
+pub const RECEIPT_BITS: usize = 232;
 pub const K: usize = 7;
 pub const N_ARRAYS: usize = 4;
 pub const SFS: [u32; 3] = [4, 6, 8];
@@ -128,36 +133,51 @@ pub enum Block {
     /// the short block's 24 bytes hopping as the room block does (EXPERIMENT: the frames of the two-way link that pass both
     /// an echo and a walk; SF 4, 2.5 s, and SF 6, 5.5 s)
     RoomShort,
+    /// the two-way link's receipt "all of it is here" ([`receipt_message`]) in half the time: SF 4 plain, SF 4 and 6 hopping. Looked for
+    /// only by a station that is linked ([`Live::only`])
+    Receipt,
+    RoomReceipt,
     /// the slow OFDM's block (EXPERIMENT, slow.rs): the long block's message and code, no tones
     Slow,
 }
 
 /// Every block kind, in Block-as-usize order.
-pub const BLOCKS: [Block; N_BLOCKS] = [Block::Long, Block::Short, Block::Room, Block::RoomShort];
-const N_BLOCKS: usize = 4;
+pub const BLOCKS: [Block; N_BLOCKS] = [Block::Long, Block::Short, Block::Room, Block::RoomShort, Block::Receipt, Block::RoomReceipt];
+const N_BLOCKS: usize = 6;
 
 impl Block {
-    /// The codeword's bits on air: 2040 (ldpc12) or 576 (short192).
+    /// The codeword's bits on air: 2040 (ldpc12), 576 (short192), a receipt's 232 of them.
     pub fn coded_bits(self) -> usize {
         match self {
             Block::Long | Block::Room | Block::Slow => ldpc::N,
             Block::Short | Block::RoomShort => crate::ldpc_nr::SHORT192.n_tx,
+            Block::Receipt | Block::RoomReceipt => RECEIPT_BITS,
         }
+    }
+
+    /// The codeword's bits, sent or known.
+    pub fn word_bits(self) -> usize {
+        if self.is_receipt() { Block::Short.coded_bits() } else { self.coded_bits() }
     }
 
     /// Does this SF have this block (the room blocks: not all)?
     pub fn exists(self, sf: u32) -> bool {
-        match self { Block::Room => ROOM_SFS.contains(&sf), Block::RoomShort => ROOM_SHORT_SFS.contains(&sf), _ => true }
+        match self { Block::Room => ROOM_SFS.contains(&sf), Block::RoomShort | Block::RoomReceipt => ROOM_SHORT_SFS.contains(&sf), Block::Receipt => sf == 4, _ => true }
     }
 
     /// Do its data symbols hop over the ROOM_GROUPS groups?
     pub fn hops(self) -> bool {
-        matches!(self, Block::Room | Block::RoomShort)
+        matches!(self, Block::Room | Block::RoomShort | Block::RoomReceipt)
+    }
+
+    /// The link's receipt: 8 bytes in the short code, the rest of its message known to be 0.
+    pub fn is_receipt(self) -> bool {
+        matches!(self, Block::Receipt | Block::RoomReceipt)
     }
 
     /// A record of 24 bytes in the short code?
     pub fn is_record(self) -> bool {
-        matches!(self, Block::Short | Block::RoomShort)
+        matches!(self, Block::Short | Block::RoomShort) || self.is_receipt()
     }
 
     /// Message bytes in: 127 or 24.
@@ -171,6 +191,8 @@ impl Block {
             Block::Short => &COSTAS_SHORT,
             Block::Room => &COSTAS_ROOM,
             Block::RoomShort => &COSTAS_ROOM_SHORT,
+            Block::Receipt => &COSTAS_RECEIPT,
+            Block::RoomReceipt => &COSTAS_ROOM_RECEIPT,
             Block::Slow => unreachable!("no tones: slow.rs"),
         }
     }
@@ -178,14 +200,58 @@ impl Block {
     pub fn code(self) -> &'static ldpc::Code {
         match self {
             Block::Long | Block::Room | Block::Slow => ldpc::code_of(FEC).expect("ldpc12 exists"),
-            Block::Short | Block::RoomShort => ldpc::short_code(),
+            _ => ldpc::short_code(),
         }
     }
 
     /// The bit interleaver of this block's length ([`permutation`]), built once.
     pub fn permutation(self) -> &'static [usize] {
         static P: [std::sync::OnceLock<Vec<usize>>; N_BLOCKS + 1] = [const { std::sync::OnceLock::new() }; N_BLOCKS + 1];
-        P[self as usize].get_or_init(|| permutation(self.coded_bits()))
+        P[self as usize].get_or_init(|| {
+            let p = permutation(self.coded_bits());
+            if self.is_receipt() { p.into_iter().map(|i| receipt_open()[i]).collect() } else { p }
+        })
+    }
+}
+
+/// The bits of the short code's word that are not 0 whatever the receipt's 8 bytes are, in the word's order. The others are known: they are
+/// not sent, and the receiver takes them for certain.
+pub fn receipt_open() -> &'static [usize] {
+    static O: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    O.get_or_init(|| {
+        let mut any = vec![0u8; crate::ldpc_nr::SHORT192.n_tx / 8];
+        for k in 0..8 * RECEIPT_BYTES {
+            let mut m = [0u8; RECORD_BYTES];
+            m[k / 8] = 0x80 >> (k % 8);
+            // (a linear code: what one bit of the message touches, summed over them all)
+            for (a, b) in any.iter_mut().zip(ldpc::short_code().encode(&m).expect("24 bytes")) { *a |= b; }
+        }
+        (0..8 * any.len()).filter(|i| any[i / 8] >> (7 - i % 8) & 1 == 1).collect()
+    })
+}
+
+/// A receipt's bytes on air: 6 and their CRC-16/CCITT-FALSE.
+pub const RECEIPT_BYTES: usize = 8;
+
+/// The short code's message of a receipt: those, then zeros.
+pub fn receipt_message(v: [u8; 6]) -> [u8; RECORD_BYTES] {
+    let mut m = [0u8; RECORD_BYTES];
+    m[..6].copy_from_slice(&v);
+    m[6..8].copy_from_slice(&crate::crc::crc16_ccitt(&v, 0xFFFF).to_be_bytes());
+    m
+}
+
+/// ... and back. None: no receipt.
+pub fn receipt_of(m: &[u8]) -> Option<[u8; 6]> {
+    let v: [u8; 6] = m.get(..6)?.try_into().ok()?;
+    (m == receipt_message(v)).then_some(v)
+}
+
+/// The certain zeros of a receipt's word in its soft bits (`cw`: the short code's order).
+pub(crate) fn know_zeros(cw: &mut [f64]) {
+    let mut open = receipt_open().iter().peekable();
+    for (i, v) in cw.iter_mut().enumerate() {
+        if open.next_if(|&&o| o == i).is_none() { *v = 50.0; }
     }
 }
 
@@ -202,7 +268,7 @@ pub fn samples_per_symbol(sf: u32) -> usize {
 /// Bits a data symbol carries: SF, the room block SF - 2 (a tone of its group's M / 4).
 pub fn bits_per_symbol(sf: u32, b: Block) -> usize {
     match b {
-        Block::Room | Block::RoomShort => sf as usize - 2,
+        Block::Room | Block::RoomShort | Block::RoomReceipt => sf as usize - 2,
         _ => sf as usize,
     }
 }
@@ -216,7 +282,7 @@ pub fn n_data(sf: u32, b: Block) -> usize {
 /// (p mod 4) M / 4 for the room block.
 pub fn group_base(sf: u32, b: Block, p: usize) -> usize {
     match b {
-        Block::Room | Block::RoomShort => (p % ROOM_GROUPS) * (tones(sf) / ROOM_GROUPS),
+        Block::Room | Block::RoomShort | Block::RoomReceipt => (p % ROOM_GROUPS) * (tones(sf) / ROOM_GROUPS),
         _ => 0,
     }
 }
@@ -374,8 +440,8 @@ pub fn name_of(sf: u32, ultra: bool) -> &'static str {
 pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
     match b {
         // (no modem of its own: a frame of the link alone)
-        Block::RoomShort if sf == 4 && !ultra => "room-fsk16",
-        Block::Room | Block::RoomShort => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && modems::is_ultra(m.0) == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
+        Block::RoomShort | Block::RoomReceipt if sf == 4 && !ultra => "room-fsk16",
+        Block::Room | Block::RoomShort | Block::RoomReceipt => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && modems::is_ultra(m.0) == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
         _ => name_of(sf, ultra),
     }
 }
@@ -1020,7 +1086,8 @@ pub fn decode_powers(power: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>,
 fn decode_llr(llr: &[f64], b: Block) -> (Option<Vec<u8>>, u32) {
     let _p = profile::span(profile::Stage::MfskLdpc);
     let perm = b.permutation();
-    let mut cw = vec![0.0; b.coded_bits()];
+    let mut cw = vec![0.0; b.word_bits()];
+    if b.is_receipt() { know_zeros(&mut cw); }
     for (i, &p) in perm.iter().enumerate() {
         cw[p] = llr.get(i).copied().unwrap_or(0.0).clamp(-50.0, 50.0);
     }
@@ -1384,7 +1451,7 @@ pub const THRESHOLD: f64 = 3.5;
 const THRESHOLD_ROOM16: f64 = 2.7;
 
 fn threshold(sf: u32, b: Block) -> f64 {
-    if (sf, b) == (4, Block::RoomShort) { THRESHOLD_ROOM16 } else { THRESHOLD }
+    if sf == 4 && matches!(b, Block::RoomShort | Block::RoomReceipt) { THRESHOLD_ROOM16 } else { THRESHOLD }
 }
 
 /// Candidates tried per block, best first (E60: the data can mimic the arrays on a fading
@@ -1395,7 +1462,7 @@ pub const N_CANDIDATES: usize = 8;
 const EARLY_FRAMES: usize = 8;
 /// [`Detector::look_ahead`]: whose short blocks, and every how many new frames (0.1 s).
 const AHEAD_SF: u32 = 4;
-const AHEAD_BLOCKS: [Block; 2] = [Block::Short, Block::RoomShort];
+const AHEAD_BLOCKS: [Block; 4] = [Block::Short, Block::RoomShort, Block::Receipt, Block::RoomReceipt];
 const AHEAD_FRAMES: usize = 50;
 /// The offsets searched, Hz (as today's preamble).
 pub const SEARCH_HZ: f64 = 300.0;
@@ -1630,6 +1697,8 @@ pub struct Detector {
     ahead: Vec<(usize, usize)>,
     /// (a test compares with and without)
     looks_ahead: bool,
+    /// the kinds of block looked for (Block as usize; [`Live::only`])
+    wanted: [bool; N_BLOCKS],
     /// frames per normalisation block (~2 s, at least 16)
     blk: usize,
     /// the recent blocks' median frame level (the floor's reference)
@@ -1722,7 +1791,7 @@ impl Detector {
             sf, ultra, m, l, hop: l / 4, nu, span: 2 * (m + nu) + 1, cells,
             fft: FftPlanner::new().plan_fft_forward(2 * l),
             work: vec![Complex64::new(0.0, 0.0); 2 * l],
-            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), before: Vec::new(), looked: Default::default(), failed: Default::default(), ahead: Vec::new(), looks_ahead: true, track: None, rows: Vec::new(),
+            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), before: Vec::new(), looked: Default::default(), failed: Default::default(), ahead: Vec::new(), looks_ahead: true, wanted: BLOCKS.map(|b| Self::hears(sf, ultra, b)), track: None, rows: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0; N_BLOCKS],
             pending: Default::default(), quiet_until: 0, early: Default::default(),
@@ -1730,21 +1799,51 @@ impl Detector {
         }
     }
 
-    /// The blocks heard at this SF: those it has, at SF 4 by ultrasound only the hopping ones, in the audible band no long one of them.
+    /// The blocks heard at this SF by who knows nothing of the sender: those it has, at SF 4 by ultrasound only the hopping ones, in the audible band no long one of them.
     fn hears(sf: u32, ultra: bool, b: Block) -> bool {
-        b.exists(sf) && (sf != 4 || if ultra { b.hops() } else { b != Block::Room })
+        b.exists(sf) && !b.is_receipt() && (sf != 4 || if ultra { b.hops() } else { b != Block::Room })
     }
 
     fn blocks(&self) -> impl Iterator<Item = Block> + use<> {
-        let (sf, ultra) = (self.sf, self.ultra);
-        BLOCKS.into_iter().filter(move |&b| Self::hears(sf, ultra, b))
+        let w = self.wanted;
+        BLOCKS.into_iter().filter(move |&b| w[b as usize])
+    }
+
+    /// Look for these kinds of block only (of those there are here). One that was not looked for is, from the audio still kept on; a
+    /// detector that slept begins anew at baseband sample `at`.
+    fn look_for(&mut self, wanted: [bool; N_BLOCKS], at: usize) {
+        if self.sleeps() && wanted.contains(&true) {
+            let mut d = Detector::new(self.sf, self.ultra);
+            let frame = at.div_ceil(d.hop);
+            (d.z_base, d.next_frame, d.pn_base, d.next_score) = (at, frame, frame, [frame; N_BLOCKS]);
+            d.looks_ahead = self.looks_ahead;
+            d.hint_tiers = self.hint_tiers.iter().map(|t| HintTier { next: [frame; N_BLOCKS], ..HintTier::new(t.arrays, t.threshold) }).collect();
+            *self = d;
+        }
+        for b in BLOCKS.map(|b| b as usize) {
+            if wanted[b] && !self.wanted[b] {
+                self.next_score[b] = self.next_score[b].max(self.pn_base);
+                self.hint_tiers.iter_mut().for_each(|t| t.next[b] = t.next[b].max(self.pn_base));
+            } else if !wanted[b] {
+                self.pending[b].clear();
+                self.early[b].clear();
+                self.hint_tiers.iter_mut().for_each(|t| t.best[b] = None);
+            }
+        }
+        self.wanted = wanted;
+        if self.sleeps() { (self.track, self.z, self.raw, self.before) = (None, vec![], vec![], vec![]); self.pn.clear(); self.probes.clear(); }
+    }
+
+    /// Nothing is looked for: it is not fed.
+    fn sleeps(&self) -> bool {
+        !self.wanted.contains(&true)
     }
 
     /// The order ripe groups are tried in: the short block first (its groups ripen sooner,
     /// half its length after it).
     fn try_order(&self) -> impl Iterator<Item = Block> + use<> {
-        let (sf, ultra) = (self.sf, self.ultra);
-        [Block::Short, Block::RoomShort, Block::Long, Block::Room].into_iter().filter(move |&b| Self::hears(sf, ultra, b))
+        let w = self.wanted;
+        [Block::Receipt, Block::Short, Block::RoomReceipt, Block::RoomShort, Block::Long, Block::Room].into_iter().filter(move |&b| w[b as usize])
     }
 
     /// Frames from the first Costas cell to the last of block b. Each template scores a
@@ -1979,7 +2078,7 @@ impl Detector {
     fn look_ahead(&mut self, which: usize) -> Option<Found> {
         let b = AHEAD_BLOCKS[which];
         let avail = self.next_frame;
-        if self.sf != AHEAD_SF || !Self::hears(self.sf, self.ultra, b) || !self.looks_ahead || self.before.is_empty() || self.raw.is_empty() || avail < self.looked[which] + AHEAD_FRAMES { return None; }
+        if self.sf != AHEAD_SF || !self.wanted[b as usize] || !self.looks_ahead || self.before.is_empty() || self.raw.is_empty() || avail < self.looked[which] + AHEAD_FRAMES { return None; }
         // starts whose block has come since the last look
         let whole = self.whole(b);
         let (from, to) = ((self.looked[which].max(whole) - whole).max(self.quiet_until), avail.saturating_sub(whole));
@@ -2161,7 +2260,7 @@ impl Detector {
         let base = self.z_base as f64;
         // The LDPC code finds a word in noise or in another modem's data now and then (30 an hour of live recordings). Without its
         // CRC it is no block: taken for one, it kept this detector deaf for as long as a block lasts (RX-82)
-        let whole = |m: Option<Vec<u8>>| m.filter(|v| !b.is_record() || parse_record(v).is_some());
+        let whole = |m: Option<Vec<u8>>| m.filter(|v| if b.is_receipt() { receipt_of(v).is_some() } else { !b.is_record() || parse_record(v).is_some() });
         let frame = || frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
         // a decoded block with its symbol map (the frame's powers on the fitted line: once a
         // block, ~1 ms; a tracked decode's map is the line's, close to what it used)
@@ -2405,6 +2504,8 @@ fn fit_anchors(est: &[(f64, f64, f64)], arrays: &[(&[u8; 7], usize)], sf: u32) -
 pub struct Live {
     baseband: Baseband,
     detectors: Vec<Detector>,
+    /// the baseband's samples so far
+    at: usize,
 }
 
 impl Default for Live {
@@ -2420,12 +2521,21 @@ impl Live {
 
     /// The listener of a band.
     pub fn of(ultra: bool) -> Live {
-        Live { baseband: Baseband::new(), detectors: SFS.iter().map(|&sf| Detector::new(sf, ultra)).collect() }
+        Live { at: 0, baseband: Baseband::new(), detectors: SFS.iter().map(|&sf| Detector::new(sf, ultra)).collect() }
     }
 
     pub fn feed(&mut self, x: &[f64]) -> Vec<Found> {
         let z = self.baseband.process(x);
-        self.detectors.iter_mut().flat_map(|d| d.push(&z)).collect()
+        self.at += z.len();
+        self.detectors.iter_mut().filter(|d| !d.sleeps()).flat_map(|d| d.push(&z)).collect()
+    }
+
+    /// Look for these (sf, block) only; None: for all there are. The rest takes no work and gives no false starts.
+    pub fn only(&mut self, what: Option<&[(u32, Block)]>) {
+        for d in &mut self.detectors {
+            let (sf, ultra) = (d.sf, d.ultra);
+            d.look_for(BLOCKS.map(|b| what.map_or_else(|| Detector::hears(sf, ultra, b), |w| b.exists(sf) && w.contains(&(sf, b)))), self.at);
+        }
     }
 
     /// The hints of every mode since the last call (Detector::take_hints).
@@ -2468,8 +2578,8 @@ impl Live {
 
     pub fn flush(&mut self) -> Vec<Found> {
         let z = self.baseband.process(&[0.0; TAPS]);
-        let mut out: Vec<Found> = self.detectors.iter_mut().flat_map(|d| d.push(&z)).collect();
-        out.extend(self.detectors.iter_mut().flat_map(|d| d.flush()));
+        let mut out: Vec<Found> = self.detectors.iter_mut().filter(|d| !d.sleeps()).flat_map(|d| d.push(&z)).collect();
+        out.extend(self.detectors.iter_mut().filter(|d| !d.sleeps()).flat_map(|d| d.flush()));
         out.retain(|f| !f.message.is_empty());
         out
     }

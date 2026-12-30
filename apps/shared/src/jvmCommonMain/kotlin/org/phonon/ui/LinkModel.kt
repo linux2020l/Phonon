@@ -201,13 +201,14 @@ object LinkModel {
 
     /** Call [to] ("": anybody), by radio or through the air; starts listening first if it is off. */
     fun call(to: String, kind: Int = SettingsStore.current.linkWay) {
+        if (RxModel.held(calls = true)) return RxModel.take(calls = true) { call(to, kind) }
         error = TxModel.soundWarning() ?: ""
         said = ""
         if (kind != SettingsStore.current.linkWay) { SettingsStore.update { it.copy(linkWay = kind) }; settingsChanged() }
         val f = { r: CoreReceiver -> show(r.linkCall(to.trim(), kind)) }
         if (!RxModel.listening) asked.clear()
         ask(f)
-        if (!RxModel.listening) RxModel.listen { ok -> if (!ok) { asked.clear(); error = RxModel.noMicrophone() } }
+        if (!RxModel.listening) RxModel.listen(calls = true) { ok -> if (!ok) { asked.clear(); error = RxModel.noMicrophone() } }
     }
 
     /** The station has called and is silent: once more ([LinkView.again]). */
@@ -624,7 +625,7 @@ object LinkModel {
     /** After each piece of sound given to [r], [seconds] in all. */
     internal fun turn(r: CoreReceiver, seconds: Double) {
         fed = seconds
-        if (seconds >= stopAt && !busy && !sending && asked.isEmpty()) {
+        if ((seconds >= stopAt || RxModel.leaves) && !busy && !sending && asked.isEmpty()) {
             stopAt = Double.POSITIVE_INFINITY
             RxModel.post { if (!active && RxModel.listening) RxModel.stop() }
         }
@@ -668,7 +669,7 @@ object LinkModel {
         val radio = s.linkWay == RADIO
         val vox = radio && !s.linkHand
         show(r.linkOpen(s.linkName, if (radio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
-            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp, s.linkCloses, s.linkRings))
+            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp, s.linkCloses, s.linkRings, s.linkReceipts, if (RxModel.forCalls) s.linkWaits + 2 else 0))
     }
     @Volatile private var busy = false                   // the station is not idle, or speaks yet
     @Volatile private var state = "idle"                 // the core's last word (LinkView.state)

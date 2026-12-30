@@ -67,6 +67,13 @@ fn way_s(way: Way) -> f64 {
     way.block_s(false)
 }
 
+/// ... of this frame: a receipt "all of it is here" takes half (LINK.md 3).
+fn said_s(f: &Frame, way: Way) -> f64 {
+    if f.receipt().is_none() || std::env::var("LONG_RECEIPTS").is_ok() { return way_s(way); }
+    let (sf, b) = way.receipt_block(false, false);
+    phonon_core::mfsk::block_samples(sf, b) as f64 / 48000.0
+}
+
 fn config(ladder: Vec<Step>, turn_s: f64, burst_s: f64) -> Config {
     Config { ladders: vec![ladder], ways: vec![[Way::Fsk; 3]], turn_s, lead_s: 0.0, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, rings: true, margin_db: 2.0 }
 }
@@ -307,7 +314,7 @@ impl World {
                 }
                 Do::Send(f, way) => {
                     self.session = f.session();
-                    (What::Frame(f, way), way_s(way))
+                    { let s = said_s(&f, way); (What::Frame(f, way), s) }
                 }
                 Do::Text { id, way, .. } => (What::Text { id, way }, 2.0 * way_s(way)),
                 Do::SendText(f, way, id) => {

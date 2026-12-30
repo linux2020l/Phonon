@@ -60,6 +60,15 @@ pub struct LinkSettings {
     pub closes: u8,
     /// a call here is answered with "it rings" by the device itself (never by radio)
     pub rings: bool,
+    /// how our receipt "all of it is here" goes: 0 as any frame, 5 or 4 in the short block, QPSK's of so many symbols (for the live test)
+    pub receipts: u8,
+    /// without a link: 0 everything is received, 1 calls alone in every kind of link, 2 + a kind: in that one
+    pub waits: u8,
+}
+
+/// [`LinkSettings::waits`]
+fn waits_of(code: u8) -> link::Waits {
+    match code { 0 => link::Waits::Everything, 1 => link::Waits::Calls, k => link::Waits::CallsBy(k - 2) }
 }
 
 /// An object on its way, ours or the partner's.
@@ -253,6 +262,7 @@ fn sound(o: &Order, s: &LinkSettings, ultra: bool, session: u16) -> Result<TxStr
     };
     let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, ic::tx::link_depth(m), None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
     Ok(match o {
+        Order::Frame(f, way) if s.receipts != 0 && f.receipt().is_some() => TxStream::receipt(f.receipt().expect("one"), *way, s.receipts == 4, &modem(frames, None)?),
         Order::Frame(f, way) => TxStream::frame(f.to_bytes(), *way, &modem(frames, None)?),
         Order::Both(r, f, way) => TxStream::frames(&std::iter::once(r).chain(f).map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem(frames, None)?),
         Order::Text(f, way) => TxStream::frames(&f.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(), *way, &modem(frames, None)?),
@@ -271,7 +281,7 @@ impl LinkApp {
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
         let mut st = Station::new(&settings.name, Self::config(&settings)?, seed);
-        st.close = settings.closes;
+        (st.close, st.waits) = (settings.closes, waits_of(settings.waits));
         Ok(LinkApp { probes: None, came: BTreeMap::new(), st, ear: Ear::default(), settings, contents: BTreeMap::new(), unsent: VecDeque::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
                      bursts: 0, order: None, sending: false, behind_s: 0.0, deaf_until: 0.0, incoming: None, coming: Coming::default(), words: None, heard_by: "", shown: LinkView::default(), log: vec![] })
     }
@@ -286,6 +296,11 @@ impl LinkApp {
         self.st.linked_session()
     }
 
+    /// What it is to look for ([`Station::seek`]).
+    pub(crate) fn seek(&self) -> Option<ic::stream::Seek> {
+        self.st.seek()
+    }
+
     /// The receiver must not hear now: it is our own sound.
     pub(crate) fn deaf(&self, now: f64) -> bool {
         self.sending || now < self.deaf_until
@@ -295,11 +310,11 @@ impl LinkApp {
     pub(crate) fn step(&mut self, now: f64, events: &[StreamEvent], memory: &Locked<RxMemory>) -> Vec<RxEvent> {
         for e in events {
             match e {
-                StreamEvent::Rx(Event::Link { frame, way, snr_db, start, .. }) => {
+                StreamEvent::Rx(Event::Link { frame, way, snr_db, start, end, .. }) => {
                     // (a call says itself what the link will be)
                     let ultra = if let Frame::Call { kind, .. } = frame { *kind == link::KIND_ULTRA } else { self.ultra() };
                     self.heard_by = way.modem(ultra);
-                    self.log.push((now, format!("heard {} by {}, SNR {:.1}, begun at {:.2}", frame.words(), self.heard_by, snr_db.unwrap_or(f64::NAN), *start as f64 / FS)));
+                    self.log.push((now, format!("heard {} by {}, SNR {:.1}, begun at {:.2}, {:.2} s", frame.words(), self.heard_by, snr_db.unwrap_or(f64::NAN), *start as f64 / FS, (end - start) as f64 / FS)));
                 }
                 StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
                     let picture = h.layout.mode != ic::picture::LAYOUT_FILE;
@@ -734,7 +749,7 @@ impl Receiver {
         self.with_link(|l, _, _| match l {
             Some(l) => {
                 if !l.st.configure(&settings.name, cfg) { return Err(state("the link is in use")); }
-                l.st.close = settings.closes;
+                (l.st.close, l.st.waits) = (settings.closes, waits_of(settings.waits));
                 l.settings = settings;
                 Ok(())
             }
@@ -899,7 +914,7 @@ mod tests {
     /// `hand`: the PTT by hand; else a VOX with its tone.
     fn app(name: &str, hand: bool) -> App {
         let rx = Home::new().receiver();
-        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false, closes: 1, rings: true }).unwrap();
+        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 }).unwrap();
         App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, gain: 0.3, log: vec![] }
     }
 
@@ -1057,7 +1072,7 @@ mod tests {
         std::thread::scope(|s| for (call, cuts) in [(1, vec![7, 9, 11, 13]), (2, vec![14, 18, 23]), (3, vec![30, 36, 42, 50])] { for cut in cuts { s.spawn(move || {
             let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(100 * call + cut));
             // (the shortest pause: a long one alone puts the goodbye behind a short frame)
-            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: call == 1 }).unwrap(); }
+            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: call == 1, receipts: 5, waits: 0 }).unwrap(); }
             two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
             let sends = |a: &App| a.log.iter().filter(|l| l.contains("say call")).count();
             talk(&mut two, &mut r, 60.0, |a| sends(&a[0]) == call as usize && a[0].playing);
@@ -1300,7 +1315,7 @@ mod tests {
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"goodbye"));
         assert!(told(&two[1]).contains(&"goodbye"));
         // every frame and every modem of the ladder, as it is played
-        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true };
+        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 };
         for way in link::ways()[link::KIND_ULTRA as usize] {
             let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, true, 0).unwrap().collect().unwrap().0;
             assert!(audible_db(&x) < -30.0, "{}: {:.1} dB", way.modem(true), audible_db(&x));
@@ -1324,14 +1339,14 @@ mod tests {
         let a = app("a", false);
         assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x", "", false).is_err());
         assert!(Home::new().receiver().link_view().is_err(), "not open");
-        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false, closes: 1, rings: true }).is_err());
+        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 }).is_err());
         a.tx.encode_file(&(0..1_200_000u32).map(|i| (i * 2654435761u32.wrapping_mul(i) >> 13) as u8).collect::<Vec<_>>(), "big.bin", false, "room-qpsk", false).unwrap();
         assert!(a.rx.link_content(&a.tx, "big", "words", false).is_err());
         assert!(a.rx.link_content(&a.tx, "big", "", false).unwrap_err().message().contains("at most"));
         // (one not begun can be dropped)
         let id = a.rx.link_text("no").unwrap().items[0].id;
         // (other settings between two links: what waits stays; not during one)
-        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true });
+        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 });
         assert_eq!(other(2.0).unwrap().items.len(), 1);
         a.rx.link_call("", 0).unwrap();
         assert!(other(3.0).is_err());

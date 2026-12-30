@@ -164,6 +164,8 @@ pub(crate) struct MfskListener {
     hint_until: i64,
     /// the complete transmission's next block, while it is not known whether it comes
     repair: Option<Repair>,
+    /// only what the link's partner sends is received ([`Self::seek`])
+    own: bool,
 }
 
 impl Default for MfskListener {
@@ -176,7 +178,7 @@ impl Default for MfskListener {
 fn fec_of(b: Block) -> &'static str {
     match b {
         Block::Long | Block::Room | Block::Slow => mfsk::FEC,
-        Block::Short | Block::RoomShort => SHORT_FEC,
+        Block::Short | Block::RoomShort | Block::Receipt | Block::RoomReceipt => SHORT_FEC,
     }
 }
 
@@ -212,8 +214,16 @@ impl MfskListener {
         (self.link, self.slow.link) = (link, link);
     }
 
+    /// What to look for ([`crate::stream::Seek`]): these blocks alone; `own`: of the link's own. None: everything.
+    pub fn seek(&mut self, blocks: Option<&[(u32, Block)]>) {
+        self.own = blocks.is_some();
+        self.live.only(blocks);
+        self.slow.only(blocks.map(|b| b.iter().map(|b| b.0).collect()));
+        self.repair = None; // (its block may be looked for no more)
+    }
+
     pub fn new(ultra: bool) -> MfskListener {
-        MfskListener { live: mfsk::Live::of(ultra), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
+        MfskListener { own: false, live: mfsk::Live::of(ultra), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
                        done_record: Vec::new(), hint_until: 0, repair: None }
     }
 
@@ -335,14 +345,23 @@ impl MfskListener {
         let (h, pkts) = match f.block {
             Block::Long | Block::Room | Block::Slow => match mfsk::unsealed(f.message.clone(), self.link).and_then(|(m, l)| { link = l; mfsk::parse_message(&m) }) {
                 None => return, // the CRC-32 failed: a false start that decoded by chance
+                Some(_) if self.own && link.is_none() => return,
                 Some(Message::Newer(v)) => return newer(format!("M-FSK header format {v}"), out),
                 Some(Message::Block(h, pkt)) => (h, vec![pkt]),
             },
+            Block::Receipt | Block::RoomReceipt => {
+                if let (Some(frame), Some(way)) = (mfsk::receipt_of(&f.message).and_then(crate::link::Frame::of_receipt), crate::link::Way::of(f.sf, f.block)) {
+                    out.emit(Event::Link { frame, way, start: f.start, end: f.start + mfsk::block_samples(f.sf, f.block) as i64,
+                                           snr_db: f.snr_db.map(|v| way.on_frames_scale(v, self.ultra)), turns: f.turns });
+                }
+                return;
+            }
             Block::Short | Block::RoomShort => match mfsk::parse_record(&f.message) {
                 None => return, // the CRC-16 failed (or a length over 21)
+                Some(Record::Text(_)) if self.own => return,
                 Some(Record::Newer(v)) => {
                     if let (Some(frame), Some(way)) = (crate::link::Frame::parse(&f.message), crate::link::Way::of(f.sf, f.block)) {
-                        return out.emit(Event::Link { frame, way, start: f.start, snr_db: f.snr_db.map(|v| way.on_frames_scale(v, self.ultra)), turns: f.turns });
+                        return out.emit(Event::Link { frame, way, start: f.start, end: f.start + mfsk::block_samples(f.sf, f.block) as i64, snr_db: f.snr_db.map(|v| way.on_frames_scale(v, self.ultra)), turns: f.turns });
                     }
                     return newer(format!("M-FSK record format {v}"), out);
                 }
@@ -509,7 +528,7 @@ impl MfskListener {
                 out.memory.lock().state(image_id, None, out.listening).0
             }
             // a short text is whole in its block: nothing to keep or pick up
-            Block::Short | Block::RoomShort => {
+            Block::Short | Block::RoomShort | Block::Receipt | Block::RoomReceipt => {
                 let st = crate::rx::RxState { listening: out.listening, unchecked: true, ..Default::default() };
                 crate::rx::Locked::new(st)
             }

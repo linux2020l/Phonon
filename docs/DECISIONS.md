@@ -2768,6 +2768,28 @@ The last call says that it is the last, so with the setting off an answer still 
 **Checked**: `link_sim stress 3000`, the app's pause, before -> after: delivered 4876 -> 4951, linked 2477 -> 2550, 90 % linked through the air in 102 -> 73 s, both at once before the link 1633 -> 1849 (mostly two who call each
 other); 0 faults. `a_call_that_rings_is_said_once`, `an_answer_waits_for_the_next_call`, with sound `a_call_given_up`, `a_call_cut_in_the_middle` (phonon-api), the vectors `link_frame_call`, `_answer`, `_rings`. Simulated only: not live yet.
 
+### J28. In a link the receiver looks for the partner alone (2026-12-30, the author)
+
+**Why**: a linked station knows its band, its frames and its steps, and still looked for every modem in both bands, and for SSTV. Each search is work and false starts, and somebody else's transmission held the receiver while the partner spoke.
+**Decision** (RX-84, `stream::Seek`): one receiver with a list of what to look for, not a receiver for each kind of link: the code stays one. Linked: the session's band, its frames, its steps, nobody else's transmissions; SSTV off.
+Our call goes out: frames alone. The front ends of both bands go on, so the time stays exact; a detector that slept begins anew.
+**Without a link** (`link::Waits`): the user says which. The Receive tab: everything, and a call can come and be answered. The Link tab's "Wait for a call": calls alone, in all three ways, or in the one chosen in the
+link's settings (less work, and a call made another way is not heard). A call that rings changes nothing of it: our user has agreed to nothing yet.
+**One tab listens at a time**: there is one microphone and one receiver, and a Receive tab that is silently deaf to pictures would mislead. The other tab's button asks: stop it and go on here; a link is ended with its goodbye.
+An answered call needs no question: the answer is the consent.
+**Rejected**: everything in the Link tab too, as it was: the tab is there for calls.
+**Cost**: during a link another's transmission, SSTV, and a call in the other band are not received. Headers are read as before: the partner chooses its step for every burst.
+**Checked**: `a_link_looks_for_its_own_sound`, `a_stranger_amid_a_link`; in the app `oneTabListens`, `whoListens`.
+
+### J29. The receipt "all of it is here" in half the time (2026-12-30, the author)
+
+**Why**: the commonest frame of a talk says 5 bytes in the block of 24.
+**Decision** (LINK-2.0, LINK.md 3): 8 bytes in the same code; its known zeros are not sent, and the receiver takes them for certain. Looked for by a linked station all the time: at first only while an object of ours was open, and the receipt of a text
+sent beside the partner's picture was missed.
+**On trial**: QPSK's in 5 symbols (0.9 s) or 4 (0.72 s), by a setting; the live test decides, by air and by ultrasound apart, and the other one goes.
+**Evidence** (DESIGN E110): no loss with M-FSK and with 5 symbols; 4 cost 0.5-1 dB.
+**Rejected for now**: shorter headers in a link (ROADMAP 6), 1-3 % of a long burst.
+
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
 **Decision** (LINK-5.0): narrow-1024qam after 256QAM by radio, air-1024qam (step 10) by air, told only after a burst of 256QAM came. Their thresholds: narrow-1024qam measured, 22.5 dB; air-1024qam's 28.0 dB is

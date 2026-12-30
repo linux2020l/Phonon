@@ -91,6 +91,15 @@ P 19.7's room block with one short192 codeword instead of ldpc12: N = 576 / (SF 
 P 19.5, and Costas arrays of its own, in frame order (2, 1, 6, 4, 5, 0, 3), (0, 1, 5, 3, 6, 2, 4), (2, 3, 0, 6, 5, 1, 4),
 (5, 0, 4, 2, 1, 3, 6). SF 4: 288 data symbols, 316 symbols of 8 ms, 2.528 s; SF 6: 144, 172 of 32 ms, 5.504 s. A receiver hears all three.
 
+**The short receipt** (normative): a receipt with missing = 0 and more = 0 may go in half the time, in the kind of frame it would go in. A linked station hears both forms. Its 8 bytes: session (2), object (2),
+`moves << 4 | step` (1; the two high bits 0), `want << 7 | last << 6` (1; the rest 0), CRC-16/CCITT-FALSE of those six (2). The message of the short code is these 8 and 16 zeros. Of the codeword's 576 bits only the L
+that some value of the 8 bytes makes 1 are not known beforehand ("open", in their order in the word); the receiver takes the others for certain zeros.
+- M-FSK (radio: SF 4 plain; air and ultrasound: SF 4 and 6 hopping as the short room block): the first 232 open bits, interleaved over 232 as P 19.5, in N = 232 / 4 data symbols (plain and SF 6) or 232 / 2 (hopping SF 4).
+  Costas arrays, plain: (1, 4, 0, 5, 6, 3, 2), (4, 3, 6, 1, 2, 0, 5), (2, 3, 1, 5, 4, 6, 0), (6, 0, 3, 5, 4, 1, 2); hopping: (6, 0, 2, 1, 4, 5, 3), (5, 2, 0, 6, 1, 4, 3), (1, 3, 6, 2, 0, 5, 4), (3, 5, 2, 6, 0, 1, 4).
+  0.688 s; 1.152 s; 2.752 s.
+- room-qpsk-x7, ultra-qpsk-x7: P 20's block of 5 symbols (0.9 s; q = 106, by ultrasound 116) or of 4 (0.72 s; q = 107, 117); its bits: the open ones in the order of P 20's interleaver over 576, repeated as there.
+  Both lengths are on trial: a live test is to say which stays (DECISIONS J29).
+
 | kind | takes | passes (simulated, DESIGN E90) |
 |---|---|---|
 | 1. room-qpsk-x7 / ultra-qpsk-x7 | 1.4 s | an echo, and a hand that moves the phone (audible: to 20 cm/s; ultrasonic: not 6) |
@@ -247,6 +256,9 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 until the wait for it is over (the times above). Only a transmission that ended after our last one began gives the turn back. News of an earlier one (decoded late, or brought by the processing at a transmission's end) are
 taken in and shown, and are no turn: an object we have told the partner of since has no second receipt, and an answer to our question before the last one does not let us speak before the answer to the last.
 A receipt for an OFDM burst with anything missing, or with nothing decoded at all, waits for the end of the transmission, 1 s at most.
+
+**What the receiver looks for** (`Station::seek`; DECISIONS J28). In a link: this session's band, its frames, its short receipts and its steps' modems, of this session alone. While our call goes out: the frames alone. Without a link,
+and while we ring, as the user has it: everything, a call among it (the Receive tab), or calls alone, in every way or in one (the Link tab); no short receipts.
 
 **A receiver that is behind** (the computer had no time for it) says nothing until it has heard all that is recorded: what waits may be the partner speaking, and while we speak the rest of it would be
 taken for our own sound. The app tells the core before every piece (`link_behind`), and its log says what held the receiver when it is more than a second behind.

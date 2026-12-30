@@ -214,6 +214,15 @@ pub enum Way {
     Hop64,
 }
 
+/// What a station without a link receives: everything, a call among it; or calls alone, in every kind of link or in this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Waits {
+    #[default]
+    Everything,
+    Calls,
+    CallsBy(u8),
+}
+
 /// How the channel moves, by what our receiver heard last (a receipt says it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Moves {
@@ -236,9 +245,15 @@ impl Way {
         match (self, ultra) { (Way::Fsk, _) => (4, Block::Short), (Way::Qpsk, false) => (105, Block::Short), (Way::Qpsk, true) => (115, Block::Short), (Way::Hop16, _) => (4, Block::RoomShort), (Way::Hop64, _) => (6, Block::RoomShort) }
     }
 
+    /// ... of its receipt "all of it is here" ([`Frame::receipt`]); `four`: QPSK's of 0.72 s, not of 0.9.
+    pub fn receipt_block(self, ultra: bool, four: bool) -> (u32, Block) {
+        match self { Way::Fsk => (4, Block::Receipt), Way::Qpsk => (if ultra { 116 } else { 106 } + four as u32, Block::Receipt), Way::Hop16 => (4, Block::RoomReceipt), Way::Hop64 => (6, Block::RoomReceipt) }
+    }
+
     /// ... and back. None: no frame's.
     pub fn of(sf: u32, b: Block) -> Option<Way> {
-        match (sf, b) { (4, Block::Short) => Some(Way::Fsk), (105 | 115, Block::Short) => Some(Way::Qpsk), (4, Block::RoomShort) => Some(Way::Hop16), (6, Block::RoomShort) => Some(Way::Hop64), _ => None }
+        match (sf, b) { (4, Block::Short) => Some(Way::Fsk), (105 | 115, Block::Short) => Some(Way::Qpsk), (4, Block::RoomShort) => Some(Way::Hop16), (6, Block::RoomShort) => Some(Way::Hop64),
+                          (4, Block::Receipt) => Some(Way::Fsk), (106 | 107 | 116 | 117, Block::Receipt) => Some(Way::Qpsk), (4, Block::RoomReceipt) => Some(Way::Hop16), (6, Block::RoomReceipt) => Some(Way::Hop64), _ => None }
     }
 
     /// Seconds of a frame's block.
@@ -470,6 +485,20 @@ impl Frame {
             Frame::Call { session, .. } | Frame::Answer { session, .. } | Frame::Ask { session, .. }
             | Frame::Receipt { session, .. } | Frame::Rings { session, .. } | Frame::Bye { session } | Frame::Text { session, .. } | Frame::Other { session, .. } => session,
         }
+    }
+
+    /// The six bytes of a receipt that says "all of it is here" and nothing more, for the short block; None: any other frame.
+    pub fn receipt(&self) -> Option<[u8; 6]> {
+        let Frame::Receipt { session, id, missing: 0, step, moves, want, last, more: false, .. } = *self else { return None };
+        let ([a, b], [c, d]) = (session.to_be_bytes(), id.to_be_bytes());
+        Some([a, b, c, d, (moves as u8) << 4 | step & 15, (want as u8) << 7 | (last as u8) << 6])
+    }
+
+    /// ... and back. None: bits that must be 0 are not.
+    pub fn of_receipt(r: [u8; 6]) -> Option<Frame> {
+        if r[4] >> 6 != 0 || r[5] & 0x3F != 0 { return None; }
+        Some(Frame::Receipt { session: u16::from_be_bytes([r[0], r[1]]), id: u16::from_be_bytes([r[2], r[3]]), missing: 0, symbol: 0, step: r[4] & 15, moves: Moves::of(r[4] >> 4),
+                              want: r[5] >> 7 == 1, last: r[5] >> 6 & 1 == 1, more: false, map: NO_MAP })
     }
 
     /// For a log: without the names (they are personal).
@@ -895,12 +924,14 @@ struct Out {
 pub struct Station {
     pub name: String,
     pub state: State,
+    /// what is received while there is no link
+    pub waits: Waits,
     cfg: Config,
     /// when a silent link is to close, by [`CLOSES_S`]: as our user has it, and this session's
     pub close: u8,
     closes: u8,
     /// this session's ladder
-    kind: u8,
+    pub(crate) kind: u8,
     /// the kind of our next frame, and was our last transmission a frame: what comes after it then says how it fared
     way: Way,
     said: bool,
@@ -1026,7 +1057,7 @@ pub struct Station {
 
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
-        Station { name: name.into(), call_again: false, rung: false, ring_on_air: false, unasked: false, theirs: f64::NEG_INFINITY, asks: false, said_lacks: false, sounded: None, falls: 0, state: State::Idle, cfg, close: CLOSES_USUAL, closes: CLOSES_USUAL, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
+        Station { name: name.into(), waits: Waits::Everything, call_again: false, rung: false, ring_on_air: false, unasked: false, theirs: f64::NEG_INFINITY, asks: false, said_lacks: false, sounded: None, falls: 0, state: State::Idle, cfg, close: CLOSES_USUAL, closes: CLOSES_USUAL, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, aired_at: f64::NEG_INFINITY, gone: None, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), settled: Default::default(), last: None, snrs: VecDeque::new(), frames: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None,
                   turns: VecDeque::new(), moving: false, tell_moves: false, send_moves: false, stalls_before: 0 }
@@ -1083,6 +1114,37 @@ impl Station {
     pub fn linked_session(&self) -> Option<u16> {
         // (a partner that did not hear our goodbye may be sending: it is told after that, not into it)
         (self.state != State::Idle || self.parting()).then_some(self.session)
+    }
+
+    /// What the receiver is to look for. In a session: its band, its frames and, once somebody has answered, its steps. Without one, and
+    /// while we ring (whoever calls must not change our reception: our user has agreed to nothing yet), as our user wants it ([`Waits`]).
+    /// None: everything.
+    pub fn seek(&self) -> Option<crate::stream::Seek> {
+        let mut blocks = [vec![], vec![]];
+        let mut frames = |kind: usize| {
+            let ultra = kind == KIND_ULTRA as usize;
+            if let Some(w) = self.cfg.ways.get(kind) { blocks[ultra as usize].extend(w.iter().map(|w| w.block(ultra))); }
+        };
+        let mut data = None;
+        if self.linked_session().is_none() || self.state == State::Ringing {
+            match self.waits {
+                Waits::Everything => return None,
+                Waits::Calls => (0..self.cfg.ladders.len()).for_each(frames),
+                Waits::CallsBy(kind) => frames(kind as usize),
+            }
+        } else {
+            frames(self.kind as usize);
+            if self.state != State::Calling {
+                let ultra = self.kind == KIND_ULTRA;
+                data = Some(ultra);
+                let b = &mut blocks[ultra as usize];
+                b.extend(self.ladder().iter().filter_map(|s| Some((crate::mfsk::sf_of(&s.modem)?, crate::mfsk::block_of(&s.modem)))));
+                // (its short receipts all the while: a text may go beside the partner's object, in no state of its own)
+                b.extend(self.ways().iter().flat_map(|w| [false, true].map(|four| w.receipt_block(ultra, four))));
+            }
+        }
+        for b in &mut blocks { b.sort_by_key(|b| (b.0, b.1 as u8)); b.dedup(); }
+        Some(crate::stream::Seek { data, blocks })
     }
 
     /// Our user has ended the link, and the partner has not said that it knows.

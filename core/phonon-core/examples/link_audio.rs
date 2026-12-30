@@ -67,7 +67,8 @@ fn frame_sound(f: &Frame) -> Vec<f64> {
 }
 
 fn frame_in(f: &Frame, way: Way, ultra: bool) -> Vec<f64> {
-    TxStream::frame(f.to_bytes(), way, &TxParams::new(if ultra { "ultra-room-fsk16" } else { "fsk16" }, None, None, None).unwrap()).unwrap().collect().unwrap().0
+    let p = TxParams::new(if ultra { "ultra-room-fsk16" } else { "fsk16" }, None, None, None).unwrap();
+    f.receipt().map_or_else(|| TxStream::frame(f.to_bytes(), way, &p), |r| TxStream::receipt(r, way, false, &p)).unwrap().collect().unwrap().0
 }
 
 fn burst(bytes: &[u8], s: &Step, session: u16, first: usize, packets: usize, round: usize) -> TxStream {
@@ -327,6 +328,7 @@ fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, 
             let t = now + 0.1;
             let side = &mut s[i];
             side.rx.set_link(side.st.linked_session());
+            side.rx.set_seek(side.st.seek());
             let ev = hear(&mut side.rx, &x);
             for e in &ev {
                 match e {

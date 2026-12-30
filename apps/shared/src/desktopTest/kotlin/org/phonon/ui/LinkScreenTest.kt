@@ -204,6 +204,33 @@ class LinkScreenTest : RxRig() {
         onNodeWithText("three").assertExists()
     }
 
+    /** Which tab listens: said on the Link tab; the other one's button asks first, and offers no Stop of what is not its own. */
+    @Test
+    fun whoListens() {
+        SettingsStore.update { it.copy(updateAsked = true, updateCheck = false, betaNoticeSeen = "test", language = "uk", linkName = "Оля") }
+        try {
+            RxModel.listening = true
+            shot("33_receive_listens") {
+                onNodeWithText(tr("Stop listening")).assertDoesNotExist()
+                onNodeWithText(tr("Wait for a call")).performScrollTo().performClick()
+                waitForIdle()
+                onNodeWithText(tr("The Receive tab is listening")).assertExists()
+            }
+            RxModel.keepAsItIs()
+            LinkModel.view = linked(false)
+            shot("34_link_listens", screen = Screen.Receive) {
+                onNodeWithText(tr("Listen")).performClick()
+                waitForIdle()
+                onNodeWithText(tr("There is a link now")).assertExists()
+                onNodeWithText(tr("Cancel")).performClick()
+                waitForIdle()
+                assertEquals(null to true, RxModel.switch to RxModel.listening)
+                onNodeWithText(tr("Listen")).performClick()
+                waitForIdle()
+            }
+        } finally { RxModel.keepAsItIs(); RxModel.listening = false }
+    }
+
     /** What the receiver hears: a card on the PC, a line and a sheet on the phone; a loud microphone in red; the waterfall
      *  is worked out only while it is seen. */
     @Test

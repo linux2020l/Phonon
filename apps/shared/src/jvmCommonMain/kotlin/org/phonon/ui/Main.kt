@@ -76,6 +76,7 @@ private fun Screens(about: String) {
         BetaNotice(about)                      // a 0.x version: what a beta means, once per version
         BadSettingsNotice()                    // settings.json could not be read: said once
         UpdateAsk(about)                       // the update check: asked once, then once a day
+        SwitchDialog()                         // both tabs want to listen: the user chooses
         when (screen) {
             Screen.Receive -> org.phonon.ui2.ReceiveScreen2(wide)
             Screen.Settings -> SettingsScreen(wide, about)
@@ -85,6 +86,24 @@ private fun Screens(about: String) {
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { org.phonon.ui2.RingingCard() }
     }
+}
+
+/** One microphone, one receiver: the other tab listens already (RxModel.take). What would be lost is said. */
+@Composable
+private fun SwitchDialog() {
+    val m = RxModel
+    val s = m.switch ?: return
+    val linked = LinkModel.active
+    val busy = m.status?.let { it.data != "off" && "data" !in it.pale } == true
+    androidx.compose.material3.AlertDialog(onDismissRequest = { m.keepAsItIs() },
+        title = { Text(tr(if (s.calls) "The Receive tab is listening" else if (linked) "There is a link now" else "The Link tab is waiting for a call")) },
+        text = { Text(listOfNotNull(
+            tr(if (busy) "Something is being received: the rest of it would be lost." else "").ifEmpty { null },
+            tr(if (s.calls) "Only one of the two can listen. Stop it and go on here?"
+               else if (linked) "Only one of the two can listen. End the link and listen here?"
+               else "Only one of the two can listen. Stop waiting and listen here? A call is heard here too.")).joinToString(" ")) },
+        confirmButton = { AppTextButton(onClick = { m.switchOver() }) { Text(tr(if (linked && !s.calls) "End the link" else "Switch")) } },
+        dismissButton = { AppTextButton(onClick = { m.keepAsItIs() }) { Text(tr("Cancel")) } })
 }
 
 /** Columns on a wide window, one scrolling column on a phone. */

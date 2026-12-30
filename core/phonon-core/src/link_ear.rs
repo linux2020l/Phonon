@@ -97,8 +97,8 @@ impl Ear {
         for e in events {
             // (a frame that is here is over, and what began within it was the frame itself: the ultrasonic robust QPSK's looks like the
             // start of an M-FSK block, and every reply to it came 5 s late)
-            if let StreamEvent::Rx(Event::Link { way, start, .. }) = e {
-                self.framed = *start as f64 / SR + way.block_s(st.kind() == KIND_ULTRA);
+            if let StreamEvent::Rx(Event::Link { end, .. }) = e {
+                self.framed = *end as f64 / SR;
                 st.quiet(now);
             }
             match e {
@@ -297,7 +297,7 @@ mod tests {
     use super::*;
     use crate::header::Layout;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use crate::link::{ladders, Config, Frame, Moves, State, Tell, KIND_AIR};
+    use crate::link::{ladders, Waits, Config, Frame, Moves, State, Tell, KIND_AIR};
     use crate::packet::{make_image_id, CODEC_FILE};
     use crate::stream::StreamReceiver;
     use crate::tx_stream::TxStream;
@@ -315,6 +315,7 @@ mod tests {
             let mut out = vec![];
             for c in [x, &[0.0; 96000]].concat().chunks(4800) {
                 self.rx.set_link(self.st.linked_session());
+                self.rx.set_seek(self.st.seek());
                 self.rx.feed(c);
                 while self.rx.has_jobs() {
                     while self.rx.running() { std::thread::sleep(std::time::Duration::from_millis(1)); }
@@ -325,6 +326,13 @@ mod tests {
                 out.extend(self.ear.hear(self.now, &ev, &memory, &mut self.st));
             }
             out
+        }
+
+        /// The frames a receiver that looks for this alone tells: each with its kind and its length.
+        fn tell(&mut self, seek: Option<crate::stream::Seek>, x: &[f64]) -> Vec<(Frame, Way, i64)> {
+            self.rx.set_seek(seek);
+            x.chunks(4800).for_each(|c| self.rx.feed(c));
+            self.rx.take_events().into_iter().filter_map(|e| match e { StreamEvent::Rx(Event::Link { frame, way, start, end, .. }) => Some((frame, way, end - start)), _ => None }).collect()
         }
 
         fn says(&mut self) -> Frame {
@@ -341,6 +349,7 @@ mod tests {
         let mut over = f64::INFINITY;
         for c in [x, &[0.0; 5 * 48000]].concat().chunks(4800) {
             h.rx.set_link(h.st.linked_session());
+            h.rx.set_seek(h.st.seek());
             h.rx.feed(c);
             while h.rx.has_jobs() {
                 while h.rx.running() { std::thread::sleep(std::time::Duration::from_millis(1)); }
@@ -365,7 +374,7 @@ mod tests {
         let told = |modem: &str, end_too: bool| {
             let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg.clone(), 1), now: 0.0 };
             let call = Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, last: true, from: "A".into(), to: "b".into() };
-            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: 0 })], &b.rx.memory.clone(), &mut b.st);
+            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: 0, end: 67200 })], &b.rx.memory.clone(), &mut b.st);
             b.st.answer(0.0);
             let at = b.st.due();
             b.st.tick(at);
@@ -385,6 +394,7 @@ mod tests {
             let x: Vec<f64> = x.iter().enumerate().map(|(i, v)| if gone.contains(&i) { 0.0 } else { *v }).collect();
             for c in [&x[..], &[0.0; 6 * 48000]].concat().chunks(4800) {
                 b.rx.set_link(b.st.linked_session());
+                b.rx.set_seek(b.st.seek());
                 b.rx.feed(c);
                 while b.rx.has_jobs() {
                     while b.rx.running() { std::thread::sleep(std::time::Duration::from_millis(1)); }
@@ -426,7 +436,7 @@ mod tests {
         let mut st = Station::new("Ivan", cfg, 1);
         let call = Frame::Call { session: 9, kind: KIND_AIR, pause: 0, closes: 1, last: true, from: "Olha".into(), to: String::new() };
         let mut now = 1.0;
-        let mut say = |now: f64, f: &Frame, st: &mut Station| ear.hear(now, &[StreamEvent::Rx(Event::Link { frame: f.clone(), way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: ((now - 1.4) * SR) as i64 })], &memory, st);
+        let mut say = |now: f64, f: &Frame, st: &mut Station| ear.hear(now, &[StreamEvent::Rx(Event::Link { frame: f.clone(), way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: ((now - 1.4) * SR) as i64, end: (now * SR) as i64 })], &memory, st);
         say(now, &call, &mut st);
         st.answer(now);
         now = st.due();
@@ -496,7 +506,7 @@ mod tests {
             let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, rings: true, margin_db: 2.0 };
             let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
             let call = Frame::Call { session: 5, kind, pause: 0, closes: 1, last: true, from: "A".into(), to: "b".into() };
-            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Fsk, snr_db: Some(9.0), turns: None, start: 0 })], &b.rx.memory.clone(), &mut b.st);
+            b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Fsk, snr_db: Some(9.0), turns: None, start: 0, end: 67200 })], &b.rx.memory.clone(), &mut b.st);
             b.st.answer(0.0);
             b.says();
             b.hear(&[0.0; 48000]);
@@ -549,7 +559,7 @@ mod tests {
         let s = l[KIND_AIR as usize][4].clone();
         let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, rings: true, margin_db: 2.0 };
         let (mut ear, memory, mut st) = (Ear::default(), Locked::new(RxMemory::default()), Station::new("B", cfg, 1));
-        let link = |frame: Frame, at: f64| StreamEvent::Rx(Event::Link { frame, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: (at * SR) as i64 });
+        let link = |frame: Frame, at: f64| StreamEvent::Rx(Event::Link { frame, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: (at * SR) as i64, end: ((at + 1.4) * SR) as i64 });
         ear.hear(2.0, &[link(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, last: true, from: "A".into(), to: "b".into() }, 0.6)], &memory, &mut st);
         st.answer(2.0);
         let t = st.due();
@@ -668,7 +678,6 @@ mod tests {
             b.hear(&TxStream::frame(Frame::Ask { session: 5, id: 9, silent: 0 }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
             b.says();
             let object = crate::filedata::wrap(&[step as u8 + 1; 60], "a.bin", false, false, false);
-            let id = make_image_id(&[&object[..]]);
             let burst = |link: Option<u16>| {
                 let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
                 (p.end_sound, p.link) = (false, link);
@@ -686,7 +695,8 @@ mod tests {
                 let (x, mut says) = (burst(link), vec![]);
                 talk(&mut b, &x, &mut says);
                 assert!(says.is_empty() && b.ear.hears().is_none(), "{} of {link:?}: {says:?}", s.modem);
-                assert_eq!(b.ear.latest, link.is_none().then_some((id, false)), "{}: a stranger's is received, another link's is not", s.modem);
+                // (a stranger's was received beside the talk until DECISIONS J28: the receiver looks for the partner alone)
+                assert_eq!(b.ear.latest, None, "{}: neither a stranger's nor another link's is received", s.modem);
                 // (an M-FSK block of 17 s takes long to look for)
                 assert!(step == 0 || headers(&x, None).is_empty() == link.is_some(), "{}", s.modem);
             }
@@ -734,5 +744,104 @@ mod tests {
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));
         assert_eq!(b.hear(&burst(24, 8, 2)), []);
         assert!(matches!(b.says(), Frame::Receipt { missing: 0, .. }));
+    }
+
+    /// A station's receiver looks for its session's sound alone (DECISIONS J28): another's transmission does not open, its own band's
+    /// frames come as ever, the other band's do not; and what slept hears again, at the right time.
+    #[test]
+    fn a_link_looks_for_its_own_sound() {
+        let cfg = Config { ladders: ladders(), ways: crate::link::ways(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 30.0, extra: 0.1, rings: true, margin_db: 2.0 };
+        let st_cfg = cfg.clone();
+        let mut st = Station::new("B", cfg, 1);
+        assert_eq!(st.seek(), None, "no link: everything");
+        let frame = |modem: &str, way: Way| {
+            let p = TxParams::new(modem, Some("ldpc12"), Some(1), None).unwrap();
+            let r = Frame::Ask { session: 7, id: 9, silent: 3 }.to_bytes();
+            let mut x = crate::tx_stream::TxStream::frame(r, way, &p).unwrap().collect().unwrap().0;
+            x.extend(vec![0.0; 192_000]);
+            x
+        };
+        let plain = {
+            let p = TxParams::new("air-qpsk", Some("ldpc12"), Some(4), None).unwrap();
+            let object = vec![5u8; 600];
+            let l = crate::header::Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+            let mut x = crate::tx_stream::TxStream::new(&[&object], &l, crate::packet::CODEC_FILE, &p, 0, 0.0).unwrap().collect().unwrap().0;
+            x.extend(vec![0.0; 192_000]);
+            x
+        };
+        let mut rng = crate::channel::Rng::new(5);
+        let mut rx = StreamReceiver::new(true, true, None);
+        let mut fed = 0i64;
+        // (the starts of the frames told, by kind; the headers read; seconds of work for one of sound)
+        let mut hear = |rx: &mut StreamReceiver, seek: Option<crate::stream::Seek>, x: &[f64]| {
+            rx.set_seek(seek);
+            let t = std::time::Instant::now();
+            let (mut frames, mut headers) = (vec![], 0);
+            for c in x.chunks(4800) {
+                let c: Vec<f64> = c.iter().map(|v| v + 1e-3 * rng.normal()).collect();
+                rx.feed(&c);
+                for e in rx.events.drain(..) {
+                    match e {
+                        StreamEvent::Rx(Event::Link { way, start, .. }) => frames.push((way, start - fed)),
+                        StreamEvent::Rx(Event::Preamble { header: Some(_), .. }) => headers += 1,
+                        _ => {}
+                    }
+                }
+            }
+            fed += x.len() as i64;
+            (frames, headers, t.elapsed().as_secs_f64() * 48000.0 / x.len() as f64)
+        };
+        let (air, ultra) = (("air-qpsk", KIND_AIR), ("ultra-room-qpsk", KIND_ULTRA));
+        // everything, then each band's own twice: the second time its detectors have slept
+        for (modem, kind) in [("", 9), air, ultra, air, ultra, ("", 9)] {
+            let seek = (kind != 9).then(|| { st.state = State::Linked; st.kind = kind; st.seek().unwrap() });
+            for (m, k) in [air, ultra] {
+                for way in [Way::Qpsk, Way::Hop16, Way::Hop64] {
+                    let (frames, _, work) = hear(&mut rx, seek.clone(), &frame(m, way));
+                    println!("looks for {modem:16} sent {m:16} {way:?}: {frames:?}, work {work:.3}");
+                    if kind == 9 || k == kind {
+                        assert_eq!(frames.len(), 1);
+                        assert!(frames[0].0 == way && (0..96_000).contains(&frames[0].1), "{frames:?}");
+                    } else {
+                        assert_eq!(frames, []);
+                    }
+                }
+            }
+            let headers = hear(&mut rx, seek, &plain).1;
+            assert_eq!(headers > 0, kind == 9, "a transmission of nobody we are linked with");
+        }
+        // the receipt "all of it is here", in half the time: by a station that is linked, and nobody else
+        let r = Frame::Receipt { session: 0x1234, id: 0x5678, missing: 0, symbol: 0, step: 5, moves: Moves::Slowly, want: true, last: false, more: false, map: crate::link::NO_MAP };
+        for (modem, kind) in [air, ultra] {
+            for (way, four, seconds) in [(Way::Qpsk, false, 0.9), (Way::Qpsk, true, 0.72), (Way::Hop16, false, 1.152), (Way::Hop64, false, 2.752)] {
+                for linked in [true, false] {
+                    (st.state, st.kind) = (if linked { State::Linked } else { State::Calling }, kind);
+                    let p = TxParams::new(modem, Some("ldpc12"), Some(1), None).unwrap();
+                    let mut x = TxStream::receipt(r.receipt().unwrap(), way, four, &p).unwrap().collect().unwrap().0;
+                    x.extend(vec![0.0; 192_000]);
+                    let heard: Vec<_> = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", st_cfg.clone(), 1), now: 0.0 }.tell(st.seek(), &x);
+                    let want = if linked { vec![(r.clone(), way, (seconds * 48000.0f64).round() as i64)] } else { vec![] };
+                    assert_eq!(heard, want, "{modem} {way:?} linked {linked}");
+                }
+            }
+        }
+        // while it calls: frames, no data; while it rings: everything
+        st.state = State::Calling;
+        assert!(st.seek().is_some_and(|s| s.data.is_none() && s.blocks[1].len() == 3 && s.blocks[0].is_empty()));
+        st.state = State::Ringing;
+        assert_eq!(st.seek(), None);
+        // who only waits for a call hears calls, in every band or in the chosen one, and no transmission
+        for (waits, by_air, by_ultra) in [(Waits::Calls, 1, 1), (Waits::CallsBy(KIND_AIR), 1, 0), (Waits::CallsBy(KIND_ULTRA), 0, 1)] {
+            for state in [State::Idle, State::Ringing] {
+                (st.state, st.waits) = (state, waits);
+                let mut rx = StreamReceiver::new(true, true, None);
+                for (modem, n) in [(air.0, by_air), (ultra.0, by_ultra)] {
+                    assert_eq!(hear(&mut rx, st.seek(), &frame(modem, Way::Qpsk)).0.len(), n, "{waits:?} {modem}");
+                }
+                assert_eq!(hear(&mut rx, st.seek(), &plain).1, 0, "{waits:?}");
+            }
+        }
+        let radio = |w| { let mut s = Station::new("B", st_cfg.clone(), 1); s.waits = w; s.seek().unwrap() }.blocks[0].contains(&Way::Fsk.block(false));
+        assert_eq!((radio(Waits::Calls), radio(Waits::CallsBy(crate::link::KIND_RADIO)), radio(Waits::CallsBy(KIND_AIR))), (true, true, false));
     }
 }

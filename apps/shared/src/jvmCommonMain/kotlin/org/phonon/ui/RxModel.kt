@@ -367,10 +367,43 @@ object RxModel {
     private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val BATCH_MS = 50L
 
-    fun listen(answer: (Boolean) -> Unit = {}) {
+    /** This listening is the Link tab's, "Wait for a call": the receiver looks for calls alone (LinkModel.open). */
+    var forCalls by mutableStateOf(false)
+        private set
+
+    /** The Link tab listens: it waits, or there is a link (also one that began while Receive listened: our user has answered). */
+    val byLink: Boolean get() = listening && (forCalls || LinkModel.active)
+
+    /** Listening goes from one tab to the other: asked of the user first (SwitchDialog). */
+    class Switch(val calls: Boolean, val go: () -> Unit)
+    var switch by mutableStateOf<Switch?>(null)
+        private set
+    @Volatile private var next: (() -> Unit)? = null
+    /** The other tab is to listen as soon as this link's last word is said. */
+    internal val leaves: Boolean get() = next != null
+
+    /** The other tab listens now ([calls]: the Link tab wants to). */
+    fun held(calls: Boolean): Boolean = listening && byLink != calls
+
+    /** [go] once this tab may listen: at once, or when the user has let the other one stop. One microphone, one receiver. */
+    fun take(calls: Boolean, go: () -> Unit) { if (held(calls)) switch = Switch(calls, go) else go() }
+
+    fun keepAsItIs() { switch = null }
+
+    fun switchOver() {
+        val s = switch ?: return
+        switch = null
+        if (!listening) return s.go()
+        next = s.go                            // (when the last of the sound is decoded: the decoder thread's end)
+        // (the partner of a link is told; the listening ends after that, LinkModel.turn)
+        if (LinkModel.active) LinkModel.end() else stop()
+    }
+
+    /** [calls]: only to be called (the Link tab). */
+    fun listen(calls: Boolean = false, answer: (Boolean) -> Unit = {}) {
         if (listening) return
         UiHooks.requestMic { ok ->
-            if (ok) start() else post { statusLine = noMicrophone() }
+            if (ok) { forCalls = calls; start() } else post { statusLine = noMicrophone() }
             post { answer(ok) }
         }
     }
@@ -551,6 +584,7 @@ object RxModel {
                 tooLoud = false
                 frameDb = null
                 UiHooks.listeningChanged(false)
+                next?.let { next = null; it() }
             }
         }
         val src = AudioDevices.sources().let { s -> s.firstOrNull { it.first == st.micSource } ?: s.first() }.first

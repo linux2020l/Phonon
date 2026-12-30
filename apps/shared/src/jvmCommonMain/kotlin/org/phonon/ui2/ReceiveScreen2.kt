@@ -122,10 +122,10 @@ private fun Buttons() {
     val m = RxModel
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         StatusText()
-        if (m.listening) Btn2(if (m.stopping) tr("Stopping…") else tr("Stop listening"), { m.stop() }, Modifier.fillMaxWidth(),
+        if (m.listening && !m.byLink) Btn2(if (m.stopping) tr("Stopping…") else tr("Stop listening"), { m.stop() }, Modifier.fillMaxWidth(),
             BtnKind.Stop, Ico.Stop, xl = true, enabled = !m.stopping)
         else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn2(tr("Listen"), { m.listen() }, Modifier.weight(1f), BtnKind.Primary, Ico.Mic, xl = true)
+            Btn2(tr("Listen"), { m.take(calls = false) { m.listen() } }, Modifier.weight(1f), BtnKind.Primary, Ico.Mic, xl = true)
             Btn2(tr("Open WAV…"), { m.openRecording() }, kind = BtnKind.Ghost, icon = Ico.File, xl = true)
         }
     }

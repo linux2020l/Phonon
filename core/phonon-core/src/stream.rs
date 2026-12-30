@@ -326,7 +326,23 @@ fn look_from(a: i64, b: i64, looked: i64, looked_to: i64, keep: i64) -> i64 {
     if looked.max(2 * b - LOOK_AGAIN * keep) + b - a > 2 * b { a.max(looked_to) } else { a }
 }
 
+/// What a receiver that knows the sender looks for: a two-way link's station knows its band, its frames and its steps. The rest takes no
+/// work, starts nothing by chance, and nobody else's transmission holds the receiver while the partner speaks (DECISIONS J28).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seek {
+    /// the band where transmissions with a preamble too are looked for (the OFDM modems; true: the ultrasonic one), of the link of
+    /// [`StreamReceiver::set_link`] alone; None: in no band
+    pub data: Option<bool>,
+    /// the M-FSK and slow OFDM blocks, (sf, block), in the audible band and in the ultrasonic one
+    pub blocks: [Vec<(u32, crate::mfsk::Block)>; 2],
+}
+
 struct BandReceiver {
+    /// only the link's own transmissions are received; and none is looked for ([`Seek`])
+    own: bool,
+    sleeps: bool,
+    /// the header read last was somebody else's
+    foreign: bool,
     /// the two-way link whose headers are read too (header::decode_soft)
     link: Option<u16>,
     analog: Option<AnalogSession>,
@@ -376,7 +392,7 @@ impl BandReceiver {
         let front = if ultra { FrontEnd::Down(Box::new(Downconverter::new())) }
                     else { FrontEnd::Dewarp(Box::new(Dewarper::new(AIR_PILOT_HZ))) };
         BandReceiver {
-            link: None, analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
+            own: false, sleeps: false, foreign: false, link: None, analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
             at_end: false, done_image: None, done_last: None, session: None, newer: None, post: None, closing: None, floor: 0, looked: 0, looked_to: 0, live_channel: None,
         }
@@ -618,7 +634,8 @@ impl BandReceiver {
         let mut nv = vec![];
         let (h, timing) = receiver::read_header(&self.buf.data, &local, self.ultra, self.link, &mut nv);
         self.newer = receiver::newer_version(h.as_ref(), &nv);
-        (h, timing)
+        self.foreign = self.own && h.as_ref().is_some_and(|h| h.link.is_none() || h.link != self.link);
+        (h.filter(|_| !self.foreign), timing)
     }
 
     /// A weak preamble whose header (nor a newer one) did not decode: as if never found.
@@ -637,12 +654,13 @@ impl BandReceiver {
             return false;
         }
         self.last_search_end = end;
-        for s in self.search(self.searched_to, end - self.pre_len + 1) {
+        for s in if self.sleeps { vec![] } else { self.search(self.searched_to, end - self.pre_len + 1) } {
             if !self.header_ready(&s) {
                 self.searched_to = s.start; // look at it again with more audio
                 return false;
             }
             let (h, timing) = self.read_header(&s);
+            let foreign = self.foreign;
             self.searched_to = s.start + if s.short { receiver::mark_samples() } else { self.pre_len };
             let again = match &h {
                 Some(h) => self.unwarp(&s, h, sh),
@@ -651,7 +669,7 @@ impl BandReceiver {
             if again {
                 return true; // (the same preamble is found once more, in the band made again)
             }
-            if self.unconfirmed(&s, &h) {
+            if foreign || self.unconfirmed(&s, &h) {
                 continue;
             }
             Self::emit(sh, self.preamble_event(&s, &h));
@@ -1656,6 +1674,9 @@ fn report(d: Done, sh: &mut Shared, results: &mut Vec<Done>) {
 /// Listens on both bands (stream.StreamReceiver): feed / flush, the events and the
 /// "done" results of either band in order.
 pub struct StreamReceiver {
+    /// what is looked for, and what it is to become once nothing is being received ([`Self::set_seek`])
+    seek: Option<Seek>,
+    seek_next: Option<Seek>,
     pub memory: Locked<RxMemory>,
     pub listening: bool,
     bands: Vec<BandReceiver>,
@@ -1688,7 +1709,7 @@ impl StreamReceiver {
         let journal = vec![vec![]; bands.len()];
         // in memory, as f32: lossless for 16 / 24-bit and float audio
         let store = AudioStore::in_memory(SampleFormat::F32);
-        StreamReceiver { memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
+        StreamReceiver { seek: None, seek_next: None, memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
                          journal, wait: false, mfsk: Default::default(),
                          mfsk_ultra: ultra.then(|| crate::stream_mfsk::MfskListener::new(true)) }
     }
@@ -1699,6 +1720,23 @@ impl StreamReceiver {
         self.bands.iter_mut().for_each(|b| b.link = link);
         self.mfsk.set_link(link);
         if let Some(u) = &mut self.mfsk_ultra { u.set_link(link); }
+    }
+
+    /// Look for this alone; None: for everything, as a receiver that knows nothing of the sender must. It takes effect as soon as no
+    /// transmission is open.
+    pub fn set_seek(&mut self, seek: Option<Seek>) {
+        self.seek_next = seek;
+    }
+
+    fn take_seek(&mut self) {
+        if self.seek == self.seek_next || self.receiving() { return; }
+        self.seek = self.seek_next.clone();
+        let of = |ultra: bool| self.seek.as_ref().map(|s| &s.blocks[ultra as usize][..]);
+        self.mfsk.seek(of(false));
+        if let Some(u) = &mut self.mfsk_ultra { u.seek(of(true)); }
+        for b in &mut self.bands {
+            (b.own, b.sleeps) = self.seek.as_ref().map_or((false, false), |s| (true, s.data != Some(b.ultra)));
+        }
     }
 
     /// Keep the raw audio in this store (the app's files, in the microphone's format)
@@ -1748,6 +1786,7 @@ impl StreamReceiver {
     }
 
     fn feed_as(&mut self, x: &[f64], block: bool) {
+        self.take_seek();
         self.store.append(x);
         let mem = self.memory.clone();
         let mut baseband = Vec::new();
