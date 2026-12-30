@@ -207,7 +207,11 @@ fun main() {
             updateUrl = null
             if (url != null) runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
                 .onFailure { org.phonon.app.AppLog.error("open the release page", it) }
-            else toFront()
+            else {
+                val talk = Notices.unseen.firstOrNull()?.talk.orEmpty()
+                toFront()
+                if (talk.isNotEmpty()) Notices.open(talk)
+            }
         }
         Tray(icon = painterResource("phonon.png"), state = tray, tooltip = "Phonon", onAction = ::trayAction,
             menu = {
@@ -220,7 +224,8 @@ fun main() {
             UiHooks.receivedChanged = {
                 Notices.unseen.firstOrNull()?.let { g ->
                     updateUrl = null           // the newest notification is this one now
-                    tray.sendNotification(Notification(tr(g.kind) + (if (g.ok) "" else " (" + tr("partial") + ")"), g.name, Notification.Type.Info))
+                    if (g.talk.isNotEmpty()) tray.sendNotification(Notification(g.talk, Notices.inChat(g), Notification.Type.Info))
+                    else tray.sendNotification(Notification(tr(g.kind) + (if (g.ok) "" else " (" + tr("partial") + ")"), g.name, Notification.Type.Info))
                 }
             }
             // a newer version (UpdateCheck): its notification, the click opens its page

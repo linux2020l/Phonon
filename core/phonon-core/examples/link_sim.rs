@@ -7,6 +7,7 @@
 //!   cargo run --release -p phonon-core --example link_sim -- kinds            frames of two kinds against M-FSK's alone
 //!   cargo run --release -p phonon-core --example link_sim -- hand             a phone that a hand moves: the steps for that, against none
 //!   cargo run --release -p phonon-core --example link_sim -- room [N [BYTES [still|noises|held|swung [SEED]]]]  the app's link in a room
+//!   cargo run --release -p phonon-core --example link_sim -- silence [N]      words after minutes of silence
 //!   cargo run --release -p phonon-core --example link_sim -- oneway           against one-way transmissions
 //!   cargo run --release -p phonon-core --example link_sim -- talk SNR FADE_DB BYTES   the channel and settings of `link_audio session`
 //!
@@ -311,7 +312,8 @@ impl World {
                     if fresh { *next = 0; }
                     let first = *next;
                     *next += packets;
-                    if packets != s.whole(packets) { self.out.fault = Some(format!("{packets} packets do not fill blocks")); }
+                    // (the link's words have shorter blocks of their own)
+                    if packets != s.whole(packets) && !(s.modem == "air-qpsk" && phonon_core::tx::LINK_WORDS.contains(&packets)) { self.out.fault = Some(format!("{packets} packets do not fill blocks")); }
                     (What::Data { id, first, packets, step: step as usize }, s.seconds(packets))
                 }
             };
@@ -519,6 +521,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                 Tell::Linked(_) => if w.out.linked_at == 0.0 { w.out.linked_at = now; },
                 Tell::NoAnswer => w.out.no_answer = true,
                 Tell::Lost => w.out.lost += 1,
+                // (it stays in the queue: a user who sends it again)
+                Tell::Unsent(_) => {}
                 Tell::Delivered(n) => {
                     if !w.whole.contains(n) { w.out.fault = Some(format!("{who} was told object {n} arrived, it did not")); }
                     w.out.delivered[who] += 1;
@@ -713,6 +717,28 @@ fn room(n: usize, bytes: usize, only: &str, one: Option<usize>) {
     }
 }
 
+/// Words after minutes of silence, when the channel is not what it was: seconds from the tap to our user's "delivered".
+fn silence(n: usize) {
+    println!("words 200 s and 500 s after a file, the SNR wandering meanwhile: delivered, seconds (median / 90 % / mean), transmissions");
+    let cfg = Config { ways: link::ways()[..2].to_vec(), ladders: link::ladders()[..2].to_vec(), ..config(vec![], 0.5, 45.0) };
+    for bytes in [60, 300] {
+        for (name, fade_db, motion) in [("as it was", 1.5, 0.0), ("changed", 6.0, 0.0), ("held a third", 1.5, 0.33)] {
+            for snr in [5.0, 10.0, 16.0, 25.0] {
+                let path = Path { snr: [snr; 2], fade_db, fade_s: 100.0, motion, hand: true, turn_b: 0.5, frames_to: 12.5, ..STILL };
+                let v = on_all_cores(n, |i| {
+                    let at = if i % 2 == 0 { 200.0 } else { 500.0 } + 60.0;
+                    // (the third tap: words, by its number)
+                    let o = session(&cfg, path, &[(0.0, 0, Tap::Call), (12.0, 0, Tap::Send(6000)), (at, 0, Tap::Send(bytes))], Some(2.5), 51_000 + i as u64, false);
+                    (o.delivered[0] == 2, o.delivered_at[0] - at, o.transmissions, o.fault.clone())
+                });
+                let ok: Vec<f64> = v.iter().filter(|v| v.0).map(|v| v.1).collect();
+                println!("  {bytes:3} B  {name:13} {snr:3.0} dB  {:5.1} %  {:5.1} / {:5.1} / {:5.1} s  {:5.2}{}", 100.0 * ok.len() as f64 / n as f64, part(&ok, 0.5), part(&ok, 0.9),
+                         ok.iter().sum::<f64>() / ok.len().max(1) as f64, v.iter().map(|v| v.2).sum::<usize>() as f64 / n as f64, v.iter().enumerate().find_map(|(i, v)| v.3.as_ref().map(|f| format!("  FAULT in {i}: {f}"))).unwrap_or_default());
+            }
+        }
+    }
+}
+
 /// A phone that a hand moves: the ladder with its steps for that against the one without.
 fn hand(n: usize, one: Option<usize>) {
     println!("20 kB from A to B through the air: delivered, seconds from the link (median / 90 %), links lost, transmissions");
@@ -822,6 +848,7 @@ fn main() {
     match a.first().map(|s| s.as_str()) {
         Some("facts") => facts(),
         Some("stress") => stress(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(100_000), a.get(2).and_then(|n| n.parse().ok()).unwrap_or(0)),
+        Some("silence") => silence(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000)),
         Some("texts") => texts(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(20_000), a.get(2).and_then(|n| n.parse().ok())),
         Some("burst") => burst(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
         Some("kinds") => kinds(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000)),

@@ -1066,9 +1066,10 @@ object RxModel {
                     // (no file name: a name can be personal; the modem line is technical)
                     org.phonon.app.AppLog.event("received: $what, ${if (ok) "complete" else "${e.complete} of $n parts"}; ${e.text}")
                     result = RxResult(title, ok, lines, if (unsaved != null) notSaved(why) else "")
-                    if (ok || e.complete > 0) Notices.received(Notices.Got(what,
+                    // (the link's: LinkModel says it, with whom and the words)
+                    if (talk == null && (ok || e.complete > 0)) Notices.received(Notices.Got(what,
                         saveName ?: status?.progress?.substringBefore(" — ")?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }, ok,
-                        saveName?.let { File(talk ?: receivedDir, it).path }))
+                        saveName?.let { File(receivedDir, it).path }))
                     val name = status?.progress?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }
                     caption = if (ok) name else "$name · ${if (e.damaged) "damaged" else "partial"}, kept for the next transmission"

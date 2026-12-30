@@ -50,10 +50,10 @@ pub const FRAME_FORMAT: u8 = 1;
 /// v0.7.0 (the author), the first release with the link; the experimental builds before it had 0-7. 2: the contents' packets
 /// are of version 5 (PROTOCOL 9), which 0.7.0 does not read. 3: room-qpsk-x7 has symbols half as long, and room-fsk16 is a third kind of frame.
 /// 4: a receipt says how the channel moves ([`Moves`]), and the air's ladder has steps for a phone that moves.
-pub const LINK_VERSION: u8 = 4;
+pub const LINK_VERSION: u8 = 5;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 5;
+pub const LINK_REVISION: u8 = 0;
 
 /// "LINK-4.0", beside TX and RX.
 pub fn version() -> String {
@@ -73,7 +73,7 @@ const CALL_LONGER_S: f64 = 1.5;
 const CALL_TURN_S: f64 = 6.0;
 /// Unanswered asks before the link is lost, at the least: it also takes longer than the partner's longest burst (two
 /// bursts at once: the shorter one's sender asks a partner that is still sending and deaf).
-pub const TRIES: u32 = 8;
+pub const TRIES: u32 = 6;
 /// Receipts one after another that bring nothing new, before the link is lost (frames pass, data do not).
 pub const STALLS: u32 = 6;
 /// Bursts in a row that may bring nothing new without being a failure of their step.
@@ -107,6 +107,10 @@ const CHECK_GAP_S: f64 = 60.0;
 pub const CHECK_ID: u16 = 0;
 /// By radio nothing goes out without a hand on the PTT, or unattended: there the link closes by itself after this long, silently.
 pub const CLOSE_S: f64 = 900.0;
+/// ... and what its users can choose instead, by the code on air (the call, the answer): the shorter of the two stations' holds. Infinite: never; by
+/// radio, where nothing asks whether the partner is there, an hour then.
+pub const CLOSES_S: [f64; 5] = [300.0, 900.0, 1800.0, 3600.0, f64::INFINITY];
+pub const CLOSES_USUAL: u8 = 1;
 /// ... and this much before that a new object begins with a new call: the two sides close at slightly different times, and an
 /// object begun in between went to a partner that was gone.
 const CLOSING_S: f64 = 60.0;
@@ -173,10 +177,11 @@ pub const NOTHING: u16 = u16::MAX;
 pub enum Frame {
     /// `to` empty: anybody; `kind`: the ladder ([`Config::ladders`]) of the whole session, 0-15; `pause`: how long the
     /// sender takes before it transmits (PAUSES_S): a hand on the PTT, a VOX tone. Both then keep the longer of the two
-    Call { session: u16, kind: u8, pause: u8, from: String, to: String },
+    /// `closes`: by [`CLOSES_S`]
+    Call { session: u16, kind: u8, pause: u8, closes: u8, from: String, to: String },
     /// to a call, and the caller's confirmation of it. `step`: the ladder's step the partner may send at, by how it
     /// was heard; `from`: who answers (a call may be to anybody)
-    Answer { session: u16, step: u8, pause: u8, want: bool, from: String },
+    Answer { session: u16, step: u8, pause: u8, closes: u8, want: bool, from: String },
     /// "what do you have of my object?" (the receipt did not come, or it was begun in an earlier session). `silent`: the
     /// asker has heard nothing of the partner for so many seconds (255: or more), by which the partner knows whether it was
     /// its receipt that was lost, or the data
@@ -345,6 +350,15 @@ pub enum Mark {
     Delete = 3,
     /// the rest of that object will not come: its sender's user has stopped it (no words)
     Cancel = 4,
+    /// (5 stands between messages)
+    /// that object of the writer's comes later than the words after it: its place among them is here. "p1920x1080", "f"
+    Soon = 6,
+    /// the whole talk before this is taken away (no words, no object)
+    Clear = 7,
+    /// a question to the station, not to its user: "signal"
+    Ask = 8,
+    /// ... and its answer: [`Station::report`]
+    Tell = 14,
 }
 pub const MARK_LETTERS: usize = 4;
 
@@ -358,7 +372,7 @@ pub fn marked(mark: Mark, re: u16, own: bool, words: &str) -> String {
 /// ... and back: the mark, the object, is it the writer's own; the words. None: a text without one.
 pub fn unmark(text: &str) -> (Option<(Mark, u16, bool)>, &str) {
     let b = text.as_bytes();
-    let mark = match b.first() { Some(1) => Mark::Reply, Some(2) => Mark::Edit, Some(3) => Mark::Delete, Some(4) => Mark::Cancel, _ => return (None, text) };
+    let mark = match b.first() { Some(1) => Mark::Reply, Some(2) => Mark::Edit, Some(3) => Mark::Delete, Some(4) => Mark::Cancel, Some(6) => Mark::Soon, Some(7) => Mark::Clear, Some(8) => Mark::Ask, Some(14) => Mark::Tell, _ => return (None, text) };
     if b.len() < MARK_LETTERS || !b[1..MARK_LETTERS].iter().all(|c| (b'0'..b'0' + 64).contains(c)) { return (None, text); }
     let v = b[1..MARK_LETTERS].iter().fold(0u32, |v, c| v << 6 | (c - b'0') as u32);
     (Some((mark, v as u16, v >> 17 == 1)), &text[MARK_LETTERS..])
@@ -479,17 +493,17 @@ impl Frame {
     /// record's.
     pub fn to_bytes(&self) -> [u8; FRAME_BYTES] {
         let (kind, want, rest) = match self {
-            Frame::Call { kind, pause, from, to, .. } => {
-                let mut b = vec![pause << 4 | kind & 15];
+            Frame::Call { kind, pause, closes, from, to, .. } => {
+                let mut b = vec![(kind & 3) + 4 * (*closes).min(CLOSES_S.len() as u8 - 1) + 20 * (*pause).min(PAUSES_S.len() as u8 - 1)];
                 b.extend(name_bytes(from));
                 b.resize(1 + NAME_MAX, 0);
                 b.extend(name_bytes(to));
                 (0, false, b)
             }
-            Frame::Answer { step, pause, want, from, .. } => {
+            Frame::Answer { step, pause, closes, want, from, .. } => {
                 let mut b = [vec![pause << 4 | step & 15], name_bytes(from)].concat();
                 b.resize(1 + NAME_MAX, 0);
-                b.push(LINK_VERSION);
+                b.extend([LINK_VERSION, *closes]);
                 (1, *want, b)
             }
             Frame::Ask { id, silent, .. } => (2, false, [&id.to_be_bytes()[..], &[*silent]].concat()),
@@ -526,8 +540,8 @@ impl Frame {
         Some(match r[0] >> 3 & 7 {
             0 if r[0] & 7 != LINK_VERSION => Frame::Other { session, version: r[0] & 7, call: true, from: name(4), to: name(4 + NAME_MAX) },
             1 if r[13] != LINK_VERSION => Frame::Other { session, version: r[13], call: false, from: name(4), to: String::new() },
-            0 => Frame::Call { session, kind: r[3] & 15, pause: r[3] >> 4, from: name(4), to: name(4 + NAME_MAX) },
-            1 => Frame::Answer { session, step: r[3] & 15, pause: r[3] >> 4, want, from: name(4) },
+            0 => Frame::Call { session, kind: r[3] & 3, pause: r[3] / 20, closes: r[3] / 4 % 5, from: name(4), to: name(4 + NAME_MAX) },
+            1 => Frame::Answer { session, step: r[3] & 15, pause: r[3] >> 4, closes: r[14].min(CLOSES_S.len() as u8 - 1), want, from: name(4) },
             2 => Frame::Ask { session, id: two(3), silent: r[5] },
             3 => Frame::Receipt { session, id: two(3), missing: two(5), symbol: r[7], step: r[8] & 15, moves: Moves::of(r[8] >> 4), want, last: r[0] >> 1 & 1 == 1, more: r[0] & 1 == 1, map: r[9..9 + MAP_BYTES].try_into().expect("13 bytes") },
             4 => Frame::Bye { session },
@@ -619,7 +633,7 @@ impl Step {
 /// link_audio levels).
 pub fn ladders() -> Vec<Vec<Step>> {
     let of = |l: &[Row], moves| l.iter().map(|&(m, db, level, band_db, best_db)| Step { band_db, best_db, moves, ..Step::of(m, "ldpc12", db, level) }).collect::<Vec<_>>();
-    vec![of(&RADIO, false), [of(&AIR, false), of(&AIR_MOVES, true)].concat(), of(&ULTRA, false)]
+    vec![of(&RADIO, false), [of(&AIR, false), of(&AIR_MOVES, true), of(&AIR_DENSE, false)].concat(), of(&ULTRA, false)]
 }
 
 /// The steps of a ladder to choose among, by their numbers, the slowest first: for a phone that moves its own two over the two at
@@ -646,8 +660,8 @@ pub fn late_s(kind: u8) -> f64 {
     if kind == KIND_ULTRA { ULTRA_LATE_S } else { 0.0 }
 }
 type Row = (&'static str, f64, f64, f64, f64);
-const RADIO: [Row; 6] = [("fsk16", -6.6, 0.0, 0.0, f64::INFINITY), ("narrow-bpsk", -2.4, -2.9, 0.0, 12.3), ("narrow-qpsk", 0.6, -2.9, 0.0, 12.6), ("narrow-16qam", 5.4, -5.3, 0.0, 21.7),
-                         ("narrow-64qam", 10.3, -5.4, 0.0, 21.8), ("narrow-256qam", 14.6, -6.2, 0.0, 25.6)];
+const RADIO: [Row; 7] = [("fsk16", -6.6, 0.0, 0.0, f64::INFINITY), ("narrow-bpsk", -2.4, -2.9, 0.0, 12.3), ("narrow-qpsk", 0.6, -2.9, 0.0, 12.6), ("narrow-16qam", 5.4, -5.3, 0.0, 21.7),
+                         ("narrow-64qam", 10.3, -5.4, 0.0, 21.8), ("narrow-256qam", 14.6, -6.2, 0.0, 25.6), ("narrow-1024qam", 22.5, -7.5, 0.0, 40.0)];
 const AIR: [Row; 8] = [("room-fsk64", -12.0, 0.0, 0.0, f64::INFINITY), ("room-qpsk-x3", -1.0, -3.0, 0.8, 10.65), ("room-bpsk", 2.5, -2.8, 4.4, 10.8), ("room-qpsk", 5.8, -2.9, 4.4, 10.8), ("air-qpsk", 10.7, -2.2, 9.0, 13.3),
                        ("air-16qam", 15.4, -4.2, 10.4, 19.6), ("air-64qam", 19.8, -5.0, 10.6, 23.2), ("air-256qam", 24.3, -5.8, 9.1, 27.5)];
 /// ... and over the first two of these for a phone that moves (DECISIONS J15): the other modems' symbols are too long for it.
@@ -661,6 +675,8 @@ const TURNS_MOVE: f64 = 1.4;
 const TURNS_FAST: f64 = 4.0;
 /// What was heard last says whether it moves: two of three; and that it does no more: all three.
 const TURNS: usize = 3;
+/// ... and the densest, after those two so that the steps kept their numbers (LINK-5.0, the author, 2026-12-30: "256 and 1024 for the link").
+const AIR_DENSE: [Row; 1] = [("air-1024qam", 28.0, -7.1, 8.8, 38.8)];
 /// Measured the same way (the frames: ultra-qpsk-x7 is heard from -8 dB, at a walk of 1 m/s and in echoes; ultra-room-fsk64 from -12, in
 /// echoes, up to 0.3 m/s). The ultra-room modems, for the frames pass where the others' data would not (run 58: in a room's
 /// echo ultra-64qam never came).
@@ -780,6 +796,8 @@ pub enum Do {
 /// What the user is told.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tell {
+    /// our object was not answered for [`TRIES`] times (then Lost): it waits for the next link like the others, unless the app takes it back
+    Unsent(u16),
     Ringing(String),
     /// with whom ("": it did not say)
     Linked(String),
@@ -864,6 +882,9 @@ pub struct Station {
     pub name: String,
     pub state: State,
     cfg: Config,
+    /// when a silent link is to close, by [`CLOSES_S`]: as our user has it, and this session's
+    pub close: u8,
+    closes: u8,
     /// this session's ladder
     kind: u8,
     /// the kind of our next frame, and was our last transmission a frame: what comes after it then says how it fared
@@ -979,7 +1000,7 @@ pub struct Station {
 
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
-        Station { name: name.into(), unasked: false, asked: None, falls: 0, state: State::Idle, cfg, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
+        Station { name: name.into(), unasked: false, asked: None, falls: 0, state: State::Idle, cfg, close: CLOSES_USUAL, closes: CLOSES_USUAL, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, aired_at: f64::NEG_INFINITY, gone: None, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), settled: Default::default(), last: None, snrs: VecDeque::new(), frames: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None,
                   turns: VecDeque::new(), moving: false, tell_moves: false, send_moves: false, stalls_before: 0 }
@@ -1138,6 +1159,7 @@ impl Station {
     pub fn call(&mut self, now: f64, to: &str, kind: u8) {
         if self.state != State::Idle { return; }
         let session = (self.rng.next_u64() >> 40) as u16;
+        self.closes = self.close;
         self.open(session, true, if (kind as usize) < self.cfg.ladders.len() { kind } else { 0 }, 0.0);
         (self.state, self.to, self.timer) = (State::Calling, to.into(), now);
     }
@@ -1177,7 +1199,7 @@ impl Station {
         let to = self.sends_to().to_string();
         self.queue.push_back(Wait { id, bytes, begun, text, words, kept: None, aired: false, to });
         if self.state == State::Linked && self.sure && self.reply.is_none() && !self.on_air {
-            if self.kind == KIND_RADIO && now > self.used + CLOSE_S - CLOSING_S {
+            if self.kind == KIND_RADIO && now > self.used + self.close_s() - CLOSING_S {
                 let (to, kind) = (self.to.clone(), self.kind);
                 self.close();
                 return self.call(now, &to, kind);
@@ -1249,10 +1271,14 @@ impl Station {
     /// A frame of the link, heard at `snr_db`; `have`: what the receiver has of an object, None: nothing.
     pub fn frame(&mut self, now: f64, f: &Frame, way: Way, snr_db: f64, have: &dyn Fn(u16) -> Option<Lack>) -> Vec<Do> {
         if let Frame::Bye { session } = f { self.gone = Some(*session); }
-        if let Frame::Call { session, kind, pause, from, to } = f {
+        if let Frame::Call { session, kind, pause, closes, from, to } = f {
             // (a long call that was cut can be told after the goodbye that followed it)
             if self.gone == Some(*session) { return vec![]; }
-            return self.called(now, *session, *kind, pause_s(*pause), from, to, way, snr_db);
+            let was = (self.state, self.session);
+            let out = self.called(now, *session, *kind, pause_s(*pause), from, to, way, snr_db);
+            // (the session is that call's)
+            if (self.state, self.session) != was || self.session == *session { self.closes = self.close.min(*closes); }
+            return out;
         }
         if let Frame::Other { session, call, from, to, .. } = f {
             if *call {
@@ -1297,9 +1323,10 @@ impl Station {
         self.unasked = self.tries == 0;
         (self.used, self.heard_at, self.tries, self.partner_first) = (now, now, 0, false);
         if std::mem::take(&mut self.checking) { self.timer = self.next_start(now, false); }
-        if let Frame::Answer { from, pause, .. } = f {
+        if let Frame::Answer { from, pause, closes, .. } = f {
             if !from.is_empty() { self.to = from.clone(); }
             self.turn = self.turn.max(pause_s(*pause));
+            self.closes = self.closes.min(*closes);
         }
         let mut out = self.surely(now);
         match *f {
@@ -1456,9 +1483,28 @@ impl Station {
         (self.failed, self.came, self.clean, self.trial) = (None, None, (0, 0), None);
     }
 
+    /// How the partner is heard here, for its user: the last data's SNR and the last frame's ("-": none), how the channel moves ([`Moves`]), the step it is
+    /// told to send at, the fastest that came ("-"), the one that failed ("-"), and the step we send at.
+    pub fn report(&self) -> String {
+        let rungs = rungs(self.ladder(), self.tell_moves);
+        let of = |v: Option<usize>| v.and_then(|v| rungs.get(v)).map_or("-".into(), |v| v.to_string());
+        let data = self.snrs.back().map_or("-".into(), |v| format!("{:.0}", v.0));
+        format!("{data} {:.0} {} {} {} {} {}", self.frame_db, self.moves() as u8, self.tell_step, of(self.came), of(self.failed.map(|f| f.step)), self.send_step)
+    }
+
     /// How long a link may be silent until something is done about it.
     fn silence_s(&self) -> f64 {
-        if self.kind == KIND_RADIO { CLOSE_S } else if self.caller { CHECK_S } else { CHECK_S + CHECK_LATER_S }
+        if self.kind == KIND_RADIO { self.close_s() } else if self.caller { CHECK_S * self.of_usual() } else { CHECK_S * self.of_usual() + CHECK_LATER_S }
+    }
+
+    fn close_s(&self) -> f64 {
+        let s = CLOSES_S[(self.closes as usize).min(CLOSES_S.len() - 1)];
+        if self.kind == KIND_RADIO { s.min(3600.0) } else { s }
+    }
+
+    /// ... as a part of the usual one: the checks before the end stand closer together in a shorter time.
+    fn of_usual(&self) -> f64 {
+        self.close_s() / CLOSE_S
     }
 
     /// When a silent link ends if the partner is not heard before that (about: the checks' frames are not all of one length); None: it
@@ -1467,7 +1513,7 @@ impl Station {
         if self.state != State::Linked || !self.sure || self.on_air || self.reply.is_some() || self.next().is_some() || self.partner_open() { return None; }
         if self.kind == KIND_RADIO { return Some(self.timer); }
         // (the checks still to come, each in its kind of frame (Station::other_way), with the wait after it: Station::sent)
-        let check = |n: u32| self.cfg.frame_s + self.ways()[match n { 1 => 0, n if n % 2 == 0 => 1, _ => 2 }].longer_s() + if n < CHECKS_AT_ONCE { self.wait_of(0.5) } else { CHECK_GAP_S };
+        let check = |n: u32| self.cfg.frame_s + self.ways()[match n { 1 => 0, n if n % 2 == 0 => 1, _ => 2 }].longer_s() + if n < CHECKS_AT_ONCE { self.wait_of(0.5) } else { CHECK_GAP_S * self.of_usual() };
         Some(self.timer + (self.tries + 1..=CHECK_TRIES).map(check).sum::<f64>())
     }
 
@@ -1767,6 +1813,9 @@ impl Station {
             let from = at.max(1).min(ladder.len() - 1);
             let wider = (from..ladder.len()).find(|&i| ladder[i].band_db > ladder[from].band_db + 2.0);
             if let Some(wider) = wider.filter(|&w| self.came.is_none_or(|c| c < w)) { step = step.min(wider); }
+            // (1024QAM asks for more than an SNR says: a flat, still channel. The step before it comes first)
+            let last = ladder.len() - 1;
+            if ladder[last].modem.ends_with("-1024qam") && self.came.is_none_or(|c| c + 1 < last) { step = step.min(last - 1); }
             // a step that has just come without a loss is not too fast, whatever its SNR; and after enough of it the next one
             self.clean = if !whole { (0, 0) } else if self.clean.1 == at { (self.clean.0 + b.snrs.len(), at) } else { (b.snrs.len(), at) };
             if whole {
@@ -1809,7 +1858,7 @@ impl Station {
             State::Sending if self.partner_open() => now + 2.0 * self.reply_s(),
             State::Sending => now,
             // the first word is ours, or the partner goes on: then we start only when it does not
-            State::Linked if self.checking => now + if self.tries < CHECKS_AT_ONCE || self.next().is_some() { self.wait() } else { CHECK_GAP_S },
+            State::Linked if self.checking => now + if self.tries < CHECKS_AT_ONCE || self.next().is_some() { self.wait() } else { (CHECK_GAP_S * self.of_usual()).max(self.wait()) },
             State::Linked if self.next().is_none() => now + self.silence_s(),
             // the partner's object is not whole yet: it goes on first, we wait for it to end or to vanish
             State::Linked if self.partner_open() => now + 3.0 * self.reply_s(),
@@ -1841,7 +1890,7 @@ impl Station {
             State::Calling if self.tries < CALL_TRIES => {
                 self.tries += 1;
                 if self.tries > 1 { self.other_way(); }
-                self.put(Frame::Call { session: self.session, kind: self.kind, pause: pause_code(self.cfg.turn_s), from: self.name.clone(), to: self.to.clone() })
+                self.put(Frame::Call { session: self.session, kind: self.kind, pause: pause_code(self.cfg.turn_s), closes: self.close, from: self.name.clone(), to: self.to.clone() })
             }
             State::Calling => self.give_up(Tell::NoAnswer),
             State::Ringing => self.missed(false),
@@ -1887,7 +1936,7 @@ impl Station {
                 let id = o.id;
                 self.ask(now, id)
             }
-            State::Sending => self.give_up(Tell::Lost),
+            State::Sending => self.unsent(),
             State::Idle => match self.farewell.clone().filter(|_| self.parting() && self.tries < GOODBYE_AGAIN) {
                 Some(f) => {
                     self.tries += 1;
@@ -1908,7 +1957,10 @@ impl Station {
     fn start(&mut self, now: f64, w: Wait) -> Vec<Do> {
         self.first_way();
         (self.state, self.tries, self.heard_at, self.checking) = (State::Sending, 0, now, false);
-        let ask = (w.begun || now > self.heard_end + IDLE_S) && !w.text && w.kept.is_none();
+        // (words go at once, however long nothing was heard: 5 s instead of 10 where the channel is as it was, and one try lost costs about what the
+        // question does; J22)
+        let words = w.words && self.kind == KIND_AIR;
+        let ask = (w.begun || !words && now > self.heard_end + IDLE_S) && !w.text && w.kept.is_none();
         let new = Out { id: w.id, bytes: w.bytes, text: w.text, words: w.words, missing: None, symbol: None, burst: !ask, here: 0, step: None, walks: false, sent: 0, dull: 0 };
         let (o, stalls) = w.kept.unwrap_or((new, 0));
         (self.out, self.stalls) = (Some(o), stalls);
@@ -1935,6 +1987,13 @@ impl Station {
         for w in &mut self.queue { w.kept = None; }
         if let Some(o) = self.out.take() { self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, text: o.text, words: o.words, kept: None, aired: false, to: self.to.clone() }); }
         (self.state, self.timer, self.reply, self.goodbyes, self.left, self.quit, self.checking) = (State::Idle, f64::INFINITY, None, 0, false, false, false);
+    }
+
+    /// The partner does not answer for our object: its user decides whether it goes once more (the author, 2026-12-30).
+    fn unsent(&mut self) -> Vec<Do> {
+        let id = self.out.as_ref().map(|o| o.id);
+        self.close();
+        id.map(|id| Do::Tell(Tell::Unsent(id))).into_iter().chain([Do::Tell(Tell::Lost)]).collect()
     }
 
     fn give_up(&mut self, why: Tell) -> Vec<Do> {
@@ -1977,7 +2036,7 @@ impl Station {
     }
 
     fn answer_frame(&self) -> Frame {
-        Frame::Answer { session: self.session, step: self.tell_step, pause: pause_code(self.cfg.turn_s), want: self.next().is_some(), from: self.name.clone() }
+        Frame::Answer { session: self.session, step: self.tell_step, pause: pause_code(self.cfg.turn_s), closes: self.close, want: self.next().is_some(), from: self.name.clone() }
     }
 
     fn owe(&mut self, now: f64, id: u16, lack: Option<Lack>) {
@@ -2135,7 +2194,7 @@ impl Station {
         let knows = self.stalls > 0 && step.is_some_and(|s| rung < s);
         if !knows { self.remember(step.filter(|_| self.stalls > 0)); }
         let of = left.map(|m| (m, bytes.div_ceil(symbol).max(m)));
-        if self.stalls > STALLS { return self.give_up(Tell::Lost); }
+        if self.stalls > STALLS { return self.unsent(); }
         self.timer = self.after(now);
         of.map(|(missing, of)| Do::Tell(Tell::Lacks { id, missing, of, map })).into_iter().collect()
     }
@@ -2363,7 +2422,7 @@ mod tests {
             Frame::parse(&r).unwrap()
         };
         let mut b = Station::new("Ivan", cfg(), 2);
-        let call = |to: &str| of(&Frame::Call { session: 5, kind: 0, pause: 0, from: "Olya".into(), to: to.into() });
+        let call = |to: &str| of(&Frame::Call { session: 5, kind: 0, pause: 0, closes: 1, from: "Olya".into(), to: to.into() });
         assert_eq!(b.frame(1.0, &call("Petro"), Way::Fsk, 10.0, &nothing), []);
         assert_eq!(b.frame(1.0, &call("ivan"), Way::Fsk, 10.0, &nothing), [Do::Tell(Tell::OtherVersion("Olya".into()))]);
         assert_eq!(b.frame(9.0, &call("ivan"), Way::Fsk, 10.0, &nothing), [], "once");
@@ -2372,7 +2431,7 @@ mod tests {
         a.call(0.0, "Ivan", 0);
         a.tick(0.0);
         a.sent(1.4);
-        let answer = of(&Frame::Answer { session: a.session, step: 1, pause: 0, want: false, from: "Ivan".into() });
+        let answer = of(&Frame::Answer { session: a.session, step: 1, pause: 0, closes: 1, want: false, from: "Ivan".into() });
         assert_eq!(a.frame(4.0, &answer, Way::Fsk, 10.0, &nothing), [Do::Tell(Tell::OtherVersion("Ivan".into()))]);
         assert!(matches!(a.tick(a.due())[..], [Do::Send(Frame::Bye { .. }, _)]), "the other one must not wait");
         a.sent(6.0);
@@ -2502,8 +2561,8 @@ mod tests {
 
     #[test]
     fn frames_go_there_and_back() {
-        for f in [Frame::Call { session: 0xBEEF, kind: 1, pause: 8, from: "Оля".into(), to: "Ivan-1234".into() }, Frame::Call { session: 1, kind: 0, pause: 0, from: "a".into(), to: String::new() },
-                  Frame::Answer { session: 7, step: 3, pause: 2, want: true, from: "Їжак".into() }, Frame::Ask { session: 7, id: 0xF00D, silent: 0 },
+        for f in [Frame::Call { session: 0xBEEF, kind: 1, pause: 8, closes: 1, from: "Оля".into(), to: "Ivan-1234".into() }, Frame::Call { session: 1, kind: 0, pause: 0, closes: 1, from: "a".into(), to: String::new() },
+                  Frame::Answer { session: 7, step: 3, pause: 2, closes: 1, want: true, from: "Їжак".into() }, Frame::Ask { session: 7, id: 0xF00D, silent: 0 },
                   Frame::Receipt { session: 7, id: 0xF00D, missing: 513, symbol: 163, step: 1, moves: Moves::Unknown, want: false, last: true, more: false, map: NO_MAP }, Frame::Bye { session: 65535 },
                   Frame::Text { session: 7, n: 200, part: 3, last: true, more: false, letters: vec![0xC1; TEXT_LETTERS] }, Frame::Text { session: 7, n: 0, part: 0, last: false, more: true, letters: b"a".to_vec() }] {
             let b = f.to_bytes();
@@ -2628,6 +2687,31 @@ mod tests {
         assert_eq!(b.tell_step, firm);
     }
 
+    /// The shorter of the two stations' times holds, on both sides; "never" asks for nothing; by radio it is an hour.
+    #[test]
+    fn a_silent_link_closes_when_its_users_want() {
+        for (ours, theirs, kind, end) in [(1, 1, KIND_AIR, 900.0), (0, 1, KIND_AIR, 300.0), (3, 2, KIND_AIR, 1800.0), (4, 0, KIND_AIR, 300.0), (0, 4, KIND_RADIO, 300.0), (4, 4, KIND_RADIO, 3600.0), (4, 4, KIND_AIR, f64::INFINITY)] {
+            let station = |name, close, seed| Station { close, ..Station::new(name, Config { ladders: ladders(), ways: ways(), ..cfg() }, seed) };
+            let (mut a, mut b) = (station("A", ours, 1), station("B", theirs, 2));
+            a.call(0.0, "B", kind);
+            let Do::Send(call, way) = a.tick(0.0).remove(0) else { panic!() };
+            a.sent(2.0);
+            b.frame(2.0, &Frame::parse(&call.to_bytes()).unwrap(), way, 15.0, &nothing);
+            b.answer(3.0);
+            let Do::Send(answer, way) = b.tick(b.due()).remove(0) else { panic!() };
+            b.sent(6.0);
+            a.frame(6.0, &Frame::parse(&answer.to_bytes()).unwrap(), way, 15.0, &nothing);
+            assert_eq!((a.closes, b.closes), (ours.min(theirs), ours.min(theirs)));
+            let Do::Send(sure, way) = a.tick(a.due()).remove(0) else { panic!() };
+            a.sent(9.0);
+            b.frame(9.0, &Frame::parse(&sure.to_bytes()).unwrap(), way, 15.0, &nothing);
+            for s in [&a, &b] {
+                let at = s.closes_at().expect("silent") - 9.0;
+                assert!(at == end || (at - end).abs() < 0.25 * end, "{ours} {theirs} kind {kind}: {at} for {end}");
+            }
+        }
+    }
+
     /// In a room a frame reads 10-13 dB at most: the faster step for a phone that moves is tried after a burst that came whole, and stays
     /// while it brings more.
     #[test]
@@ -2722,7 +2806,7 @@ mod tests {
         // the one who was called names the first step: by the call, and what it says of a movement
         let named = |turns| {
             let mut b = Station::new("B", Config { ladders: ladders(), ways: ways(), ..cfg() }, 1);
-            b.frame(10.0, &Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: String::new() }, Way::Qpsk, 11.0, &nothing);
+            b.frame(10.0, &Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: String::new() }, Way::Qpsk, 11.0, &nothing);
             b.felt(10.0, Some(turns));
             b.answer(12.0);
             b.tell_step
@@ -3171,7 +3255,7 @@ mod tests {
         a.call(t + 60.0, "Ivan", 0);
         a.tick(t + 60.0);
         a.sent(t + 61.4);
-        a.frame(t + 65.0, &Frame::Answer { session: a.session, step: 1, pause: 0, want: false, from: "Ivan".into() }, Way::Fsk, 5.0, &nothing);
+        a.frame(t + 65.0, &Frame::Answer { session: a.session, step: 1, pause: 0, closes: 1, want: false, from: "Ivan".into() }, Way::Fsk, 5.0, &nothing);
         let ask = a.tick(a.due());
         assert_eq!(ask, [Do::Send(Frame::Ask { session: a.session, id: 7, silent: 1 }, Way::Fsk)]);
         a.sent(t + 68.0);
@@ -3281,7 +3365,7 @@ mod tests {
         b.sent(4.5);
         b.end(5.0);
         assert!(b.state == State::Idle && !b.ending());
-        let call = Frame::Call { session: a.session, kind: 0, pause: 0, from: "A".into(), to: "B".into() };
+        let call = Frame::Call { session: a.session, kind: 0, pause: 0, closes: 1, from: "A".into(), to: "B".into() };
         assert_eq!((b.frame(8.0, &call, Way::Qpsk, 5.0, &nothing), b.state), (vec![], State::Idle), "it does not ring again");
         let f = bye(&mut b, 9.0);
         assert_eq!(a.frame(11.0, &f, Way::Qpsk, 5.0, &nothing), [Do::Tell(Tell::NoAnswer)]);
@@ -3461,7 +3545,7 @@ mod tests {
     #[test]
     fn a_lead_in_tone_sounds_within_the_pause() {
         let mut b = Station::new("Ivan", Config { turn_s: 2.0, lead_s: 0.75, ..cfg() }, 2);
-        let call = Frame::Call { session: 5, kind: 0, pause: 0, from: "A".into(), to: String::new() };
+        let call = Frame::Call { session: 5, kind: 0, pause: 0, closes: 1, from: "A".into(), to: String::new() };
         b.frame(10.0, &call, Way::Fsk, 5.0, &nothing);
         b.answer(30.0);
         b.frame(30.5, &call, Way::Fsk, 5.0, &nothing);
@@ -3482,7 +3566,7 @@ mod tests {
             a.call(t, "", 0);
             a.tick(t);
             a.sent(t + 1.4);
-            a.frame(t + 5.0, &Frame::Answer { session: a.session, step: 1, pause: 0, want: false, from: to.into() }, Way::Fsk, 5.0, &nothing);
+            a.frame(t + 5.0, &Frame::Answer { session: a.session, step: 1, pause: 0, closes: 1, want: false, from: to.into() }, Way::Fsk, 5.0, &nothing);
             let first = a.tick(a.due());
             a.sent(t + 7.0);
             first
@@ -3498,7 +3582,7 @@ mod tests {
         a.call(t + 100.0, "IVAN", 0);
         a.tick(t + 100.0);
         a.sent(t + 101.4);
-        a.frame(t + 105.0, &Frame::Answer { session: a.session, step: 1, pause: 0, want: false, from: "Ivan".into() }, Way::Fsk, 5.0, &nothing);
+        a.frame(t + 105.0, &Frame::Answer { session: a.session, step: 1, pause: 0, closes: 1, want: false, from: "Ivan".into() }, Way::Fsk, 5.0, &nothing);
         assert_eq!(a.tick(a.due()), [Do::Send(Frame::Ask { session: a.session, id: 7, silent: 1 }, Way::Fsk)]);
     }
 
@@ -3527,7 +3611,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!((told, a.state), (vec![Tell::Lost], State::Idle));
+        // (its user is told which of ours was not answered for)
+        assert_eq!((told, a.state), (vec![Tell::Unsent(3), Tell::Lost], State::Idle));
         assert!((1 + TRIES as usize..12).contains(&sent), "{sent}");
         assert!(now - t < 120.0, "{now}");
         // and a call nobody answers
@@ -3591,6 +3676,15 @@ mod tests {
         a.send(t + 300.0, 7, 2400, false);
         let ask = a.tick(a.due());
         assert!(matches!(ask[..], [Do::Send(Frame::Ask { id: 7, .. }, _)]), "{ask:?}");
+        // words do not ask, unless some of them may be there
+        for begun in [false, true] {
+            let (mut a, _, t) = linked_by(KIND_AIR);
+            a.cfg.ladders = ladders();
+            a.send_words(t + 300.0, 7, 300, begun);
+            let first = a.tick(a.due());
+            assert_eq!(matches!(first[..], [Do::Send(Frame::Ask { id: 7, .. }, _)]), begun, "{first:?}");
+            assert!(begun || matches!(first[..], [Do::Data { id: 7, .. }]), "{first:?}");
+        }
     }
 
     /// Nobody replies: asked several times, some minutes, then the link is lost. By radio nothing is sent: it just closes.
@@ -3638,14 +3732,14 @@ mod tests {
     #[test]
     fn nothing_is_sent_without_a_tap() {
         let mut b = Station::new("Ivan", cfg(), 3);
-        let call = Frame::Call { session: 9, kind: 0, pause: 0, from: "x".into(), to: "Ivan".into() };
+        let call = Frame::Call { session: 9, kind: 0, pause: 0, closes: 1, from: "x".into(), to: "Ivan".into() };
         b.frame(0.0, &call, Way::Fsk, 10.0, &nothing);
-        for f in [Frame::Ask { session: 9, id: 0, silent: 0 }, Frame::Answer { session: 9, step: 0, pause: 0, want: false, from: "x".into() }] { b.frame(1.0, &f, Way::Fsk, 10.0, &nothing); }
+        for f in [Frame::Ask { session: 9, id: 0, silent: 0 }, Frame::Answer { session: 9, step: 0, pause: 0, closes: 1, want: false, from: "x".into() }] { b.frame(1.0, &f, Way::Fsk, 10.0, &nothing); }
         b.data(2.0, 0, lack(3), &heard(None, &[10.0], 1.0));
         assert_eq!(b.tick(b.due()), [Do::Tell(Tell::Missed("x".into(), false))], "the card goes out by itself");
         // a call to somebody else, and another session's frames in a link
-        assert_eq!(b.frame(50.0, &Frame::Call { session: 9, kind: 0, pause: 0, from: "x".into(), to: "Petro".into() }, Way::Fsk, 10.0, &nothing), []);
-        assert_eq!(b.frame(50.0, &Frame::Call { session: 9, kind: 13, pause: 0, from: "x".into(), to: "Ivan".into() }, Way::Fsk, 10.0, &nothing), [], "a ladder of a newer app");
+        assert_eq!(b.frame(50.0, &Frame::Call { session: 9, kind: 0, pause: 0, closes: 1, from: "x".into(), to: "Petro".into() }, Way::Fsk, 10.0, &nothing), []);
+        assert_eq!(b.frame(50.0, &Frame::Call { session: 9, kind: 13, pause: 0, closes: 1, from: "x".into(), to: "Ivan".into() }, Way::Fsk, 10.0, &nothing), [], "a ladder of a newer app");
         let (mut a, _, t) = linked();
         a.frame(t, &Frame::Ask { session: a.session ^ 1, id: 0, silent: 0 }, Way::Fsk, 10.0, &nothing);
         assert!(a.reply.is_none());

@@ -33,7 +33,7 @@ import kotlin.math.ceil
 data class LinkLine(
     val n: Long,
     /** "text", "picture", "file"; "note", "beacon" (what happened: [note]); not shown, on their way to the partner: "edit" ([text] instead of our message [mark]),
-     *  "delete" (that message away) */
+     *  "delete" (that message away), "clear" (all of them); "signal": how the partner says it hears us */
     val kind: String,
     val mine: Boolean,
     val text: String,
@@ -42,7 +42,7 @@ data class LinkLine(
     /** the core's number of ours; -1: not handed to it (yet, or its station is gone) */
     val id: Int = -1,
     /** ours: "waiting", "sending", "delivered", "failed" (then [why]); the partner's: "coming", "stopped" (the
-     *  link ended before it was whole), "" (here) */
+     *  link ended before it was whole), "soon" (the partner says that it comes after the messages below it), "" (here) */
     val state: String = "",
     val why: String = "",
     /** the packets still lacking, of all (ours: at the partner's); 0 of 0: not known */
@@ -64,6 +64,8 @@ data class LinkLine(
     val re: Long = 0,
     val edited: Boolean = false,
     val mark: Int = -1,
+    /** [mark] is a message of ours, not the partner's */
+    val own: Boolean = true,
     /** ours, on its way: what the partner has of it, and the burst that sounds (LinkItem) */
     val cells: String = "",
     val first: Int = 0,
@@ -83,7 +85,7 @@ data class LinkLine(
 
     /** The app's own words, nobody's message. */
     val note: Boolean get() = kind == "note" || kind == "beacon"
-    val hidden: Boolean get() = kind == "edit" || kind == "delete"
+    val hidden: Boolean get() = kind == "edit" || kind == "delete" || kind == "clear"
     /** the number both sides know it by; -1: none yet */
     val key: Int get() = if (mine) air else id
     val time: String get() = clock(at)
@@ -146,6 +148,8 @@ object LinkModel {
     const val AIR = 1
     const val ULTRA = 2
     const val NAME_MAX = 9
+    /** Minutes after which a silent link closes, by the core's code for them (link::CLOSES_S); 0: never, by radio an hour. */
+    val CLOSES = listOf(5, 15, 30, 60, 0)
     /** Parts of a packet map at most (phonon-core link.rs map_cells). */
     const val MAP_CELLS = 104
     /** Seconds of our sound that a goodbye waits for. */
@@ -245,10 +249,31 @@ object LinkModel {
         val t = open ?: return
         if (text.isBlank()) return
         error = ""
-        val old = t.edits ?: return sendWords(text.trim())
+        val old = t.edits ?: return Command.of(text.trim())?.let { run(it, t) } ?: sendWords(text.trim())
         edit(t, old, text.trim())
         t.edits = null
         next()
+    }
+
+    /** What can be typed after a "/" instead of a message. */
+    enum class Command(val word: String, val what: String) {
+        Signal("/signal", "How the partner hears you: its answer comes by itself"),
+        Clear("/clear", "Clear the chat"),
+        Help("/help", "What the commands do");
+        companion object {
+            fun of(typed: String) = entries.firstOrNull { it.word == typed.lowercase() }
+            /** Those that [typed] can become; none: it is a message. */
+            fun like(typed: String) = if (typed.startsWith("/")) entries.filter { it.word.startsWith(typed.trim().lowercase()) } else emptyList()
+        }
+    }
+
+    /** The question before the whole chat is cleared is on the screen. */
+    var clearing by mutableStateOf<Talk?>(null)
+
+    private fun run(c: Command, t: Talk) = when (c) {
+        Command.Signal -> sendWords(c.word)
+        Command.Clear -> clearing = t
+        Command.Help -> { add(t, "note", Command.entries.joinToString("\n") { it.word + ": " + tr(it.what) }, LinkLine(0, "", false, "", 0)); Unit }
     }
 
     private fun sendWords(words: String) {
@@ -279,7 +304,8 @@ object LinkModel {
         val l = t.lines.firstOrNull { it.n == old.n } ?: return
         when {
             words == l.text -> {}
-            notBegun(l) -> change(t, l.n) { it.copy(text = words, state = "waiting", why = "") }
+            // (other words are another message: the partner may have the first ones)
+            notBegun(l) -> change(t, l.n) { it.copy(text = words, state = "waiting", why = "", air = -1) }
             atPartner(l) -> {
                 change(t, l.n) { it.copy(text = words, edited = true) }
                 tell(t, "edit", l, words)
@@ -290,20 +316,46 @@ object LinkModel {
 
     /** To the partner, when its turn comes: our message [l] is changed or away. Only the last word on it counts. */
     private fun tell(t: Talk, what: String, l: LinkLine, words: String) {
-        t.lines.filter { it.hidden && it.mark == l.key && it.id < 0 && handing != it.n }.forEach { Talks.remove(t, it) }
-        add(t, what, words, LinkLine(0, "", true, "", 0, mark = l.key))
+        t.lines.filter { it.hidden && it.mark == l.key && it.own == l.mine && it.id < 0 && handing != it.n }.forEach { Talks.remove(t, it) }
+        add(t, what, words, LinkLine(0, "", true, "", 0, mark = l.key, own = l.mine))
     }
 
-    /** Away: ours, at the partner's too (when a link lets us tell it); the partner's and a note, only here. */
-    fun delete(line: LinkLine) {
+    /** Can the partner take it away too: it has it, and knows it by its number. */
+    fun canDeleteThere(l: LinkLine) = !l.note && !l.hidden && l.kind != "signal" && l.key >= 0 && l.state == (if (l.mine) "delivered" else "") && open?.named(l.key, l.mine)?.n == l.n
+
+    /** Lines [ns] away, ours and the partner's; [both]: there too, when a link lets us tell it (the author, 2026-12-30: as in Telegram, either of the
+     *  two may). What is on its way is stopped. */
+    fun delete(ns: Set<Long>, both: Boolean) {
         val t = open ?: return
-        val l = t.lines.firstOrNull { it.n == line.n } ?: return
-        if (t.answers?.n == l.n) t.answers = null
-        if (t.edits?.n == l.n) justWrite()
-        if (l.mine && l.state in OPEN) return drop(l)
-        val knows = atPartner(l)
-        Talks.remove(t, l)
-        if (knows) { tell(t, "delete", l, ""); next() }
+        val all = t.lines.filter { it.n in ns }
+        if (t.answers?.n in ns) t.answers = null
+        if (t.edits?.n in ns) justWrite()
+        val (goes, stays) = all.partition { it.mine && it.state in OPEN }
+        val there = if (both) stays.filter(::canDeleteThere) else emptyList()
+        goes.forEach(::drop)
+        Talks.erase(t, stays)
+        t.chosen = emptySet()
+        there.forEach { tell(t, "delete", it, "") }
+        if (there.isNotEmpty()) next()
+    }
+
+    /** The whole chat empty, with its pictures and files; [both]: at the partner's too. The talk itself stays. */
+    fun clear(t: Talk, both: Boolean) {
+        clearing = null
+        t.answers = null
+        t.edits = null
+        val open = t.lines.filter { it.mine && it.state in OPEN }
+        // (the station has them: it is told one by one; the rest at once)
+        open.filter { !it.hidden }.forEach { drop(it, t) }
+        Talks.erase(t, t.lines.filter { it.id < 0 || it.state !in OPEN || !it.mine }, all = true)
+        if (both) { add(t, "clear", ""); next() }
+    }
+
+    /** The partner did not answer for it: once more, under the same number: what it has of it goes no second time. */
+    fun again(line: LinkLine) {
+        val t = open ?: return
+        change(t, line.n) { it.copy(state = "waiting", why = "") }
+        next()
     }
 
     fun pickPicture() = pick("image/*") { b, name -> attach(b, name ?: "") }
@@ -460,8 +512,11 @@ object LinkModel {
 
     /** Not wanted any more: one that has not begun is taken back, one on its way is stopped (its burst is cut, and the partner
      *  is told that the rest will not come). */
-    fun drop(line: LinkLine) {
-        val t = open ?: return
+    fun drop(line: LinkLine) { open?.let { drop(line, it) } }
+
+    private fun drop(line: LinkLine, t: Talk) {
+        // (its place is kept at the partner's, and nothing of it has gone)
+        val told = placed.remove(line.n) && line.modem.isEmpty()
         if (line.id < 0) {
             if (handing == line.n) return
             ready?.takeIf { it.first == line.n }?.let { letGo(it.second); ready = null }
@@ -472,7 +527,10 @@ object LinkModel {
             val v = r.linkDrop(line.id)
             if (sending && burstOf == line.id) player?.stop()
             show(v)
-            if (v.items.none { it.id == line.id }) RxModel.post { t.lines.firstOrNull { it.n == line.n && it.state != "delivered" }?.let { Talks.remove(t, it) } }
+            if (v.items.none { it.id == line.id }) RxModel.post {
+                t.lines.firstOrNull { it.n == line.n && it.state != "delivered" }?.let { Talks.remove(t, it) }
+                if (told && t === talk) { tell(t, "delete", line, ""); next() }
+            }
         }
     }
 
@@ -579,7 +637,7 @@ object LinkModel {
         val radio = s.linkWay == RADIO
         val vox = radio && !s.linkHand
         show(r.linkOpen(s.linkName, if (radio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
-            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp))
+            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp, s.linkCloses))
     }
     @Volatile private var busy = false                   // the station is not idle, or speaks yet
     @Volatile private var state = "idle"                 // the core's last word (LinkView.state)
@@ -622,9 +680,10 @@ object LinkModel {
             view = v
             if (leaves && v.state == "idle") part()
             if (v.state == "linked" && v.partner.isNotBlank() && talk?.let { Talks.same(it.name, v.partner) } != true) talk = Talks.with(v.partner)
-            v.items.forEachIndexed { i, item ->
-                val t = Talks.find(item.to) ?: return@forEachIndexed
-                val sends = i == 0 && v.state == "linked" && t === talk
+            for (item in v.items) {
+                val t = Talks.find(item.to) ?: continue
+                // (several messages go in one object: each of them is on its way)
+                val sends = item.with == v.items[0].with && v.state == "linked" && t === talk
                 changeOurs(t, item.id) { (if (item.cells != it.cells || item.of != it.of) it.told(item.cells, item.of) else it.copy(upTo = maxOf(it.upTo, it.first + it.packets)))
                     .copy(state = if (sends) "sending" else "waiting", missing = item.missing, of = item.of, modem = item.modem, cells = item.cells, first = item.first, packets = item.packets) }
             }
@@ -652,7 +711,7 @@ object LinkModel {
     }
 
     /** Where the line of the partner's object [id] is that is not here whole; -1: none. */
-    private fun theirs(t: Talk, id: Int) = t.lines.indexOfLast { !it.mine && it.id == id && (it.state == "coming" || it.state == "stopped") }
+    private fun theirs(t: Talk, id: Int) = t.lines.indexOfLast { !it.mine && it.id == id && (it.state == "coming" || it.state == "stopped" || it.state == "soon") }
 
     /** RxModel has drawn what there is of a picture (UI thread). */
     internal fun drawn(p: ImageBitmap, caption: String) {
@@ -667,7 +726,7 @@ object LinkModel {
         if (e.what == "again") return RxModel.post { again(e) }
         RxModel.post {
             when (e.what) {
-                "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null))
+                "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null, talk = e.name))
                 "linked" -> {
                     val t = Talks.with(e.name.ifEmpty { "?" })
                     talk = t
@@ -692,6 +751,7 @@ object LinkModel {
                     val t = Talks.find(e.name)
                     if (t == null) said = words else add(t, "note", words, LinkLine(0, "", false, "", 0))
                 }
+                "unsent" -> talk?.let { t -> changeOurs(t, e.id) { it.copy(id = -1, state = "failed", why = tr("no answer"), cells = "", first = 0, packets = 0) } }
                 "cancelled" -> talk?.let { t -> theirs(t, e.id).let { i -> if (i >= 0) Talks.remove(t, t.lines[i]) } }
                 "delivered" -> talk?.let { t ->
                     // (that our message was changed or taken away: said, and needed no more)
@@ -707,12 +767,12 @@ object LinkModel {
                 }
                 "beacon" -> talk?.let(::beacon)
                 "parted" -> part()
-                "lost" -> { saidLinked = false; note(trf("%s is not heard any more. What did not arrive goes on at the next link with them.", e.name)) }
+                "lost" -> { saidLinked = false; note(trf("%s is not heard any more", e.name)) }
                 // (after our own end nothing more)
                 "ended", "goodbye" -> if (saidLinked) {
                     saidLinked = false
                     leaves = e.what == "goodbye"
-                    note(if (e.what == "goodbye") trf("%s ended the link", talk?.name ?: e.name) else tr("The link is over: nothing was said for 15 minutes"))
+                    note(if (e.what == "goodbye") trf("%s ended the link", talk?.name ?: e.name) else tr("The link is over: nothing was said for a long time"))
                 }
             }
         }
@@ -746,6 +806,7 @@ object LinkModel {
                 info != null -> {
                     val f = info.saved?.takeIf { it.isNotEmpty() }?.let(::File)
                     val n = here(e, "file", f?.name ?: info.name ?: tr("File"))
+                    Notices.received(Notices.Got("File", e.name, true, f?.path, f?.name ?: info.name ?: "", e.name))
                     talk?.let { t -> change(t, n) { it.copy(file = f?.path ?: "") } }
                     info.saveError?.let { error = trf("Not saved: %s", it) }
                 }
@@ -753,7 +814,10 @@ object LinkModel {
                     val n = here(e, "picture", words.text)
                     val t = talk
                     if (t != null) answers(t, n, words)
-                    if (picture != null && t != null) keep(t, n) { Talks.save(dir, stamp() + "." + picture.second, picture.first) to null }
+                    // (with the picture itself, once it is on the disk)
+                    fun told(f: File?) = Notices.received(Notices.Got("Picture", e.name, true, f?.path, words.text, e.name))
+                    if (picture != null && t != null) keep(t, n) { Talks.save(dir, stamp() + "." + picture.second, picture.first).also { f -> RxModel.post { told(f) } } to null }
+                    else told(null)
                     Jobs.submit("link-picture") {
                         val p = runCatching { r.picturePixels()?.let(::thumbnail) }.getOrNull()
                         RxModel.post { if (t != null) change(t, n) { it.copy(picture = p) } }
@@ -766,18 +830,61 @@ object LinkModel {
     /** The partner's words are here (UI thread): a message, or what became of one of its earlier ones. */
     private fun said(e: RxEvent.LinkNews, w: LinkWords) {
         val t = talk ?: Talks.with(e.name.ifEmpty { "?" }).also { talk = it }
-        // (nobody changes or takes away another's message)
-        val old = if (w.own && w.mark in setOf("edit", "delete")) t.named(w.re, false) else null
+        // (nobody changes another's message; either may take one away for both)
+        val old = if (w.mark == "delete") t.named(w.re, !w.own) else if (w.own && w.mark == "edit") t.named(w.re, false) else null
+        if (w.mark in setOf("soon", "clear", "ask", "tell")) return stations(t, e, w)
         // (a long text comes as an object, with a line of its own)
         if (old != null || w.mark == "delete") theirs(t, e.id).let { i -> if (i >= 0) Talks.remove(t, t.lines[i]) }
         when {
-            w.mark == "delete" -> old?.let { if (t.answers?.n == it.n) t.answers = null; Talks.remove(t, it) }
+            w.mark == "delete" -> old?.let { if (t.answers?.n == it.n) t.answers = null; if (t.edits?.n == it.n) justWrite(); Talks.erase(t, listOf(it)) }
             old != null -> change(t, old.n) { it.copy(text = w.text, edited = true) }
             else -> {
                 answers(t, here(e, "text", w.text), w)
-                Notices.received(Notices.Got("Message", e.name, true, null))
+                Notices.received(Notices.Got("Message", e.name, true, null, Place.of(w.text)?.let { tr("Place") } ?: w.text, e.name))
             }
         }
+    }
+
+    /** What the partner's app says to ours, not its user to our user. */
+    private fun stations(t: Talk, e: RxEvent.LinkNews, w: LinkWords) {
+        // (a longer one comes as an object, with a line of its own)
+        theirs(t, e.id).let { i -> if (i >= 0) Talks.remove(t, t.lines[i]) }
+        when (w.mark) {
+            "soon" -> if (t.lines.none { !it.mine && it.id == w.re && it.state in setOf("coming", "stopped", "soon") }) {
+                val size = w.text.drop(1).split("x").mapNotNull { it.toIntOrNull()?.takeIf { n -> n in 1..65535 } }
+                add(t, if (w.text.startsWith("p")) "picture" else "file", "", LinkLine(0, "", false, "", 0, w.re, "soon", size = if (size.size == 2) size else listOf(0, 0)))
+            }
+            "clear" -> {
+                t.answers = null
+                t.edits = null
+                Talks.erase(t, t.lines.filter { !(it.mine && (it.state in OPEN || it.state == "failed")) }, all = true)
+                add(t, "note", trf("%s cleared the chat", t.name), LinkLine(0, "", false, "", 0))
+            }
+            "ask" -> {
+                add(t, "note", trf("%s asked how it is heard: answered", t.name), LinkLine(0, "", false, "", 0))
+                val more = "${AudioDevices.outputVolume() ?: "-"} ${(SettingsStore.current.level * 100).toInt()} ${runCatching { org.phonon.app.CoreModems.about().split(" ")[1] }.getOrDefault("")}"
+                ask { r -> show(r.linkTell(more)) }
+            }
+            "tell" -> heardAs(w.text, view.steps)?.let { add(t, "signal", it, LinkLine(0, "", false, "", 0)) }
+        }
+    }
+
+    /** The station's report (phonon-core Station::report and the app's words) for people; null: not one we can read. */
+    internal fun heardAs(words: String, steps: List<String>): String? {
+        val f = words.split(" ")
+        if (f.size < 7) return null
+        fun step(i: Int) = f[i].toIntOrNull()?.let(steps::getOrNull)
+        return listOfNotNull(
+            f[0].toIntOrNull()?.let { trf("SNR of your data: %d dB", it) },
+            f[1].toIntOrNull()?.let { trf("SNR of your short frames: %d dB", it) },
+            when (f[2]) { "1" -> tr("The channel is still"); "2" -> tr("The channel moves"); "3" -> tr("The channel moves fast"); else -> null },
+            step(3)?.let { trf("Best for you now: %s", it) },
+            step(4)?.let { trf("Fastest that came through: %s", it) },
+            step(5)?.let { trf("Did not come through: %s", it) },
+            step(6)?.let { trf("It sends to you with %s", it) },
+            f.getOrNull(7)?.takeIf { it != "-" }?.let { trf("Its volume: %s", it) },
+            f.getOrNull(8)?.toIntOrNull()?.takeIf { it < 100 }?.let { trf("Its signal level: %d %%", it) },
+            f.getOrNull(9)?.let { "Phonon $it" }).joinToString("\n")
     }
 
     /** The partner sent once more what is whole here: it stands at its new place too, as on the partner's side (the author, 2026-12-29).
@@ -787,7 +894,10 @@ object LinkModel {
         val l = t.lines.lastOrNull { !it.mine && it.id == e.id && it.state == "" && it.kind in setOf("picture", "file") }
             // (it came without the link, or is out of the list)
             ?: return note(trf("%s sent once more what is here already", t.name))
-        val n = add(t, l.kind, l.text, l.copy(file = "", re = 0, edited = false))
+        // (its place was kept)
+        val kept = theirs(t, e.id).takeIf { it >= 0 }?.let { t.lines[it] }
+        val n = if (kept == null) add(t, l.kind, l.text, l.copy(file = "", re = 0, edited = false))
+            else kept.n.also { n -> change(t, n) { l.copy(n = n, at = kept.at, file = "", re = 0, edited = false) } }
         val f = File(l.file)
         if (l.file.isNotEmpty()) keep(t, n) { f.copyTo(StorageModel.freeFile(f.parentFile, f.name)) to null }
     }
@@ -844,6 +954,8 @@ object LinkModel {
             onError = { why -> AppLog.error("link: sound", why); LinkLog.line(fed, "ERROR sound: $why"); RxModel.post { error = trf("Error: %s", why) } })
     }
 
+    /** Pictures and files whose place the partner was told of (UI thread): our user's words after them go before them. */
+    private val placed = LinkedHashSet<Long>()
     /** The line being handed to the station now; 0: none. */
     @Volatile private var handing = 0L
     /** The last picture sent and not handed yet, still encoded: it needs not be made from its file. */
@@ -857,10 +969,14 @@ object LinkModel {
         val l = t.lines.firstOrNull { it.mine && it.state == "waiting" && it.id < 0 } ?: return
         val made = ready?.takeIf { it.first == l.n }?.second
         val words = l.kind == "text" || l.hidden
+        if (l.air >= 0 && !l.hidden) return askAgain(t, l)
         if (!words && made == null && l.source.isEmpty()) return
         handing = l.n
         when {
-            words -> onAir(t, l).let { s -> ask { r -> take(r, t, l.n) { it.linkText(s) } } }
+            words -> onAir(t, l).let { s ->
+                val before = if (l.hidden) emptyList() else places(t, l)
+                ask { r -> take(r, t, l.n) { before.forEach { p -> it.linkText(p) }; it.linkText(s) } }
+            }
             made != null -> {
                 ready = null
                 val s = onAir(t, l)
@@ -870,9 +986,35 @@ object LinkModel {
         }
     }
 
+    /** The pictures and files before [l] that have not begun: words go first, so the partner is told that a place is theirs. Once for each. */
+    private fun places(t: Talk, l: LinkLine): List<String> = t.lines.takeWhile { it.n != l.n }
+        .filter { it.mine && it.state in OPEN && it.air >= 0 && it.modem.isEmpty() && it.kind in setOf("picture", "file") && placed.add(it.n) }
+        .map { CoreLink.mark("soon", it.air, true, if (it.kind == "picture") "p${it.size[0]}x${it.size[1]}" else "f") }
+        .also { while (placed.size > 64) placed.remove(placed.first()) }
+
+    /** The station may have it yet, as the partner did not answer for it; if not, it goes to it anew. */
+    private fun askAgain(t: Talk, l: LinkLine) {
+        handing = l.n
+        ask { r ->
+            val v = if (up && talk === t) runCatching { r.linkAgain(l.air) }.getOrNull() else null
+            RxModel.post {
+                handing = 0
+                if (v == null) { if (linked && talk === t) change(t, l.n) { it.copy(air = -1) } }
+                // (messages that went together go together again)
+                else for (item in v.items) for (i in t.lines.indices) t.lines[i].let {
+                    if (it.mine && it.id < 0 && it.air == item.id && it.state in setOf("waiting", "failed")) Talks.set(t, i, it.copy(id = item.id, state = "waiting", why = ""))
+                }
+                next()
+            }
+            if (v != null) show(v)
+        }
+    }
+
     /** Its words as the partner gets them: with a mark, if they are about an earlier message that the partner knows. */
     private fun onAir(t: Talk, l: LinkLine): String {
-        if (l.hidden) return CoreLink.mark(l.kind, l.mark, true, l.text)
+        if (l.kind == "clear") return CoreLink.mark("clear", 0, true, "")
+        if (l.hidden) return CoreLink.mark(l.kind, l.mark, l.own, l.text)
+        if (l.text == Command.Signal.word) return CoreLink.mark("ask", 0, true, "signal")
         val to = t.lines.firstOrNull { it.n == l.re }?.takeIf { t.named(it.key, it.mine)?.n == it.n } ?: return l.text
         return CoreLink.mark("reply", to.key, to.mine, l.text)
     }

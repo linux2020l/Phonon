@@ -218,8 +218,8 @@ impl Session {
             }
             "parts" => Ok(js(&r.parts())),
             // the two-way link (link.rs, EXPERIMENT); all but take answer the link's view
-            // link_open(name, pause_s, lead_in_s, hand, fm_comp)
-            "link_open" => Ok(js(&r.link_open(LinkSettings { name: a.str(0)?, pause_s: a.f64(1)?, lead_in_s: a.f64(2)?, hand: a.bool(3), fm_comp: a.bool(4) })?)),
+            // link_open(name, pause_s, lead_in_s, hand, fm_comp, closes)
+            "link_open" => Ok(js(&r.link_open(LinkSettings { name: a.str(0)?, pause_s: a.f64(1)?, lead_in_s: a.f64(2)?, hand: a.bool(3), fm_comp: a.bool(4), closes: a.field(5)? })?)),
             "link_close" => {
                 r.link_close();
                 Ok("".into())
@@ -231,6 +231,8 @@ impl Session {
             "link_ignore" => Ok(js(&r.link_ignore()?)),
             "link_end" => Ok(js(&r.link_end()?)),
             "link_drop" => Ok(js(&r.link_drop(a.field(0)?)?)),
+            "link_again" => Ok(js(&r.link_again(a.field(0)?)?)),
+            "link_tell" => Ok(js(&r.link_tell(&a.str(0)?)?)),
             "link_text" => Ok(js(&r.link_text(&a.str(0)?)?)),
             // link_content(transmitter, label, caption, begun); link_take(transmitter, speaker, level) -> the signal, to be read from it
             "link_content" => Ok(js(&r.link_content(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, &a.str(2)?, a.bool(3))?)),
@@ -296,13 +298,13 @@ impl Session {
             }
             // (EXPERIMENT exp/two-way: words that say something of an earlier message, phonon_core::link::Mark)
             "link_mark" => {
-                let mark = match a.str(0)?.as_str() { "reply" => Mark::Reply, "edit" => Mark::Edit, "delete" => Mark::Delete, m => return Err(format!("unknown mark {m}")) };
+                let mark = match a.str(0)?.as_str() { "reply" => Mark::Reply, "edit" => Mark::Edit, "delete" => Mark::Delete, "soon" => Mark::Soon, "clear" => Mark::Clear, "ask" => Mark::Ask, m => return Err(format!("unknown mark {m}")) };
                 js(&phonon_core::link::marked(mark, a.field(1)?, a.bool(2), &a.str(3)?))
             }
             "link_unmark" => {
                 let text = a.str(0)?;
                 let (mark, words) = phonon_core::link::unmark(&text);
-                let (what, re, own) = mark.map_or(("", 0, false), |(m, re, own)| (match m { Mark::Reply => "reply", Mark::Edit => "edit", Mark::Delete => "delete", Mark::Cancel => "cancel" }, re, own));
+                let (what, re, own) = mark.map_or(("", 0, false), |(m, re, own)| (match m { Mark::Reply => "reply", Mark::Edit => "edit", Mark::Delete => "delete", Mark::Cancel => "cancel", Mark::Soon => "soon", Mark::Clear => "clear", Mark::Ask => "ask", Mark::Tell => "tell" }, re, own));
                 js(&serde_json::json!({ "mark": what, "re": re, "own": own, "text": words }))
             }
             "size_presets" => js(&pictures::size_presets()),

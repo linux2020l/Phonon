@@ -352,6 +352,14 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 74 (2026-12-30 00:43-01:18): 35 minutes of a talk by air (TX-46 / RX-81 / LINK-4.4)
+
+The phone and the laptop, the author; a recording and both logs in `out/hwtest/run74/`.
+
+1. Everything arrived, also many messages one after another, and at the phone's volume 5 of 15 with fans on.
+2. A receipt said "53 of 144 missing" a second before the picture was whole: 20 s of packets nobody needed. And 9 s of silence after a room-fsk64 block. Both cured in LINK-4.5 (J21).
+3. The author's notes: a picture did not keep its place among the words sent after it; the map of packets only over the first of the messages that go together; the question before a text after a silence is dear. All in LINK-5.0 (J22, J23).
+
 ### Run 73 (2026-12-29 23:29-23:41): the new live camera, eXtreme files (TX-45 / RX-80)
 
 PC to phone, the author; recordings and block lists in `out/hwtest/run73/`. Analysed in DESIGN E108.

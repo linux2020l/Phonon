@@ -37,6 +37,7 @@ internal data class KeptLine(
     val re: Long = 0,
     val edited: Boolean = false,
     val mark: Int = -1,
+    val own: Boolean = true,
     /** how it came: its packets, [LinkLine.map] */
     val of: Int = 0,
     val map: String = "",
@@ -61,6 +62,8 @@ class Talk internal constructor(name: String, val dir: File) {
     val last: LinkLine? get() = lines.lastOrNull { !it.note && !it.hidden } ?: lines.lastOrNull { !it.hidden }
     /** The message with number [key], ours or the partner's: the numbers come round again, the last one is meant. */
     internal fun named(key: Int, mine: Boolean) = if (key < 0) null else lines.lastOrNull { it.mine == mine && it.key == key && !it.hidden && !it.note }
+    /** the messages chosen to be taken away or copied together: their numbers; empty: nobody chooses */
+    var chosen by mutableStateOf(emptySet<Long>())
     val at: Long get() = lines.lastOrNull()?.at ?: 0
 }
 
@@ -144,7 +147,7 @@ object Talks {
     private fun line(k: KeptLine, dir: File): LinkLine {
         fun path(name: String) = if (name.isEmpty()) "" else File(dir, File(name).name).path
         return LinkLine(k.n, k.kind, k.mine, k.text, k.at, k.id, k.state, k.why, modem = k.modem, size = k.size, file = path(k.file),
-            source = path(k.source), form = k.form, air = k.air, re = k.re, edited = k.edited, mark = k.mark, of = k.of, map = k.map)
+            source = path(k.source), form = k.form, air = k.air, re = k.re, edited = k.edited, mark = k.mark, own = k.own, of = k.of, map = k.map)
     }
 
     fun same(a: String, b: String) = a.trim().lowercase() == b.trim().lowercase()
@@ -178,8 +181,8 @@ object Talks {
 
     /** What of a line is worth keeping: not how far it has got. */
     private fun kept(l: LinkLine) = KeptLine(l.n, l.kind, l.mine, l.text, l.at, if (l.mine) -1 else l.id,
-        when (l.state) { "preparing", "sending" -> "waiting"; "coming" -> "stopped"; else -> l.state }, l.why, l.modem, l.size, File(l.file).name, File(l.source).name, l.form,
-        air = l.air, re = l.re, edited = l.edited, mark = l.mark,
+        when (l.state) { "preparing", "sending" -> "waiting"; "coming", "soon" -> "stopped"; else -> l.state }, l.why, l.modem, l.size, File(l.file).name, File(l.source).name, l.form,
+        air = l.air, re = l.re, edited = l.edited, mark = l.mark, own = l.own,
         of = if (hasCome(l)) l.of else 0, map = if (hasCome(l)) l.map else "")
 
     private fun hasCome(l: LinkLine) = l.state == "delivered" || l.state == ""
@@ -207,6 +210,37 @@ object Talks {
         if (!t.lines.removeAll { it.n == l.n }) return
         write(t, KeptLine(l.n, gone = true))
         disk.execute { listOf(l.file, l.source).filter { it.isNotEmpty() }.forEach { File(it).delete() } }
+    }
+
+    /** Lines [gone] away for good, with their files, and out of the talk's file too: what our user takes away is not to be read there. With [all]: every
+     *  line but those that are shown now, the ones too old to be shown too. */
+    fun erase(t: Talk, gone: Collection<LinkLine>, all: Boolean = false) {
+        val ns = gone.mapTo(HashSet()) { it.n }
+        t.lines.removeAll { it.n in ns }
+        t.chosen -= ns
+        val stay = if (all) t.lines.mapTo(HashSet()) { it.n } else null
+        disk.execute {
+            val f = File(t.dir, FILE)
+            if (!f.isFile) return@execute
+            try {
+                val files = HashSet<String>()
+                val used = HashSet<String>()
+                val left = StringBuilder()
+                f.useLines { lines ->
+                    for (s in lines) {
+                        val k = runCatching { json.decodeFromString(KeptLine.serializer(), s) }.getOrNull() ?: continue
+                        val away = k.kind != "name" && k.kind != "way" && (k.n in ns || stay != null && k.n !in stay)
+                        (if (away) files else used) += listOf(k.file, k.source)
+                        if (!away) left.append(s).append('\n')
+                    }
+                }
+                org.phonon.app.writeWhole(f, left.toString().toByteArray())
+                (files - used).filter { it.isNotEmpty() }.forEach { File(t.dir, File(it).name).delete() }
+            } catch (e: java.io.IOException) {
+                AppLog.error("talk", e)
+                RxModel.post { LinkModel.notKept(e.message ?: "$e") }
+            }
+        }
     }
 
     /** The whole talk away, with its pictures and files. */

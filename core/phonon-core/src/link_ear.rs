@@ -358,7 +358,7 @@ mod tests {
         let cfg = Config { ladders: ladders(), ways: crate::link::ways(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 30.0, extra: 0.1, margin_db: 2.0 };
         let told = |modem: &str, end_too: bool| {
             let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg.clone(), 1), now: 0.0 };
-            let call = Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() };
+            let call = Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() };
             b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: 0 })], &b.rx.memory.clone(), &mut b.st);
             b.st.answer(0.0);
             let at = b.st.due();
@@ -404,7 +404,7 @@ mod tests {
     fn a_frame_is_not_the_start_of_something_else() {
         let cfg = Config { ways: crate::link::ways(), ladders: ladders(), turn_s: 0.5, lead_s: 0.0, frame_s: 2.0, decode_s: 0.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
         let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
-        let call = Frame::Call { session: 5, kind: KIND_ULTRA, pause: 0, from: "A".into(), to: "b".into() };
+        let call = Frame::Call { session: 5, kind: KIND_ULTRA, pause: 0, closes: 1, from: "A".into(), to: "b".into() };
         b.hear(&[0.0; 48000]);
         b.hear(&TxStream::frame(call.to_bytes(), Way::Qpsk, &TxParams::new("ultra-room-fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
         assert_eq!(b.st.state, State::Ringing);
@@ -418,7 +418,7 @@ mod tests {
         let (mut ear, memory) = (Ear::default(), Locked::new(RxMemory::default()));
         let cfg = Config { ladders: ladders(), ways: crate::link::ways(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 30.0, extra: 0.1, margin_db: 2.0 };
         let mut st = Station::new("Ivan", cfg, 1);
-        let call = Frame::Call { session: 9, kind: KIND_AIR, pause: 0, from: "Olha".into(), to: String::new() };
+        let call = Frame::Call { session: 9, kind: KIND_AIR, pause: 0, closes: 1, from: "Olha".into(), to: String::new() };
         let mut now = 1.0;
         let mut say = |now: f64, f: &Frame, st: &mut Station| ear.hear(now, &[StreamEvent::Rx(Event::Link { frame: f.clone(), way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: ((now - 1.4) * SR) as i64 })], &memory, st);
         say(now, &call, &mut st);
@@ -454,7 +454,7 @@ mod tests {
             let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
             let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
             b.hear(&[0.0; 48000]);
-            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
             b.st.answer(b.now);
             b.says();
             let n = blocks * s.per_block;
@@ -489,7 +489,7 @@ mod tests {
             assert!(crate::mfsk::is_mfsk(&s.modem));
             let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 1.0, lead_s: 0.0, frame_s: 2.0, decode_s: 1.7, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
             let mut b = Hears { rx: StreamReceiver::new(true, true, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
-            let call = Frame::Call { session: 5, kind, pause: 0, from: "A".into(), to: "b".into() };
+            let call = Frame::Call { session: 5, kind, pause: 0, closes: 1, from: "A".into(), to: "b".into() };
             b.ear.hear(0.0, &[StreamEvent::Rx(Event::Link { frame: call, way: Way::Fsk, snr_db: Some(9.0), turns: None, start: 0 })], &b.rx.memory.clone(), &mut b.st);
             b.st.answer(0.0);
             b.says();
@@ -518,7 +518,7 @@ mod tests {
         let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
         let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
         b.hear(&[0.0; 48000]);
-        b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+        b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
         b.st.answer(b.now);
         b.says();
         let mut r = crate::channel::Rng::new(3);
@@ -544,7 +544,7 @@ mod tests {
         let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
         let (mut ear, memory, mut st) = (Ear::default(), Locked::new(RxMemory::default()), Station::new("B", cfg, 1));
         let link = |frame: Frame, at: f64| StreamEvent::Rx(Event::Link { frame, way: Way::Qpsk, snr_db: Some(9.0), turns: None, start: (at * SR) as i64 });
-        ear.hear(2.0, &[link(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }, 0.6)], &memory, &mut st);
+        ear.hear(2.0, &[link(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() }, 0.6)], &memory, &mut st);
         st.answer(2.0);
         let t = st.due();
         st.tick(t);
@@ -578,7 +578,7 @@ mod tests {
             let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
             let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
             b.hear(&[0.0; 48000]);
-            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
             b.st.answer(b.now);
             b.says();
             // (the partner has heard the answer: else it is said again amid the burst)
@@ -623,7 +623,7 @@ mod tests {
             let frame = |f: Frame| TxStream::frame(f.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0;
             let mut noise = crate::channel::Rng::new(seed);
             let mut hand = |x: Vec<f64>| -> Vec<f64> { crate::channel::hand_in_a_room(&[&[0.0; 4800][..], &x, &[0.0; 48000]].concat(), swing, seed).iter().map(|v| v + 0.003 * noise.normal()).collect() };
-            b.hear(&hand(frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() })));
+            b.hear(&hand(frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() })));
             b.st.answer(b.now);
             b.says();
             b.hear(&hand(frame(Frame::Ask { session: 5, id: 9, silent: 0 })));
@@ -655,7 +655,7 @@ mod tests {
             let s = &l[KIND_AIR as usize][step];
             let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg.clone(), 1), now: 0.0 };
             b.hear(&[0.0; 48000]);
-            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
+            b.hear(&TxStream::frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() }.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0);
             b.st.answer(b.now);
             b.says();
             // (the partner has heard the answer: else the link is given up in the 17 s of a slow block)
@@ -701,7 +701,7 @@ mod tests {
         let cfg = Config { ways: crate::link::ways(), ladders: l, turn_s: 0.5, lead_s: 0.0, frame_s: 2.0, decode_s: 1.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
         let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
         let frame = |f: Frame| TxStream::frame(f.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0;
-        let call = frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, from: "A".into(), to: "b".into() });
+        let call = frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, from: "A".into(), to: "b".into() });
         // (a detector that has just begun tells a second later)
         assert_eq!(b.hear(&[0.0; 48000]), []);
         assert_eq!(b.hear(&call), [Do::Tell(Tell::Ringing("A".into()))]);

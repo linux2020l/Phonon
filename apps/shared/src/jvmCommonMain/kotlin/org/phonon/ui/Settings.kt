@@ -106,6 +106,7 @@ data class Settings(
     val linkWay: Int = LinkModel.AIR,          // LinkModel.RADIO, AIR, ULTRA: between radios, through the air, through the air unheard
     val linkHand: Boolean = true,              // the radio's PTT is pressed by hand, else by its VOX (a tone first)
     val linkPauseS: Int = 2,                   // a radio: from the partner's end to our first block
+    val linkCloses: Int = 1,                   // a silent link closes after LinkModel.CLOSES[it] minutes; 0 there: never
     val linkForm: PicForm = PicForm(),         // how a picture is encoded: the last choice
     val linkSignal: Boolean = true,            // the PC's card with what the receiver hears: unfolded
     // the update check (UpdateCheck, DECISIONS I9): on by default, but nothing goes to the

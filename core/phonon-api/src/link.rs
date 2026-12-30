@@ -41,6 +41,8 @@ const TEXT_FRAMES_RADIO: usize = 3;
 const TOGETHER_LETTERS: usize = 1200;
 /// Contents sent before that are remembered: the partner is asked what it has of one before it is sent again.
 const SENT_MAX: usize = 64;
+/// Contents that were not delivered are kept so many (a picture's bytes are in each); the app has the older ones on its disk.
+const UNSENT_MAX: usize = 8;
 
 /// How this station sends.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +56,8 @@ pub struct LinkSettings {
     /// the PTT is pressed by hand: a transmission of our own accord waits the pause too
     pub hand: bool,
     pub fm_comp: bool,
+    /// when a silent link closes: by link::CLOSES_S
+    pub closes: u8,
 }
 
 /// An object on its way, ours or the partner's.
@@ -76,6 +80,8 @@ pub struct LinkItem {
     /// ours, while a burst of it sounds: its packets first .. first + packets (those from `of` on are repair packets)
     pub first: usize,
     pub packets: usize,
+    /// ours: the object it goes in (several messages can go in one)
+    pub with: u16,
 }
 
 /// The link as the app shows it.
@@ -99,6 +105,8 @@ pub struct LinkView {
     pub items: Vec<LinkItem>,
     /// the partner's, while it comes
     pub incoming: Option<LinkItem>,
+    /// the modems of its ladder, by their steps ([`Receiver::link_tell`] names them by number)
+    pub steps: Vec<String>,
     /// "ringing": whole seconds until the call is over here; else 0
     pub left_s: u32,
     /// "linked" and silent: whole seconds until the link ends if the partner is not heard (link::Station::closes_at); else 0
@@ -108,7 +116,7 @@ pub struct LinkView {
 /// What a station's user is told once.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkNews {
-    /// "ringing", "linked", "no_answer", "missed" (a call here ended without a link; `id` 1: our user had answered), "other_version", "delivered", "received", "cancelled" (`id` of the partner's will not come), "lost", "ended" (nothing was said for long),
+    /// "ringing", "linked", "no_answer", "missed" (a call here ended without a link; `id` 1: our user had answered), "other_version", "delivered", "received", "cancelled" (`id` of the partner's will not come), "unsent" (`id` of ours: the partner did not answer for it, [`Receiver::link_again`]; then "lost"), "lost", "ended" (nothing was said for long),
     /// "goodbye" (the partner's user has ended it), "parted" (ours has, and the partner's goodbye was heard after ours),
     /// "beacon" (the partner is there: a silent link was checked)
     pub what: &'static str,
@@ -175,6 +183,8 @@ pub(crate) struct LinkApp {
     ear: Ear,
     settings: LinkSettings,
     contents: BTreeMap<u16, Content>,
+    /// those the partner did not answer for, UNSENT_MAX of them: our user may send them once more
+    unsent: VecDeque<(u16, Content)>,
     /// the next short text's number (a random start: a partner remembers those of an earlier run of the app)
     next_text: u8,
     sent_ids: VecDeque<u16>,
@@ -237,7 +247,9 @@ impl LinkApp {
     }
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
-        Ok(LinkApp { st: Station::new(&settings.name, Self::config(&settings)?, seed), ear: Ear::default(), settings, contents: BTreeMap::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
+        let mut st = Station::new(&settings.name, Self::config(&settings)?, seed);
+        st.close = settings.closes;
+        Ok(LinkApp { st, ear: Ear::default(), settings, contents: BTreeMap::new(), unsent: VecDeque::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
                      bursts: 0, order: None, sending: false, behind_s: 0.0, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_id: 0, words: None, heard_by: "", shown: LinkView::default(), log: vec![] })
     }
 
@@ -411,6 +423,29 @@ impl LinkApp {
         Ok(())
     }
 
+    /// The partner did not answer for it: out of the queue, until our user sends it once more. News of each message in it.
+    fn put_aside(&mut self, id: u16) -> Vec<RxEvent> {
+        self.st.drop_waiting(id);
+        let Some(c) = self.contents.remove(&id) else { return vec![] };
+        let ids: Vec<u16> = if c.texts.is_empty() { vec![id] } else { c.texts.iter().filter(|t| !c.gone.contains(&t.0)).map(|t| link::text_id(t.0)).collect() };
+        self.unsent.push_back((id, c));
+        if self.unsent.len() > UNSENT_MAX { self.unsent.pop_front(); }
+        ids.into_iter().map(|id| RxEvent::LinkNews(LinkNews { what: "unsent", name: self.st.partner().into(), id, ..Default::default() })).collect()
+    }
+
+    /// Our user sends `id` (one of its messages) once more: the same object under the same number, so a partner that has it shows it
+    /// once, and one that has a part goes on from there.
+    fn send_again(&mut self, now: f64, id: u16) -> Result<()> {
+        let at = self.unsent.iter().position(|(k, c)| *k == id || c.texts.iter().any(|t| link::text_id(t.0) == id)).ok_or_else(|| state("it is not here any more"))?;
+        let (id, c) = self.unsent.remove(at).expect("found above");
+        if self.contents.contains_key(&id) { return Err(state("this is waiting to be sent already")); }
+        self.log.push((now, format!("our user sends {id:04x} again")));
+        let (len, frames, words) = (c.bytes.len(), c.frames, !c.texts.is_empty());
+        self.contents.insert(id, Content { map: link::NO_MAP, told: false, first: 0, packets: 0, ..c });
+        if frames { self.st.send_text(now, id); } else if words { self.st.send_words(now, id, len, true); } else { self.st.send(now, id, len, true); }
+        Ok(())
+    }
+
     /// Nothing of it was sent.
     fn withdraw(&mut self, id: u16) {
         self.st.drop_waiting(id);
@@ -425,6 +460,10 @@ impl LinkApp {
             Tell::NoAnswer => ("no_answer", self.st.partner().to_string(), 0),
             Tell::Missed(n, answered) => ("missed", n, answered as u16),
             Tell::OtherVersion(n) => ("other_version", n, 0),
+            Tell::Unsent(id) => {
+                self.log.push((now, format!("unsent {id:04x}")));
+                return self.put_aside(id);
+            }
             Tell::Lost => ("lost", self.st.partner().to_string(), 0),
             Tell::Ended => ("ended", self.st.partner().to_string(), 0),
             Tell::Goodbye => ("goodbye", self.st.partner().to_string(), 0),
@@ -466,7 +505,7 @@ impl LinkApp {
     }
 
     fn view(&self, now: f64, memory: &Locked<RxMemory>) -> LinkView {
-        let item = |id: u16, label: &str, c: &Content| LinkItem { id, label: label.into(), missing: c.missing, of: c.of, to: self.st.waits_for(id).into(), modem: c.modem.clone(), kind: "", size: [0; 2],
+        let item = |id: u16, label: &str, c: &Content| LinkItem { id, label: label.into(), missing: c.missing, of: c.of, to: self.st.waits_for(id).into(), modem: c.modem.clone(), kind: "", size: [0; 2], with: id,
             cells: if c.map == link::NO_MAP || c.frames { String::new() } else { (0..link::map_cells(c.of)).map(|i| if c.map[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect() }, first: c.first, packets: c.packets };
         // (each message of several that go together)
         let items = |id: u16| self.contents.get(&id).into_iter().flat_map(move |c| if c.texts.is_empty() { vec![item(id, &c.label, c)] } else {
@@ -481,11 +520,11 @@ impl LinkApp {
             State::Linked | State::Sending => "linked",
         };
         let soon = self.st.sends_next().is_some_and(|t| t - now <= self.settings.pause_s + 0.05);
-        LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), sending: self.sending,
+        LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), steps: self.st.ladder().iter().map(|s| s.modem.clone()).collect(), sending: self.sending,
                    ptt: self.sending || soon, items: self.st.waiting().flat_map(items).collect(),
                    incoming: self.incoming.filter(|_| !self.coming.short).map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
-                       LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0 }
+                       LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0, with: id }
                    }),
                    left_s: self.st.rings_until().map_or(0, |t| (t - now).max(0.0).ceil() as u32),
                    closes_s: self.st.closes_at().filter(|t| t.is_finite()).map_or(0, |t| (t - now).max(0.0).ceil() as u32) }
@@ -517,7 +556,7 @@ impl LinkApp {
 
     /// A message. With those that wait, nothing of them sent yet: together they are one transmission and one receipt.
     fn send_text(&mut self, now: f64, text: &str) -> Result<()> {
-        let used = |n: u8| self.contents.values().any(|c| c.texts.iter().any(|t| t.0 == n));
+        let used = |n: u8| self.contents.values().chain(self.unsent.iter().map(|u| &u.1)).any(|c| c.texts.iter().any(|t| t.0 == n));
         let Some(n) = (0..=255u8).map(|i| self.next_text.wrapping_add(i)).find(|&n| !used(n)) else { return Err(state("256 messages wait already")) };
         let new = (n, text.to_string());
         let short = |texts: &[(u8, String)]| link::text_frames(0, 0, &link::join_texts(texts), self.most_frames()).is_some();
@@ -592,6 +631,7 @@ impl Receiver {
         self.with_link(|l, _, _| match l {
             Some(l) => {
                 if !l.st.configure(&settings.name, cfg) { return Err(state("the link is in use")); }
+                l.st.close = settings.closes;
                 l.settings = settings;
                 Ok(())
             }
@@ -648,6 +688,19 @@ impl Receiver {
     /// An object of ours is not wanted any more, one on its way too (its sound is the caller's to stop).
     pub fn link_drop(&self, id: u16) -> Result<LinkView> {
         self.link(|l, now| l.cancel(now, id)).map(|v| v.1)
+    }
+
+    /// What the partner did not answer for ("unsent"), once more: `id` of any message of it. Err: not kept any more, it is given anew.
+    pub fn link_again(&self, id: u16) -> Result<LinkView> {
+        self.link(|a, now| a.send_again(now, id)).map(|v| v.1)
+    }
+
+    /// The answer to the partner's "signal?" (link::Mark::Ask): how it is heard here, and `more` of the app's own words.
+    pub fn link_tell(&self, more: &str) -> Result<LinkView> {
+        self.link(|a, now| {
+            let words = format!("{} {more}", a.st.report());
+            a.send_text(now, &link::marked(link::Mark::Tell, 0, true, &words))
+        }).map(|v| v.1)
     }
 
     pub fn link_text(&self, text: &str) -> Result<LinkView> {
@@ -723,7 +776,7 @@ mod tests {
     /// `hand`: the PTT by hand; else a VOX with its tone.
     fn app(name: &str, hand: bool) -> App {
         let rx = Home::new().receiver();
-        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false }).unwrap();
+        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false, closes: 1 }).unwrap();
         App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, gain: 0.3, log: vec![] }
     }
 
@@ -879,7 +932,7 @@ mod tests {
         std::thread::scope(|s| for (call, cuts) in [(1, vec![7, 9, 11, 13]), (2, vec![14, 18, 23]), (3, vec![30, 36, 42, 50])] { for cut in cuts { s.spawn(move || {
             let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(100 * call + cut));
             // (the shortest pause: a long one alone puts the goodbye behind a short frame)
-            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false }).unwrap(); }
+            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1 }).unwrap(); }
             two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
             let sends = |a: &App| a.log.iter().filter(|l| l.contains("say call")).count();
             talk(&mut two, &mut r, 60.0, |a| sends(&a[0]) == call as usize && a[0].playing);
@@ -1085,7 +1138,7 @@ mod tests {
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"goodbye"));
         assert!(told(&two[1]).contains(&"goodbye"));
         // every frame and every modem of the ladder, as it is played
-        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false };
+        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1 };
         for way in link::ways()[link::KIND_ULTRA as usize] {
             let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, true, 0).unwrap().collect().unwrap().0;
             assert!(audible_db(&x) < -30.0, "{}: {:.1} dB", way.modem(true), audible_db(&x));
@@ -1109,14 +1162,14 @@ mod tests {
         let a = app("a", false);
         assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x", "", false).is_err());
         assert!(Home::new().receiver().link_view().is_err(), "not open");
-        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false }).is_err());
+        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false, closes: 1 }).is_err());
         a.tx.encode_file(&(0..1_200_000u32).map(|i| (i * 2654435761u32.wrapping_mul(i) >> 13) as u8).collect::<Vec<_>>(), "big.bin", false, "room-qpsk", false).unwrap();
         assert!(a.rx.link_content(&a.tx, "big", "words", false).is_err());
         assert!(a.rx.link_content(&a.tx, "big", "", false).unwrap_err().message().contains("at most"));
         // (one not begun can be dropped)
         let id = a.rx.link_text("no").unwrap().items[0].id;
         // (other settings between two links: what waits stays; not during one)
-        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, hand: true, fm_comp: false });
+        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1 });
         assert_eq!(other(2.0).unwrap().items.len(), 1);
         a.rx.link_call("", 0).unwrap();
         assert!(other(3.0).is_err());

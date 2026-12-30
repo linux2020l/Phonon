@@ -39,6 +39,7 @@ actual object AudioDevices {
 
     actual fun outputs() = list(AudioManager.GET_DEVICES_OUTPUTS)
     /** The media volume (the stream the transmissions play on, Player) at 0. */
+    actual fun outputVolume(): String? = runCatching { "${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}" }.getOrNull()
     actual fun outputSilent(): Boolean? = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 }.getOrNull()
     actual fun inputs() = list(AudioManager.GET_DEVICES_INPUTS)
 

@@ -98,8 +98,8 @@ object Notices {
     }
 
     /** One reception: [kind] is "Picture", "Message", "Voice message", "File" or "Call" (English, as
-     *  tr() takes it); [path]: where it was saved, or null (auto-save off). */
-    data class Got(val kind: String, val name: String, val ok: Boolean, val path: String?)
+     *  tr() takes it); [path]: where it was saved, or null (auto-save off). Of the two-way link: [talk], with whom, and [text], a message's words. */
+    data class Got(val kind: String, val name: String, val ok: Boolean, val path: String?, val text: String = "", val talk: String = "")
 
     /** What was received while the app was not in front, newest first (at most [MAX_UNSEEN]). */
     val unseen = mutableListOf<Got>()
@@ -128,6 +128,19 @@ object Notices {
         }
     }
 
+    /** A line of a talk as its notification says it, as a messenger does: the words; what it is, if it has none. */
+    fun inChat(g: Got): String = g.text.replace('\n', ' ').ifEmpty { tr(if (g.kind == "Call") "calls you" else g.kind) }
+
+    /** The received notification's title when all of it is one partner's: the name; null: it is not. */
+    fun partner(items: List<Got>): String? = items.map { it.talk }.distinct().singleOrNull()?.ifEmpty { null }
+
+    /** The notification was tapped: the talk it is about, else Receive. */
+    fun open(name: String?) {
+        if (name.isNullOrEmpty()) { AppNav.screen = Screen.Receive; return }
+        AppNav.screen = Screen.Link
+        Talks.load { Talks.find(name)?.let { LinkModel.open(it) } }
+    }
+
     /** The received notification: a title with the count, a line by kind ("Pictures: 2 ·
      *  Messages: 1"; counts after a colon, so Ukrainian needs no plural forms), and one
      *  line per item, newest first. null: nothing to show. */
@@ -139,7 +152,7 @@ object Notices {
         val kinds = order.mapNotNull { (one, many) ->
             items.count { it.kind == one }.takeIf { it > 0 }?.let { trf("$many: %d", it) }
         }.joinToString(" · ")
-        val lines = items.map { g -> tr(g.kind) + ": " + g.name + (if (g.ok) "" else " (" + tr("partial") + ")") }
+        val lines = items.map { g -> if (g.talk.isNotEmpty()) g.talk + ": " + inChat(g) else tr(g.kind) + ": " + g.name + (if (g.ok) "" else " (" + tr("partial") + ")") }
         return Summary(trf("Received: %d", items.size), kinds, lines)
     }
 }

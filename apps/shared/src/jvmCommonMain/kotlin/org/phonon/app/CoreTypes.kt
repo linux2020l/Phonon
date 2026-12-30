@@ -524,12 +524,15 @@ data class LinkItem(
     /** ours, while a burst of it sounds: its packets [first] until [first] + [packets] ([of] and on: repair packets) */
     val first: Int = 0,
     val packets: Int = 0,
+    /** the object it goes in: several messages can go in one */
+    val with: Int = 0,
 )
 
 /** The words of a message, and what they say of an earlier one (phonon-core link.rs Mark). */
 @Serializable
 data class LinkWords(
-    /** "reply", "edit", "delete", "cancel", "" */
+    /** "reply", "edit", "delete", "cancel", "soon" ([re] comes later, its place is here), "clear" (all before it away), "ask" and "tell" (the stations' own: how the
+     *  partner is heard), "" */
     val mark: String = "",
     /** the earlier message's number, and is it the writer's own */
     val re: Int = 0,
@@ -554,6 +557,8 @@ data class LinkView(
     val sending: Boolean = false,
     /** the PTT must be down: on air, or about to be */
     val ptt: Boolean = false,
+    /** the modems of the ladder, by their steps */
+    val steps: List<String> = emptyList(),
     /** "ringing": seconds until the call is over here */
     @SerialName("left_s") val leftS: Int = 0,
     /** "linked" and silent: seconds until the link ends if the partner is not heard; else 0 */

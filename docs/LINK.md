@@ -35,13 +35,13 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-4.5** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-5.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
   coefficients), which 0.7.0 does not read, so it is told so instead of a link in which no picture ever comes. 3: room-qpsk-x7 has symbols half as long (P 20); the version before is still
   heard in the short room block, and told. 4: a receipt says how the channel moves (4), and the air's ladder has two
-  steps for a phone that moves (5).
+  steps for a phone that moves (5). 5: the call and the answer say when a silent link closes (3), four new marks (4), a step of 1024QAM by radio and air (5).
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
   revisions of one version understand each other.
 
@@ -60,8 +60,8 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
 
 | type | bits 2-0 | bytes 3 .. 21 |
 |---|---|---|
-| 0 call | LINK_VERSION | `pause << 4 \| kind` (1), the caller's name (9), whom it calls (9; empty: anybody) |
-| 1 answer | bit 2 want | `pause << 4 \| step` (1), the answerer's name (9), LINK_VERSION (1, at offset 13) |
+| 0 call | LINK_VERSION | `kind + 4 closes + 20 pause` (1), the caller's name (9), whom it calls (9; empty: anybody) |
+| 1 answer | bit 2 want | `pause << 4 \| step` (1), the answerer's name (9), LINK_VERSION (1, at offset 13), closes (1, at offset 14) |
 | 2 ask | 0 | object (2), silent (1): seconds since the asker last heard the partner, at most 255 |
 | 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), `moves << 4 \| step` (1), map (13) |
 | 4 goodbye | 0 | - |
@@ -73,6 +73,7 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
   and screen; the step that fits is named already.
 - **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
   7, 10 s. Both sides keep the longer of the two.
+- **closes**: after how long a silence the sender's user wants the link closed: 0-4 = 5, 15, 30, 60 minutes, never. The shorter of the two holds; by radio "never" is an hour.
 - **part**: 0-3, the piece's place in its text. **more** (text): another piece follows in this transmission.
 - **want**: the sender of the frame has an object of its own to send. **last**: and goodbye. **more** (receipt): a short text
   follows in the same transmission.
@@ -114,6 +115,11 @@ Every object is one fountain object (P 9), its image_id over that object alone:
 **Marks**: a text, or a picture's caption, may begin with 4 letters: a control letter 1 (a reply to), 2 (these words instead of), 3
 (take away), 4 (the rest of that object will not come), then three letters `0x30 + d`, d = 6 bits each, the high ones first, of the 18 bits
 `own (1) | 0 (1) | object (16)`: the message it speaks of, `own` = 1 the writer's own. After 3 and 4 no words follow.
+Either side may take away any message, its own or the other's (3, `own` = 0); an edit (2) of another's message is not heeded. Four marks are between the two programs:
+- 6 (**its place is here**): the picture or file `object` of the writer's comes after the messages below it; words: `pWIDTHxHEIGHT` of a picture, `f` of a file. The receiver keeps its place in the talk;
+- 7 (**all away**): the whole talk; object 0;
+- 8 (**how do you hear me**): the word `signal`; the program answers itself, with
+- 14 (**so I hear you**): words with a space between, `-` for what is not known: SNR of the data, SNR of the short frames (dB), moves (3), the step named to the partner, the fastest that came, the one that failed, the step the writer sends at; then the volume of its device (`5/15`), its signal level in %, its version.
 
 **A place** is a text of the form of RFC 5870, `geo:LAT,LON;u=METRES` (degrees with 5 decimals, u = the radius of doubt): a receiver that knows
 no such texts shows the words.
@@ -130,12 +136,13 @@ no such texts shows the words.
 | 3 | narrow-16qam | room-qpsk | ultra-room-qpsk |
 | 4 | narrow-64qam | air-qpsk | ultra-room-16qam |
 | 5 | narrow-256qam | air-16qam | ultra-room-64qam |
-| 6 | - | air-64qam | ultra-room-256qam |
+| 6 | narrow-1024qam | air-64qam | ultra-room-256qam |
 | 7 | - | air-256qam | - |
 | 8 | - | room-firm-qpsk | - |
 | 9 | - | room-move-qpsk | - |
+| 10 | - | air-1024qam | - |
 
-Steps 8 and 9 are for a phone that moves (11): over steps 0 and 1 in place of 2-7, slower and faster of the two.
+Steps 8 and 9 are for a phone that moves (11): over steps 0 and 1 in place of 2-7, slower and faster of the two. Step 10 is the one after 7.
 
 The sender may go slower than it was told (its bursts that brought nothing; one block of a few words, when a sturdier step takes at most 2 s more), never needs to say so: the headers do. Packets of one
 size only add up (108 bytes at the M-FSK and x3 steps, 120 at the others): a receipt counts packets of `symbol` bytes.
@@ -174,7 +181,7 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
     |  a call is heard            v                               | an object       | whole at the partner's
     +---------> Ringing         Idle                              v                 |
                    |  our user answers: Linked (*)             Sending -------------+
-                   |  40 s without a call: Idle                   | 8 asks, or 6 receipts with nothing new: lost
+                   |  40 s without a call: Idle                   | 6 asks, or 6 receipts with nothing new: unsent, lost
                    v                                              v
 ```
 
@@ -189,9 +196,13 @@ that the caller has stopped. A new call of the same partner takes the place of t
 A goodbye, the user's or the partner's, leads from any state to Idle. The partner's is answered by our own, and heard again, answered again. After our
 user's we wait for the partner's: heard, both stop listening; not heard, ours is said twice more, the last time in the second kind of frame, and the link is over.
 
+**A message nobody answered for** (6 asks in a row, or 6 receipts with nothing new) is told to its user as not sent, and the link is over; it goes once more only when the user says so,
+under the same number, so the partner never has it twice and what came of a picture is not sent again. Any answer begins the count anew. What waited behind it goes on waiting for the next link.
+
 **Silence does not end a link** through the air or by ultrasound: after 10 minutes the caller **asks** for object 0, which nobody has; the receipt "nothing" says that the partner
 is there. (The called one asks 30 s later if the caller did not.) With no reply: twice more at once, the third time in the second kind of frame, then four times a minute apart, and the link is lost. By radio nothing goes out
-unattended: the link closes after 15 minutes. After 2 minutes in which the partner was not heard an object is asked for before it is sent, and the choice of speed begins anew.
+unattended: the link closes after 15 minutes. These are the times for the usual 15 minutes of `closes` (3): with another they grow and shrink with it, with "never" nobody asks and nothing closes.
+After 2 minutes in which the partner was not heard an object is asked for before it is sent (through the air not words: they go at once), and the choice of speed begins anew.
 Both users see it: a line of the chat, "Beacon: NAME is there" with the time of the last one (a new line only after other messages), and beside "Listening" how long it is until the link ends if the
 partner is not heard (`Station::closes_at`, about 15 minutes; by radio only that). After an exchange of goodbyes the chat closes on both sides.
 
@@ -209,16 +220,16 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | answers that nobody confirmed, then given up | 3 | `ANSWER_TRIES` |
 | a burst, at the most | 45 s | `BURST_S` (phonon-api) |
 | a burst that tries a step for the first time | two turns: 13-18 s | `short_s` |
-| asks without a reply before "lost" | 8 | `TRIES` |
+| asks without a reply before "not sent" and "lost" | 6 | `TRIES` |
 | a receipt was not heard: the partner's silence, told by its ask, began so long before the receipt's end | 2.5 s | `UNHEARD_S` |
 | receipts one after another with nothing new before "lost" | 6 | `STALLS` |
 | ... of the last few packets, not counted (11) | 3 | `DULL`, `DULL_BITS` |
 | the short room block of SF 6 is told later than the other frames by up to | 1.4 s: the wait for a reply, and the silence while one is heard, are longer by that | `HOP_LATE_S` |
 | sound that waits to be decoded, at the most, to begin to speak | 0.5 s; put off for 30 s at the most | `BEHIND_S`, `BEHIND_MOST_S` (phonon-api) |
-| nothing heard of the partner: the object is asked for first | 120 s | `IDLE_S` |
-| silence after which the partner is asked whether it is there | 600 s, the called one 630 | `CHECK_S`, `CHECK_LATER_S` |
+| nothing heard of the partner: the object is asked for first (air: not words) | 120 s | `IDLE_S` |
+| silence after which the partner is asked whether it is there (for `closes` of 15 minutes; others in proportion) | 600 s, the called one 630 | `CHECK_S`, `CHECK_LATER_S` |
 | such asks without a reply before "lost" | 7: three at once, then a minute apart | `CHECK_TRIES`, `CHECKS_AT_ONCE`, `CHECK_GAP_S` |
-| radio: silence after which the link closes; a new object begins with a new call | 900 s; 60 s before that | `CLOSE_S`, `CLOSING_S` |
+| radio: silence after which the link closes; a new object begins with a new call | 900 s; 60 s before that | `CLOSE_S`, `CLOSING_S`, `CLOSES_S` |
 | a goodbye said again to a partner that goes on | 3 times | `GOODBYES` |
 | a goodbye nobody answered said again | 2 times | `GOODBYE_AGAIN` |
 | a short text in frames, at the most | 2 frames, by radio 3, while the partner's object is coming 4 (18 letters each) | `TEXT_FRAMES_*` (phonon-api) |
@@ -243,7 +254,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower. Amid a movement the receipt names it: 11 |
 | ... and it is still being decoded when the ask comes | the ask is answered with what is there; what the decoding brings after that goes into the next receipt, not into a second one: that sounded over the partner's next burst (run 66) |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
-| an ask or its reply | the ask again, in the kinds of frame as a call, 8 at the most; the receipt that was not heard likewise |
+| an ask or its reply | the ask again, in the kinds of frame as a call, 6 at the most; the receipt that was not heard likewise |
 | the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest, also after its app was started again |
 | the goodbye, or its answer | the goodbye again, twice; a partner that goes on is told again |
 
@@ -261,6 +272,7 @@ The one who hears chooses: every receipt names the step for the next burst.
 5. A step that lost more than half of a burst is not told for 4 bursts (of one block: for one), or until the partner comes 4 dB louder.
    Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
    amount), and M-FSK heard well beside it says nothing against that.
+6. 1024QAM (radio 6, air 10) only after a burst at the step before it came: its threshold is for a still, quiet place, and an SNR alone does not promise that.
 
 **Words** (air). To a still partner that names step 4 or more, heard within the silence that forgets the channel, a text that does not fit one frame goes as an object at step 4, no denser; not while the partner's own object is coming. After one that did not come: frames, or a sturdier step.
 

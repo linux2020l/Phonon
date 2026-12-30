@@ -36,16 +36,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +67,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -76,17 +84,23 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -97,7 +111,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.phonon.app.ThumbCache
-import org.phonon.ui.AppTextButton
 import org.phonon.ui.CLEAN_NOTE
 import org.phonon.ui.CODECS
 import org.phonon.ui.ChannelScreen
@@ -168,7 +181,8 @@ fun LinkScreen(wide: Boolean) {
 private fun ColumnScope.OpenTalk(t: Talk, wide: Boolean) {
     // (a talk of its own: the scroll, the typed words)
     key(t) {
-        TalkHead(t, wide)
+        if (t.chosen.isEmpty()) TalkHead(t, wide) else ChosenBar(t)
+        ClearQuestion()
         if (!wide) SignalLine()
         if (LinkModel.error.isNotEmpty() && !wide) Notice(LinkModel.error, bad = true)
         Talk(t, Modifier.weight(1f), wide)
@@ -197,21 +211,82 @@ private fun TalkHead(t: Talk, wide: Boolean) {
         when {
             with && v.state == "ending" || with && wide -> {}
             with -> Btn2(when (v.state) { "calling" -> tr("Stop calling"); "answering" -> tr("Cancel"); else -> tr("End the link") }, { LinkModel.end() }, small = true)
-            v.state == "idle" -> {
-                Btn2(tr("Call"), { LinkModel.call(t.name, t.way ?: LinkModel.AIR) }, kind = BtnKind.Primary, small = true,
-                    enabled = SettingsStore.current.linkName.isNotBlank() && !RxModel.stopping)
-                Icon2(Ico.Trash, Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = tr("Delete the talk") }
-                    .clickable { asks = true }.padding(10.dp), tok().muted)
+            v.state == "idle" -> Btn2(tr("Call"), { LinkModel.call(t.name, t.way ?: LinkModel.AIR) }, kind = BtnKind.Primary, small = true,
+                enabled = SettingsStore.current.linkName.isNotBlank() && !RxModel.stopping)
+        }
+        Box {
+            var menu by remember { mutableStateOf(false) }
+            Icon2(Ico.More, Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = tr("More") }.clickable { menu = true }.padding(10.dp), tok().muted)
+            DropdownMenu(menu, { menu = false }) {
+                val last = t.lines.lastOrNull { !it.hidden && !it.note }
+                DropdownMenuItem({ Text(tr("Choose messages")) }, { menu = false; last?.let { t.chosen = setOf(it.n) } }, enabled = last != null)
+                DropdownMenuItem({ Text(tr("Clear the chat")) }, { menu = false; LinkModel.clearing = t }, enabled = t.lines.any { !it.hidden })
+                DropdownMenuItem({ Text(tr("Delete the talk")) }, { menu = false; asks = true }, enabled = !with)
             }
         }
     }
-    if (asks) Dialog(onDismissRequest = { asks = false }) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tok().surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(trf("Delete the talk with %s, with its pictures and files?", t.name), fontSize = 16.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn2(tr("Cancel"), { asks = false }, Modifier.weight(1f))
-                Btn2(tr("Delete"), { asks = false; LinkModel.remove(t) }, Modifier.weight(1f), BtnKind.Stop)
-            }
+    if (asks) Question(trf("Delete the talk with %s, with its pictures and files?", t.name), null, 0, { asks = false }) { asks = false; LinkModel.remove(t) }
+}
+
+/** The messages chosen: how many, and what can be done with them together. */
+@Composable
+private fun ChosenBar(t: Talk) {
+    val clip = LocalClipboardManager.current
+    val lines = t.lines.filter { it.n in t.chosen }
+    val one = lines.singleOrNull()
+    var asks by remember { mutableStateOf(false) }
+    @Composable fun act(ico: Ico, name: String, f: () -> Unit) =
+        Icon2(ico, Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = name }.clickable(onClick = f).padding(10.dp))
+    fun over() { t.chosen = emptySet() }
+    Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        act(Ico.Close, tr("Cancel"), ::over)
+        Text("${lines.size}", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        if (one != null && canAnswer(one)) act(Ico.Reply, tr("Reply")) { over(); LinkModel.answerTo(one) }
+        if (one != null && LinkModel.canChange(one)) act(Ico.Pen, tr("Edit")) { over(); LinkModel.change(one) }
+        if (one != null && canSave(one)) act(Ico.Save, tr("Save as…")) { over(); LinkModel.saveAs(one) }
+        val words = lines.filter { it.text.isNotEmpty() && it.kind != "file" }.joinToString("\n") { it.text }
+        if (words.isNotEmpty()) act(Ico.Copy, tr("Copy")) {
+            // (another program can hold the clipboard: no reason to fall)
+            runCatching { clip.setText(AnnotatedString(words)) }.onFailure { LinkModel.trouble(tr("Not copied: the clipboard is busy")) }
+            over()
+        }
+        act(Ico.Trash, tr("Delete")) { asks = true }
+    }
+    if (asks) DeleteQuestion(t, lines) { asks = false }
+}
+
+/** Messages away: here, or at the partner's too. */
+@Composable
+private fun DeleteQuestion(t: Talk, lines: List<LinkLine>, away: () -> Unit) =
+    Question(if (lines.size == 1) tr("Delete the message?") else trf("Delete the messages: %d?", lines.size), if (lines.any(LinkModel::canDeleteThere)) trf("At %s too", t.name) else null, 0, away) { both ->
+        away()
+        LinkModel.delete(lines.mapTo(HashSet()) { it.n }, both)
+    }
+
+/** The whole chat: the button waits for 5 s, for there is no way back (the author, 2026-12-30). */
+@Composable
+private fun ClearQuestion() {
+    val t = LinkModel.clearing ?: return
+    Question(trf("Clear the chat with %s? All its messages, pictures and files are deleted.", t.name), trf("At %s too", t.name), CLEAR_WAITS_S, { LinkModel.clearing = null }) { both -> LinkModel.clear(t, both) }
+}
+private const val CLEAR_WAITS_S = 5
+
+/** Yes or no; [also]: a tick beside it, off at first; the yes can be given after [wait] seconds. */
+@Composable
+private fun Question(words: String, also: String?, wait: Int, no: () -> Unit, yes: (Boolean) -> Unit) = Dialog(onDismissRequest = no) {
+    var both by remember { mutableStateOf(false) }
+    var left by remember { mutableStateOf(wait) }
+    LaunchedEffect(Unit) { while (left > 0) { delay(1000); left-- } }
+    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tok().surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(words, fontSize = 16.sp)
+        if (also != null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).toggleable(both, role = Role.Checkbox) { both = it }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Checkbox(both, null)
+            Text(also)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn2(tr("Cancel"), no, Modifier.weight(1f))
+            Btn2(if (left > 0) tr("Delete") + " ($left)" else tr("Delete"), { yes(both) }, Modifier.weight(1f), BtnKind.Stop, enabled = left == 0)
         }
     }
 }
@@ -253,6 +328,7 @@ internal fun TalkRow(t: Talk, chosen: Boolean, more: String = "", onClick: () ->
 private fun lineWords(l: LinkLine) = when (l.kind) {
     "text" -> Place.of(l.text)?.let { tr("Place") + ": ${it.degrees}" } ?: l.text
     "picture" -> tr("Picture") + if (l.text.isNotEmpty()) ": ${l.text}" else ""
+    "signal" -> tr("How it hears you")
     else -> l.text.ifEmpty { tr("File") }
 }.replace('\n', ' ')
 
@@ -392,6 +468,12 @@ private fun Setup() {
     Acc2(tr("Link settings"), listOf(s.linkName, if (s.linkWay == LinkModel.RADIO) (if (s.linkHand) "PTT" else "VOX") + " ${s.linkPauseS} " + tr("s") else "")
         .filter { it.isNotBlank() }.joinToString(" · ")) {
         NameField()
+        Labelled(tr("Close a silent link after")) {
+            val radio = s.linkWay == LinkModel.RADIO
+            Seg2(LinkModel.CLOSES.withIndex().filter { !radio || it.value > 0 }.map { (i, m) -> i to if (m == 0) tr("never") else "$m " + tr("min") },
+                if (radio) minOf(s.linkCloses, LinkModel.CLOSES.size - 2) else s.linkCloses, { v -> set { it.copy(linkCloses = v) } })
+        }
+        Sub(tr("The shorter time of the two stations holds."))
         if (s.linkWay == LinkModel.RADIO) {
             Labelled(tr("How the radio is switched to transmit")) {
                 Seg2(listOf(true to tr("PTT by hand"), false to "VOX"), s.linkHand, { v -> set { it.copy(linkHand = v) } })
@@ -468,16 +550,17 @@ private fun Talk(t: Talk, modifier: Modifier, wide: Boolean) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // a picture's width, as in Telegram: about 0.7 of a phone's screen, at most 430 on a PC
         val photo = if (wide) minOf(430.dp, maxWidth * 0.8f) else maxWidth * 0.76f
-        LazyColumn(Modifier.fillMaxSize(), list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), list) {
             itemsIndexed(lines, key = { _, l -> l.n }) { i, l ->
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(top = if (i == 0) 0.dp else if (together(lines[i - 1], l)) 2.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val d = day(l.at)
                     if (i == 0 || day(lines[i - 1].at) != d) Text(d, Modifier.fillMaxWidth(), fontSize = 13.sp, color = tok().muted, textAlign = TextAlign.Center)
                     val to = if (l.re != 0L) lines.indexOfFirst { it.n == l.re } else -1
-                    Said(l, lines.getOrNull(to), { scope.launch { list.animateScrollToItem(to) } }, LinkModel.talk === t, wide, photo, if (wide) photo else photo + 100.dp) { viewing = l.file }
+                    Said(l, lines.getOrNull(to), { scope.launch { list.animateScrollToItem(to) } }, LinkModel.talk === t, wide, photo, if (wide) photo else photo + 100.dp, i == lines.size - 1 || !together(l, lines[i + 1]), t) { viewing = l.file }
                 }
             }
         }
+        Arrived(t, lines, list, Modifier.align(Alignment.TopCenter)) { to -> scope.launch { list.animateScrollToItem(to) } }
     }
     viewing?.let { path ->
         val f = File(path)
@@ -485,12 +568,41 @@ private fun Talk(t: Talk, modifier: Modifier, wide: Boolean) {
     }
 }
 
-/** A line and what can be done with it: a tap or a long touch opens the menu, on a PC the right button (the left one selects
- *  words there); a picture opens by a tap, so its menu is by a long touch. */
+/** Said one after another by one side: they stand close, and the last one has the tail. */
+private fun together(a: LinkLine, b: LinkLine) = !a.note && !b.note && a.mine == b.mine && b.at - a.at < 5 * 60_000 && day(a.at) == day(b.at)
+
+/** A picture or a file is whole above what is seen (its place was kept, and the talk went on under it): a tap goes to it. */
+@Composable
+private fun Arrived(t: Talk, lines: List<LinkLine>, list: LazyListState, modifier: Modifier, go: (Int) -> Unit) {
+    var came by remember(t) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(t, list) {
+        var open = emptySet<Long>()
+        snapshotFlow { t.lines.filter { !it.mine && (it.kind == "picture" || it.kind == "file") }.map { it.n to it.state } }.collect { now ->
+            now.lastOrNull { it.second.isEmpty() && it.first in open }?.let { came = it.first }
+            open = now.filter { it.second.isNotEmpty() }.mapTo(HashSet()) { it.first }
+        }
+    }
+    val at = came?.let { n -> lines.indexOfFirst { it.n == n } } ?: return
+    val above by remember(at) { derivedStateOf { at < list.firstVisibleItemIndex } }
+    LaunchedEffect(at, above) { if (at < 0 || !above) came = null }
+    if (at < 0 || !above) return
+    val c = tok()
+    Row(modifier.padding(top = 6.dp).clip(CircleShape).background(c.accent).clickable { came = null; go(at) }.padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon2(Ico.Chev, Modifier.size(16.dp).rotate(-90f), c.onAccent)
+        Text(tr(if (lines[at].kind == "picture") "Picture received" else "File received"), color = c.onAccent, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** A line and what can be done with it: a tap opens the menu, on a PC the right button (the left one selects words there); a picture opens by a
+ *  tap. A long touch chooses it, and then a tap chooses more, as in Telegram: what a picture's menu has is in the bar over the talk. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Said(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean, wide: Boolean, w: Dp, h: Dp, onOpen: () -> Unit) {
-    if (l.note) return Line(l, null, {}, here, false, w, h, Modifier, onOpen)
+private fun Said(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean, wide: Boolean, w: Dp, h: Dp, tail: Boolean, t: Talk, onOpen: () -> Unit) {
+    if (l.note) return Line(l, null, {}, here, false, w, h, false, Modifier, onOpen)
+    val choosing = t.chosen.isNotEmpty()
+    val chosen = l.n in t.chosen
+    fun choose() { t.chosen = if (chosen) t.chosen - l.n else t.chosen + l.n }
     var menu by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val opens = l.file.isNotEmpty() && l.kind == "picture"
@@ -501,22 +613,21 @@ private fun Said(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
                 if (e.buttons.isSecondaryPressed) { e.changes.forEach { it.consume() }; menu = true }
             }
         }
-    }.combinedClickable(onLongClickLabel = tr("What to do with the message"), onLongClick = { menu = true },
+    }.combinedClickable(onLongClickLabel = tr("Choose the message"), onLongClick = ::choose,
         onClickLabel = if (opens) tr("Open") else null, onClick = { if (opens) onOpen() else if (!wide) menu = true })
     // a swipe to the left answers it, as in Telegram (on a PC the mouse selects words there: the menu)
     var pulled by remember { mutableFloatStateOf(0f) }
     val far = with(LocalDensity.current) { SWIPE.toPx() }
     val swipe = if (wide || !canAnswer(l)) Modifier else Modifier.draggable(rememberDraggableState { pulled = (pulled + it).coerceIn(-far * 1.3f, 0f) }, Orientation.Horizontal,
         onDragStopped = { if (pulled <= -far) LinkModel.answerTo(l); pulled = 0f })
-    Box(Modifier.fillMaxWidth().then(swipe), contentAlignment = if (l.mine) Alignment.TopEnd else Alignment.TopStart) {
+    Box(Modifier.fillMaxWidth().background(if (chosen) tok().accent.copy(alpha = 0.18f) else Color.Transparent).then(if (choosing) Modifier else swipe), contentAlignment = if (l.mine) Alignment.TopEnd else Alignment.TopStart) {
         if (pulled < 0) Icon2(Ico.Reply, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(24.dp).alpha(minOf(1f, -pulled / far)), color = if (pulled <= -far) tok().accent else tok().muted)
-        Box(Modifier.offset { IntOffset(pulled.roundToInt(), 0) }) { Line(l, to, onQuote, here, wide, w, h, taps, onOpen) }
-        Box(Modifier.align(if (l.mine) Alignment.BottomEnd else Alignment.BottomStart)) { LineMenu(l, menu, { deleting = true }) { menu = false } }
+        Box(Modifier.offset { IntOffset(pulled.roundToInt(), 0) }) { Line(l, to, onQuote, here, wide, w, h, tail, taps, onOpen) }
+        Box(Modifier.align(if (l.mine) Alignment.BottomEnd else Alignment.BottomStart)) { LineMenu(l, menu, { deleting = true }, ::choose) { menu = false } }
+        // (over the line: nothing in it is tapped while messages are being chosen)
+        if (choosing) Box(Modifier.matchParentSize().semantics { contentDescription = tr("Choose the message"); selected = chosen }.clickable(onClick = ::choose))
     }
-    if (deleting) AlertDialog({ deleting = false }, title = { Text(tr("Delete the message?")) },
-        text = { LinkModel.open?.let { Text(trf(if (l.mine && l.state == "delivered") "It goes away here and at %s." else "It goes away here, at %s it stays.", it.name)) } },
-        confirmButton = { AppTextButton(onClick = { deleting = false; LinkModel.delete(l) }) { Text(tr("Delete")) } },
-        dismissButton = { AppTextButton(onClick = { deleting = false }) { Text(tr("Cancel")) } })
+    if (deleting) DeleteQuestion(t, listOf(l)) { deleting = false }
 }
 
 /** So far a message is pulled to be answered. */
@@ -526,10 +637,10 @@ private val SWIPE = 56.dp
 private fun canSave(l: LinkLine) = !l.mine && l.file.isNotEmpty() && l.state.isEmpty()
 
 /** There is something to answer: not a part of a message. */
-private fun canAnswer(l: LinkLine) = l.state != "coming" && l.state != "stopped"
+private fun canAnswer(l: LinkLine) = l.state !in setOf("coming", "stopped", "soon") && l.kind != "signal"
 
 @Composable
-private fun LineMenu(l: LinkLine, open: Boolean, onDelete: () -> Unit, away: () -> Unit) {
+private fun LineMenu(l: LinkLine, open: Boolean, onDelete: () -> Unit, onChoose: () -> Unit, away: () -> Unit) {
     val clip = LocalClipboardManager.current
     DropdownMenu(open, away) {
         @Composable fun item(words: String, ico: Ico, f: () -> Unit) = DropdownMenuItem({ Text(words) }, { away(); f() }, leadingIcon = { Icon2(ico) })
@@ -541,11 +652,12 @@ private fun LineMenu(l: LinkLine, open: Boolean, onDelete: () -> Unit, away: () 
         }
         if (canSave(l)) item(tr("Save as…"), Ico.Save) { LinkModel.saveAs(l) }
         if (LinkModel.canChange(l)) item(tr("Edit"), Ico.Pen) { LinkModel.change(l) }
+        if (l.state == "failed") item(tr("Send again"), Ico.Send) { LinkModel.again(l) }
+        item(tr("Choose"), Ico.Check, onChoose)
         when {
             l.state == "coming" -> {}
             goes -> item(if (l.state == "sending") tr("Stop sending") else tr("Do not send"), Ico.Close) { LinkModel.drop(l) }
-            l.mine && l.state == "delivered" -> item(tr("Delete for both"), Ico.Trash, onDelete)
-            else -> item(tr("Delete here"), Ico.Trash, onDelete)
+            else -> item(tr("Delete"), Ico.Trash, onDelete)
         }
     }
 }
@@ -562,7 +674,7 @@ private fun Quote(l: LinkLine, onClick: () -> Unit) {
 
 /** One line; a picture is at most [w] x [h]. [here]: its talk is the link's; [to]: the line it answers. */
 @Composable
-private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean, wide: Boolean, w: Dp, h: Dp, taps: Modifier, onOpen: () -> Unit) {
+private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean, wide: Boolean, w: Dp, h: Dp, tail: Boolean, taps: Modifier, onOpen: () -> Unit) {
     val t = tok()
     if (l.note) {
         Text("${l.time}  ${l.text}", Modifier.fillMaxWidth().padding(horizontal = 8.dp), fontSize = 13.sp, color = t.muted)
@@ -571,6 +683,7 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
     val shape = RoundedCornerShape(16.dp)
     val photo = l.kind == "picture" && l.size.all { it > 0 }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (l.mine) Arrangement.End else Arrangement.Start) {
+        if (photo && !l.mine) Spacer(Modifier.width(TAIL))
         if (photo) {
             val size = photoSize(l.size[0], l.size[1], w, h)
             Column(Modifier.width(size.width).clip(shape).background(if (l.mine) t.accentSoft else t.surface).then(taps)) {
@@ -579,16 +692,17 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
                 Photo(l, here, size) { how = !how }
                 if (how) Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) { HowItCame(l) }
                 if (l.state == "coming" || l.state == "sending") Box(Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp)) { Packets(l) }
-                if (l.text.isNotEmpty()) Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Words(l.text, wide)
-                    Foot(l, here) { how = !how }
-                }
+                if (l.text.isNotEmpty()) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) { WordsAndFoot(l.text, wide) { Foot(l, here) { how = !how } } }
+                if (l.state == "failed") Box(Modifier.padding(8.dp)) { Again(l) }
             }
-        } else Column(Modifier.widthIn(min = 96.dp, max = 320.dp).clip(shape).background(if (l.mine) t.accentSoft else t.surface)
-            .border(1.dp, t.line, shape).then(taps).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (l.mine) Spacer(Modifier.width(TAIL))
+        } else Column(Modifier.widthIn(min = 72.dp, max = if (wide) 460.dp else 330.dp).clip(Bubble(l.mine, tail)).background(if (l.mine) t.accentSoft else t.surface)
+            .then(taps).padding(start = if (l.mine) 12.dp else 12.dp + TAIL, end = if (l.mine) 12.dp + TAIL else 12.dp, top = 7.dp, bottom = 7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (to != null) Quote(to, onQuote)
+            val place = if (l.kind == "text") Place.of(l.text) else null
             when (l.kind) {
-                "text" -> Place.of(l.text)?.let { PlaceCard(it, l.mine) } ?: Words(l.text, wide)
+                "text" -> place?.let { PlaceCard(it, l.mine) }
+                "signal" -> { Head(Ico.Wave, tr("How it hears you")); Text(l.text, fontSize = 14.sp) }
                 "picture" -> Head(Ico.Img, l.text.ifEmpty { tr("Picture") })
                 else -> Head(Ico.File, l.text.ifEmpty { tr("A message or a file is coming") })
             }
@@ -596,10 +710,70 @@ private fun Line(l: LinkLine, to: LinkLine?, onQuote: () -> Unit, here: Boolean,
             var how by remember { mutableStateOf(false) }
             if (l.state == "coming" || l.state == "sending" && l.of > 0) Packets(l)
             else if (how) HowItCame(l)
-            Foot(l, here) { how = !how }
+            if (l.kind == "text" && place == null) WordsAndFoot(l.text, wide) { Foot(l, here) { how = !how } } else Box(Modifier.align(Alignment.End)) { Foot(l, here) { how = !how } }
+            if (l.state == "failed") Again(l)
         }
     }
 }
+
+/** So far the tail of a message's shape sticks out; every line leaves it room, so all of them stand in one column. */
+private val TAIL = 7.dp
+
+/** A message's shape, as Telegram has it (the author's example, 2026-12-30): round, with a tail at the outer corner of the last one in a row. */
+private class Bubble(private val mine: Boolean, private val tail: Boolean) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
+        val out = TAIL.toPx()
+        val r = minOf(17.dp.toPx(), size.height / 2)
+        // (as for ours, the tail on the right; the partner's is its mirror)
+        val x = { v: Float -> if (mine) v else size.width - v }
+        val right = size.width - out
+        val h = size.height
+        Outline.Generic(Path().apply {
+            moveTo(x(r), 0f)
+            lineTo(x(right - r), 0f)
+            quadraticTo(x(right), 0f, x(right), r)
+            if (tail) {
+                lineTo(x(right), h - r)
+                quadraticTo(x(right), h - out * 0.6f, x(size.width), h)
+                lineTo(x(right - r * 0.4f), h)
+            } else {
+                lineTo(x(right), h - r)
+                quadraticTo(x(right), h, x(right - r), h)
+            }
+            lineTo(x(r), h)
+            quadraticTo(x(0f), h, x(0f), h - r)
+            lineTo(x(0f), r)
+            quadraticTo(x(0f), 0f, x(r), 0f)
+            close()
+        })
+    }
+}
+
+/** The words, and when and how they went at the end of their last row if there is room, else under them. */
+@Composable
+private fun WordsAndFoot(text: String, wide: Boolean, foot: @Composable () -> Unit) {
+    val rows = remember { arrayOfNulls<TextLayoutResult>(1) }
+    Layout({
+        val words = @Composable { Text(text, fontSize = 16.sp, onTextLayout = { rows[0] = it }) }
+        // (on a PC a part of the words can be selected; on a phone a touch is the menu's)
+        if (wide) SelectionContainer { words() } else Box { words() }
+        Box { foot() }
+    }) { (w, f), c ->
+        val free = c.copy(minWidth = 0, minHeight = 0)
+        val under = f.measure(free)
+        val words = w.measure(free)
+        val last = rows[0]?.run { getLineRight(lineCount - 1).roundToInt() } ?: words.width
+        val beside = last + 10.dp.roundToPx() + under.width
+        val fits = beside <= c.maxWidth
+        val width = maxOf(words.width, if (fits) beside else under.width, c.minWidth)
+        val height = if (fits) maxOf(words.height, under.height) else words.height + under.height
+        layout(width, height) { words.place(0, 0); under.place(width - under.width, height - under.height) }
+    }
+}
+
+/** The partner did not answer for it, or it could not be made ready: once more as it is. */
+@Composable
+private fun Again(l: LinkLine) = Btn2(tr("Send again"), { LinkModel.again(l) }, Modifier.fillMaxWidth(), small = true, icon = Ico.Send)
 
 /** A place: where, how exactly, and how far from us, if we have asked for our own place since the start. */
 @Composable
@@ -634,10 +808,6 @@ private fun PlaceSheet() {
         }
     }
 }
-
-/** On a PC a part of the words can be selected; on a phone a touch is the menu's. */
-@Composable
-private fun Words(text: String, wide: Boolean) = if (wide) SelectionContainer { Text(text, fontSize = 16.sp) } else Text(text, fontSize = 16.sp)
 
 /** The packets of what comes now (the map is the receiver's: there is one), or what the partner has of ours. */
 @Composable
@@ -692,12 +862,28 @@ private fun Modifier.showsHow(l: LinkLine, onHow: () -> Unit) =
 private fun Foot(l: LinkLine, here: Boolean, onHow: () -> Unit) {
     val t = tok()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(footWords(l, here), Modifier.weight(1f, fill = false).showsHow(l, onHow), style = monoStyle(11, color = when (l.state) { "failed" -> t.bad; "delivered" -> t.ok; else -> t.muted }))
+        Text(footWords(l, here), Modifier.weight(1f, fill = false).showsHow(l, onHow), style = monoStyle(11, color = if (l.state == "failed") t.bad else t.muted))
+        Ticks(l, t.muted, t.ok)
         TakeBack(l, t.muted)
     }
 }
 
-private fun footWords(l: LinkLine, here: Boolean) = listOf(l.time, if (l.edited) tr("edited") else "", l.modem, stateWords(l, here)).filter { it.isNotEmpty() }.joinToString(" · ")
+private fun footWords(l: LinkLine, here: Boolean) = listOf(if (l.edited) tr("edited") else "", l.modem, stateWords(l, here), l.time).filter { it.isNotEmpty() }.joinToString(" · ")
+
+/** One: it was sent, the partner has not answered yet; two: the partner has it. */
+@Composable
+private fun Ticks(l: LinkLine, sent: Color, here: Color) {
+    val n = if (!l.mine) 0 else if (l.state == "delivered") 2 else if (l.state == "sending" && l.packets == 0 && !LinkModel.view.sending) 1 else 0
+    if (n == 0) return
+    val name = if (n == 2) tr("delivered") else tr("sent")
+    Canvas(Modifier.size(if (n == 2) 17.dp else 12.dp, 11.dp).semantics { contentDescription = name }) {
+        for (i in 0 until n) {
+            val x = i * 5.dp.toPx()
+            val p = Path().apply { moveTo(x + 1.dp.toPx(), size.height * 0.55f); lineTo(x + 4.dp.toPx(), size.height * 0.88f); lineTo(x + 11.dp.toPx(), size.height * 0.12f) }
+            drawPath(p, if (n == 2) here else sent, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
 
 @Composable
 private fun TakeBack(l: LinkLine, color: Color) {
@@ -727,11 +913,12 @@ private fun Photo(l: LinkLine, here: Boolean, size: DpSize, onHow: () -> Unit) {
     val p = l.picture ?: kept
     Box(Modifier.size(size).background(tok().raised)) {
         if (p != null) Image(p, l.text.ifEmpty { tr("Picture") }, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        else Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) { Head(Ico.Img, if (l.state == "coming") tr("A picture is coming") else tr("Picture")) }
+        else Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) { Head(Ico.Img, if (l.state == "coming" || l.state == "soon") tr("A picture is coming") else tr("Picture")) }
         if (l.state == "coming" && p != null) FrontLine(Modifier.matchParentSize())
         if (l.text.isEmpty()) Row(Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x99000000)).showsHow(l, onHow)
             .padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(footWords(l, here), style = monoStyle(11, color = if (l.state == "failed") Color(0xFFFF9A8F) else Color.White))
+            Box(Modifier.padding(start = 6.dp)) { Ticks(l, Color.White, Color(0xFF8BE0A4)) }
             TakeBack(l, Color.White)
         }
     }
@@ -826,7 +1013,9 @@ private fun Head(ico: Ico, text: String) = Row(verticalAlignment = Alignment.Cen
 private fun stateWords(l: LinkLine, here: Boolean): String = when (l.state) {
     "waiting" -> if (here && LinkModel.linked) tr("next") else tr("waits for a link")
     "sending" -> if (l.of > 0) trf("arrived %d %%", 100 * (l.of - l.missing) / l.of) else tr("sending")
-    "delivered" -> tr("delivered")
+    // (the two ticks say it)
+    "delivered" -> ""
+    "soon" -> tr("after the messages")
     "coming" -> if (l.of > 0) "${100 * (l.of - l.missing) / l.of} %" else tr("coming")
     // (a text goes between two parts of it)
     "stopped" -> if (here && LinkModel.linked) tr("not whole: goes on in a moment") else tr("not whole: goes on at the next link")
@@ -839,7 +1028,23 @@ private fun stateWords(l: LinkLine, here: Boolean): String = when (l.state) {
 private fun Write(t: Talk) {
     DraftSheet()
     PlaceSheet()
-    fun send() { LinkModel.sendText(t.typed); t.typed = "" }
+    val commands = if (t.edits == null) LinkModel.Command.like(t.typed) else emptyList()
+    fun send() {
+        // (the first of the list is put into the field; whole, it is run)
+        if (commands.isNotEmpty() && LinkModel.Command.of(t.typed.trim()) == null) { t.typed = commands.first().word; return }
+        val s = t.typed
+        t.typed = ""
+        LinkModel.sendText(s)
+    }
+    if (commands.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tok().surface).border(1.dp, tok().line, RoundedCornerShape(12.dp))) {
+        commands.forEach { c ->
+            Row(Modifier.fillMaxWidth().clickable { t.typed = ""; LinkModel.sendText(c.word) }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(c.word, style = monoStyle(14, color = tok().accent))
+                Text(tr(c.what), Modifier.weight(1f), fontSize = 13.sp, color = tok().muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
     (t.edits ?: t.answers)?.let { l ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon2(if (t.edits != null) Ico.Pen else Ico.Reply, color = tok().accent)

@@ -101,4 +101,16 @@ class NoticesTest {
         assertEquals("Pictures: 2 · Messages: 1", s.kinds)
         assertEquals(listOf("Picture: b.webp (partial)", "Message: note.txt", "Picture: a.webp"), s.lines)
     }
+
+    /** The link's, as a messenger says it: from whom, the words; what it is, if there are none. */
+    @Test
+    fun aTalksNotification() {
+        val words = Notices.Got("Message", "Оля", true, null, "Ти де?\nАгов", "Оля")
+        val picture = Notices.Got("Picture", "Оля", true, null, "", "Оля")
+        assertEquals("Оля", Notices.partner(listOf(picture, words)))
+        assertEquals("Ти де? Агов" to tr("Picture"), Notices.inChat(words) to Notices.inChat(picture))
+        assertEquals(listOf("Оля: Ти де? Агов"), Notices.summary(listOf(words))!!.lines)
+        assertNull(Notices.partner(listOf(words, Notices.Got("Picture", "a.webp", true, null))))
+        assertNull(Notices.partner(listOf(words, words.copy(talk = "Ivan"))))
+    }
 }

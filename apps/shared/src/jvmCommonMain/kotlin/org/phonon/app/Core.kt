@@ -353,8 +353,8 @@ class CoreReceiver(private val listener: RxListener) {
     /** This receiver is a station called [name] (up to 9 letters) from now on; already one: other settings, refused
      *  during a link. [pauseS]: from the partner's end to our first block; [leadInS]: a tone within it, for a VOX;
      *  [hand]: the PTT is pressed by hand. */
-    fun linkOpen(name: String, pauseS: Double, leadInS: Double, hand: Boolean, fmComp: Boolean): LinkView =
-        link("link_open", name, pauseS, leadInS, hand, fmComp)
+    fun linkOpen(name: String, pauseS: Double, leadInS: Double, hand: Boolean, fmComp: Boolean, closes: Int = 1): LinkView =
+        link("link_open", name, pauseS, leadInS, hand, fmComp, closes)
 
     fun linkClose() { Core.rxCallStr(handle, "link_close", "[]") }
 
@@ -367,6 +367,10 @@ class CoreReceiver(private val listener: RxListener) {
     /** Our object [id] is not wanted any more (one on its way goes on). */
     fun linkDrop(id: Int): LinkView = link("link_drop", id)
     fun linkText(text: String): LinkView = link("link_text", text)
+    /** What the partner did not answer for ("unsent"), once more; an exception: the core does not have it any more. */
+    fun linkAgain(id: Int): LinkView = link("link_again", id)
+    /** How the partner is heard here, to the partner, with [more] of the app's own words after it. */
+    fun linkTell(more: String): LinkView = link("link_tell", more)
 
     /** The picture or file [tx] holds, as one object; [caption]: words that come with a picture; [begun]: some of it may be at
      *  the partner's since an earlier run of the app: it is asked first. */

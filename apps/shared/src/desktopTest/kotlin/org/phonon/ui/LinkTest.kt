@@ -354,7 +354,8 @@ class LinkTest : RxRig() {
         val ours = mine().last()
         // they answer ours, change their first one, and take the answer away
         p.rx.linkText(CoreLink.mark("reply", ours.air, false, "Добре"))
-        talk(p, "their answer") { theirs().size == 2 }
+        // (the line, and then what it answers: two steps on the UI thread, this one can look between them)
+        talk(p, "their answer") { theirs().size == 2 && theirs().last().re != 0L }
         assertEquals("Добре" to ours.n, theirs().last().let { it.text to it.re })
         val answer = theirs().last().id
         p.rx.linkText(CoreLink.mark("edit", asked.id, true, "Де ти зараз?"))
@@ -362,8 +363,8 @@ class LinkTest : RxRig() {
         assertEquals(listOf("Де ти зараз?", "Добре"), theirs().map { it.text })
         p.rx.linkText(CoreLink.mark("delete", answer, true, ""))
         talk(p, "their deletion") { theirs().size == 1 }
-        // (ours is not theirs to change or to delete)
-        p.rx.linkText(CoreLink.mark("delete", ours.air, false, ""))
+        // (ours is not theirs to change)
+        p.rx.linkText(CoreLink.mark("edit", ours.air, false, "Не вдома"))
         p.rx.linkText("Агов")
         talk(p, "the next one") { theirs().last().text == "Агов" }
         assertEquals(listOf("Дома"), mine().map { it.text })
@@ -377,7 +378,7 @@ class LinkTest : RxRig() {
         Talks.written()
         val kept = File(LinkModel.talk!!.dir, "talk.jsonl").readLines()
         assertTrue(kept.any { "\"edited\":true" in it && "\"air\":${ours.air}" in it }, "$kept")
-        user { LinkModel.delete(mine().single()) }
+        user { LinkModel.delete(setOf(mine().single().n), true) }
         talk(p, "our deletion") { mine().isEmpty() }
         assertEquals(LinkWords("delete", ours.air, true, ""), CoreLink.unmark(p.texts.last()))
         assertEquals("", LinkModel.error)
@@ -406,6 +407,105 @@ class LinkTest : RxRig() {
         val (a, b) = theirs().filter { it.kind == "picture" }
         assertTrue(a.id == b.id && a.file != b.file && File(a.file).readBytes().contentEquals(File(b.file).readBytes()), "$a $b")
         assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** Linked with "Ivan", our call. */
+    private fun linkedWithIvan(): Partner {
+        val p = Partner("Ivan")
+        user { LinkModel.call("Ivan") }
+        until("listening") { RxModel.listening }
+        talk(p, "the call") { p.view.state == "ringing" }
+        p.rx.linkAnswer()
+        talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }
+        return p
+    }
+
+    /** Either may take a message away for both; the whole chat too; and it is not in the talk's file any more. */
+    @Test
+    fun awayForBoth() {
+        val p = linkedWithIvan()
+        user { LinkModel.sendText("Перше"); LinkModel.sendText("Друге"); LinkModel.sendText("Третє") }
+        p.rx.linkText("Чужинське")
+        talk(p, "all of them") { theirs().size == 1 && mine().size == 3 && mine().all { it.state == "delivered" } }
+        val (one, two, three) = mine()
+        val other = theirs().single()
+        // ours, by the partner
+        p.rx.linkText(CoreLink.mark("delete", one.air, false, ""))
+        talk(p, "gone here") { mine().none { it.n == one.n } }
+        // ours and the partner's together, here and there; one of ours only here
+        user { LinkModel.delete(setOf(two.n, other.n), true); LinkModel.delete(setOf(three.n), false) }
+        talk(p, "told") { lines().none { it.mine } }
+        assertEquals(setOf(LinkWords("delete", two.air, true, ""), LinkWords("delete", other.id, false, "")), p.texts.map(CoreLink::unmark).filter { it.mark == "delete" }.toSet())
+        Talks.written()
+        val file = File(LinkModel.talk!!.dir, "talk.jsonl")
+        for (w in listOf("Перше", "Друге", "Третє", "Чужинське")) assertTrue(w !in file.readText(), "$w is still in the file")
+        // the whole chat: by us, then by the partner
+        p.rx.linkText("Знову")
+        talk(p, "one more") { theirs().size == 1 }
+        user { LinkModel.clear(LinkModel.open!!, true) }
+        talk(p, "cleared there") { p.texts.any { CoreLink.unmark(it).mark == "clear" } && lines().isEmpty() }
+        p.rx.linkText("І знову")
+        talk(p, "one more") { theirs().size == 1 }
+        p.rx.linkText(CoreLink.mark("clear", 0, true, ""))
+        talk(p, "cleared here") { theirs().isEmpty() }
+        assertEquals(listOf(trf("%s cleared the chat", "Ivan")), lines().map { it.text })
+        assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** A picture first and words after it: the words come first, and the picture has its place over them on both sides. How it is heard is asked and
+     *  answered by the stations themselves. */
+    @Test
+    fun aPlaceForWhatComesLater() {
+        val p = linkedWithIvan()
+        user { LinkModel.attach(File("../../samples/test_card.png").readBytes(), "card.png") }
+        until("encoded") { LinkModel.draft!!.length > 0 }
+        user { LinkModel.sendDraft(""); LinkModel.sendText("Під картинкою") }
+        talk(p, "the words") { p.texts.any { it == "Під картинкою" } }
+        val place = p.texts.map(CoreLink::unmark).single { it.mark == "soon" }
+        assertEquals(mine().first().air to true, place.re to place.own)
+        assertTrue(place.text.matches(Regex("p\\d+x\\d+")), place.text)
+        talk(p, "the picture", 200.0) { mine().all { it.state == "delivered" } }
+        // the partner's: a place, the words, then the thing in that place
+        Pictures.encodePicture(p.tx, File("../../samples/test_card.png").readBytes(), "av1-8p", 0, 0, 160, 120, 20, false, "")
+        val id = p.rx.linkContent(p.tx, "card", "").items.last().id
+        p.rx.linkText(CoreLink.mark("soon", id, true, "p160x120"))
+        p.rx.linkText("Нижче")
+        talk(p, "their words") { theirs().any { it.text == "Нижче" } }
+        assertEquals(listOf("picture", "text"), theirs().map { it.kind })
+        assertTrue(theirs().first().let { it.state in setOf("soon", "coming") && it.size == listOf(160, 120) }, "${theirs().first()}")
+        talk(p, "their picture") { theirs().first().let { it.state == "" && it.file.isNotEmpty() } }
+        assertEquals(listOf("picture", "text"), theirs().map { it.kind })
+        // how are we heard: the partner's app asks ours; and ours asks, the partner's station answers
+        p.rx.linkText(CoreLink.mark("ask", 0, true, "signal"))
+        talk(p, "our report") { p.texts.any { CoreLink.unmark(it).mark == "tell" } }
+        val report = LinkModel.heardAs(CoreLink.unmark(p.texts.last()).text, LinkModel.view.steps)
+        assertTrue(report != null && "dB" in report && "Phonon" in report, "${p.texts.last()} -> $report")
+        user { LinkModel.sendText("/signal") }
+        talk(p, "our question") { p.texts.any { CoreLink.unmark(it).mark == "ask" } && mine().last().state == "delivered" }
+        p.rx.linkTell("5/15 100 0.7.0")
+        talk(p, "their report") { theirs().last().kind == "signal" }
+        assertTrue("5/15" in theirs().last().text, theirs().last().text)
+        assertEquals("", LinkModel.error)
+        p.rx.close()
+    }
+
+    /** Not answered for, sent again while the station still has it: once at the partner, under the same number. */
+    @Test
+    fun sentAgain() {
+        val p = linkedWithIvan()
+        user { LinkModel.sendText("Агов") }
+        val away = Partner("nobody")
+        talk(away, "given up", 240.0) { mine().single().state == "failed" }
+        until("idle") { LinkModel.view.state == "idle" }
+        val air = mine().single().air
+        user { LinkModel.again(mine().single()); LinkModel.call("Ivan") }
+        // (the partner did not notice that we were away: its link goes on without a ring)
+        talk(p, "delivered", 120.0) { mine().single().state == "delivered" }
+        assertEquals(air, mine().single().air)
+        assertEquals(1, p.texts.count { it == "Агов" })
+        away.rx.close()
         p.rx.close()
     }
 
@@ -656,11 +756,14 @@ class LinkTest : RxRig() {
         user { LinkModel.sendText("Агов") }
         talk(away, "lost", 240.0) { LinkModel.view.state == "idle" }
         until("said") { lines().last().kind == "note" }
-        assertEquals("waiting" to "Ivan", mine().single().state to LinkModel.talk!!.name)
-        assertTrue(mine().single().id >= 0)
+        // (nobody answered six times: not sent, and it goes again only when its user says so; the author, 2026-12-30)
+        assertEquals("failed" to "Ivan", mine().single().state to LinkModel.talk!!.name)
+        assertTrue(mine().single().air >= 0)
+        user { LinkModel.again(mine().single()) }
+        assertEquals("waiting" to -1, mine().single().let { it.state to it.id })
         // (the listening's station is gone with what it kept: it goes from its line at the next link)
         stopListening()
-        until("taken back") { mine().single().let { it.state == "waiting" && it.id < 0 } }
+        assertEquals("waiting", mine().single().state)
         assertTrue(!LinkModel.active && !LinkModel.sending)
         p.rx.close()
         away.rx.close()

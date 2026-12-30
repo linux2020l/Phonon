@@ -17,6 +17,9 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.performTextInput
@@ -267,14 +270,14 @@ class LinkScreenTest : RxRig() {
         shot("25_delete") {
             onNodeWithText("Добре чую").performClick()
             waitForIdle()
-            onNodeWithText(tr("Delete here")).performClick()
+            onNodeWithText(tr("Delete")).performClick()
             waitForIdle()
             onNodeWithText(tr("Delete the message?")).assertExists()
             onNodeWithText(tr("Cancel")).performClick()
             waitForIdle()
             onNodeWithText("Добре чую").performClick()
             waitForIdle()
-            onNodeWithText(tr("Delete here")).performClick()
+            onNodeWithText(tr("Delete")).performClick()
             waitForIdle()
         }
         assertTrue(lines.any { it.n == 7L }, "deleted without a yes")
@@ -295,7 +298,7 @@ class LinkScreenTest : RxRig() {
         shot("27_deleted") {
             onNodeWithText("Добре чую").performClick()
             waitForIdle()
-            onNodeWithText(tr("Delete here")).performClick()
+            onNodeWithText(tr("Delete")).performClick()
             waitForIdle()
             onNodeWithText(tr("Delete")).performClick()
             waitForIdle()
@@ -315,9 +318,10 @@ class LinkScreenTest : RxRig() {
         lines += LinkLine(7, "text", false, "Добре чую", at(14, 5), 10, re = 2)
         lines += LinkLine(8, "delete", true, "", at(14, 5), 11, "waiting", mark = 77)
         shot("17_menu") {
-            onNodeWithText("Добре чую").performClick()
+            // (on the words: a tap on the quote over them goes to what it quotes)
+            onNodeWithText("Добре чую", useUnmergedTree = true).performClick()
             waitForIdle()
-            for (w in listOf("Reply", "Copy", "Delete here")) onNodeWithText(tr(w)).assertExists()
+            for (w in listOf("Reply", "Copy", "Choose", "Delete")) onNodeWithText(tr(w)).assertExists()
             onNodeWithText(tr("Edit")).assertDoesNotExist()
             onNodeWithText(tr("Reply")).performClick()
             waitForIdle()
@@ -329,13 +333,69 @@ class LinkScreenTest : RxRig() {
         shot("18_menu_pc", 1280, 800) {
             onAllNodesWithText("Привіт! Чуєш мене?", useUnmergedTree = true).onFirst().performMouseInput { rightClick() }
             waitForIdle()
-            onNodeWithText(tr("Delete for both")).assertExists()
+            onNodeWithText(tr("Delete")).assertExists()
             onNodeWithText(tr("Edit")).performClick()
             waitForIdle()
             assertEquals("Привіт! Чуєш мене?", LinkModel.open!!.typed)
             onNodeWithText(tr("Changing the message")).assertExists()
         }
         LinkModel.justWrite()
+    }
+
+    /** A long touch chooses, a tap chooses more; the chat is cleared after 5 s of thought; a "/" shows the commands; what was not sent has a button. */
+    @Test
+    fun choosingClearingCommands() {
+        SettingsStore.update { it.copy(updateAsked = true, updateCheck = false, betaNoticeSeen = "test", language = "uk", linkName = "Оля") }
+        talk()
+        LinkModel.view = linked(false).copy(incoming = null)
+        LinkModel.open(Talks.with("Ivan"))
+        lines[1] = lines[1].copy(air = 5)
+        lines.removeAt(3)
+        lines += listOf(LinkLine(7, "text", false, "Добре чую", at(14, 5), 10), LinkLine(8, "text", false, "А ти мене?", at(14, 5), 11, modem = "air-qpsk"),
+            LinkLine(9, "picture", false, "", at(14, 5), 12, "soon", size = listOf(640, 360)), LinkLine(10, "text", true, "Теж", at(14, 6), 13, "sending", air = 13))
+        val t = LinkModel.open!!
+        shot("30_bubbles") {
+            onNodeWithText(tr("Send again")).assertExists()
+            onNodeWithText(tr("A picture is coming")).assertExists()
+        }
+        shot("31_chosen") {
+            onNodeWithText("Добре чую").performTouchInput { longClick() }
+            waitForIdle()
+            assertEquals(setOf(7L), t.chosen)
+            onNodeWithText("Привіт! Чуєш мене?").performTouchInput { click() }
+            waitForIdle()
+            assertEquals(setOf(2L, 7L), t.chosen)
+        }
+        shot("32_delete_chosen") {
+            onNodeWithContentDescription(tr("Delete")).performClick()
+            waitForIdle()
+            onNodeWithText(trf("Delete the messages: %d?", 2)).assertExists()
+            onNodeWithText(trf("At %s too", "Ivan")).performClick()
+            waitForIdle()
+        }
+        t.chosen = emptySet()
+        shot("33_commands") {
+            onNodeWithText(tr("Message")).performTextInput("/")
+            waitForIdle()
+            onNodeWithText("/signal").assertExists()
+            onNodeWithText("/clear").performClick()
+            waitForIdle()
+            assertEquals(t to "", LinkModel.clearing to t.typed)
+        }
+        LinkModel.clearing = t
+        shot("34_clear") {
+            mainClock.autoAdvance = false
+            onNodeWithText(tr("Delete") + " (", substring = true).assertIsNotEnabled()
+            mainClock.advanceTimeBy(5_500)
+            onNodeWithText(tr("Delete")).assertIsEnabled()
+        }
+        LinkModel.clearing = null
+        t.typed = "/"
+        shot("35_command_list")
+        t.typed = ""
+        SettingsStore.update { it.copy(theme = "Light") }
+        shot("36_bubbles_pc_light", 1280, 800)
+        SettingsStore.update { it.copy(theme = "Dark") }
     }
 
     @Test
@@ -379,7 +439,7 @@ class LinkScreenTest : RxRig() {
         RxModel.fronts = mapOf(-1 to PictureFront(-1, listOf(0, 0, 640, 480), 210, 640, 480, fixed = true))
         lines[lines.size - 1] = l.copy(missing = 50, of = 120, picture = lines.first { it.picture != null }.picture)
         LinkModel.view = LinkModel.view.copy(incoming = LinkItem(9, "", 50, 120, "", "air-qpsk", "picture", listOf(640, 480)))
-        shot("10_coming_rows") { onNodeWithText("14:05 · air-qpsk · 58 %").assertExists() }
+        shot("10_coming_rows") { onNodeWithText("air-qpsk · 58 % · 14:05").assertExists() }
         lines.removeAt(lines.size - 1)
         RxModel.mapRows.clear(); RxModel.mapCells.clear(); RxModel.fronts = emptyMap()
         // pictures as in Telegram: ours and theirs equally large, a caption under them, a tap opens the file

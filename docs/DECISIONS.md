@@ -2687,6 +2687,34 @@ and 2 s at most.
 **Checked**: run 74's recording through the new ear: one receipt, "whole", 0.5 s after the end; `link_audio session`, 4 channels, old and new: 40 of 40 delivered each, medians the same or
 2.6 s less.
 
+### J22. A message has a life: not sent after 6 tries, words go without the question (2026-12-30, the author)
+
+**Why**: a message nobody answered for waited silently and went at some later link, when it might mean nothing any more; and after two quiet minutes a text was asked for first, 4-5 s for nothing.
+**Decision** (LINK-5.0): 6 asks in a row without an answer (or 6 receipts with nothing new) make the message "not sent", with a button "Send again": the same number, so it is never there twice, and what
+came of a picture stays. The partner's user decides nothing, ours does. Words through the air go at once, however long the silence was.
+**Left as it was**: a text of up to 2 frames goes in frames after a silence: they never asked, and stand more than air-qpsk (not compared by the simulator). **Rejected**: the question kept on a weak
+channel only (nobody knows after a silence that it is weak).
+**Cost**: where the channel got much worse meanwhile a text is a little later (300 B at 5 dB: 54.0 s for 50.5 in the mean).
+**Checked**: `link_sim silence 600`, words 200 and 500 s after a file, 24 cases: the mean better in 21, the median 9.6 -> 4.8 s at 16 dB and 12.9 -> 8.2 at 10 dB; `stress 8000`: 0 faults;
+`LinkTest.sentAgain`, `aPartnerGone`. Not live yet.
+
+### J23. A chat as in a messenger: either may delete, a place for what comes later, the station answers for itself (2026-12-30, the author; run 74's notes)
+
+**Decision** (LINK-5.0, marks 6, 7, 8, 14; `closes` in the call and the answer; no bytes more on air):
+- either partner may take away any message, or the whole talk, here or for both ("as in Telegram"); the tick for both is off at first, the whole talk's button waits 5 s. Such a request waits for the next link. What is
+  deleted leaves the talk's file too. For a group, when there are groups: only its admin;
+- words go before a picture, so the receiver is told the picture's place first and keeps it; whole out of sight, an arrow leads to it;
+- `/signal`: the partner's program says how it hears us, its user does nothing;
+- when a silent link closes is each user's setting (5, 15, 30, 60 minutes, never); the shorter holds.
+**Rejected**: a receiver that puts the picture where its first packet came (the order is the sender's to know); a right to delete only one's own (the author).
+**Checked**: `LinkTest.awayForBoth`, `aPlaceForWhatComesLater`; `link::tests::a_silent_link_closes_when_its_users_want`; `LinkScreenTest.choosingClearingCommands` and its pictures. Not live yet.
+
+### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
+
+**Decision** (LINK-5.0): narrow-1024qam after 256QAM by radio, air-1024qam (step 10) by air, told only after a burst of 256QAM came. Their thresholds: narrow-1024qam measured, 22.5 dB; air-1024qam's 28.0 dB is
+wide-room-1024qam's, its own is not measured.
+**Checked**: `link_audio session`, 400 kB at 36 and 42 dB: 104.7 -> 98.7 s; 40 kB at 16 and 34 dB the same as before. By a real radio not tried.
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

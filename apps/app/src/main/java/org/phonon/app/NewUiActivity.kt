@@ -190,7 +190,8 @@ class NewUiActivity : ComponentActivity() {
 
     /** The received notification's tap opens Receive. */
     private fun openScreen(intent: android.content.Intent?) {
-        if (intent?.getStringExtra(ReceivedNotice.EXTRA_SCREEN) == "receive") AppNav.screen = Screen.Receive
+        // ("receive", or "talk:" and with whom)
+        intent?.getStringExtra(ReceivedNotice.EXTRA_SCREEN)?.let { org.phonon.ui.Notices.open(it.removePrefix("talk:").takeIf { n -> n != it }) }
     }
 
     /** The camera was seen when this window left the screen. */

@@ -35,19 +35,24 @@ object ReceivedNotice {
     fun update(context: Context, items: List<Notices.Got>) {
         val nm = context.getSystemService(NotificationManager::class.java)
         val s = Notices.summary(items) ?: return nm.cancel(NOTIFICATION_ID)
+        val from = Notices.partner(items)
         val open = PendingIntent.getActivity(context, 1,
             Intent(context, NewUiActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(EXTRA_SCREEN, "receive"),
+                .putExtra(EXTRA_SCREEN, if (from == null) "receive" else "talk:$from"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val b = builder(context).setContentTitle("Phonon · " + s.title).setContentText(s.kinds)
+        val b = builder(context).setContentTitle(from ?: ("Phonon · " + s.title)).setContentText(if (from == null) s.kinds else Notices.inChat(items.first()))
             .setContentIntent(open).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(builder(context).setContentTitle("Phonon · " + s.title).build())
         val one = items.singleOrNull()
         val picture = one?.takeIf { it.kind == "Picture" }?.path?.let(::thumbnail)
         if (picture != null) {
-            b.setContentText(s.lines.first()).setLargeIcon(picture)
+            b.setContentText(if (from == null) s.lines.first() else Notices.inChat(one)).setLargeIcon(picture)
                 .setStyle(Notification.BigPictureStyle().bigPicture(picture))
+        } else if (from != null) {
+            // (one partner's: as a messenger shows it, the words themselves, the newest at the end)
+            b.setStyle(if (one != null) Notification.BigTextStyle().bigText(one.text.ifEmpty { Notices.inChat(one) })
+                else Notification.InboxStyle().also { box -> items.take(6).reversed().forEach { box.addLine(Notices.inChat(it)) } })
         } else {
             val inbox = Notification.InboxStyle().setSummaryText(s.kinds)
             s.lines.take(6).forEach { inbox.addLine(it) }     // Android shows at most ~6 lines

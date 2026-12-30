@@ -29,6 +29,8 @@ expect object AudioDevices {
     /** The system's playback volume is at 0 (nothing would be heard): true / false, null
      *  when the platform cannot tell (the PC: Java does not see Windows' volume). */
     fun outputSilent(): Boolean?
+    /** ... and how loud: "5/15"; null: not known. */
+    fun outputVolume(): String?
 }
 
 /** The input to record: [device] (null = the system's default input), and [missing] = the
