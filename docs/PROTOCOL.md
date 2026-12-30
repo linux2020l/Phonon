@@ -206,7 +206,7 @@ least-squares fit by the six signals `u^p cos(2 pi 7000 t)`, `u^p sin(2 pi 7000 
 Receiver behaviour (`sync::find_marks`): the correlation with the mark over the powers of both, 0.42 or more, in the audible
 band. Among echoes with no direct sound no single arrival reaches that; there the correlation's energy over 12 ms is taken
 together: 0.85 or more of the energy of the 32 ms of sound times the mark's (a mark gives up to 1.6, other sounds of the band
-~0.6), and the mark stands at the strongest arrival in those 12 ms (DESIGN E104). Either way one whose header does not decode is dropped (DESIGN E100). It tells no frequency offset: these modems have the pilot (14).
+~0.6; 0.4 is enough where one arrival reaches 0.20, a weak mark in a room, DESIGN E113), and the mark stands at the strongest arrival in those 12 ms (DESIGN E104). Either way one whose header does not decode is dropped (DESIGN E100). It tells no frequency offset: these modems have the pilot (14).
 
 ## 5. Segment header (`header.rs`)
 

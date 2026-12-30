@@ -877,12 +877,13 @@ private fun Foot(l: LinkLine, here: Boolean, onHow: () -> Unit) {
 
 private fun footWords(l: LinkLine, here: Boolean) = listOf(if (l.edited) tr("edited") else "", l.modem, stateWords(l, here), l.time).filter { it.isNotEmpty() }.joinToString(" · ")
 
-/** One: it was sent, the partner has not answered yet; two: the partner has it. */
+/** One: it was sent, the partner has not answered yet, or not for its new words; two: the partner has it. */
 @Composable
 private fun Ticks(l: LinkLine, sent: Color, here: Color) {
-    val n = if (!l.mine) 0 else if (l.state == "delivered") 2 else if (l.state == "sending" && l.packets == 0 && !LinkModel.view.sending) 1 else 0
+    val changing = LinkModel.changing(l)
+    val n = if (!l.mine) 0 else if (l.state == "delivered") (if (changing) 1 else 2) else if (l.state == "sending" && l.packets == 0 && !LinkModel.view.sending) 1 else 0
     if (n == 0) return
-    val name = if (n == 2) tr("delivered") else tr("sent")
+    val name = if (n == 2) tr("delivered") else if (changing) tr("the change is not delivered yet") else tr("sent")
     Canvas(Modifier.size(if (n == 2) 17.dp else 12.dp, 11.dp).semantics { contentDescription = name }) {
         for (i in 0 until n) {
             val x = i * 5.dp.toPx()

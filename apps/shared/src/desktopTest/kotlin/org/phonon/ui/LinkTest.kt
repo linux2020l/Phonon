@@ -20,6 +20,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -418,7 +419,9 @@ class LinkTest : RxRig() {
         assertEquals("Дома", LinkModel.open!!.typed)
         user { LinkModel.sendText("Вдома") }
         assertEquals(listOf("Вдома" to true), mine().filter { !it.hidden }.map { it.text to it.edited })
+        assertTrue(LinkModel.changing(mine().first { !it.hidden }))
         talk(p, "our change") { mine().none { it.hidden } }
+        assertFalse(LinkModel.changing(mine().single()))
         assertEquals(LinkWords("edit", ours.air, true, "Вдома"), CoreLink.unmark(p.texts.last()))
         Talks.written()
         val kept = File(LinkModel.talk!!.dir, "talk.jsonl").readLines()

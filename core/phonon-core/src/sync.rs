@@ -54,6 +54,10 @@ pub const MARK_THRESHOLD: f64 = 0.42;
 /// 0.6 for any other sound of the band.
 pub const ECHO_S: f64 = 0.012;
 pub const ECHO_THRESHOLD: f64 = 0.85;
+/// A weak mark in an echo is under both thresholds: some noises alone reach 0.75 of the echoes' share. But its strongest arrival still stands
+/// out, and a noise's does not (at most 0.16 beside marks of 0.25-0.36, run 76): this share is enough with an arrival of this score.
+pub const WEAK_ECHO_THRESHOLD: f64 = 0.4;
+pub const WEAK_MARK_THRESHOLD: f64 = 0.2;
 const ECHO_FULL: f64 = 1.6;
 
 /// The start marks (signals::start_mark) in `samples`: (first sample, score), the score = the correlation with the mark over
@@ -84,9 +88,12 @@ pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
         f.inv.process(&mut b);
         let r = |k: usize| b[k].re / N as f64;
         let mut power: f64 = x[..f.len].iter().map(|v| v * v).sum();
+        // (where an arrival is strong enough for a weak mark)
+        let mut stands = vec![false; x.len() - f.len + 1];
         for k in 0..=x.len() - f.len {
             // (digital silence: no score)
             let score = r(k).abs() / (power.max(1e-9 * f.len as f64) * f.power).sqrt();
+            stands[k] = score >= WEAK_MARK_THRESHOLD;
             if score >= MARK_THRESHOLD {
                 match out.last_mut() {
                     Some(o) if at + k < o.0 + f.len => if score > o.1 { *o = (at + k, score) },
@@ -101,9 +108,13 @@ pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
         if x.len() >= whole {
             let mut power: f64 = x[..whole].iter().map(|v| v * v).sum();
             let mut energy: f64 = (0..echo).map(|k| r(k) * r(k)).sum();
+            // (the last arrival that stands out before the window's end: in the window when it is not before its start)
+            let mut last = (0..echo - 1).rev().find(|&i| stands[i]);
             for k in 0..=x.len() - whole {
+                if stands[k + echo - 1] { last = Some(k + echo - 1); }
                 let share = energy / (power.max(1e-9 * whole as f64) * f.power);
-                if share >= ECHO_THRESHOLD && spread.last().is_none_or(|s| at + k >= s.0 + whole || share > s.2) {
+                let enough = if last.is_some_and(|i| i >= k) { WEAK_ECHO_THRESHOLD } else { ECHO_THRESHOLD };
+                if share >= enough && spread.last().is_none_or(|s| at + k >= s.0 + whole || share > s.2) {
                     if spread.last().is_some_and(|s| at + k < s.0 + whole) { spread.pop(); }
                     spread.push((at + k, 0, share));
                 }
@@ -553,6 +564,24 @@ mod tests {
         let found = find_marks(&x);
         assert_eq!(found.iter().map(|m| m.0).collect::<Vec<_>>(), places, "{found:?}");
         assert!(find_marks(&[0.0; 5000]).is_empty() && find_marks(&[0.1; 10]).is_empty());
+    }
+
+    /// A weak mark in a room (run 76): an echo of 10 ms around its first arrival, and noise. With the two thresholds for strong ones alone: 0 of 20.
+    #[test]
+    fn a_weak_mark_in_an_echo() {
+        let mut r = crate::channel::Rng::new(5);
+        let mark = crate::signals::start_mark();
+        let places: Vec<usize> = (0..20).map(|i| 5_000 + 6_007 * i).collect();
+        let mut x: Vec<f64> = (0..130_000).map(|_| 0.32 * r.normal()).collect();
+        for &p in &places {
+            for (tap, gain) in [(0, 0.22)].into_iter().chain((0..60).map(|i| (8 * i + 3, 0.0))) {
+                let gain = if tap == 0 { gain } else { 0.06 * (-(tap as f64) / 240.0).exp() * r.normal() };
+                mark.iter().enumerate().for_each(|(i, v)| x[p + tap + i] += gain * v);
+            }
+        }
+        let found = find_marks(&x);
+        let right = places.iter().filter(|&&p| found.iter().any(|m| m.0.abs_diff(p) <= 2)).count();
+        assert!(right >= 18 && found.len() <= right + 1, "{right} of 20: {found:?}");
     }
 
     /// The ring version gives the very same scores and offsets as keeping every window:

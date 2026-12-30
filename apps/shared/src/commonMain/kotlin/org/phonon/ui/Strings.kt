@@ -853,6 +853,7 @@ val UK: Map<String, String> = mapOf(
     "not whole: goes on at the next link" to "не повністю: продовжиться при наступному зв'язку",
     "sending" to "передаю",
     "delivered" to "доставлено",
+    "the change is not delivered yet" to "зміна ще не доставлена",
     "not sent" to "не передано",
     "not enough memory" to "не вистачає пам'яті",
     "Listening stopped: the link is over" to "Прослуховування зупинено: зв'язок завершено",

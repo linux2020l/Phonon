@@ -170,6 +170,7 @@ How to read:
 | E110 | 12-30 | Short receipts through the real detectors | half the time without a loss; QPSK in 0.72 s loses 0.5-1 dB, in 0.90 s nothing |
 | E111 | 12-30 | The silence between two turns of a link | 1.1-1.3 s through the air, 0.4-0.5 s of it not needed; the silence before a modem with a pilot not under 0.2 s |
 | E112 | 12-30 | Ultrasonic frames without the wait for the tone's follower | told 0.1-0.2 s after the end, not 1.25; none lost: M-FSK needs no follower, QPSK is read by a copy at the tone's end |
+| E113 | 12-30 | Run 76: what was lost, the start or the data | the mark alone for 2 messages of 4; 14 -> 25 of 26 headers with a rule of two thresholds |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6800,3 +6801,28 @@ Local lab, not in git (`out/lab/ultra_latency/`): the real detectors, 56 frames 
 **False ends**: noise that jumps by 20 dB, 5600 s: 2 copies, no message. **Whole sessions** (`link_audio session`, 14 each, seconds, median), all delivered:
 300 bytes at 15 dB 9.7 -> 8.9, at 3 dB 12.3 -> 11.4; 3 kB at 8 dB in an echo with fades 46.1 -> 42.6.
 
+### E113 Run 76: what was lost, the start or the data
+
+2026-12-30. The PC's recording, 954 s; every transmission of the phone by air-qpsk or air-16qam looked at where it lay: the mark's best score, the header read from there, the first block demodulated from there.
+
+| transmission | one arrival (0.42 asked) | the header from there | codewords of the first block |
+|---|---|---|---|
+| near, 2 messages (found) | 0.35-0.36 | read | 8 of 8 |
+| away, 2 messages (found) | 0.30-0.35 | read | 7, 6 of 8 |
+| 78d7, found by its end only | 0.31 | read | 6 of 8 |
+| c125, lost | 0.30 | read | 8 of 8 |
+| ed46, lost | 0.30 | read | 7 of 8 |
+| 398d by air-16qam, lost | 0.31 | read | 0 of 48 |
+| 78be, lost | 0.25 | read | 0 of 8 |
+
+Beside each mark the noise scored 0.12-0.16. **The rules** over both recordings (26 starts and ends): marks / headers read
+
+| rule | the PC | the phone |
+|---|---|---|
+| share 0.85 (B51) | 36 / 14 | 835 / 26 |
+| share 0.75 | 55 / 23 | 2634 / 26 |
+| share 0.65 | 192 / 24 | 2981 / 26 |
+| ... or 0.6 with an arrival of 0.22 | 46 / 24 | 835 / 26 |
+| **... or 0.4 with an arrival of 0.20** | 47 / 25 | 838 / 26 |
+
+**The link's changes** (J33), `link_sim`: `stress` over seeds 0-6000, 100,000-108,000, 200,000-208,000, 300,000-308,000: delivered 50,165 before, 50,177 now, links lost 11,000 and 10,981. A reply in the kind once heard, for good: 50,033 and 11,117.

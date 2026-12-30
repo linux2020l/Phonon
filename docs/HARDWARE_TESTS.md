@@ -352,6 +352,17 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 76 (2026-12-30 20:36-20:55): a talk by air, the phone carried away and turned down (TX-47 / RX-85 / LINK-2.0)
+
+The phone and the laptop, the author; the recordings and logs of both in `out/hwtest/run76/`.
+
+1. The call that rings, an answer by a tap, three pictures and some 20 messages: all arrived. The receipts of 0.9 s: 17 of 17 heard; of 0.72 s only one was sent (the setting of the side that answers counts).
+2. Away from the PC 4 bursts were not heard at all: 2 by their start mark alone, 2 too weak. Cured in RX-86 (B53).
+3. A picture at 16QAM for nothing, slow receipts from a PC that was heard well, a receipt over the end of a burst. Cured in LINK-2.1 (J33).
+4. The author's note: an edited message is to show one tick until the partner has it. Done.
+
+**Open**: receipts of 0.72 s, the ultrasonic link.
+
 ### Run 75 (2026-12-30 09:16-09:31): two links by air (TX-46 / RX-81 / LINK-5.0)
 
 The phone and the laptop, the author; logs, the phone's recording and pictures in `out/hwtest/run75/`.

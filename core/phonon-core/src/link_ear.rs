@@ -26,6 +26,8 @@ const TAIL_LATE_S: f64 = 2.0;
 /// An M-FSK block that does not say how many there are: the next is told a block later, and by so much more at most (run 74: a half of
 /// room-fsk64's block, 9 s, was waited for nothing).
 const NEXT_LATE_S: f64 = 2.0;
+/// ... and for all of those that were asked for, when the next one is not heard, at most so much longer: not for a block of room-fsk64.
+const DUE_MAX_S: f64 = 5.0;
 /// After an OFDM burst's last block with packets missing: so long is its end waited for, whose processing can bring them (run 74: "53
 /// missing", a second later whole, and the second receipt sounded over 20 s of packets nobody needed).
 const DONE_LATE_S: f64 = 1.0;
@@ -143,11 +145,15 @@ impl Ear {
                     let (first, total) = (h.first_block as i64, h.total_blocks as i64);
                     let last = if mfsk && h.postamble { first } else { total - 1 };
                     let left = (last + 1 - first - mfsk as i64).max(0) as f64 * block_s;
+                    // (blocks not heard yet, by what the partner was asked for: with the second of three lost, our receipt sounded over the third
+                    // and was not heard, run 76)
+                    let due = if mfsk && last < 0 { step.and_then(|s| st.ladder().iter().position(|l| l.modem == s.modem)).and_then(|i| st.blocks_due(h.image_id, i)) } else { None };
+                    let more_s = due.map_or(0.0, |n| (n as i64 - first - 2).max(0) as f64 * block_s).min(DUE_MAX_S);
                     let postamble = h.postamble && !mfsk;
                     let same = postamble && self.told.is_some_and(|t| t.0 == h.image_id) && now <= self.end + TAIL_LATE_S;
                     // (a postamble is told as it ends: that is the end of the burst, whatever its first header promised)
                     self.end = if postamble { now }
-                        else if mfsk && last < 0 { now + block_s + (0.5 * block_s).min(NEXT_LATE_S) }
+                        else if mfsk && last < 0 { now + block_s + more_s + (0.5 * block_s).min(NEXT_LATE_S) }
                         // (by where the block lay, not by when it was told: the robust QPSK's 0.6 s after its end, fsk16's 0.1)
                         else if mfsk && left > 0.0 { *start as f64 / SR + block_s + left + 0.6 + late_s(st.kind()) }
                         else if mfsk { now }
@@ -625,6 +631,41 @@ mod tests {
             let only = t.spawn(move || one("air-qpsk", 6, 1));
             assert_eq!((two.join().unwrap() >= 2, only.join().unwrap()), (true, 1));
         });
+    }
+
+    /// Run 76: "1 missing" was said, three blocks of the robust QPSK came for it, the first brought it, the second was not heard: the receipt
+    /// sounded over the third. The partner sends as many as it was asked for, so their end is known.
+    #[test]
+    fn a_lost_block_is_not_the_end() {
+        let l = ladders();
+        let s = l[KIND_AIR as usize].iter().find(|s| s.modem == "room-qpsk-x3").unwrap();
+        let cfg = Config { ways: crate::link::ways(), ladders: l.clone(), turn_s: 0.5, lead_s: 0.0, frame_s: 1.4, decode_s: 0.5, burst_s: 45.0, extra: 0.1, rings: true, margin_db: 2.0 };
+        let mut b = Hears { rx: StreamReceiver::new(true, false, None), ear: Ear::default(), st: Station::new("B", cfg, 1), now: 0.0 };
+        let frame = |f: Frame| TxStream::frame(f.to_bytes(), Way::Qpsk, &TxParams::new("fsk16", None, None, None).unwrap()).unwrap().collect().unwrap().0;
+        b.hear(&[0.0; 48000]);
+        b.hear(&frame(Frame::Call { session: 5, kind: KIND_AIR, pause: 0, closes: 1, last: true, from: "A".into(), to: "b".into() }));
+        b.st.answer(b.now);
+        b.says();
+        b.hear(&frame(Frame::Ask { session: 5, id: 9, silent: 0 }));
+        b.says();
+        let mut r = crate::channel::Rng::new(3);
+        let object = crate::filedata::wrap(&(0..150).map(|_| r.next_u64() as u8).collect::<Vec<_>>(), "a.bin", false, false, false);
+        assert_eq!(object.len().div_ceil(s.symbol), 2);
+
+        let file = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let mut p = TxParams::new(&s.modem, Some(&s.fec), None, None).unwrap();
+        (p.end_sound, p.link) = (false, Some(5));
+        let burst = |from: usize, n: usize| TxStream::burst(&[&object[..]], &file, CODEC_FILE, &p, &[], from, n, 0).unwrap().collect().unwrap();
+        let mut says = vec![];
+        talk(&mut b, &burst(0, 1).0, &mut says);
+        assert!(matches!(says[..], [(_, Frame::Receipt { missing: 1, .. })]), "{says:?}");
+        let (mut x, at) = burst(1, 3);
+        assert_eq!(at.len(), 3);
+        x[at[0].end..at[1].end].fill(0.0);
+        let (from, end) = (b.now, at[2].end as f64 / 48000.0);
+        says.clear();
+        talk(&mut b, &x, &mut says);
+        assert!(matches!(says[..], [(t, Frame::Receipt { missing: 0, .. })] if (end..end + 3.5).contains(&(t - from))), "from {from}, end {end}: {says:?}");
     }
 
     /// With sound: a phone in a hand that swings and loses a burst by that says so and asks for a step for it (a swing across the way

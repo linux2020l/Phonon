@@ -7,6 +7,7 @@
 //!   cargo run --release -p phonon-core --example link_sim -- kinds            frames of two kinds against M-FSK's alone
 //!   cargo run --release -p phonon-core --example link_sim -- hand             a phone that a hand moves: the steps for that, against none
 //!   cargo run --release -p phonon-core --example link_sim -- room [N [BYTES [still|noises|held|swung [SEED]]]]  the app's link in a room
+//!   cargo run --release -p phonon-core --example link_sim -- away [N [SEED]]  run 76: a device is taken away or turned down amid a talk
 //!   cargo run --release -p phonon-core --example link_sim -- silence [N]      words after minutes of silence
 //!   cargo run --release -p phonon-core --example link_sim -- oneway           against one-way transmissions
 //!   cargo run --release -p phonon-core --example link_sim -- talk SNR FADE_DB BYTES   the channel and settings of `link_audio session`
@@ -108,6 +109,8 @@ struct Path {
     /// the share of the bursts with losses whose lost packets the end of the transmission brings after all, up to [`RESCUE_S`] after the
     /// station was told of them (run 74, 75: 0.7-1 s; a slow phone longer)
     rescue: f64,
+    /// from this second on the SNR at A and at B is so much less: a device was taken away, or turned down (run 76)
+    away: (f64, [f64; 2]),
 }
 const RESCUE_S: f64 = 3.0;
 
@@ -116,7 +119,7 @@ const CATCH_UP: f64 = 4.0;
 /// The hopping frame is told up to so much later than the others (13 frames of run 64: 0.1 .. 2.0 s after their end).
 const HOP_TOLD_S: f64 = 1.6;
 
-const STILL: Path = Path { rescue: 0.0, stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, hand: false, swing: false, frames_to: f64::INFINITY, noise: 0.0, spell_s: 30.0, alike: 1.0 };
+const STILL: Path = Path { away: (f64::INFINITY, [0.0; 2]), rescue: 0.0, stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, hand: false, swing: false, frames_to: f64::INFINITY, noise: 0.0, spell_s: 30.0, alike: 1.0 };
 /// The share of codewords a hand's movement leaves of each modem (5, 10 and 20 cm/s in the simulated room, noise aside), and how much too
 /// low the SNR of its blocks is told.
 const IN_HAND: [(&str, f64); 6] = [("room-fsk64", 1.0), ("room-qpsk-x3", 0.97), ("room-bpsk", 0.7), ("room-qpsk", 0.35), ("room-firm-qpsk", 1.0), ("room-move-qpsk", 0.8)];
@@ -269,7 +272,7 @@ impl World {
     }
 
     fn snr(&self, to: usize, t: f64) -> f64 {
-        self.path.snr[to] + self.fade.at(t)
+        self.path.snr[to] + self.fade.at(t) - if t >= self.path.away.0 { self.path.away.1[to] } else { 0.0 }
     }
     /// Which spell there is at `t`: (an echo, a motion).
     fn spell(&self, to: usize, t: f64) -> (bool, bool) {
@@ -782,6 +785,29 @@ fn room(n: usize, bytes: usize, only: &str, one: Option<usize>) {
     }
 }
 
+/// Run 76: messages side by side, then one device goes away or is turned down; messages, and a picture. A sends.
+fn away(n: usize, one: Option<usize>) {
+    println!("after the change: 4 messages, seconds each from the tap (mean); 40 kB (600 B where A is 31 dB quieter), seconds (median / 90 %); all delivered, links lost, collisions");
+    let cfg = Config { ways: link::ways()[..2].to_vec(), ladders: link::ladders()[..2].to_vec(), ..config(vec![], 0.5, 45.0) };
+    for (name, fall) in [("nothing changes", [0.0, 0.0]), ("both 12 dB less", [12.0; 2]), ("both 20 dB less", [20.0; 2]), ("A quieter, 12 dB", [0.0, 12.0]), ("A quieter, 20 dB", [0.0, 20.0]), ("A quieter, 31 dB", [0.0, 31.0]), ("B quieter, 20 dB", [20.0, 0.0]), ("B quieter, 31 dB", [31.0, 0.0])] {
+        let path = Path { snr: [25.0; 2], fade_db: 1.0, turn_b: 0.5, frames_to: 18.0, away: (75.0, fall), ..STILL };
+        let run = |i: usize, words: usize, picture: bool| {
+            let mut taps = vec![(0.0, 0, Tap::Call), (15.0, 0, Tap::Send(100)), (35.0, 0, Tap::Send(20)), (55.0, 0, Tap::Send(200))];
+            taps.extend((0..words).map(|q| (80.0 + 40.0 * q as f64, 0, Tap::Send(if q % 2 == 0 { 100 } else { 20 }))));
+            if picture { taps.push((240.0, 0, Tap::Send(if fall[1] > 25.0 { 600 } else { 40_000 }))); }
+            let (all, last) = (taps.len() - 1, taps.last().expect("some").0);
+            let o = session(&cfg, path, &taps, Some(2.5), 61_000 + i as u64, one.is_some());
+            (o.delivered[0] == all, o.delivered_at[0] - last, o.lost, o.collisions, o.fault.is_some())
+        };
+        if let Some(i) = one { run(i, 4, true); continue; }
+        let words: Vec<f64> = (1..=4).map(|w| { let v = on_all_cores(n, |i| run(i, w, false)); let ok: Vec<f64> = v.iter().filter(|v| v.0).map(|v| v.1).collect(); ok.iter().sum::<f64>() / ok.len().max(1) as f64 }).collect();
+        let v = on_all_cores(n, |i| run(i, 4, true));
+        let ok: Vec<f64> = v.iter().filter(|v| v.0).map(|v| v.1).collect();
+        println!("  {name:18} {}   {:4.0} / {:4.0} s   {:5.1} %  {:3} lost  {:4.2}{}", words.iter().map(|w| format!("{w:5.1}")).collect::<String>(), part(&ok, 0.5), part(&ok, 0.9), 100.0 * ok.len() as f64 / n as f64,
+                 v.iter().map(|v| v.2).sum::<usize>(), v.iter().map(|v| v.3).sum::<usize>() as f64 / n as f64, if v.iter().any(|v| v.4) { "  FAULTS" } else { "" });
+    }
+}
+
 /// Words after minutes of silence, when the channel is not what it was: seconds from the tap to our user's "delivered".
 fn silence(n: usize) {
     println!("words 200 s and 500 s after a file, the SNR wandering meanwhile: delivered, seconds (median / 90 % / mean), transmissions");
@@ -913,6 +939,7 @@ fn main() {
     match a.first().map(|s| s.as_str()) {
         Some("facts") => facts(),
         Some("stress") => stress(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(100_000), a.get(2).and_then(|n| n.parse().ok()).unwrap_or(0)),
+        Some("away") => away(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(1000), a.get(2).and_then(|n| n.parse().ok())),
         Some("silence") => silence(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(2000)),
         Some("texts") => texts(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(20_000), a.get(2).and_then(|n| n.parse().ok())),
         Some("burst") => burst(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000)),
@@ -937,6 +964,6 @@ fn main() {
                 println!("   {name:36} {:5.1} % {m:4.0} / {p:4.0} s", ok * 100.0);
             }
         }
-        _ => println!("facts | stress [N [FIRST]] | one SEED | texts [N [SEED]] | burst [BYTES] | oneway [BYTES] | kinds [N] | late [N [SEED]] | talk SNR FADE_DB BYTES"),
+        _ => println!("facts | stress [N [FIRST]] | one SEED | texts [N [SEED]] | away [N [SEED]] | burst [BYTES] | oneway [BYTES] | kinds [N] | late [N [SEED]] | talk SNR FADE_DB BYTES"),
     }
 }

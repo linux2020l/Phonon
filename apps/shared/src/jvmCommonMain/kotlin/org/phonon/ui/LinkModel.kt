@@ -339,6 +339,9 @@ object LinkModel {
     fun leaving(l: LinkLine) = !l.hidden && l.key >= 0 && open?.lines?.any {
         it.kind == "delete" && it.mark == l.key && it.own == l.mine || it.kind == "clear" && it.n > l.n } == true
 
+    /** The words of [l], which the partner has, were changed here, and it has not answered for the change yet (the author, 2026-12-30: one tick till then). */
+    fun changing(l: LinkLine) = l.mine && l.key >= 0 && open?.lines?.any { it.kind == "edit" && it.mark == l.key && it.own } == true
+
     /** The partner has done what our hidden line [h] asked for: now here too. */
     private fun doneThere(t: Talk, h: LinkLine) {
         val gone = when (h.kind) {

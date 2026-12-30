@@ -345,6 +345,8 @@ class LinkScreenTest : RxRig() {
         lines[1] = lines[1].copy(air = 5, edited = true)
         lines += LinkLine(7, "text", false, "Добре чую", at(14, 5), 10, re = 2)
         lines += LinkLine(8, "delete", true, "", at(14, 5), 11, "waiting", mark = 77)
+        // (our words changed, the partner has not answered for that yet: one tick)
+        lines += LinkLine(9, "edit", true, lines[1].text, at(14, 5), 12, "waiting", mark = 5, own = true)
         shot("17_menu") {
             // (on the words: a tap on the quote over them goes to what it quotes)
             onNodeWithText("Добре чую", useUnmergedTree = true).performClick()
@@ -359,6 +361,7 @@ class LinkScreenTest : RxRig() {
         LinkModel.justWrite()
         lines.removeAt(3)                                  // (room for all of them on the screen)
         shot("18_menu_pc", 1280, 800) {
+            onNodeWithContentDescription(tr("the change is not delivered yet"), useUnmergedTree = true).assertExists()
             onAllNodesWithText("Привіт! Чуєш мене?", useUnmergedTree = true).onFirst().performMouseInput { rightClick() }
             waitForIdle()
             onNodeWithText(tr("Delete")).assertExists()

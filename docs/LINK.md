@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. It grows with a **published release** whose sections 3-8 a station of the release before would not understand, not with every build (the author, 2026-12-30). 1: v0.7.0, the first
   release that has the link. 2, the next one: contents in packets of version 5 (P 9); room-qpsk-x7 with symbols half as long (P 20), the short room block of SF 4; a receipt says how the channel moves (3),
@@ -106,7 +106,7 @@ that some value of the 8 bytes makes 1 are not known beforehand ("open", in thei
 | 2. the short room block of SF 4 | 2.5 s | a walk too; not the longest echoes |
 | 3. the short room block of SF 6 | 5.5 s | those too, and a signal 6 dB weaker than the second |
 
-A frame that was not answered goes again in the next kind, after the third by turns in the second and the third (DECISIONS J13); a reply goes in the kind its frame came in.
+A frame that was not answered goes again in the next kind, after the third by turns in the second and the third (DECISIONS J13); a reply goes in the kind its frame came in, or in a shorter one: that of our last receipt, when the partner simply went on after it within 30 s (DECISIONS J33: one device can hear well and be heard badly).
 
 ## 4. Objects
 
@@ -292,6 +292,8 @@ The one who hears chooses: every receipt names the step for the next burst.
    5 dB sooner, from 9.9 dB on, unless the last frame says that the channel moves.
 1. From the SNRs of the last 12 blocks: the step that would have brought the most through them (its speed x the share of the blocks over its threshold and 1 dB).
    A block within 3 dB of the most its modem lets be told says only "at least this": it is forgotten once a burst of a denser modem has told more.
+   When the partner's frames of the first kind (the best of the last 3) have become quieter by more than 4 dB since a block, that block counts by as much less (J33). A few words that came by a sturdier step, near the
+   most its modem can tell, are no news, but let such an old choice go.
 2. Of a wider band only its slowest modem, until something came in that band.
 3. Never slower than a burst that has just come whole.
 4. After 12 blocks in a row without a loss the next step is tried, though its threshold is up to 3 dB away: once a session (again when the partner comes 4 dB louder), and only when the

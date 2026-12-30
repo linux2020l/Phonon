@@ -81,6 +81,7 @@ replaced (text kept at the end).
 | B50 | Where the short start is enough: air-qpsk and denser | measured, incomplete (echoes with no direct sound: B51) | 2026-12-29 |
 | B51 | air-qpsk and denser: the short start for every content | experimental, simulated; a live test in a room is required | 2026-12-29 |
 | B52 | A short block is read with the channel the blocks before it showed | active (RX-80), simulated | 2026-12-29 |
+| B53 | A weak start mark in an echo: a lower share of the echoes with an arrival that stands out | active (RX-86), on a live recording | 2026-12-30 |
 | B53 | The start mark without what the pilot's filter hears of it | in use (TX-46), simulated | 2026-12-30 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
@@ -1165,6 +1166,15 @@ Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose s
 **Rejected**: the known end of the block before as a training sound: it helps only where that block decoded, which is not where help is needed.
 **Measured** (DESIGN E107), whole codewords in two measured rooms: air-qpsk 0.82 s at 17 / 20 dB 1 / 50 -> 9 / 56 %, air-64qam 0.82 s at 33 / 36 dB 14 / 48 -> 36 / 50 %. The live recordings: 175 the same, 22 -> 19 lost in the first pass of one. In noise alone (`margin quick`) the dense modems, whose blocks are this short, gain too: air-1024qam +12 %, air-4096qam +11 % of codewords near the threshold, no case worse.
 **Price**: one more reading of a short block that lost something.
+
+### B53. A weak start mark in an echo (2026-12-30, the author)
+**Problem** (run 76): the phone some metres away, its volume low. The PC found 14 of 26 short starts; two messages by air-qpsk were lost by that alone, 7 and 8 of their 8 codewords were whole.
+**Cause**: neither threshold is for a weak mark in a room. One arrival scored 0.25-0.36 (0.42 is asked), the echoes together 0.81-0.88 of the 0.85 asked.
+**Decision** (RX-86): a share of 0.4 is enough where one arrival has a score of 0.20. Nothing on air changes.
+**Why not a lower share alone**: 0.65 finds 24 of 26 too, but a quiet room's noise reaches 0.75, and the phone would read 2981 false headers in 16 minutes, not 835. Noise has no arrival over 0.16.
+**Price**: 11 more marks at the PC, all true; 3 more at the phone.
+**Evidence**: DESIGN E113, `sync::tests::a_weak_mark_in_an_echo` (0 of 20 before, 20 now).
+**Open**: 16QAM and denser from there were too weak themselves; the header (4 copies) was read wherever the mark was.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
@@ -2823,6 +2833,18 @@ well as before. A frame was told 1.25 s after its end, through the air 0.1 s, an
 frame comes as before, so the link's waits stay as they were. The end of a data burst (OFDM) is still told ~1 s late.
 
 **Evidence**: DESIGN E112, `stream_mfsk::tests::a_frame_by_ultrasound_is_told_as_soon_as_it_ends`. Simulated only.
+
+### J33. What a talk in a room at a distance taught (2026-12-30, the author)
+
+Run 76, 16 minutes by air, the phone carried away and turned down. Nothing on air changes (LINK-2.1).
+1. **A picture went at 16QAM where the channel had 5-12 dB**: 21 s for nothing. The step told was that of the messages side by side; those from afar came by room-bpsk, near the most this modem can tell, which is no news of faster
+   steps. Decision: when the partner's frames are quieter by more than 4 dB, the blocks heard before count by as much less. Only frames of the first kind are compared: a hopping one reads ~10 dB less of the same channel.
+2. **The PC answered in slow frames though the phone heard it at 13 dB** (the author): a reply went in the kind of the question. Decision: in the kind of our last receipt when the partner simply went on after it, if that is shorter. Only for 30 s:
+   trusted for good, it cost 0.3 % of the messages on channels that fade (`link_sim stress`), for those fade both ways.
+3. **A receipt sounded over the end of a burst**: of three blocks of room-qpsk-x3 the second was not heard, and an M-FSK block does not say how many follow. The receiver knows: the partner sends as many as it was told are missing. It waits for them, 5 s at most.
+4. An edited message shows one tick until the partner has the new words.
+**Rejected**: a trial burst for shorter pictures too (over 2 or 2.5 short bursts, not 3): `link_sim room` 6, 20 and 40 kB: nothing gained, up to 16 s lost.
+**Evidence**: DESIGN E113; `what_was_heard_side_by_side_is_out_of_date` (the log's numbers: 16QAM to the end before, room-qpsk now), `a_reply_goes_in_the_kind_that_is_heard_there`, `a_lost_block_is_not_the_end`.
 
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
