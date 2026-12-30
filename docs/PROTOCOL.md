@@ -1355,6 +1355,7 @@ received from any one of its blocks.
   earliest one, up to 8 of its neighbours (a symbol apart, best first; equal scores ranked
   by the cells' uncapped sum) are refined (each array alone, time T / 32, frequency 1/32
   bin; time and frequency as lines over the block) and decoded until one decodes.
+  A record (19.5) without its CRC-16 has not decoded (since RX-82).
   Before that (since RX-41; RX-43: of all pending candidates): the best pending candidate
   alone, as soon as its own block's audio is heard and 2 symbols more are scored after it,
   again whenever a better one is ready (up to 8 a group); if one decodes, that is the

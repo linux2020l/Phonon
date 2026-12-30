@@ -166,6 +166,7 @@ How to read:
 | E106 | 12-29 | For a new live camera: encoders, pieces, blocks | the phone's own AV1 encoder takes 3 ms a frame and holds 10 kbit/s; pieces with a key frame beat a picture renewed in strips; blocks under 2 s lose in measured rooms |
 | E107 | 12-29 | The new live camera: one pass of the encoder, short blocks helped by those before, delays | rav1e in one pass holds 10-70 kbit/s at 5-10 ms a frame; 0.8 s blocks lose nearly as little as 2 s ones |
 | E108 | 12-30 | Run 73 of the live camera: lost starts, the mark and the pilot, delays, the phone's time | a start on a loud echo is missed in 1 of 4; the mark threw the pilot by 0.29 samples, now 0.0017; 2.5 s of reserve holds every stream |
+| E109 | 12-30 | False short blocks of M-FSK that made the detector deaf | 77 words of the code without their CRC in 2.5 h of live recordings; the CRC inside the detector: 0 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6718,3 +6719,14 @@ The rule (a block + 0.7 of a key frame's time) gives 1.5-3.4 s for the same shap
 
 **The phone's time.** The same receiver in a bare program on the S23+: 37 s for 286 s of sound, the longest step 0.47 s for 0.1 s. "The limit of iterations at once"
 is codewords that cannot be saved, not a phone that is too slow. Inside the app, with the picture and the waterfall, it was not measured.
+
+### E109 False short blocks of M-FSK that made the detector deaf
+84 live recordings, at most 5 minutes of each, 2.5 h, fed to `mfsk::Live`. The short code (short192) finds a word in noise or in another modem's data now and then.
+Its CRC was read after the detector, which had by then taken the word for a block: it looks for no other block until that one's end (1.4 s for fsk16, 2.5 s for its room block).
+
+| | false words | true records | long blocks |
+|---|---|---|---|
+| RX-81 | 77 (75 of fsk16's short block) | 63 | 9 |
+| the CRC inside the detector (RX-82) | 0 | 63 | 9 |
+
+The price: 6 % more tries (the detector is no longer deaf), 38 ms of work for a second of sound instead of 37 with 14 threads busy.

@@ -2151,6 +2151,9 @@ impl Detector {
             .map(|&(pat, p0)| self.refine(t0 + (p0 * self.l) as f64, f0, pat)).collect();
         let (ta, tb, fa, fb) = fit_anchors(&est, &arrays, self.sf);
         let base = self.z_base as f64;
+        // The LDPC code finds a word in noise or in another modem's data now and then (30 an hour of live recordings). Without its
+        // CRC it is no block: taken for one, it kept this detector deaf for as long as a block lasts (RX-82)
+        let whole = |m: Option<Vec<u8>>| m.filter(|v| !b.is_record() || parse_record(v).is_some());
         let frame = || frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
         // a decoded block with its symbol map (the frame's powers on the fitted line: once a
         // block, ~1 ms; a tracked decode's map is the line's, close to what it used)
@@ -2172,16 +2175,17 @@ impl Detector {
             // (no Doppler tracker: the room block is audible only, a still device's)
             let frame = frame();
             let (msg, it) = decode_powers(&room_powers(&frame, self.sf, b), self.sf, b);
-            return msg.map(|message| found(message, it, &frame));
+            return whole(msg).map(|message| found(message, it, &frame));
         }
         let power = block_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
-        let (mut msg, mut it) = decode_powers(&power, self.sf, b);
+        let (msg, mut it) = decode_powers(&power, self.sf, b);
+        let mut msg = whole(msg);
         if msg.is_none() {
             // a moving phone: the offset per symbol (E67), only when the line alone failed
             let power = block_powers_tracked(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
             (msg, it) = decode_powers(&power, self.sf, b);
         }
-        msg.map(|message| found(message, it, &frame()))
+        whole(msg).map(|message| found(message, it, &frame()))
     }
 
     /// The SNR of a decoded block whose middle symbol starts near baseband sample t, offset f Hz. A strong block is
@@ -2555,6 +2559,28 @@ mod tests {
         }
     }
 
+    /// 24 bytes of a short block with their CRC (PROTOCOL 19.5; of the link's format: any content).
+    fn record(seed: u64) -> Vec<u8> {
+        let mut m = message(seed)[..RECORD_BYTES].to_vec();
+        m[0] = 0x40 | m[0] & 0x3F;
+        let crc = crate::crc::crc16_ccitt(&m[..RECORD_BYTES - 2], 0xFFFF).to_be_bytes();
+        m[RECORD_BYTES - 2..].copy_from_slice(&crc);
+        m
+    }
+
+    /// A word of the short code without its CRC is no block: what begins under it is heard (it was lost until RX-81).
+    #[test]
+    fn a_word_without_its_crc_deafens_nobody() {
+        let mut bad = record(300);
+        bad[5] ^= 1;
+        let good = record(301);
+        let mut x = heard(&[bad], 4, 0.0, 2.1, 30.0, 5);
+        let y = heard_as(&[good.clone()], Some(Block::RoomShort), 4, 0.0, 2.1 + 0.5, 30.0, 6);
+        x.resize(x.len().max(y.len()), 0.0);
+        y.iter().zip(&mut x).for_each(|(y, x)| *x += y);
+        assert_eq!(listen(&x).into_iter().map(|f| f.message).collect::<Vec<_>>(), [good]);
+    }
+
     /// Symbols as audio shifted by df Hz (a radio's tuning offset), phase running.
     fn modulate_shifted(symbols: &[u16], sf: u32, df: f64) -> Vec<f64> {
         let m = tones(sf);
@@ -2610,7 +2636,7 @@ mod tests {
             let per = block_samples(4, block) as f64;
             // (found, the seconds from a block's end until it was told)
             let run = |seed: u64, on: bool| {
-                let msgs: Vec<Vec<u8>> = (0..blocks).map(|i| message(900 + 10 * seed + i)[..RECORD_BYTES].to_vec()).collect();
+                let msgs: Vec<Vec<u8>> = (0..blocks).map(|i| record(900 + 10 * seed + i)).collect();
                 let x = heard_as(&msgs, Some(block), 4, 60.0, 2.6 + 0.13 * seed as f64, snr, seed);
                 let mut live = Live::new();
                 for d in &mut live.detectors { d.looks_ahead = on; }
@@ -2717,7 +2743,7 @@ mod tests {
     #[test]
     fn finds_a_short_block() {
         for (sf, thr) in [(4u32, -7.5), (6, -12.0), (8, -17.0)] {
-            let msg = message(60 + sf as u64)[..RECORD_BYTES].to_vec();
+            let msg = record(60 + sf as u64);
             let found = listen(&heard(&[msg.clone()], sf, 137.0, 2.1, thr + 1.0, 20 + sf as u64));
             println!("short SF{sf}: {:?}", found.iter().map(|f| (f.sf, f.block, f.start, f.score)).collect::<Vec<_>>());
             assert_eq!(found.len(), 1, "SF{sf}: {} blocks", found.len());
@@ -2731,7 +2757,7 @@ mod tests {
     /// as its own block (a decoded block silences both templates over its span only).
     #[test]
     fn short_and_long_back_to_back() {
-        let short = |i: u64| message(80 + i)[..RECORD_BYTES].to_vec();
+        let short = |i: u64| record(80 + i);
         let msgs = vec![short(0), message(90), short(1), short(2), message(91), short(3)];
         for snr in [-3.0, 10.0, 40.0] {
             let mut found = listen(&heard(&msgs, 4, 55.0, 1.0, snr, 4));
@@ -2787,7 +2813,7 @@ mod tests {
             for d in [-1.0, 0.0, 1.0] {
                 let mut ok = 0;
                 for seed in 0..10u64 {
-                    let msg = message(700 + seed)[..RECORD_BYTES].to_vec();
+                    let msg = record(700 + seed);
                     let df = (seed as f64 * 0.37).fract() * 400.0 - 200.0;
                     let found = listen(&heard(&[msg.clone()], sf, df, 1.7, thr + d, 950 + seed));
                     ok += found.iter().any(|f| f.message == msg) as usize;
@@ -2975,7 +3001,7 @@ mod tests {
                     let snr = thr - 9.0 + d as f64;
                     let (mut live, mut genie) = (0, 0);
                     for seed in 0..10u64 {
-                        let msg = message(800 + seed)[..RECORD_BYTES].to_vec();
+                        let msg = record(800 + seed);
                         let b = Block::Short;
                         let mut x = vec![0.0; (lead * SR) as usize];
                         x.extend(modulate_block(&msg, sf, b).unwrap());
@@ -3220,7 +3246,7 @@ mod tests {
         let (sf, b) = (6u32, Block::Short);
         let mut ok = 0;
         for seed in 0..6u64 {
-            let msg = message(300 + seed)[..RECORD_BYTES].to_vec();
+            let msg = record(300 + seed);
             let x = modulate_block(&msg, sf, b).unwrap();
             let nz = real_noise("carrier", x.len(), 0.5, -14.0, 400 + seed);
             let y: Vec<f64> = x.iter().zip(&nz).map(|(a, b)| a + b).collect();
@@ -3281,7 +3307,7 @@ mod tests {
         for (sf, thr) in [(4u32, -7.5), (6, -12.0), (8, -17.0)] {
             let mut ok = [0, 0];
             for seed in 0..6u64 {
-                let msg = message(seed)[..RECORD_BYTES].to_vec();
+                let msg = record(seed);
                 let x = modulate_block(&msg, sf, Block::Short).unwrap();
                 let l = 2.0 * tones(sf) as f64;
                 for (i, snr) in [thr + 1.0, thr - 4.0].iter().enumerate() {
