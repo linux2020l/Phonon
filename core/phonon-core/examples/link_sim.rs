@@ -522,7 +522,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                 Tell::NoAnswer => w.out.no_answer = true,
                 Tell::Lost => w.out.lost += 1,
                 // (it stays in the queue: a user who sends it again)
-                Tell::Unsent(_) => {}
+                Tell::Unsent(_) | Tell::Probed(_) => {}
                 Tell::Delivered(n) => {
                     if !w.whole.contains(n) { w.out.fault = Some(format!("{who} was told object {n} arrived, it did not")); }
                     w.out.delivered[who] += 1;

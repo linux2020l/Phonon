@@ -233,6 +233,7 @@ impl Session {
             "link_drop" => Ok(js(&r.link_drop(a.field(0)?)?)),
             "link_again" => Ok(js(&r.link_again(a.field(0)?)?)),
             "link_tell" => Ok(js(&r.link_tell(&a.str(0)?)?)),
+            "link_test" => Ok(js(&r.link_test()?)),
             "link_text" => Ok(js(&r.link_text(&a.str(0)?)?)),
             // link_content(transmitter, label, caption, begun); link_take(transmitter, speaker, level) -> the signal, to be read from it
             "link_content" => Ok(js(&r.link_content(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, &a.str(2)?, a.bool(3))?)),

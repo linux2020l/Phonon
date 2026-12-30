@@ -178,7 +178,23 @@ struct Coming {
     short: bool,
 }
 
+/// Our half of a test of the channel: the steps to try, those tried, the one on its way.
+struct Probes {
+    left: VecDeque<u8>,
+    /// the slower ones, the next one last: for when the first did not come
+    slower: Vec<u8>,
+    tried: Vec<u8>,
+    /// one came whole
+    came: bool,
+    id: u16,
+    /// the partner began it: its half is done
+    back: bool,
+}
+
 pub(crate) struct LinkApp {
+    probes: Option<Probes>,
+    /// how the partner's last burst at each step of the ladder came: codewords, of so many, the SNR (at most one for each step)
+    came: BTreeMap<u8, (usize, usize, f64)>,
     st: Station,
     ear: Ear,
     settings: LinkSettings,
@@ -197,8 +213,7 @@ pub(crate) struct LinkApp {
     behind_s: f64,
     incoming: Option<u16>,
     coming: Coming,
-    /// the object whose header was heard last, and the messages of the one that came whole last (link::texts_of_object)
-    heard_id: u16,
+    /// the messages of the object that came whole last, and its id (link::texts_of_object)
     words: Option<(u16, Vec<(u8, String)>)>,
     /// the modem of the partner's last frame
     heard_by: &'static str,
@@ -249,8 +264,8 @@ impl LinkApp {
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
         let mut st = Station::new(&settings.name, Self::config(&settings)?, seed);
         st.close = settings.closes;
-        Ok(LinkApp { st, ear: Ear::default(), settings, contents: BTreeMap::new(), unsent: VecDeque::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
-                     bursts: 0, order: None, sending: false, behind_s: 0.0, deaf_until: 0.0, incoming: None, coming: Coming::default(), heard_id: 0, words: None, heard_by: "", shown: LinkView::default(), log: vec![] })
+        Ok(LinkApp { probes: None, came: BTreeMap::new(), st, ear: Ear::default(), settings, contents: BTreeMap::new(), unsent: VecDeque::new(), next_text: (seed >> 3) as u8, sent_ids: VecDeque::new(),
+                     bursts: 0, order: None, sending: false, behind_s: 0.0, deaf_until: 0.0, incoming: None, coming: Coming::default(), words: None, heard_by: "", shown: LinkView::default(), log: vec![] })
     }
 
     /// Its sound is in the ultrasonic band.
@@ -280,21 +295,26 @@ impl LinkApp {
                 }
                 StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
                     let picture = h.layout.mode != ic::picture::LAYOUT_FILE;
-                    self.heard_id = h.image_id;
                     // (an M-FSK block's header says the content only after a few of them: its size is 0 until then)
                     if ic::mfsk::is_mfsk(&h.modem) && h.total_blocks == 0 { self.coming = Coming { modem: h.modem.clone(), ..Default::default() } }
                     else { self.coming = Coming { modem: h.modem.clone(), kind: if picture { "picture" } else { "file" }, size: if picture { [h.layout.width, h.layout.height] } else { [0; 2] }, short: !picture && h.total_blocks == 1 } }
                     self.log.push((now, format!("heard a header {:04x} {} block {} of {}{}", h.image_id, h.modem, h.first_block, h.total_blocks, if h.postamble { ", the last" } else { "" })));
                 }
-                StreamEvent::Rx(Event::Object { obj: 0, data }) if self.coming.kind == "file" => {
+                // (the only block of a slow modem says what it is after its end: not a picture is enough, the words show the rest)
+                StreamEvent::Rx(Event::Object { obj: 0, data }) if self.coming.kind != "picture" => {
                     let text = ic::filedata::unwrap(data, None).ok().filter(|f| f.text).and_then(|f| String::from_utf8(f.data).ok());
-                    if let Some(texts) = text.and_then(|t| link::texts_of_object(&t)) { self.words = Some((self.heard_id, texts)); }
+                    if let Some(texts) = text.and_then(|t| link::texts_of_object(&t)) { self.words = Some((ic::packet::make_image_id(&[data.as_slice()]), texts)); }
                 }
                 _ => {}
             }
         }
         let mut todo = self.ear.hear(now, events, memory, &mut self.st);
         if let Some(h) = self.ear.heard.take() {
+            if let Some(s) = h.blocks.step {
+                let mut v = h.blocks.snrs.clone();
+                v.sort_by(f64::total_cmp);
+                self.came.insert(s as u8, (h.blocks.came, h.blocks.of, v.get(v.len() / 2).copied().unwrap_or(f64::NAN)));
+            }
             // (one that was here already is told of no more)
             if h.lack.is_some_and(|l| l.missing == 0) && self.incoming == Some(h.id) { self.incoming = None; }
             // (a burst of one M-FSK block is told with its end: the object is begun all the same, before what is said next. Run 72)
@@ -460,6 +480,8 @@ impl LinkApp {
             Tell::NoAnswer => ("no_answer", self.st.partner().to_string(), 0),
             Tell::Missed(n, answered) => ("missed", n, answered as u16),
             Tell::OtherVersion(n) => ("other_version", n, 0),
+            Tell::Probed(id) => return self.probed(now, id, false),
+            Tell::Delivered(id) | Tell::Unsent(id) if self.probes.as_ref().is_some_and(|p| p.id == id) => return self.probed(now, id, matches!(t, Tell::Delivered(_))),
             Tell::Unsent(id) => {
                 self.log.push((now, format!("unsent {id:04x}")));
                 return self.put_aside(id);
@@ -499,9 +521,80 @@ impl LinkApp {
                 self.ear.forget(gone);
                 if self.incoming == Some(gone) { self.incoming = None; }
                 out.push(one("cancelled", gone, String::new(), String::new(), ""));
+            } else if let (Some((link::Mark::Ask, ..)), ask) = link::unmark(&words) {
+                // (a probe says nothing; the rest is answered here, but how loud this device is only the app knows)
+                let mut w = ask.split(' ');
+                match w.next() {
+                    Some("probe") => {}
+                    Some(half @ ("test" | "tested")) => {
+                        let steps: Vec<u8> = w.filter_map(|s| s.parse().ok()).take(16).collect();
+                        out.push(one("tested", 0, String::new(), self.tell_test(now, &steps), ""));
+                        if half == "test" { self.probe_all(now, true); }
+                    }
+                    _ => out.push(one(what, link::text_id(n), String::new(), words, &modem)),
+                }
             } else { out.push(one(what, link::text_id(n), String::new(), words, &modem)); }
         }
         out
+    }
+
+    /// How the partner's probes at `steps` came, to the partner; the same words for our user: "test STEP:PERCENT:SNR ...".
+    fn tell_test(&mut self, now: f64, steps: &[u8]) -> String {
+        let words = steps.iter().map(|s| match self.came.get(s) {
+            Some(&(came, of, snr)) if of > 0 => format!(" {s}:{}:{}", 100 * came / of, if snr.is_finite() { format!("{snr:.0}") } else { "-".into() }),
+            _ => format!(" {s}:0:-"),
+        }).collect::<String>();
+        self.came.clear();
+        self.incoming = None;
+        let words = format!("test{words}");
+        if let Err(e) = self.send_text(now, &link::marked(link::Mark::Tell, 0, true, &words)) { self.log.push((now, format!("the test is not told: {e}"))); }
+        words
+    }
+
+    /// Our half of a test: a block at each step from below the present one up, until one does not come whole; is that the first, down until one does.
+    fn probe_all(&mut self, now: f64, back: bool) {
+        let (steps, at) = self.st.probe_steps();
+        self.probes = Some(Probes { left: steps[at..].to_vec().into(), slower: steps[..at].to_vec(), tried: vec![], came: false, id: 0, back });
+        self.probe(now);
+    }
+
+    fn probe(&mut self, now: f64) {
+        let Some(p) = self.probes.as_mut() else { return };
+        let Some(step) = p.left.pop_front() else {
+            let p = self.probes.take().expect("above");
+            let words = p.tried.iter().map(|s| format!(" {s}")).collect::<String>();
+            let words = format!("{}{words}", if p.back { "tested" } else { "test" });
+            if let Err(e) = self.send_text(now, &link::marked(link::Mark::Ask, 0, true, &words)) { self.log.push((now, format!("the test's end is not told: {e}"))); }
+            return;
+        };
+        p.tried.push(step);
+        // (words no two times the same: their id is their checksum)
+        self.next_text = self.next_text.wrapping_add(1);
+        let words = link::texts_object(&[(self.next_text, link::marked(link::Mark::Ask, 0, true, "probe"))]);
+        let bytes = Arc::new(ic::filedata::wrap(words.as_bytes(), &text_name(clock_ms() / 100 + step as u64), true, false, false));
+        let id = ic::packet::make_image_id(&[bytes.as_slice()]);
+        p.id = id;
+        let len = bytes.len();
+        self.contents.insert(id, Content { texts: vec![], gone: vec![], frames: false, layout: crate::transmitter::file_layout(1), codec: ic::packet::CODEC_FILE, bytes, label: String::new(), next: BTreeMap::new(), missing: 0, of: 0, map: link::NO_MAP, told: false, first: 0, packets: 0, modem: String::new() });
+        self.st.send_probe(now, id, len, step);
+    }
+
+    /// Our probe has had its receipt; denser ones than one that did not come whole are not tried.
+    fn probed(&mut self, now: f64, id: u16, whole: bool) -> Vec<RxEvent> {
+        self.contents.remove(&id);
+        self.log.push((now, format!("the probe {id:04x} {}", if whole { "came" } else { "did not come whole" })));
+        if self.st.state == State::Idle { self.probes = None; return vec![]; }
+        if let Some(p) = self.probes.as_mut() {
+            // (so few words are whole after one codeword of eight; but a partner that heard all of it never names a slower step)
+            let whole = whole && p.tried.last().is_some_and(|&s| self.st.told_step() >= s);
+            p.came |= whole;
+            if !whole { p.left.clear(); }
+            if !p.came { p.left.extend(p.slower.pop()); }
+            // (from there only down)
+            if p.tried.len() > 1 && p.tried[1] < p.tried[0] && p.came { p.left.clear(); }
+        }
+        self.probe(now);
+        vec![]
     }
 
     fn view(&self, now: f64, memory: &Locked<RxMemory>) -> LinkView {
@@ -700,6 +793,17 @@ impl Receiver {
         self.link(|a, now| {
             let words = format!("{} {more}", a.st.report());
             a.send_text(now, &link::marked(link::Mark::Tell, 0, true, &words))
+        }).map(|v| v.1)
+    }
+
+    /// A test of the channel, both ways: first our probes, then the partner's by itself. Each half's result comes as LinkNews: "tested", how
+    /// the partner's came here, and a received message with link::Mark::Tell, "test STEP:PERCENT:SNR ...", how ours came there.
+    pub fn link_test(&self) -> Result<LinkView> {
+        self.link(|a, now| {
+            if !matches!(a.st.state, State::Linked | State::Sending) || a.st.answering() { return Err(state("a test needs a link")); }
+            if a.probes.is_some() { return Err(state("a test is running")); }
+            a.probe_all(now, false);
+            Ok(())
         }).map(|v| v.1)
     }
 
@@ -1085,6 +1189,42 @@ mod tests {
         talk(&mut two, &mut r, 240.0, |a| told(&a[0]).iter().filter(|w| **w == "delivered").count() == 3);
         assert_eq!(two[0].news.iter().filter(|n| n.what == "delivered").map(|n| n.label.trim()).collect::<Vec<_>>(), [long.trim(), "photo", "second"]);
         assert_eq!(told(&two[1]).iter().filter(|w| **w == "received").count(), 3);
+    }
+
+    /// A test of the channel: both directions tried from sturdy to fast, each side told how both came; nothing of it is a message, and the
+    /// link goes on.
+    #[test]
+    fn a_test_of_the_channel() {
+        let mut two = [app("a", true), app("b", true)];
+        let mut r = Rng::new(21);
+        two[0].rx.link_call("b", link::KIND_AIR).unwrap();
+        assert!(two[0].rx.link_test().is_err(), "no link yet");
+        talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
+        two[1].rx.link_answer().unwrap();
+        talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"linked") && told(&a[1]).contains(&"linked"));
+        // (b is heard worse)
+        two[1].gain = 0.06;
+        two[0].rx.link_test().unwrap();
+        assert!(two[0].rx.link_test().is_err(), "one at a time");
+        let tells = |a: &App| a.texts.iter().filter(|t| matches!(link::unmark(t).0, Some((link::Mark::Tell, ..)))).count();
+        let over = |a: &[App; 2]| a.iter().all(|a| tells(a) == 1 && told(a).contains(&"tested"));
+        let s = talk(&mut two, &mut r, 180.0, over);
+        assert!(over(&two), "{:?} {:?}\n{:#?}", two[0].news, two[1].news, two[0].log);
+        let here = |a: &App| a.news.iter().find(|n| n.what == "tested").unwrap().text.clone();
+        let there = |a: &App| a.texts.iter().find_map(|t| match link::unmark(t) { (Some((link::Mark::Tell, ..)), w) => Some(w.to_string()), _ => None }).unwrap();
+        // (both know the same of each direction)
+        assert_eq!((here(&two[0]), here(&two[1])), (there(&two[1]), there(&two[0])));
+        let best = |words: &str| words.split(' ').skip(1).filter(|w| w.split(':').nth(1) == Some("100")).last().map(|w| w.split(':').next().unwrap().parse::<u8>().unwrap());
+        println!("{s:.0} s; a to b {}, b to a {}", here(&two[1]), here(&two[0]));
+        assert!(best(&here(&two[1])) > best(&here(&two[0])), "{} {}", here(&two[1]), here(&two[0]));
+        assert!([&two[0], &two[1]].iter().all(|a| best(&here(a)).is_some()), "{} {}", here(&two[1]), here(&two[0]));
+        assert!(s < 120.0, "{s}");
+        // no message of it anywhere, and the next one comes
+        assert!(two.iter().all(|a| !told(a).contains(&"delivered") || a.news.iter().all(|n| n.what != "delivered" || n.label.starts_with(['\u{8}', '\u{e}']))));
+        assert!(two.iter().all(|a| a.rx.link_view().unwrap().items.iter().all(|i| i.label.starts_with(['\u{8}', '\u{e}']))));
+        two[0].rx.link_text("Далі").unwrap();
+        talk(&mut two, &mut r, 40.0, |a| a[1].texts.iter().any(|t| t == "Далі"));
+        assert!(two[1].texts.iter().any(|t| t == "Далі"));
     }
 
     /// A noise in the middle of a picture's first burst: the lost packets themselves go again, so the picture grows on

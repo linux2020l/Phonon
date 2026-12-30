@@ -581,9 +581,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 ## 3. After 1.0
 
 - **The chat, planned by the author 2026-12-30** (each a design first):
-  - `/test`: a test of the channel. Both sides in turn send a short probe by several modems, sturdy to fast; the share of each that came and its SNR for both directions are shown to both, and the
-    link goes on from there. Idea: one burst of one block for each step from two below the present one up, each with its header, as an object of a reserved id that is never shown as a file; the
-    receipt's 13 bytes of map say how each step came. ~20-40 s by air. Agreed, not begun;
+  - `/test` in one transmission, a block at each step (now one probe at a time, 1-2 minutes; J25);
   - video in the chat: quality by the user, the bitrate shown, a limit of size by the mode, compressed by itself;
   - an account kept on the device: a key, an id made from it, and a nickname (its uniqueness is not promised); groups after that, where only the admin may delete for all;
   - further commands: `/where` (the partner's place, with its user's consent), `/volume`, `/slow`, `/fast`, `/auto`, `/resend`, `/battery`, `/ping`, `/sos`.

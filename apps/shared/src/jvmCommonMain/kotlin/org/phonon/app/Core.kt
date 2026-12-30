@@ -371,6 +371,8 @@ class CoreReceiver(private val listener: RxListener) {
     fun linkAgain(id: Int): LinkView = link("link_again", id)
     /** How the partner is heard here, to the partner, with [more] of the app's own words after it. */
     fun linkTell(more: String): LinkView = link("link_tell", more)
+    /** A test of the channel, both ways; its results: LinkNews "tested" and a Tell. */
+    fun linkTest(): LinkView = link("link_test")
 
     /** The picture or file [tx] holds, as one object; [caption]: words that come with a picture; [begun]: some of it may be at
      *  the partner's since an earlier run of the app: it is asked first. */

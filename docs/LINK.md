@@ -118,8 +118,8 @@ Every object is one fountain object (P 9), its image_id over that object alone:
 Either side may take away any message, its own or the other's (3, `own` = 0); an edit (2) of another's message is not heeded. Four marks are between the two programs:
 - 6 (**its place is here**): the picture or file `object` of the writer's comes after the messages below it; words: `pWIDTHxHEIGHT` of a picture, `f` of a file. The receiver keeps its place in the talk;
 - 7 (**all away**): the whole talk; object 0;
-- 8 (**how do you hear me**): the word `signal`; the program answers itself, with
-- 14 (**so I hear you**): words with a space between, `-` for what is not known: SNR of the data, SNR of the short frames (dB), moves (3), the step named to the partner, the fastest that came, the one that failed, the step the writer sends at; then the volume of its device (`5/15`), its signal level in %, its version.
+- 8 (**how do you hear me**): the word `signal`; the program answers itself, with 14. Also the words of a test of the channel (11): `probe` (says nothing, not answered), `test STEPS`, `tested STEPS`;
+- 14 (**so I hear you**): words with a space between, `-` for what is not known: SNR of the data, SNR of the short frames (dB), moves (3), the step named to the partner, the fastest that came, the one that failed, the step the writer sends at; then the volume of its device (`5/15`), its signal level in %, its version. Or, of a test, `test STEP:PERCENT:SNR ...`.
 
 **A place** is a text of the form of RFC 5870, `geo:LAT,LON;u=METRES` (degrees with 5 decimals, u = the radius of doubt): a receiver that knows
 no such texts shows the words.
@@ -273,6 +273,10 @@ The one who hears chooses: every receipt names the step for the next burst.
    Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
    amount), and M-FSK heard well beside it says nothing against that.
 6. 1024QAM (radio 6, air 10) only after a burst at the step before it came: its threshold is for a still, quiet place, and an SNR alone does not promise that.
+
+**A test of the channel**, by the user's `/test`. A probe is an object of a few words (mark 8, `probe`) in one whole block at a step the sender chooses itself, sent once: its receipt ends it, whole or not. The first is
+a step or two below the present one; they go up until one does not come well (its receipt lacks something, or names a slower step), and when that is the first, down until one does. Then `test` and the steps tried: the
+partner answers with the share of the codewords and the SNR of each as it heard them, and tries its own direction, which ends with `tested`. The link goes on from there by the rules above. 1-2 minutes.
 
 **Words** (air). To a still partner that names step 4 or more, heard within the silence that forgets the channel, a text that does not fit one frame goes as an object at step 4, no denser; not while the partner's own object is coming. After one that did not come: frames, or a sturdier step.
 

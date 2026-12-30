@@ -491,6 +491,27 @@ class LinkTest : RxRig() {
         p.rx.close()
     }
 
+    /** "/test": both directions tried; a card of each here, no other line, no file, and the talk goes on. */
+    @Test
+    fun aTestOfTheChannel() {
+        user { LinkModel.open(Talks.with("Ivan")); LinkModel.sendText("/test") }
+        assertEquals(tr("A test needs a link"), LinkModel.error)
+        val p = linkedWithIvan()
+        val before = lines().size
+        user { LinkModel.sendText("/test") }
+        assertEquals("", LinkModel.error)
+        fun cards() = lines().drop(before).filter { it.kind == "signal" }
+        talk(p, "the test", 240.0) { cards().size == 2 }
+        assertEquals(listOf(trf("You to %s:", "Ivan"), trf("%s to you:", "Ivan")), cards().map { it.text.lines().first() })
+        for (c in cards()) assertTrue(c.text.lines().size >= 3 && ": 100 %" in c.text && trf("Fastest that came whole: %s", "") in c.text, c.text)
+        user { LinkModel.sendText("Далі") }
+        talk(p, "the next word") { mine().lastOrNull()?.state == "delivered" }
+        assertEquals(listOf("note", "signal", "signal", "text"), lines().drop(before).map { it.kind })
+        assertEquals(null, LinkModel.testedAs("test", listOf("a")))
+        assertEquals(null, LinkModel.testedAs("test 99:100:5 x:1 0", listOf("a")))
+        p.rx.close()
+    }
+
     /** Not answered for, sent again while the station still has it: once at the partner, under the same number. */
     @Test
     fun sentAgain() {

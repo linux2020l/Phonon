@@ -2709,6 +2709,15 @@ channel only (nobody knows after a silence that it is weak).
 **Rejected**: a receiver that puts the picture where its first packet came (the order is the sender's to know); a right to delete only one's own (the author).
 **Checked**: `LinkTest.awayForBoth`, `aPlaceForWhatComesLater`; `link::tests::a_silent_link_closes_when_its_users_want`; `LinkScreenTest.choosingClearingCommands` and its pictures. Not live yet.
 
+### J25. `/test`: the channel tried both ways (2026-12-30, the author)
+
+**Decision** (LINK-5.0, mark 8's words, no new frame): one probe block for each step, each with its own receipt, from below the present step up; the listener's codewords are the measure, for so few words are whole from one
+codeword of eight. The sender goes on while the partner names no slower step than the probe's.
+**Rejected**: one transmission with a block at each step (a third of the time, but a sequence of modems that no receiver of ours follows without changes, and a new kind of receipt).
+**Cost**: 78-91 s in the simulation with 1 s before each transmission, not the 20-40 s that were first said.
+**Found by it**: a longer text in one block of a slow modem (room-qpsk-x3, M-FSK) arrived without its words: its header does not say "a file" before the end. The words are now read whatever the header said.
+**Checked**: `a_test_of_the_channel` 6 of 6 (one side 12 dB weaker: 5 and 2 are found every time), `a_probe_goes_once`, `LinkTest.aTestOfTheChannel`. Not live yet.
+
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
 **Decision** (LINK-5.0): narrow-1024qam after 256QAM by radio, air-1024qam (step 10) by air, told only after a burst of 256QAM came. Their thresholds: narrow-1024qam measured, 22.5 dB; air-1024qam's 28.0 dB is

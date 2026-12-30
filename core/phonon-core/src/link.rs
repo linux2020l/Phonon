@@ -808,6 +808,8 @@ pub enum Tell {
     Delivered(u16),
     /// the partner still lacks this many of so many packets of our object (its receipt)
     Lacks { id: u16, missing: usize, of: usize, map: PacketMap },
+    /// our probe was heard, and not whole ([`Station::send_probe`]; whole: Delivered)
+    Probed(u16),
     /// the partner's object is whole here
     Received(u16),
     /// the partner sends once more what is whole here already, and has heard that it is
@@ -853,6 +855,7 @@ struct Wait {
     aired: bool,
     /// whom it is for; "": the first partner linked
     to: String,
+    probe: Option<u8>,
 }
 
 struct Out {
@@ -876,6 +879,8 @@ struct Out {
     sent: usize,
     /// bursts in a row that were heard well and brought nothing new
     dull: u32,
+    /// a test of the channel: one block at this step, once, whatever comes of it ([`Station::send_probe`])
+    probe: Option<u8>,
 }
 
 pub struct Station {
@@ -1182,22 +1187,39 @@ impl Station {
     /// An object to send when its turn comes; before a link it waits for one.
     /// `begun`: some of it may be at the partner's already (sent before, whole or not): it is asked first.
     pub fn send(&mut self, now: f64, id: u16, bytes: usize, begun: bool) {
-        self.enqueue(now, id, bytes, begun, false, false);
+        self.enqueue(now, id, bytes, begun, false, false, None);
+    }
+
+    /// One block at `step`, whatever was told, to hear how it comes: its receipt is the end of it, whole or not (Delivered, Probed).
+    pub fn send_probe(&mut self, now: f64, id: u16, bytes: usize, step: u8) {
+        self.enqueue(now, id, bytes, false, false, true, Some(step));
+    }
+
+    /// The step the partner wants us at.
+    pub fn told_step(&self) -> u8 {
+        self.send_step
+    }
+
+    /// The steps a test of the channel can try, and the one to begin at: below the present one. Not the slowest, a block of it takes too long.
+    pub fn probe_steps(&self) -> (Vec<u8>, usize) {
+        let set = rungs(self.ladder(), false);
+        let now = set.iter().rposition(|&i| i <= self.send_step as usize).unwrap_or(0);
+        (set.iter().skip(1).map(|&i| i as u8).collect(), now.saturating_sub(2).min(set.len().saturating_sub(2)))
     }
 
     /// The same for a text that is an object: before pictures and files, and between the bursts of one on its way.
     pub fn send_words(&mut self, now: f64, id: u16, bytes: usize, begun: bool) {
-        self.enqueue(now, id, bytes, begun, false, true);
+        self.enqueue(now, id, bytes, begun, false, true, None);
     }
 
     /// A short text (`id`: [`text_id`]), sent as [`Do::Text`].
     pub fn send_text(&mut self, now: f64, id: u16) {
-        self.enqueue(now, id, 0, false, true, false);
+        self.enqueue(now, id, 0, false, true, false, None);
     }
 
-    fn enqueue(&mut self, now: f64, id: u16, bytes: usize, begun: bool, text: bool, words: bool) {
+    fn enqueue(&mut self, now: f64, id: u16, bytes: usize, begun: bool, text: bool, words: bool, probe: Option<u8>) {
         let to = self.sends_to().to_string();
-        self.queue.push_back(Wait { id, bytes, begun, text, words, kept: None, aired: false, to });
+        self.queue.push_back(Wait { id, bytes, begun, text, words, kept: None, aired: false, to, probe });
         if self.state == State::Linked && self.sure && self.reply.is_none() && !self.on_air {
             if self.kind == KIND_RADIO && now > self.used + self.close_s() - CLOSING_S {
                 let (to, kind) = (self.to.clone(), self.kind);
@@ -1923,7 +1945,7 @@ impl Station {
                 let w = self.next_words().and_then(|i| self.queue.remove(i)).expect("above");
                 let o = self.out.take().expect("above");
                 self.beside = None;
-                self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, text: false, words: false, aired: false, to: self.to.clone(), kept: Some((o, self.stalls)) });
+                self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, text: false, words: false, aired: false, to: self.to.clone(), kept: Some((o, self.stalls)), probe: None });
                 self.start(now, w)
             }
             State::Sending if self.out.as_ref().is_some_and(|o| o.burst) => { self.beside = None; self.burst() }
@@ -1960,8 +1982,8 @@ impl Station {
         // (words go at once, however long nothing was heard: 5 s instead of 10 where the channel is as it was, and one try lost costs about what the
         // question does; J22)
         let words = w.words && self.kind == KIND_AIR;
-        let ask = (w.begun || !words && now > self.heard_end + IDLE_S) && !w.text && w.kept.is_none();
-        let new = Out { id: w.id, bytes: w.bytes, text: w.text, words: w.words, missing: None, symbol: None, burst: !ask, here: 0, step: None, walks: false, sent: 0, dull: 0 };
+        let ask = w.probe.is_none() && (w.begun || !words && now > self.heard_end + IDLE_S) && !w.text && w.kept.is_none();
+        let new = Out { id: w.id, bytes: w.bytes, text: w.text, words: w.words, missing: None, symbol: None, burst: !ask, here: 0, step: None, walks: false, sent: 0, dull: 0, probe: w.probe };
         let (o, stalls) = w.kept.unwrap_or((new, 0));
         (self.out, self.stalls) = (Some(o), stalls);
         if ask { self.ask(now, w.id) } else { self.burst() }
@@ -1985,7 +2007,9 @@ impl Station {
     /// Objects waiting are kept for the next link with the same partner; the one on its way goes back to the front.
     fn close(&mut self) {
         for w in &mut self.queue { w.kept = None; }
-        if let Some(o) = self.out.take() { self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, text: o.text, words: o.words, kept: None, aired: false, to: self.to.clone() }); }
+        // (a test of the channel ends with the link)
+        self.queue.retain(|w| w.probe.is_none());
+        if let Some(o) = self.out.take().filter(|o| o.probe.is_none()) { self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, text: o.text, words: o.words, kept: None, aired: false, to: self.to.clone(), probe: None }); }
         (self.state, self.timer, self.reply, self.goodbyes, self.left, self.quit, self.checking) = (State::Idle, f64::INFINITY, None, 0, false, false, false);
     }
 
@@ -2171,6 +2195,12 @@ impl Station {
         // told already and not acted on yet, or said before the burst that is on air now: the same word once more. Taken
         // for a new one it "brought nothing": a slower step, and the next burst at once, over its receipt (run 50)
         if o.burst || self.on_air { return vec![]; }
+        if o.probe.is_some() {
+            self.out = None;
+            (self.state, self.tries) = (State::Linked, 0);
+            self.timer = self.next_start(now, want);
+            return vec![Do::Tell(Tell::Probed(id))];
+        }
         // (packets of a size we do not send: as if nothing were there)
         let left = (missing != NOTHING as usize && known).then_some(missing);
         // (a few repair packets for the last missing ones can all come and say nothing new: each does once in 2^missing. The partner
@@ -2206,6 +2236,10 @@ impl Station {
         let ladder: Vec<&Step> = set.iter().map(|&i| &all[i]).collect();
         let (short, rung) = (self.short_s(), self.rung());
         let o = self.out.as_mut().expect("Sending has an object");
+        if let Some(p) = o.probe {
+            (o.burst, self.on_air, self.said) = (false, true, false);
+            return vec![Do::Data { id: o.id, packets: all[p as usize].per_block, step: p, fresh: true }];
+        }
         if o.text {
             (o.burst, self.on_air, self.said) = (false, true, true);
             return vec![Do::Text { id: o.id, way: self.way, here: o.here }];
@@ -3038,6 +3072,31 @@ mod tests {
                 assert!((step as usize) < WORDS_STEP, "{step}");
                 assert!(!a.quick_words(t + 9.0));
             }
+        }
+    }
+
+    /// A probe: one block at its step, once; whole or not, its receipt ends it, and what was known of the steps is not touched.
+    #[test]
+    fn a_probe_goes_once() {
+        for missing in [0, 1, NOTHING] {
+            let (mut a, _, t) = linked_by(KIND_AIR);
+            a.cfg.ladders = ladders();
+            a.send_step = 5;
+            assert_eq!(a.probe_steps(), (vec![1, 2, 3, 4, 5, 6, 7, 10], 3));
+            a.send_probe(t, 9, 30, 7);
+            let n = a.ladder()[7].per_block;
+            assert_eq!(a.tick(a.due()), [Do::Data { id: 9, packets: n, step: 7, fresh: true }]);
+            a.sent(t + 4.0);
+            // (not heard: it is asked for, and that is told the same way)
+            if missing == NOTHING { assert!(matches!(a.tick(a.due())[..], [Do::Send(Frame::Ask { id: 9, .. }, _)])); a.sent(t + 12.0); }
+            let r = Frame::Receipt { session: a.session, id: 9, missing, symbol: 120, step: 5, moves: Moves::Still, want: false, last: false, more: false, map: NO_MAP };
+            assert_eq!(a.frame(t + 16.0, &r, Way::Qpsk, 25.0, &nothing), [Do::Tell(if missing == 0 { Tell::Delivered(9) } else { Tell::Probed(9) })]);
+            assert!(a.out.is_none() && a.queue.is_empty() && a.lost.is_none() && a.stalls == 0);
+            // and it does not wait for another link
+            a.send_probe(t + 20.0, 10, 30, 7);
+            a.tick(a.due());
+            a.close();
+            assert!(a.queue.is_empty());
         }
     }
 

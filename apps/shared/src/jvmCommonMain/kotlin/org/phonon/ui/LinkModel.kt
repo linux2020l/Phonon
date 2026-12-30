@@ -258,6 +258,7 @@ object LinkModel {
     /** What can be typed after a "/" instead of a message. */
     enum class Command(val word: String, val what: String) {
         Signal("/signal", "How the partner hears you: its answer comes by itself"),
+        Test("/test", "Try the modems both ways, sturdy to fast: 1-2 minutes"),
         Clear("/clear", "Clear the chat"),
         Help("/help", "What the commands do");
         companion object {
@@ -272,6 +273,10 @@ object LinkModel {
 
     private fun run(c: Command, t: Talk) = when (c) {
         Command.Signal -> sendWords(c.word)
+        Command.Test -> if (!linked || talk !== t) error = tr("A test needs a link") else {
+            add(t, "note", tr("Test of the channel: 1-2 minutes"), LinkLine(0, "", false, "", 0))
+            ask { r -> show(r.linkTest()) }
+        }
         Command.Clear -> clearing = t
         Command.Help -> { add(t, "note", Command.entries.joinToString("\n") { it.word + ": " + tr(it.what) }, LinkLine(0, "", false, "", 0)); Unit }
     }
@@ -751,6 +756,7 @@ object LinkModel {
                     val t = Talks.find(e.name)
                     if (t == null) said = words else add(t, "note", words, LinkLine(0, "", false, "", 0))
                 }
+                "tested" -> talk?.let { t -> testedAs(e.text, view.steps)?.let { add(t, "signal", trf("%s to you:", t.name) + "\n" + it, LinkLine(0, "", false, "", 0)) } }
                 "unsent" -> talk?.let { t -> changeOurs(t, e.id) { it.copy(id = -1, state = "failed", why = tr("no answer"), cells = "", first = 0, packets = 0) } }
                 "cancelled" -> talk?.let { t -> theirs(t, e.id).let { i -> if (i >= 0) Talks.remove(t, t.lines[i]) } }
                 "delivered" -> talk?.let { t ->
@@ -865,8 +871,21 @@ object LinkModel {
                 val more = "${AudioDevices.outputVolume() ?: "-"} ${(SettingsStore.current.level * 100).toInt()} ${runCatching { org.phonon.app.CoreModems.about().split(" ")[1] }.getOrDefault("")}"
                 ask { r -> show(r.linkTell(more)) }
             }
-            "tell" -> heardAs(w.text, view.steps)?.let { add(t, "signal", it, LinkLine(0, "", false, "", 0)) }
+            "tell" -> if (w.text.startsWith("test ")) testedAs(w.text, view.steps)?.let { add(t, "signal", trf("You to %s:", t.name) + "\n" + it, LinkLine(0, "", false, "", 0)) }
+            else heardAs(w.text, view.steps)?.let { add(t, "signal", it, LinkLine(0, "", false, "", 0)) }
         }
+    }
+
+    /** The core's "test STEP:PERCENT:SNR ..." for people: a line for each modem, and the fastest whole one. */
+    internal fun testedAs(words: String, steps: List<String>): String? {
+        val all = words.split(" ").drop(1).mapNotNull { w ->
+            val f = w.split(":")
+            val modem = f[0].toIntOrNull()?.let(steps::getOrNull) ?: return@mapNotNull null
+            Triple(modem, f.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 100) ?: return@mapNotNull null, f.getOrNull(2)?.toIntOrNull())
+        }
+        if (all.isEmpty()) return null
+        val best = all.lastOrNull { it.second == 100 }?.first
+        return (all.map { (modem, share, snr) -> "$modem: $share %" + (snr?.let { " · $it dB" } ?: "") } + (best?.let { trf("Fastest that came whole: %s", it) } ?: tr("None came whole"))).joinToString("\n")
     }
 
     /** The station's report (phonon-core Station::report and the app's words) for people; null: not one we can read. */
