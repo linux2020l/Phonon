@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-5.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-5.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. One more with every change of those sections that a station of the
   version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
@@ -234,6 +234,11 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 | a goodbye nobody answered said again | 2 times | `GOODBYE_AGAIN` |
 | a short text in frames, at the most | 2 frames, by radio 3, while the partner's object is coming 4 (18 letters each) | `TEXT_FRAMES_*` (phonon-api) |
 
+**Whose turn** (`Station::due`, `theirs`; DECISIONS J26). After our question (an ask, a text, a burst), and after a receipt that says what is missing, the turn is the partner's: we say nothing until it is heard, or
+until the wait for it is over (the times above). Only a transmission that ended after our last one began gives the turn back. News of an earlier one (decoded late, or brought by the processing at a transmission's end) are
+taken in and shown, and are no turn: an object we have told the partner of since has no second receipt, and an answer to our question before the last one does not let us speak before the answer to the last.
+A receipt for an OFDM burst with anything missing, or with nothing decoded at all, waits for the end of the transmission, 1 s at most.
+
 **A receiver that is behind** (the computer had no time for it) says nothing until it has heard all that is recorded: what waits may be the partner speaking, and while we speak the rest of it would be
 taken for our own sound. The app tells the core before every piece (`link_behind`), and its log says what held the receiver when it is more than a second behind.
 
@@ -252,7 +257,7 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 | other packets of a picture | they themselves go again, before new ones (`lost_again`), where the receipt's map names them well enough (at most a tenth of them sent for nothing): so the picture grows on. Else, and for a file, new repair packets |
 | the first header of a burst | what came before the next one, or before the postamble, is decoded from the sound kept (a minute of it), as of any transmission; the receipt waits for that |
 | a whole burst | nobody replies, the sender **asks** ("what have you got of object X?"); the receipt says "nothing"; again a step slower. Amid a movement the receipt names it: 11 |
-| ... and it is still being decoded when the ask comes | the ask is answered with what is there; what the decoding brings after that goes into the next receipt, not into a second one: that sounded over the partner's next burst (run 66) |
+| ... and it is still being decoded when the ask comes | the ask is answered with what is there; what the decoding brings after that goes into the next receipt, not into a second one: that sounded over the partner's next burst (run 66; "Whose turn", 9) |
 | a receipt | the sender asks, the receipt is said again; no data go twice |
 | an ask or its reply | the ask again, in the kinds of frame as a call, 6 at the most; the receipt that was not heard likewise |
 | the link itself, amid an object | what came is kept: at the next link the sender asks first and sends only the rest, also after its app was started again |
@@ -306,6 +311,7 @@ another: a walk often ends soon. The thresholds are white noise's, measured (`li
 | `core/phonon-api/src/link.rs` | contents, sounds, the log; what the apps call |
 | `examples/link_sim.rs` | thousands of random sessions without sound: `stress` finds what must never happen |
 | `examples/link_audio.rs` | two stations with real sound through a simulated channel |
+| `python/tools/link_logs.py` | two devices' logs of a live link over each other: where both spoke at once |
 
 Vectors: `link_frame_call`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes), `link_texts_object` (the words of three messages in an object),
 `link_frame_room_symbols` (the receipt's short room block, its tones), `header_coded_link` (P 5.1), `mfsk_message_link` (P 19.3), rebuilt from this text by

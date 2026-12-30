@@ -39,6 +39,8 @@ struct Hearing {
     from: i64,
     last_block: i64,
     blocks: Blocks,
+    /// the station was told of this very transmission already, which ended then: more has come of it since
+    again: Option<f64>,
 }
 
 /// A short text being heard, frame by frame.
@@ -76,7 +78,7 @@ pub struct Ear {
     /// when the burst heard last ends (seconds of audio, by its headers), and its object once the station was told of its
     /// end: the postamble comes after that and is not another burst (run 50: every long burst got two receipts)
     end: f64,
-    told: Option<u16>,
+    told: Option<(u16, f64)>,
     whole: VecDeque<u16>,
     texting: Option<Texting>,
     /// what is here of one that was not whole: only the rest comes again
@@ -125,6 +127,7 @@ impl Ear {
                     // (of a call the session is ours only after it)
                     let ours = frame.session() == st.session();
                     if ours { st.felt(now, *turns); }
+                    st.sounded(self.framed);
                     out.extend(st.frame(now, frame, *way, snr_db.unwrap_or(SNR_UNKNOWN_DB), &have));
                     if !ours && frame.session() == st.session() { st.felt(now, *turns); }
                 }
@@ -141,7 +144,7 @@ impl Ear {
                     let last = if mfsk && h.postamble { first } else { total - 1 };
                     let left = (last + 1 - first - mfsk as i64).max(0) as f64 * block_s;
                     let postamble = h.postamble && !mfsk;
-                    let same = postamble && self.told == Some(h.image_id) && now <= self.end + TAIL_LATE_S;
+                    let same = postamble && self.told.is_some_and(|t| t.0 == h.image_id) && now <= self.end + TAIL_LATE_S;
                     // (a postamble is told as it ends: that is the end of the burst, whatever its first header promised)
                     self.end = if postamble { now }
                         else if mfsk && last < 0 { now + block_s + (0.5 * block_s).min(NEXT_LATE_S) }
@@ -164,7 +167,7 @@ impl Ear {
                     self.told = None;
                     let at = st.ladder().iter().position(|s| s.modem == h.modem);
                     if ours && self.hearing.as_ref().is_none_or(|b| b.id != h.image_id) {
-                        self.hearing = Some(Hearing { id: h.image_id, from: *start, last_block: last, blocks: Blocks::default() });
+                        self.hearing = Some(Hearing { id: h.image_id, from: *start, last_block: last, blocks: Blocks::default(), again: None });
                         (self.ended, self.closed) = (false, false);
                     }
                     if let Some(b) = self.hearing.as_mut().filter(|b| b.id == h.image_id && ours) {
@@ -190,6 +193,7 @@ impl Ear {
                     // (a burst that sounds now: an ask before it did not ask for this)
                     self.end = self.end.max(now);
                     if !link { continue; }
+                    self.told = None;
                     self.is_whole(*image_id);
                     self.over(*image_id);
                 }
@@ -222,15 +226,16 @@ impl Ear {
                 // all its packets are there and the object is not told yet: it comes with the end of the transmission; and
                 // if it does not come then, what was put together is not what was sent
                 Some(l) if l.missing == 0 && !self.closed => return out,
-                Some(_) if !self.closed && now < self.end + DONE_LATE_S && b.blocks.step.and_then(|i| st.ladder().get(i)).is_some_and(|s| !crate::mfsk::is_mfsk(&s.modem)) => return out,
+                // (nothing decoded is no last word either: run 75's "missing all" was whole 0.6 s later)
+                _ if !self.closed && now < self.end + DONE_LATE_S && b.blocks.step.and_then(|i| st.ladder().get(i)).is_some_and(|s| !crate::mfsk::is_mfsk(&s.modem)) => return out,
                 Some(l) => Some(Lack { missing: l.missing.max(1), ..l }),
                 None => None,
             }
         };
         let mut b = self.hearing.take().expect("above");
-        b.blocks.until = self.end;
+        b.blocks.until = b.again.unwrap_or(self.end);
         self.ended = false;
-        self.told = Some(b.id);
+        self.told = Some((b.id, b.blocks.until));
         self.heard = Some(Heard { id: b.id, lack, blocks: b.blocks.clone() });
         out.extend(st.data(now, b.id, lack, &b.blocks));
         out
@@ -255,6 +260,7 @@ impl Ear {
         }
         let (session, way, snr_db) = (t.session, t.way, t.snr_db);
         if missing > 0 { self.begun = Some(t); }
+        st.sounded(self.framed);
         st.text(now, session, id, (missing, here), way, snr_db, again)
     }
 
@@ -281,7 +287,7 @@ impl Ear {
 
     /// A burst of `id` that needs no more waiting.
     fn over(&mut self, id: u16) {
-        if self.hearing.as_ref().is_none_or(|b| b.id != id) { self.hearing = Some(Hearing { id, from: i64::MIN, last_block: 0, blocks: Blocks::default() }); }
+        if self.hearing.as_ref().is_none_or(|b| b.id != id) { self.hearing = Some(Hearing { id, from: i64::MIN, last_block: 0, blocks: Blocks::default(), again: self.told.filter(|t| t.0 == id).map(|t| t.1) }); }
         self.ended = true;
     }
 }

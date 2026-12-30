@@ -98,14 +98,18 @@ struct Path {
     stall_s: f64,
     /// nothing is said while more than BEHIND_S of sound waits
     hold: bool,
+    /// the share of the bursts with losses whose lost packets the end of the transmission brings after all, up to [`RESCUE_S`] after the
+    /// station was told of them (run 74, 75: 0.7-1 s; a slow phone longer)
+    rescue: f64,
 }
+const RESCUE_S: f64 = 3.0;
 
 const STALL_EVERY_S: f64 = 60.0;
 const CATCH_UP: f64 = 4.0;
 /// The hopping frame is told up to so much later than the others (13 frames of run 64: 0.1 .. 2.0 s after their end).
 const HOP_TOLD_S: f64 = 1.6;
 
-const STILL: Path = Path { stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, hand: false, swing: false, frames_to: f64::INFINITY, noise: 0.0, spell_s: 30.0, alike: 1.0 };
+const STILL: Path = Path { rescue: 0.0, stall_s: 0.0, hold: true, snr: [0.0; 2], fade_db: 0.0, fade_s: 10.0, drop: 0.0, turn_b: 1.0, echo: 0.0, motion: 0.0, hand: false, swing: false, frames_to: f64::INFINITY, noise: 0.0, spell_s: 30.0, alike: 1.0 };
 /// The share of codewords a hand's movement leaves of each modem (5, 10 and 20 cm/s in the simulated room, noise aside), and how much too
 /// low the SNR of its blocks is told.
 const IN_HAND: [(&str, f64); 6] = [("room-fsk64", 1.0), ("room-qpsk-x3", 0.97), ("room-bpsk", 0.7), ("room-qpsk", 0.35), ("room-firm-qpsk", 1.0), ("room-move-qpsk", 0.8)];
@@ -211,6 +215,8 @@ struct Outcome {
     after_end: bool,
     missed: bool,
     stayed: bool,
+    /// receipts said once more with nothing heard of the partner in between
+    doubled: usize,
     /// objects taken for sent again, their receipts lost (nobody here sends a thing twice): a line too many in the talk
     twice: usize,
     fault: Option<String>,
@@ -235,6 +241,8 @@ struct World {
     /// (object, packet size) -> its sender's next packet's number
     next: BTreeMap<(u16, usize), usize>,
     whole: std::collections::BTreeSet<u16>,
+    /// what the end of a transmission (its number in `air`) will bring: object, packet size, packets, step
+    rescued: BTreeMap<usize, (u16, usize, Vec<usize>, usize)>,
     session: u16,
     out: Outcome,
     trace: bool,
@@ -318,6 +326,13 @@ impl World {
                 }
             };
             if self.trace { println!("{now:8.1} {} -> {what:?}, {secs:.1} s", self.st[who].name); }
+            // (one reply for one transmission: the partner has said nothing since we told it of this object. A goodbye is said again)
+            if let What::Frame(Frame::Receipt { id, last: false, .. }, _) = &what {
+                if self.air.iter().rev().take_while(|a| a.from == who).any(|a| matches!(&a.what, What::Frame(Frame::Receipt { id: i, .. }, _) if i == id)) {
+                    self.out.doubled += 1;
+                    self.out.fault = Some(format!("{who} answers one transmission twice"));
+                }
+            }
             if self.air.iter().any(|a| a.from == who && a.end > now) { self.out.fault = Some(format!("{who} starts at {now:.1} while it transmits")); }
             self.out.transmissions += 1;
             self.out.air_s += secs;
@@ -345,8 +360,9 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
     let mut r = Rng::new(seed);
     let fade = Fade::new(&path, &mut r);
     let mut w = World { st: [Station::new("A", cfg.clone(), seed * 2 + 1), Station::new("B", Config { turn_s: path.turn_b, ..cfg.clone() }, seed * 2 + 2)], cfg: cfg.clone(), path, fade, r,
-                        air: vec![], off: [f64::INFINITY; 2], stalls: [Stalls::new(seed ^ 0x1A6 << 32, path.stall_s), Stalls::new(seed ^ 0x1A7 << 32, path.stall_s)], bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), session: 0, out: Outcome::default(), trace, seed };
-    // events that are not a station's own: 0 tap, 1 transmission ends, 2 its receiver has told, 3 its header is heard, 4 the card's answer
+                        air: vec![], off: [f64::INFINITY; 2], stalls: [Stalls::new(seed ^ 0x1A6 << 32, path.stall_s), Stalls::new(seed ^ 0x1A7 << 32, path.stall_s)], bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), rescued: BTreeMap::new(), session: 0, out: Outcome::default(), trace, seed };
+    // events that are not a station's own: 0 tap, 1 transmission ends, 2 its receiver has told, 3 its header is heard, 4 the card's answer,
+    // 5 the end of a transmission brings what was told as lost
     let mut events: Vec<(f64, u8, usize)> = taps.iter().enumerate().map(|(i, t)| (w.stalls[t.1].free(t.0), 0, i)).collect();
     let mut received: Vec<(usize, u16, u16)> = vec![]; // (who, session, object: a session that broke off can tell it again)
     let mut now = 0.0;
@@ -421,6 +437,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                                 front.get(&id).map(|&symbol| { let d = &have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
                             };
                             let ours = f.session() == w.st[to].session();
+                            w.st[to].sounded(a.end);
                             let d = w.st[to].frame(heard_at, &f, way, guess, &of);
                             // (a call's session is its own only now: as Ear::hear)
                             if !ours && f.session() == w.st[to].session() { w.st[to].felt(heard_at, turns); }
@@ -433,6 +450,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let again = w.whole.contains(&id);
                             if heard == 2 { w.whole.insert(id); }
                             let (session, guess) = (w.st[a.from].session(), w.path.frame_db(snr) + 1.5 * w.r.normal() - w.noise_db());
+                            w.st[to].sounded(a.end);
                             w.st[to].text(heard_at, session, id, (2 - heard, 0), way, guess, again)
                         }
                         What::Data { id, first, packets, step } => {
@@ -469,6 +487,11 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                             let d = w.have.entry((id, s.symbol)).or_insert_with(|| Decoder::new(k, 1, id).expect("k"));
                             for (i, _) in good.iter().enumerate().filter(|g| *g.1) { d.add((first + i) as u16, &[0]); }
                             if good.contains(&true) { w.front.insert(id, s.symbol); }
+                            let mut luck = Rng::new(seed ^ (i as u64) << 24 ^ 0x5E5);
+                            if good.contains(&false) && luck.uniform() < w.path.rescue {
+                                w.rescued.insert(i, (id, s.symbol, good.iter().enumerate().filter(|g| !*g.1).map(|(q, _)| first + q).collect(), step));
+                                events.push((now + RESCUE_S * luck.uniform(), 5, i));
+                            }
                             if d.k() == d.rank() { w.whole.insert(id); }
                             let lack = if w.whole.contains(&id) { Some(Lack::of(0, 0)) } else {
                                 w.front.get(&id).map(|&symbol| { let d = &w.have[&(id, symbol)]; Lack::of(d.k() - d.rank(), symbol) })
@@ -477,6 +500,20 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                         }
                     };
                     w.doing(to, now, d, &mut tells);
+                }
+                5 => {
+                    let (from, until) = (w.air[i].from, w.air[i].end);
+                    let (id, symbol, packets, step) = w.rescued.remove(&i).expect("put there with the event");
+                    if now >= w.off[1 - from] { continue; }
+                    let d = w.have.get_mut(&(id, symbol)).expect("a burst of it was heard");
+                    for p in packets { d.add(p as u16, &[0]); }
+                    // (an object is told when it is whole; a few packets more go into the next receipt by themselves)
+                    if d.k() > d.rank() { w.front.insert(id, symbol); continue; }
+                    if !w.whole.insert(id) { continue; }
+                    let heard_at = w.stalls[1 - from].heard(now);
+                    if trace { println!("{now:8.1}    the end of a transmission brings {id} whole to {}", w.st[1 - from].name); }
+                    let d = w.st[1 - from].data(heard_at, id, Some(Lack::of(0, 0)), &Blocks { step: Some(step), until, ..Default::default() });
+                    w.doing(1 - from, now, d, &mut tells);
                 }
                 3 => {
                     let a = &w.air[i];
@@ -580,7 +617,7 @@ fn facts() {
 fn random_session(seed: u64, trace: bool) -> Outcome {
     let mut r = Rng::new(seed ^ 0x5EED);
     let mut u = |a: f64, b: f64| a + (b - a) * r.uniform();
-    let path = Path { snr: { let m = u(-9.0, 30.0); [m, m + u(-4.0, 4.0)] }, fade_db: u(0.0, 6.0), fade_s: u(0.5, 30.0), drop: u(0.0, 0.5), turn_b: u(0.1, 6.0), ..STILL };
+    let path = Path { snr: { let m = u(-9.0, 30.0); [m, m + u(-4.0, 4.0)] }, fade_db: u(0.0, 6.0), fade_s: u(0.5, 30.0), drop: u(0.0, 0.5), turn_b: u(0.1, 6.0), rescue: 0.5, ..STILL };
     let ladder = radio(5, (u(0.0, 1.0) < 0.5).then_some("ldpc12"));
     let ladder = if u(0.0, 1.0) < 0.5 { with_fsk16(ladder) } else { ladder };
     let cfg = Config { margin_db: u(0.0, 4.0), extra: u(0.0, 0.3), ..config(ladder, u(0.1, 6.0), u(5.0, 60.0)) };
@@ -622,6 +659,7 @@ fn stress(n: usize, first: usize) {
              sum(&|o| o.transmissions), out.iter().map(|o| o.end).fold(0.0, f64::max));
     println!("links that stayed through the silence: {}", sum(&|o| o.stayed as usize));
     println!("on a good channel with nobody leaving: {}; two callers at once that never met: {}", sum(&|o| o.good as usize), sum(&|o| o.missed as usize));
+    println!("one transmission answered twice: {}", sum(&|o| o.doubled));
     println!("taken for sent again: {} (up to 1 in 500 sessions: two receipts lost in a row look the same)", sum(&|o| o.twice));
     println!("FAULTS: {}", faults.len());
     let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
@@ -661,7 +699,7 @@ fn late(n: usize, one: Option<usize>) {
                 let mut taps = vec![(0.0, 0, Tap::Call), (40.0, i % 2, Tap::Send(20_000))];
                 taps.extend((0..8).map(|q| (40.0 + 260.0 * r.uniform(), q % 2, Tap::Send(20))));
                 let last = taps.iter().fold(0.0, |m, t| f64::max(m, t.0));
-                let o = session(&cfg, Path { snr: [20.0; 2], motion, stall_s, hold, turn_b: 0.5, ..STILL }, &taps, Some(2.5), 31_000 + i as u64, one.is_some());
+                let o = session(&cfg, Path { snr: [20.0; 2], motion, stall_s, hold, turn_b: 0.5, rescue: 0.5, ..STILL }, &taps, Some(2.5), 31_000 + i as u64, one.is_some());
                 (o.delivered[0] + o.delivered[1] == 9, o.lost, o.collisions, o.transmissions, o.delivered_at[0].max(o.delivered_at[1]) - last)
             });
             let ok: Vec<f64> = v.iter().filter(|v| v.0).map(|v| v.4).collect();
@@ -795,7 +833,7 @@ fn one_way(s: &Step, path: Path, bytes: usize, repair: f64, n: usize) -> (f64, f
         let mut r = Rng::new(90_000 + i as u64);
         let mut w = World { st: [Station::new("A", config(vec![s.clone()], 1.0, 30.0), 1), Station::new("B", config(vec![s.clone()], 1.0, 30.0), 2)],
                             cfg: config(vec![s.clone()], 1.0, 30.0), path, fade: Fade::new(&path, &mut r), r, air: vec![], off: [f64::INFINITY; 2], stalls: Default::default(),
-                            bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), session: 0, out: Outcome::default(), trace: false, seed: i as u64 };
+                            bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), rescued: BTreeMap::new(), session: 0, out: Outcome::default(), trace: false, seed: i as u64 };
         let (mut head, mut d) = (false, Decoder::new(k, 1, i as u16).expect("k"));
         for b in 0..blocks {
             let t = s.head_s * 0.7 * (1 + b / a_segment) as f64 + b as f64 * s.block_s;

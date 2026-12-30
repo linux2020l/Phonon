@@ -53,7 +53,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 5;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 0;
+pub const LINK_REVISION: u8 = 1;
 
 /// "LINK-4.0", beside TX and RX.
 pub fn version() -> String {
@@ -905,8 +905,15 @@ pub struct Station {
     told_last: bool,
     /// a text comes right after the partner's receipt: it goes beside its object, which may be open still
     beside_comes: bool,
-    /// the object the partner asked for last, and when that was heard
-    asked: Option<(u16, f64)>,
+    /// The turn is the partner's until then (DECISIONS J26): we have asked something, or said what it lacks, and it is about to speak.
+    /// Its next transmission gives the turn back, news of an earlier one do not
+    theirs: f64,
+    /// what is on air wants an answer
+    asks: bool,
+    /// ... and says that the partner's object is not whole: that goes on
+    said_lacks: bool,
+    /// when the sound ended of which the next frame or text tells ([`Station::sounded`])
+    sounded: Option<f64>,
     /// steps for a phone that moves that brought nothing, in a row
     falls: u32,
     /// the end of the partner's last transmission
@@ -1005,7 +1012,7 @@ pub struct Station {
 
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
-        Station { name: name.into(), unasked: false, asked: None, falls: 0, state: State::Idle, cfg, close: CLOSES_USUAL, closes: CLOSES_USUAL, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
+        Station { name: name.into(), unasked: false, theirs: f64::NEG_INFINITY, asks: false, said_lacks: false, sounded: None, falls: 0, state: State::Idle, cfg, close: CLOSES_USUAL, closes: CLOSES_USUAL, kind: 0, way: Way::default(), said: false, passes: 0, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, aired_at: f64::NEG_INFINITY, gone: None, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), settled: Default::default(), last: None, snrs: VecDeque::new(), frames: VecDeque::new(), send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None,
                   turns: VecDeque::new(), moving: false, tell_moves: false, send_moves: false, stalls_before: 0 }
@@ -1028,7 +1035,24 @@ impl Station {
         if self.on_air { return f64::INFINITY; }
         // (a reply owed goes before anything of our own: the partner is waiting for it)
         // (the pause counts from the end of what is being heard: without it a receipt began in its partner's postamble)
-        self.reply.as_ref().map_or(self.timer, |r| r.0).max(self.after(self.busy))
+        self.reply.as_ref().map_or(self.timer, |r| r.0).max(self.after(self.busy)).max(self.theirs)
+    }
+
+    /// Is it news of a sound that ended (`until`) before our last transmission began? The partner has heard us since, or is hearing us, and
+    /// what it says next answers that: old news are taken in, and are no turn of ours (DECISIONS J26).
+    fn is_old(&self, until: f64) -> bool {
+        until <= self.aired_at
+    }
+
+    /// The partner was heard after our last transmission: it has had its turn.
+    fn turn_back(&mut self, now: f64) {
+        if self.theirs > now { self.timer = self.timer.max(self.after(now)); }
+        self.theirs = f64::NEG_INFINITY;
+    }
+
+    /// The next frame or text told ended at `until` (seconds of audio); not said: just now.
+    pub fn sounded(&mut self, until: f64) {
+        self.sounded = Some(until);
     }
 
     /// This session's ladder of modems.
@@ -1292,6 +1316,7 @@ impl Station {
 
     /// A frame of the link, heard at `snr_db`; `have`: what the receiver has of an object, None: nothing.
     pub fn frame(&mut self, now: f64, f: &Frame, way: Way, snr_db: f64, have: &dyn Fn(u16) -> Option<Lack>) -> Vec<Do> {
+        let until = self.sounded.take().unwrap_or(now);
         if let Frame::Bye { session } = f { self.gone = Some(*session); }
         if let Frame::Call { session, kind, pause, closes, from, to } = f {
             // (a long call that was cut can be told after the goodbye that followed it)
@@ -1337,6 +1362,8 @@ impl Station {
             _ => false,
         };
         let told = self.told.map(|t| t.0);
+        let old = self.is_old(until);
+        if !old { self.turn_back(now); }
         self.frame_heard(now, snr_db);
         self.heard(now);
         self.follow(way, lost);
@@ -1367,7 +1394,6 @@ impl Station {
             Frame::Ask { id, .. } => {
                 if id == CHECK_ID { out.push(Do::Tell(Tell::Beacon)); }
                 let lack = have(id);
-                self.asked = Some((id, now));
                 // (our receipt was heard and it asks again: a burst was between the two, and nothing came of it. Of an object never
                 // heard of perhaps nothing was sent yet)
                 let before = self.heard.get(&id).copied();
@@ -1382,7 +1408,8 @@ impl Station {
                     self.heard.insert(id, l.missing);
                     self.last = Some(id);
                 }
-                self.owe(now, id, lack);
+                // (our receipt for it went out before this ask was told: that was the answer)
+                if !(old && told == Some(id)) { self.owe(now, id, lack); }
             }
             Frame::Receipt { id, missing, symbol, step, want, last, more, map, .. } => {
                 if id == CHECK_ID { out.push(Do::Tell(Tell::Beacon)); }
@@ -1691,7 +1718,13 @@ impl Station {
     /// The end of the partner's short text: `missing` of its frames were not heard, `here`: which were; `again`: the same text was whole here
     /// before (its receipt was lost), it is not told twice.
     pub fn text(&mut self, now: f64, session: u16, id: u16, (missing, here): (usize, u8), way: Way, snr_db: f64, again: bool) -> Vec<Do> {
+        let until = self.sounded.take().unwrap_or(now);
         if session != self.session { return vec![]; }
+        let old = self.is_old(until);
+        // (one reply for one transmission, as in Station::data)
+        if old && self.reply.is_none() && !self.parting() && self.told.is_some_and(|t| t.0 == id) {
+            return if missing == 0 && !again && self.heard.insert(id, 0) != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
+        }
         self.follow(way, again && self.told.is_some_and(|t| t.0 == id));
         // (the numbers of texts come round again: another text is not the one that was here)
         if again { self.heard.insert(id, 0); } else { self.heard.remove(&id); }
@@ -1708,7 +1741,7 @@ impl Station {
             self.frame_heard(now, snr_db);
             self.choose_by_frame();
         }
-        self.arrived(now, id, lack, &Blocks::default())
+        self.arrived(now, id, lack, &Blocks { until, ..Default::default() }, old)
     }
 
     /// The end of a burst of the partner's object: what is still missing (None: nothing came of it), and its blocks.
@@ -1721,9 +1754,10 @@ impl Station {
             return if missing == 0 && self.heard.insert(id, 0) != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
         }
         if !matches!(self.state, State::Linked | State::Sending) { return vec![]; }
-        // Told so late that the partner has asked meanwhile and was answered: it sends the next one now, and a second receipt sounded over it
-        // (run 66, twice: a burst without its first header was decoded for 15 s). What came of it goes into the next receipt
-        if self.reply.is_none() && self.asked.is_some_and(|(i, at)| i == id && blocks.until > 0.0 && at > blocks.until) {
+        let old = blocks.until > 0.0 && self.is_old(blocks.until);
+        // One reply for one transmission: we have told the partner of this object since that sound, and it goes on by that. A second receipt
+        // sounded over its next burst (run 64, 66, 74, 75). What came of it goes into the next receipt
+        if old && self.reply.is_none() && self.told.is_some_and(|t| t.0 == id) {
             let missing = lack.map_or(NOTHING as usize, |l| l.missing);
             let before = self.heard.insert(id, missing);
             if !blocks.snrs.is_empty() {
@@ -1742,14 +1776,16 @@ impl Station {
             if told.is_some() { self.passes = self.passes.min(self.place(self.way)); }
             self.first_way();
         }
-        let mut out = self.arrived(now, id, lack, blocks);
+        let mut out = self.arrived(now, id, lack, blocks, old);
         // (sent again without a question)
         if lack.is_some_and(|l| l.missing == 0) && self.settled.remove(&id) { out.push(Do::Tell(Tell::Again(id))); }
         out
     }
 
-    fn arrived(&mut self, now: f64, id: u16, lack: Option<Lack>, blocks: &Blocks) -> Vec<Do> {
+    /// `old`: [`Station::is_old`].
+    fn arrived(&mut self, now: f64, id: u16, lack: Option<Lack>, blocks: &Blocks, old: bool) -> Vec<Do> {
         if !matches!(self.state, State::Linked | State::Sending) { return vec![]; }
+        if !old { self.turn_back(now); }
         (self.used, self.heard_at, self.tries, self.partner_first) = (now, now, 0, false);
         let mut out = self.surely(now);
         let missing = lack.map_or(NOTHING as usize, |l| l.missing);
@@ -1890,6 +1926,13 @@ impl Station {
             // (a Bye may still be going out when the next call comes: the card's own time stays)
             State::Ringing => self.timer,
         };
+        // Whose turn it is now, whatever came while we spoke: an answer to an earlier question is none to this one (run 64)
+        let (asks, lacks) = (std::mem::take(&mut self.asks), std::mem::take(&mut self.said_lacks));
+        if matches!(self.state, State::Linked | State::Sending) && self.sure {
+            self.theirs = if asks { if self.state == State::Sending { self.timer } else { now + self.wait() } }
+                else if lacks { now + if self.state == State::Sending { 2.0 } else { 3.0 } * self.reply_s() }
+                else { f64::NEG_INFINITY };
+        }
     }
 
     /// Time goes on: call it at [`Station::due`].
@@ -1936,7 +1979,7 @@ impl Station {
             // (our own object's next burst can be a minute: a short text goes before it, once for each)
             State::Sending if self.out.as_ref().is_some_and(|o| o.burst && !o.text) && self.next_words().is_some_and(|i| self.queue[i].text && self.beside != Some(self.queue[i].id)) => {
                 let id = self.next_text().expect("above");
-                (self.beside, self.beside_on_air, self.on_air, self.said) = (Some(id), true, true, true);
+                (self.beside, self.beside_on_air, self.on_air, self.said, self.asks) = (Some(id), true, true, true, true);
                 self.aired(id);
                 vec![Do::Text { id, way: self.way, here: 0 }]
             }
@@ -1998,7 +2041,7 @@ impl Station {
         self.heard.clear();
         self.settled.clear();
         self.fresh();
-        (self.said, self.passes, self.hops, self.told, self.asked) = (false, 0, 0, None, None);
+        (self.said, self.passes, self.hops, self.told, self.theirs) = (false, 0, 0, None, f64::NEG_INFINITY);
         self.first_way();
         (self.send_step, self.tell_step, self.checking, self.heard_end) = (0, 0, false, f64::NEG_INFINITY);
         (self.send_moves, self.stalls_before) = (false, 0);
@@ -2011,6 +2054,7 @@ impl Station {
         self.queue.retain(|w| w.probe.is_none());
         if let Some(o) = self.out.take().filter(|o| o.probe.is_none()) { self.queue.push_front(Wait { id: o.id, bytes: o.bytes, begun: true, text: o.text, words: o.words, kept: None, aired: false, to: self.to.clone(), probe: None }); }
         (self.state, self.timer, self.reply, self.goodbyes, self.left, self.quit, self.checking) = (State::Idle, f64::INFINITY, None, 0, false, false, false);
+        self.theirs = f64::NEG_INFINITY;
     }
 
     /// The partner does not answer for our object: its user decides whether it goes once more (the author, 2026-12-30).
@@ -2034,6 +2078,8 @@ impl Station {
         // (its end: Station::sent)
         if let Frame::Receipt { id, .. } = f { self.told = Some((id, f64::INFINITY)); }
         self.said_whole = matches!(f, Frame::Receipt { missing: 0, .. });
+        self.asks = matches!(f, Frame::Ask { .. });
+        self.said_lacks = matches!(f, Frame::Receipt { missing: 1.., id, .. } if id != CHECK_ID);
         if self.state == State::Idle { self.farewell = Some(f.clone()); }
         vec![Do::Send(f, self.way)]
     }
@@ -2231,6 +2277,7 @@ impl Station {
 
     /// The next packets of our object: those missing and a few more, whole blocks, at most burst_s of them.
     fn burst(&mut self) -> Vec<Do> {
+        self.asks = true;
         let all = &self.cfg.ladders[self.kind as usize];
         let set = rungs(all, self.send_moves);
         let ladder: Vec<&Step> = set.iter().map(|&i| &all[i]).collect();
@@ -2822,6 +2869,52 @@ mod tests {
         // the next burst has its own
         b.data(150.0, 9, lack(0), &Blocks { until: 149.0, ..late });
         assert!(b.reply.is_some());
+    }
+
+    /// Run 74, 75: "missing all" was said, and the end of the transmission brought the object while that sounded. No second receipt; and
+    /// what we have to say ourselves waits for the partner, who goes on by the first one.
+    #[test]
+    fn one_reply_for_one_transmission() {
+        let mut b = Station { state: State::Linked, sure: true, session: 5, ..by_air() };
+        let burst = Blocks { step: Some(5), until: 99.8, ..Default::default() };
+        b.data(100.0, 9, None, &burst);
+        let at = b.due();
+        assert!(matches!(b.tick(at)[0], Do::Send(Frame::Receipt { missing: NOTHING, .. }, _)));
+        assert_eq!(b.data(at + 0.6, 9, lack(0), &burst), [Do::Tell(Tell::Received(9))]);
+        b.send_text(at + 1.0, text_id(1));
+        b.sent(at + 1.4);
+        assert!(b.reply.is_none());
+        assert!(b.due() >= at + 1.4 + 3.0 * b.reply_s(), "the partner is about to go on");
+        // its next burst is heard: that has its reply, and then our text goes
+        b.data(at + 6.0, 9, lack(0), &Blocks { until: at + 5.8, ..burst });
+        assert!(matches!(b.tick(b.due())[0], Do::Send(Frame::Receipt { missing: 0, .. }, _)));
+        b.sent(at + 8.0);
+        assert!(matches!(b.tick(b.due())[0], Do::Text { .. }));
+    }
+
+    /// Run 64: our question was said again, then the answer to the first one was told: our next words met the answer to the second.
+    #[test]
+    fn an_answer_to_an_earlier_question_gives_no_turn() {
+        for old in [true, false] {
+            let mut a = Station { state: State::Linked, sure: true, session: 5, turn: 0.5, ..by_air() };
+            a.send_text(100.0, text_id(1));
+            a.send_text(100.0, text_id(2));
+            for _ in 0..2 {
+                let t = a.due();
+                assert!(matches!(a.tick(t)[0], Do::Text { .. }));
+                a.sent(t + 2.0);
+            }
+            let (said, waits) = (a.aired_at, a.due());
+            let receipt = Frame::Receipt { session: 5, id: text_id(1), missing: 0, symbol: TEXT_LETTERS as u8, step: 3, moves: Moves::Still, want: false, last: false, more: false, map: NO_MAP };
+            a.sounded(if old { said - 0.5 } else { said + 4.0 });
+            assert_eq!(a.frame(said + 4.2, &receipt, Way::Qpsk, 20.0, &nothing), [Do::Tell(Tell::Delivered(text_id(1)))]);
+            if !old { assert!(a.due() < said + 5.2, "its turn is over"); continue; }
+            assert_eq!(a.due(), waits);
+            // the answer to the second one
+            a.sounded(said + 4.5);
+            a.frame(said + 4.7, &receipt, Way::Qpsk, 20.0, &nothing);
+            assert!(a.due() >= said + 5.2 - 1e-9 && a.due() < said + 5.7, "{} {}", a.due(), said);
+        }
     }
 
     /// The echo of a room keeps a frame's SNR at 10-13 dB: the whole band is begun with from there on, but not for a phone that moves, and

@@ -352,6 +352,14 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 75 (2026-12-30 09:16-09:31): two links by air (TX-46 / RX-81 / LINK-5.0)
+
+The phone and the laptop, the author; logs, the phone's recording and pictures in `out/hwtest/run75/`.
+
+1. Everything arrived; `/signal`, `/test`, the beacon and a deletion for both worked. `/test`: phone to PC whole up to air-256qam, PC to phone up to 64QAM.
+2. Both at once, after a probe at air-256qam: the phone said "missing all", 0.6 s later had it whole and said so too, over the PC's text (10 s lost; the test called 256QAM 0 % for it). Cured in LINK-5.1 (J26).
+3. The author's notes: a message deleted for both is to stay until the partner has answered; the pictures in the chat are coarse; the words beside "End the link" are cut on the phone. All three changed after it.
+
 ### Run 74 (2026-12-30 00:43-01:18): 35 minutes of a talk by air (TX-46 / RX-81 / LINK-4.4)
 
 The phone and the laptop, the author; a recording and both logs in `out/hwtest/run74/`.

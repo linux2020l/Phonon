@@ -2728,6 +2728,7 @@ channel only (nobody knows after a silence that it is weak).
 - when a silent link closes is each user's setting (5, 15, 30, 60 minutes, never); the shorter holds.
 **Rejected**: a receiver that puts the picture where its first packet came (the order is the sender's to know); a right to delete only one's own (the author).
 **Checked**: `LinkTest.awayForBoth`, `aPlaceForWhatComesLater`; `link::tests::a_silent_link_closes_when_its_users_want`; `LinkScreenTest.choosingClearingCommands` and its pictures. Not live yet.
+**After run 75** (the author): what is deleted at the partner's too stays here, marked "deleting…", until its receipt; the whole chat likewise.
 
 ### J25. `/test`: the channel tried both ways (2026-12-30, the author)
 
@@ -2737,6 +2738,20 @@ codeword of eight. The sender goes on while the partner names no slower step tha
 **Cost**: 78-91 s in the simulation with 1 s before each transmission, not the 20-40 s that were first said.
 **Found by it**: a longer text in one block of a slow modem (room-qpsk-x3, M-FSK) arrived without its words: its header does not say "a file" before the end. The words are now read whatever the header said.
 **Checked**: `a_test_of_the_channel` 6 of 6 (one side 12 dB weaker: 5 and 2 are found every time), `a_probe_goes_once`, `LinkTest.aTestOfTheChannel`. Not live yet.
+
+### J26. Whose turn it is, said in one place (2026-12-30, the author: a fundamental cure, not another symptom)
+
+**Why**: the logs of 16 live links laid over each other: both spoke at once 6 times (and twice within the clocks' error). 3 were a second receipt for one transmission (run 64, 74, 75: "missing all", 0.6 s later whole; the
+partner's text was lost under it), 2 our next words after a late answer to our question before the last (run 64), 1 two answers to one transmission (run 58, not explained). J11, J16 and J21 had each closed one way to it: whose
+turn it was followed from timers and flags set in dozens of places.
+**Decision** (LINK-5.1, no frame changed): (1) the station holds until when the turn is the partner's (`theirs`), and `due` obeys it. (2) One rule for news: of a sound that ended before our last transmission began they are taken in,
+and are no turn of ours; an object told of since has no second receipt. (3) The receipt waits for the end of the transmission also when nothing was decoded, 1 s at most (J21 did so only for a part). (4) `link_sim`
+brings lost packets late, and a second receipt with nothing heard in between is a fault there: the old rules had 30 in 6000 sessions.
+**Cost**: up to 1 s more after a burst of which nothing came; now and then one wait for an answer more.
+**Left**: two users who send within the same second (the start of room-qpsk-x7 is noticed only when it is decoded: ROADMAP, "After run 64", 2), and a receipt that is lost. The random wait is for them.
+**Rejected**: silence while any sound is heard: a room's noise would hold the link.
+**Checked**: `stress 60000`: answered twice 313 -> 0, both at once 91,546 -> 77,848, delivered 99,403 -> 99,621, links lost 18,530 -> 18,586; `late`, `texts`, `room`: the same or a little less; `link_audio session`, 4 channels of 8:
+the same to the second; run 75's recording through the new ear: one receipt, "whole"; `one_reply_for_one_transmission`, `an_answer_to_an_earlier_question_gives_no_turn`. Tool: `python/tools/link_logs.py`.
 
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
