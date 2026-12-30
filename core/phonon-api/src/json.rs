@@ -218,8 +218,8 @@ impl Session {
             }
             "parts" => Ok(js(&r.parts())),
             // the two-way link (link.rs, EXPERIMENT); all but take answer the link's view
-            // link_open(name, pause_s, lead_in_s, fm_comp, closes, rings, receipts, waits)
-            "link_open" => Ok(js(&r.link_open(LinkSettings { name: a.str(0)?, pause_s: a.f64(1)?, lead_in_s: a.f64(2)?, fm_comp: a.bool(3), closes: a.field(4)?, rings: a.bool(5), receipts: a.field(6)?, waits: a.field(7)? })?)),
+            // link_open(name, pause_s, lead_in_s, fm_comp, closes, rings, waits)
+            "link_open" => Ok(js(&r.link_open(LinkSettings { name: a.str(0)?, pause_s: a.f64(1)?, lead_in_s: a.f64(2)?, fm_comp: a.bool(3), closes: a.field(4)?, rings: a.bool(5), waits: a.field(6)? })?)),
             "link_close" => {
                 r.link_close();
                 Ok("".into())
@@ -235,6 +235,7 @@ impl Session {
             "link_again" => Ok(js(&r.link_again(a.field(0)?)?)),
             "link_tell" => Ok(js(&r.link_tell(&a.str(0)?)?)),
             "link_test" => Ok(js(&r.link_test()?)),
+            "link_ping" => Ok(js(&r.link_ping()?)),
             "link_text" => Ok(js(&r.link_text(&a.str(0)?)?)),
             // link_content(transmitter, label, caption, begun); link_take(transmitter, speaker, level) -> the signal, to be read from it
             "link_content" => Ok(js(&r.link_content(&*self.transmitter(a.i64(0)?)?, &a.str(1)?, &a.str(2)?, a.bool(3))?)),

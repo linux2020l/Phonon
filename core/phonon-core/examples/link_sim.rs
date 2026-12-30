@@ -602,7 +602,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                 // (one of an earlier link can only look so)
                 Tell::Again(n) => w.out.twice += received.contains(&(who, w.session, *n)) as usize,
                 Tell::Lacks { missing, of, .. } => if missing > of { w.out.fault = Some(format!("{missing} of {of} missing")); },
-                Tell::Rings(_) | Tell::Ended | Tell::Missed(..) | Tell::Goodbye | Tell::Parted | Tell::Beacon | Tell::OtherVersion(_) => {}
+                Tell::Rings(_) | Tell::Ended | Tell::Missed(..) | Tell::Goodbye | Tell::Parted | Tell::Beacon | Tell::Pinged(_) | Tell::OtherVersion(_) => {}
             }
         }
     }

@@ -108,7 +108,6 @@ data class Settings(
     val linkCloses: Int = 1,                   // a silent link closes after LinkModel.CLOSES[it] minutes; 0 there: never
     val linkRings: Boolean = true,             // a call here is answered with "it rings" by the device itself (never by radio)
     val linkWaits: Int = -1,                   // "Wait for a call" hears calls in every way (-1), or in this one (LinkModel.AIR, RADIO, ULTRA)
-    val linkReceipts: Int = 5,                 // our "all of it came": 5 or 4 QPSK symbols (0.9 / 0.72 s), 0: as any frame. For the live test
     val linkForm: PicForm = PicForm(),         // how a picture is encoded: the last choice
     val linkSignal: Boolean = true,            // the PC's card with what the receiver hears: unfolded
     // the update check (UpdateCheck, DECISIONS I9): on by default, but nothing goes to the

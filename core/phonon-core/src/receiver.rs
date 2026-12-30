@@ -218,6 +218,11 @@ pub struct Sync {
     pub short: bool,
 }
 
+/// A short header that does not decode is read again so many ms beside its mark: among echoes the strongest arrival is not where the
+/// header reads best. Run 79: a burst whose 24 codewords were whole was thrown away, 1 ms beside the header read (DESIGN E114).
+/// Only where an arrival stands out: a phone's microphone gives a mark a second that is none, and each try costs it CPU.
+const SHORT_RETRY_SHIFTS_MS: [f64; 6] = [-1.0, 1.0, -2.0, 2.0, -3.0, 3.0];
+
 /// What was too new to read, for the message "update the app" (PROTOCOL 16.2): the
 /// highest header version seen, else the first unknown modem id or layout; None if a header
 /// was read.
@@ -258,6 +263,16 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, link: Option<u16>, ne
                 if (heard_kind(&h.modem, s.short) == kind || (h.postamble && fast)) && is_ultra(&h.modem) == ultra && fits_a_segment(&h) {
                     return (Some(h), timing);
                 }
+            }
+        }
+    }
+    if kinds[0] == Kind::Short && s.start >= 0 && sync::arrival(samples, s.start as usize) >= sync::WEAK_MARK_THRESHOLD {
+        for ms in SHORT_RETRY_SHIFTS_MS {
+            let shift = round_i(ms * 1e-3 * SR);
+            if at + shift < 0 { continue; }
+            let (h, timing) = header::demodulate(samples, (at + shift) as usize, 0.0, Kind::Short, link, newer);
+            if let Some(h) = h.filter(|h| (heard_kind(&h.modem, true) == Kind::Short || h.postamble) && !is_ultra(&h.modem) && fits_a_segment(h)) {
+                return (Some(h), timing + shift as f64);
             }
         }
     }
@@ -970,6 +985,35 @@ mod tests {
         let s = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap();
         let (sig, _) = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
         (payload, s, sig)
+    }
+
+    /// Among close echoes with much noise the strongest arrival is not where a short header reads best (run 79, DESIGN E114): beside its mark
+    /// half as many again are read, and none of them is another modem's.
+    #[test]
+    fn a_short_header_is_read_beside_its_mark() {
+        let (_, _, sig) = signal("air-16qam");
+        let sig = &sig[..60000];
+        let (mut at_mark, mut beside) = (0, 0);
+        for seed in 0..60 {
+            let mut r = Rng::new(seed);
+            let taps: Vec<(usize, f64)> = (0..12).map(|i| {
+                let ms = if i == 0 { 0.0 } else { r.uniform() * 12.0 };
+                ((ms * 48.0) as usize, r.normal() * (-ms / 1.5).exp())
+            }).collect();
+            let mut y: Vec<f64> = (0..sig.len()).map(|i| taps.iter().filter(|t| t.0 <= i).map(|t| t.1 * sig[i - t.0]).sum()).collect();
+            let g = crate::channel::noise_sigma(crate::channel::active_power(&y), 3.0);
+            for v in &mut y { *v += g * r.normal(); }
+            for (at, score) in sync::find_marks(&y) {
+                let s = Sync { start: at as i64, freq_offset_hz: 0.0, short: true, score, fast_header: None, span: None };
+                at_mark += header::demodulate(&y, at + mark_samples() as usize, 0.0, Kind::Short, None, &mut vec![]).0.is_some() as u32;
+                if let (Some(h), _) = read_header(&y, &s, false, None, &mut vec![]) {
+                    assert_eq!(h.modem, "air-16qam");
+                    beside += 1;
+                }
+            }
+        }
+        println!("at the mark {at_mark}, beside it too {beside}, of 60");
+        assert!(beside >= at_mark + 5, "{at_mark} {beside}");
     }
 
     /// receive_measured (sweep.py's BER): on a clean signal every block it demodulated

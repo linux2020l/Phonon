@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. It grows with a **published release** whose sections 3-8 a station of the release before would not understand, not with every build (the author, 2026-12-30). 1: v0.7.0, the first
   release that has the link. 2, the next one: contents in packets of version 5 (P 9); room-qpsk-x7 with symbols half as long (P 20), the short room block of SF 4; a receipt says how the channel moves (3),
@@ -292,16 +292,45 @@ The one who hears chooses: every receipt names the step for the next burst.
    5 dB sooner, from 9.9 dB on, unless the last frame says that the channel moves.
 1. From the SNRs of the last 12 blocks: the step that would have brought the most through them (its speed x the share of the blocks over its threshold and 1 dB).
    A block within 3 dB of the most its modem lets be told says only "at least this": it is forgotten once a burst of a denser modem has told more.
-   When the partner's frames of the first kind (the best of the last 3) have become quieter by more than 4 dB since a block, that block counts by as much less (J33). A few words that came by a sturdier step, near the
+   When the partner's frames of the first kind (the best of the last 2, none older than 60 s) have become quieter by more than 4 dB since a block, that block counts by as much less (J33), and the step told goes down with the frame itself, not with the next block; up again when they are as loud as before (J34).
+   Two bursts in a row more than 4 dB better than a block of over a minute ago: that block is forgotten (J35). A few words that came by a sturdier step, near the
    most its modem can tell, are no news, but let such an old choice go.
 2. Of a wider band only its slowest modem, until something came in that band.
 3. Never slower than a burst that has just come whole.
 4. After 12 blocks in a row without a loss the next step is tried, though its threshold is up to 3 dB away: once a session (again when the partner comes 4 dB louder), and only when the
    rest gains by it what a try for nothing costs.
-5. A step that lost more than half of a burst is not told for 4 bursts (of one block: for one), or until the partner comes 4 dB louder.
+5. A step that lost more than half of a burst is not told for 4 bursts (of one block: for one, the second time for 4), or until the partner comes 4 dB louder.
    Louder than its blocks and than the last frame were: movement breaks OFDM (its carriers are 6.25 Hz apart, a walk shifts 4 kHz by ~12 Hz, each echo by another
    amount), and M-FSK heard well beside it says nothing against that.
-6. 1024QAM (radio 6, air 10) only after a burst at the step before it came: its threshold is for a still, quiet place, and an SNR alone does not promise that.
+6. 1024QAM (radio 6, air 10) only after a burst at the step before it came: its threshold is for a still, quiet place, and an SNR alone does not promise that. Through the air also at once, 3 dB over its threshold (J34).
+7. A step whose lost blocks cost more than it is faster than the one before is not told on (J34).
+
+**The kind of frame**. A new exchange begins in the kind the partner was heard in, or in a shorter one that it has heard of us within 30 s (8 s more for each kind that it tried before). After two exchanges in a longer kind the one before it is tried. Data of ours
+over the slowest step that came bring back the first kind (J34). A kind in which our receipt was not heard is left alone for 8 exchanges, then 16, 32, 64, or until the partner is heard 4 dB louder or data of ours over the slowest step come (J35):
+how the partner is heard here says nothing of how we are heard there.
+
+**A burst** ends after 45 s; it goes on for up to 10 s more when the object is whole then (J35).
+
+**What each side remembers.** Each knows only how it hears the other. What it is told of the other direction comes in receipts and answers alone: whoever only sends never says how it hears.
+
+| who | what | how much | forgotten |
+|---|---|---|---|
+| the receiver, of the partner's sound | the SNR of its frames | the last 3; of the first kind the last 2 | after 60 s |
+| | the SNR of its data blocks, with the frames' level and the time | the last 12 | 120 s of silence; a change between still and moving; blocks of over a minute ago when the channel is clearly better |
+| | the step that failed | one, for 4 bursts (a lone block: 1, the second time 4) | so many bursts; the partner 4 dB louder |
+| | the fastest step that came, and blocks in a row without a loss | one, a count | as the blocks |
+| | how fast the channel changes | the last 3 (air only) | 120 s of silence |
+| | the step it tells the partner | one | never by itself: it goes out in every receipt and answer |
+| the sender, of its own sound | the step told by the partner | the last one | **never within a session**: an old one stays until the next receipt |
+| | the fastest step that has brought something | one | a loss at it; still / moving |
+| | its own step that brought nothing | one, for 4 bursts | so many bursts; the partner 4 dB louder; a receipt that names a slower step |
+| | bursts in a row for nothing | a count | a burst that brought something |
+| | the kind of frame that is heard there, the kinds that are not | one, one | above; 120 s of silence |
+
+Nothing of this outlives the session: the next link with the same partner begins anew.
+
+**A ping**, by the user's `/ping` (J34): the ask of a silent link (object 0) and its receipt, "nothing", 3-4 s; up to 3 times, in the first, the second and the third kind of frame. It waits for a pause between two bursts. The user sees the time, how the
+reply was heard and the step it names, or "no answer"; the link stays either way. It also brings the sender a fresh step.
 
 **A test of the channel**, by the user's `/test`. A probe is an object of a few words (mark 8, `probe`) in one whole block at a step the sender chooses itself, sent once: its receipt ends it, whole or not. The first is
 a step or two below the present one; they go up until one does not come well (its receipt lacks something, or names a slower step), and when that is the first, down until one does. Then `test` and the steps tried: the

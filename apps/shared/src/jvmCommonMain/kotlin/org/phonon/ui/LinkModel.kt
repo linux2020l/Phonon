@@ -264,6 +264,7 @@ object LinkModel {
 
     /** What can be typed after a "/" instead of a message. */
     enum class Command(val word: String, val what: String) {
+        Ping("/ping", "Is the partner there: 3-4 seconds"),
         Signal("/signal", "How the partner hears you: its answer comes by itself"),
         Test("/test", "Try the modems both ways, sturdy to fast: 1-2 minutes"),
         Clear("/clear", "Clear the chat"),
@@ -279,6 +280,7 @@ object LinkModel {
     var clearing by mutableStateOf<Talk?>(null)
 
     private fun run(c: Command, t: Talk) = when (c) {
+        Command.Ping -> if (!linked || talk !== t) error = tr("A ping needs a link") else ask { r -> show(r.linkPing()) }
         Command.Signal -> sendWords(c.word)
         Command.Test -> if (!linked || talk !== t) error = tr("A test needs a link") else {
             add(t, "note", tr("Test of the channel: 1-2 minutes"), LinkLine(0, "", false, "", 0))
@@ -671,7 +673,7 @@ object LinkModel {
         if (old) return
         val radio = s.linkWay == RADIO
         show(r.linkOpen(s.linkName, if (radio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
-            if (radio) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.fmEmphasisComp, s.linkCloses, s.linkRings, s.linkReceipts, if (RxModel.forCalls) s.linkWaits + 2 else 0))
+            if (radio) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.fmEmphasisComp, s.linkCloses, s.linkRings, if (RxModel.forCalls) s.linkWaits + 2 else 0))
     }
     @Volatile private var busy = false                   // the station is not idle, or speaks yet
     @Volatile private var state = "idle"                 // the core's last word (LinkView.state)
@@ -803,6 +805,7 @@ object LinkModel {
                     if (spare.isNotEmpty()) File(spare).delete()
                 }
                 "beacon" -> talk?.let(::beacon)
+                "pinged" -> talk?.let { t -> add(t, "note", pingedAs(e.text, view.steps), LinkLine(0, "", false, "", 0)) }
                 "parted" -> part()
                 "lost" -> { saidLinked = false; note(trf("%s is not heard any more", e.name)) }
                 // (after our own end nothing more)
@@ -819,6 +822,13 @@ object LinkModel {
     private fun part() {
         leaves = false
         if (open === talk) open = null
+    }
+
+    /** What came of a ping (LinkNews.text), in one line. */
+    internal fun pingedAs(text: String, steps: List<String>): String {
+        val w = text.split(' ')
+        val step = w.getOrNull(2)?.toIntOrNull()?.let(steps::getOrNull) ?: return tr("Ping: no answer")
+        return trf("Ping: %s s · %s dB here · our data go by %s", w[0], w[1], step) + if (w.getOrNull(3) == "1") "" else " · " + tr("only a slow frame was heard")
     }
 
     /** The partner is there. One line says when last: a new one only after other messages. */

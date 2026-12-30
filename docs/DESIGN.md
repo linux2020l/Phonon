@@ -171,6 +171,7 @@ How to read:
 | E111 | 12-30 | The silence between two turns of a link | 1.1-1.3 s through the air, 0.4-0.5 s of it not needed; the silence before a modem with a pilot not under 0.2 s |
 | E112 | 12-30 | Ultrasonic frames without the wait for the tone's follower | told 0.1-0.2 s after the end, not 1.25; none lost: M-FSK needs no follower, QPSK is read by a copy at the tone's end |
 | E113 | 12-30 | Run 76: what was lost, the start or the data | the mark alone for 2 messages of 4; 14 -> 25 of 26 headers with a rule of two thresholds |
+| E114 | 12-30 / 31 | Runs 78-80: a room's noise in the hopping blocks, a header beside its mark, what the link forgot | ~1 dB in a real room's noise, 0 in white; 4 headers more of 163; receipts to a partner that hears badly 15 -> 7-9 s |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6826,3 +6827,24 @@ Beside each mark the noise scored 0.12-0.16. **The rules** over both recordings 
 | **... or 0.4 with an arrival of 0.20** | 47 / 25 | 838 / 26 |
 
 **The link's changes** (J33), `link_sim`: `stress` over seeds 0-6000, 100,000-108,000, 200,000-208,000, 300,000-308,000: delivered 50,165 before, 50,177 now, links lost 11,000 and 10,981. A reply in the kind once heard, for good: 50,033 and 11,117.
+
+
+### E114 Runs 78-80: a room's noise in the hopping blocks, a header beside its mark, what the link forgot
+
+2026-12-30 / 31.
+
+**The noise of every tone** (B54). Blocks decoded of 60 a point, the level common to the four groups -> of every tone:
+
+| block | white noise | the author's room, recorded |
+|---|---|---|
+| room-fsk16 short | -10 dB: 20 -> 34 | echo, -7 dB: 18 -> 42 |
+| room-fsk64 short | echo, -12.5 dB: 28 -> 27 | -15.5 dB: 1 -> 36; echo, -14 dB: 0 -> 16 |
+| room-fsk64 | no loss | echo, -11.5 dB: 10 -> 34 |
+
+About 1 dB in the room, nothing lost in white noise. Run 78's lost block decodes.
+
+**A short header beside its mark** (B54), the recordings of runs 76, 78 and 79: 163 headers read, 167 with the six shifts, none of them false. Simulated, 12 echoes within 12 ms at 3 dB: 16 -> 24 of 60.
+
+**The link's changes** (J34, J35), `link_sim`. `stress`, seeds 0-6000, 100,000-108,000, 200,000-208,000, 300,000-308,000: delivered 50,177 before, 50,091 with J34 alone, 50,408 with J35 too; links lost 10,981, 11,074, 10,935; transmissions 981,500 -> 937,800, 0 faults.
+`away 1500`, A heard as before and B 31 dB quieter (run 80's case), seconds of the four messages and of 40 kB: 12.7 11.8 8.9 13.0, 39 before; 12.2 14.8 9.4 15.2, 37 with J34 alone; 12.2 8.9 8.9 7.3, 31 with J35, both at once 0.12 -> 0.03.
+A 31 dB quieter: messages the same, all delivered 98.8 -> 99.1 %, 600 bytes 200 -> 217 s in the median. `room`: the same within its spread, swinging 0-10 % faster.

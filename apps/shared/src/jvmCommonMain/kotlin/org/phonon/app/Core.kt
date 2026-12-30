@@ -397,10 +397,9 @@ class CoreReceiver(private val listener: RxListener) {
     /** This receiver is a station called [name] (up to 9 letters) from now on; already one: other settings, refused
      *  during a link. [pauseS]: from the partner's end to our first block; [leadInS]: a tone within it, for a VOX;
      *  [rings]: a call is answered with "it rings" by the device itself (never by radio);
-     *  [receipts]: how our "all of it is here" goes: 0 as any frame, 5 or 4 short, QPSK's of so many symbols;
      *  [waits]: without a link 0 everything is received, 1 calls alone in every kind of link, 2 + a kind: in that one. */
-    fun linkOpen(name: String, pauseS: Double, leadInS: Double, fmComp: Boolean, closes: Int = 1, rings: Boolean = true, receipts: Int = 5, waits: Int = 0): LinkView =
-        link("link_open", name, pauseS, leadInS, fmComp, closes, rings, receipts, waits)
+    fun linkOpen(name: String, pauseS: Double, leadInS: Double, fmComp: Boolean, closes: Int = 1, rings: Boolean = true, waits: Int = 0): LinkView =
+        link("link_open", name, pauseS, leadInS, fmComp, closes, rings, waits)
 
     fun linkClose() { Core.rxCallStr(handle, "link_close", "[]") }
 
@@ -421,6 +420,8 @@ class CoreReceiver(private val listener: RxListener) {
     fun linkTell(more: String): LinkView = link("link_tell", more)
     /** A test of the channel, both ways; its results: LinkNews "tested" and a Tell. */
     fun linkTest(): LinkView = link("link_test")
+    /** Is the partner there? The answer: LinkNews "pinged". */
+    fun linkPing(): LinkView = link("link_ping")
 
     /** The picture or file [tx] holds, as one object; [caption]: words that come with a picture; [begun]: some of it may be at
      *  the partner's since an earlier run of the app: it is asked first. */

@@ -586,7 +586,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   - `/test` in one transmission, a block at each step (now one probe at a time, 1-2 minutes; J25);
   - video in the chat: quality by the user, the bitrate shown, a limit of size by the mode, compressed by itself;
   - an account kept on the device: a key, an id made from it, and a nickname (its uniqueness is not promised); groups after that, where only the admin may delete for all;
-  - further commands: `/where` (the partner's place, with its user's consent), `/volume`, `/slow`, `/fast`, `/auto`, `/resend`, `/battery`, `/ping`, `/sos`.
+  - further commands: `/where` (the partner's place, with its user's consent), `/volume`, `/slow`, `/fast`, `/auto`, `/resend`, `/battery`, `/sos` (`/ping` is done, J34);
+  - haptic feedback on the phone (the author, 2026-12-30): a short touch of the vibrator when a message has come, when ours is delivered, when a call rings.
 - Asked by the author 2026-12-05, each a design first: switching to a connected audio device
   (USB-C, headset, Bluetooth) with a "use this device?" question, on the phone and the PC
   (covers the USB-C item in 4); a custom sound for the received notification.
@@ -658,6 +659,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - **A PR review bot (CodeRabbit or similar)** (the author 2026-12-11: "not now, later"):
   when outside contributors send pull requests.
 - App icon choice in Settings (snapshot 21); callsign style (outline, shadow, fonts).
+- **A phone at rest is rarely taken for a moving one** (found 2026-12-31, phonon-api's test `a_test_of_the_channel`): after a burst lost to weak sound a receipt says "moving", so a faster
+  step is told for one exchange. 1 of 100 runs of the test before LINK-2.2, 3 of 72 after: not known to be more often. The test fails by it now and then. Not looked into yet.
+- **Around the releases** (the author, 2026-12-31). Before the next beta, a must: the README brought up to date, its text and all of its screenshots (they show the old interface). Before the full release: photos of the radios, and perhaps two videos on YouTube, through
+  the air and by radio, with a basic edit. After it: spreading the word.
 - README showcase with the real app: screenshots, measured numbers, a demo page.
 - **All our test data put in order, the most telling of it in the README** (the author 2026-12-24): one table of every live run
   (HARDWARE_TESTS, `out/hwtest/`): the modem, the place, the distance, the SNR, received of sent, the versions; then a few plain facts and

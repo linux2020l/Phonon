@@ -82,6 +82,7 @@ replaced (text kept at the end).
 | B51 | air-qpsk and denser: the short start for every content | experimental, simulated; a live test in a room is required | 2026-12-29 |
 | B52 | A short block is read with the channel the blocks before it showed | active (RX-80), simulated | 2026-12-29 |
 | B53 | A weak start mark in an echo: a lower share of the echoes with an arrival that stands out | active (RX-86), on a live recording | 2026-12-30 |
+| B54 | A room's own noise in the hopping M-FSK blocks; a short header beside its mark | active (RX-87), on live recordings | 2026-12-30 |
 | B53 | The start mark without what the pilot's filter hears of it | in use (TX-46), simulated | 2026-12-30 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active; a fourth kind: C14 | |
@@ -1175,6 +1176,15 @@ Point 4 (the author's idea): 0.12 s in 30, 0.4 %; one who comes late, or whose s
 **Price**: 11 more marks at the PC, all true; 3 more at the phone.
 **Evidence**: DESIGN E113, `sync::tests::a_weak_mark_in_an_echo` (0 of 20 before, 20 now).
 **Open**: 16QAM and denser from there were too weak themselves; the header (4 copies) was read wherever the mark was.
+
+### B54. A room's own noise in the hopping M-FSK blocks; a short header beside its mark (2026-12-30, the author)
+
+1. **Problem**: run 78 lost a room-fsk64 block at -7.5 dB, 5 dB over its threshold. A hopping block's four groups of tones lie side by side; the noise level was measured after they had been put one over another, so the room's noise, all of it in the lowest group, counted for all four.
+   **Decision** (RX-87): the level of every tone over the whole frame, gathered as the powers are.
+2. **Problem**: run 79 threw away a burst with 24 of 24 codewords whole: its short header (B46) did not read at the strongest arrival, and did 1 ms beside it. **Decision** (RX-87): when it does not read, six more tries at +-1, 2, 3 ms, only where one arrival of the mark scores 0.2 or more: without that condition
+   the phone's microphone gave 838 false marks to try.
+Nothing on air changes.
+**Evidence**: DESIGN E114; tests `noise_in_one_group_does_not_take_a_hopping_block` (0 -> 12 of 12), `a_short_header_is_read_beside_its_mark` (16 -> 24 of 60).
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
@@ -2845,6 +2855,30 @@ Run 76, 16 minutes by air, the phone carried away and turned down. Nothing on ai
 4. An edited message shows one tick until the partner has the new words.
 **Rejected**: a trial burst for shorter pictures too (over 2 or 2.5 short bursts, not 3): `link_sim room` 6, 20 and 40 kB: nothing gained, up to 16 s lost.
 **Evidence**: DESIGN E113; `what_was_heard_side_by_side_is_out_of_date` (the log's numbers: 16QAM to the end before, room-qpsk now), `a_reply_goes_in_the_kind_that_is_heard_there`, `a_lost_block_is_not_the_end`.
+
+### J34. What two talks by air taught: the step follows the frames; `/ping` (2026-12-30, the author)
+
+Runs 78 (the phone at a low volume) and 79 (side by side). Nothing on air changes (LINK-2.2).
+1. **70 s for one text**: air-qpsk was told four times in a row at frames of -3 dB. The level kept beside a block was of a frame 4 minutes older, the best of three frames hid the fall, and an ask changed nothing. Decision: levels of the last minute only, the best of two; the
+   step told goes down with the frames, and up again with them.
+2. **1024QAM after 64QAM at 39 dB** cost a burst of 256QAM first. Decision: at once with 3 dB in hand over its 35.1 dB on the frames' scale (whole at 36, half lost at 32). Through the air alone: a radio distorts, and no run has shown it there.
+3. **1024QAM told on after it lost half** of a burst. Decision: a step stays only while it brings more than the one before.
+4. **Slow frames after fast data**: a whole burst of room-qpsk-x3, then 5.5 s a text. Decision: data over the slowest step that came bring back the first kind of frame; it is 6 dB sturdier than any of those.
+5. **A reply in the slowest kind for 4 s too many**: 34 s since our receipt, all of them the partner's own repeats, 30 allowed. Decision: 8 s more for each kind that it tried before.
+6. `/ping` (the author: "a very quick check whether there is a channel at all"): [LINK.md](LINK.md) 11.
+7. The receipt "all of it is here" by QPSK (J29) has one length for each kind of link, no setting (the author, after runs 78-80): 0.72 s through the air (10 of 10 heard), 0.9 s by ultrasound (18 of 21 heard, down to -5.4 dB; 0.72 s was not tried there); by radio M-FSK's 0.69 s as before.
+**Evidence**: DESIGN E114; tests `the_step_told_follows_the_frames`, `the_densest_step_needs_much_or_a_proof`, `data_that_came_bring_back_the_short_frames`, `a_ping_asks_and_the_link_stays`.
+
+### J35. What a talk by ultrasound between two rooms taught (2026-12-31, the author)
+
+Run 80: the laptop hears the phone at 5-8 dB, the phone hears the laptop at -6 .. -8. Nothing on air changes (LINK-2.2).
+1. **Receipts not heard, again and again, 30-70 s each**: the kind of a receipt was chosen by how the partner is heard, and that one was not heard was forgotten with the next exchange. Decision: such a kind is left alone for 8 exchanges, then twice as many. A receipt lost costs 15-60 s, the longer
+   kind 0.3-2 s.
+2. **The same step failed twice within two minutes**, each time a text of one block. One lost block may be bad luck (run 56) and is forgotten after the next burst. Decision: the second time it counts as a failure.
+3. **Back in the room, 14 dB, and room-bpsk was told**: eight blocks at 5 dB outvoted three. A fall was noticed (J33), a rise was not. Decision: two bursts in a row more than 4 dB better, and blocks of over a minute ago go.
+4. **21 packets of 273 in a burst of their own**, 11 s (the author). Decision: a burst may last 10 s longer than its 45 when the object is whole then. Both sides reckon a burst's length so.
+**Left as it is**: the step told lives for up to 120 s though the phone may be in another room by then (a message lost, ~13 s; asking first would cost every message 3-4 s); who only sends does not say how it hears (`/ping` brings that); by ultrasound there are no steps for a phone that moves.
+**Evidence**: DESIGN E114; tests `a_kind_that_was_not_heard_is_left_alone`, `a_lone_block_lost_twice_is_a_failure`, `a_channel_that_got_better_is_believed`, `a_short_tail_goes_with_its_burst`.
 
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 

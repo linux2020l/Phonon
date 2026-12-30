@@ -138,6 +138,16 @@ pub fn find_marks(samples: &[f64]) -> Vec<(usize, f64)> {
     out
 }
 
+/// How like the start mark the sound from sample `at` on is: 0..1, 0 where it is not all there.
+pub fn arrival(samples: &[f64], at: usize) -> f64 {
+    static MARK: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    let m = MARK.get_or_init(crate::signals::start_mark);
+    let Some(x) = samples.get(at..at + m.len()) else { return 0.0 };
+    let power = |v: &[f64]| v.iter().map(|a| a * a).sum::<f64>();
+    let both: f64 = x.iter().zip(m).map(|(a, b)| a * b).sum();
+    both.abs() / (power(x) * power(m)).sqrt().max(1e-12)
+}
+
 fn round_half_even(x: f64) -> i64 {
     x.round_ties_even() as i64
 }

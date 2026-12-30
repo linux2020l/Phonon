@@ -352,6 +352,28 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 80 (2026-12-30 23:18-23:39): a talk by ultrasound, then from another room (TX-47 / RX-86 / LINK-2.1)
+
+The phone and the laptop, the author; `out/hwtest/run80/`. The laptop hears the phone at 5-8 dB from the far room, the phone hears the laptop at -6 .. -8.
+
+1. Side by side: a picture of 32.6 kB by ultra-room-64qam, 276 codewords of 276; its last 21 packets went in a burst of their own (the author: that could be without a break). Cured in LINK-2.2 (J35).
+2. From the far room everything arrived, with 30-70 s for some messages: the laptop's receipts were not heard. Of those heard "all of it": ultra-qpsk-x7 (0.9 s) 18 of 21 (13 of 16 to the phone), ultra-room-fsk16 7 of 12, ultra-room-fsk64 9 of 9. Cured in LINK-2.2 (J35).
+3. ultra-room-qpsk lost three single blocks at 1.7, 4.2 and 7.3 dB where ultra-qpsk-x3 came each time (the author: x3 seemed sturdier; it was).
+4. The author's notes: the waterfall could show the ultrasonic band alone in this mode; `/test` does not say whether the channel moves (by ultrasound nothing measures that).
+
+### Run 79 (2026-12-30 22:53-23:09): two links by air side by side (TX-47 / RX-86 / LINK-2.1)
+
+`out/hwtest/run79/`. Receipts of 0.9 s: 37 of 37 heard, everything arrived, 1024QAM both ways. A probe with 24 of 24 codewords was thrown away for its short header: cured in RX-87 (B54). 1024QAM only after a burst of 256QAM though 64QAM came at 39 dB, and told on after it lost half: cured in LINK-2.2 (J34). Once the PC's receiver was 1.2 s behind: not looked into.
+
+### Run 78 (2026-12-30 22:41-22:53): a link by air, the phone at a low volume (TX-47 / RX-86 / LINK-2.1)
+
+`out/hwtest/run78/`. Receipts of 0.72 s: 10 of 10 heard, fsk16 3 of 3, fsk64 3 of 3. One text took 70 s: air-qpsk was told at frames of -3 dB (cured in LINK-2.2, J34); a room-fsk64 block at -7.5 dB lost to the room's low noise (cured in RX-87, B54).
+
+### Run 77 (2026-12-30): two old Cobra radios, speaker to radio to speaker to phone (TX-47 / RX-86)
+
+`out/hwtest/run77/`. One way. No direct path from the laptop to the phone (nothing over -47 dB before the main arrival). The limit is distortion, not noise: residual -17 dB after a linear fit, noise -37 dB, third harmonic about -16 dB. narrow-16qam 40 of 40 codewords, narrow-64qam 26 of 48,
+narrow-256qam and denser none. The baseline for radios with a cable.
+
 ### Run 76 (2026-12-30 20:36-20:55): a talk by air, the phone carried away and turned down (TX-47 / RX-85 / LINK-2.0)
 
 The phone and the laptop, the author; the recordings and logs of both in `out/hwtest/run76/`.

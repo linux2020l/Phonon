@@ -1032,11 +1032,15 @@ pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
 /// soft_bits for rows of 2^bits tones of a mode of M = m_full tones (the room block: its
 /// group's M / 4 tones, SF - 2 bits).
 pub fn soft_bits_of(power: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> {
+    soft_bits_over(power, &noise_levels(power, m_full), bits, m_full)
+}
+
+/// [`soft_bits_of`] with the noise level of every row and tone given.
+fn soft_bits_over(power: &[Vec<f64>], level: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> {
     let _p = profile::span(profile::Stage::MfskSoft);
     let m = 1 << bits;
     let t = m_full as f64 / BAND_HZ;
-    let level = noise_levels(power, m_full);
-    let sig: Vec<f64> = power.iter().zip(&level).map(|(p, n)| {
+    let sig: Vec<f64> = power.iter().zip(level).map(|(p, n)| {
         let s = (0..m).max_by(|&a, &b| (p[a] / n[a]).total_cmp(&(p[b] / n[b]))).unwrap_or(0);
         (p[s] - n[s]).max(0.01 * n[s])
     }).collect();
@@ -1046,7 +1050,7 @@ pub fn soft_bits_of(power: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> 
     let mut ll = vec![0.0; m];
     let mut ex = vec![0.0; m];
     let labels: Vec<usize> = (0..m).map(gray).collect();
-    for ((p, ns), &a) in power.iter().zip(&level).zip(&a2) {
+    for ((p, ns), &a) in power.iter().zip(level).zip(&a2) {
         for ((l, &y), &n) in ll.iter_mut().zip(p).zip(ns) {
             let n = n.max(a / MAX_SYMBOL_SNR);
             *l = ln_i0(2.0 * (a * y).sqrt() / n) - a / n;
@@ -1251,7 +1255,21 @@ pub fn echo_profile(frame: &[Vec<f64>], sf: u32, b: Block) -> [f64; ROOM_GROUPS]
 /// gathers: a noncoherent RAKE (DESIGN E74; on plain M-FSK it lost, E68, because the next
 /// symbols' own tones sat there).
 pub fn room_powers(frame: &[Vec<f64>], sf: u32, b: Block) -> Vec<Vec<f64>> {
+    gathered(frame, &echo_profile(frame, sf, b), sf, b)
+}
+
+/// A hopping block's frame rows ([`frame_powers`]) -> its message bytes, or None; and the decoder's iterations.
+/// The noise of a tone is measured on that tone over the whole frame, and gathered as its power is. Measured on the data
+/// rows, as a plain block's, the same place in four groups, 500 Hz apart, was one tone: run 78 lost a room-fsk64 block
+/// at -7.5 dB, 5 dB over its threshold, for the room's noise was all in the lowest group (DESIGN E114).
+pub fn decode_room(frame: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>, u32) {
     let w = echo_profile(frame, sf, b);
+    let (power, level) = (gathered(frame, &w, sf, b), gathered(&noise_levels(frame, tones(sf)), &w, sf, b));
+    decode_llr(&soft_bits_over(&power, &level, bits_per_symbol(sf, b), tones(sf)), b)
+}
+
+/// [`room_powers`]' sum with the echo profile `w`, of any values given for every symbol and tone of the frame.
+fn gathered(frame: &[Vec<f64>], w: &[f64; ROOM_GROUPS], sf: u32, b: Block) -> Vec<Vec<f64>> {
     let q = tones(sf) / ROOM_GROUPS;
     let (_, pos) = layout(sf, b);
     pos.iter().map(|&p| {
@@ -2282,7 +2300,7 @@ impl Detector {
         if b.hops() {
             // (no Doppler tracker: the room block is audible only, a still device's)
             let frame = frame();
-            let (msg, it) = decode_powers(&room_powers(&frame, self.sf, b), self.sf, b);
+            let (msg, it) = decode_room(&frame, self.sf, b);
             return whole(msg).map(|message| found(message, it, &frame));
         }
         let power = block_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
@@ -3300,6 +3318,30 @@ mod tests {
             }
         }
         assert_eq!(got, vec![false, true], "fsk64 long, room-fsk64");
+    }
+
+    /// Run 78: the noise of a room is all in its lowest tones. Measured tone by tone it takes the words of the lowest group alone; as one level
+    /// for the four groups it took the block (DESIGN E114).
+    #[test]
+    fn noise_in_one_group_does_not_take_a_hopping_block() {
+        let (sf, b) = (6, Block::Room);
+        let l = 2.0 * tones(sf) as f64;
+        let got = (0..12u64).map(|i| {
+            let msg = message(900 + i);
+            let mut x = modulate_block(&msg, sf, b).unwrap();
+            let power = crate::channel::active_power(&x);
+            let mut r = Rng::new(i);
+            // (two one-pole low-passes: most of it under the second group)
+            let (mut u, mut v) = (0.0, 0.0);
+            let noise: Vec<f64> = x.iter().map(|_| { u += 0.06 * (r.normal() - u); v += 0.06 * (u - v); v }).collect();
+            let g = (power / (noise.iter().map(|n| n * n).sum::<f64>() / noise.len() as f64) * 10f64.powf(21.0 / 10.0)).sqrt();
+            for (x, n) in x.iter_mut().zip(&noise) { *x += g * n; }
+            let frame = frame_powers(&Baseband::all(&x), sf, b, |p| p * l, |_| 0.0);
+            let right = |m: Option<Vec<u8>>| (m.as_deref() == Some(msg.as_slice())) as usize;
+            [right(decode_room(&frame, sf, b).0), right(decode_powers(&room_powers(&frame, sf, b), sf, b).0)]
+        }).fold([0, 0], |a, g| [a[0] + g[0], a[1] + g[1]]);
+        println!("tone by tone, one level: {got:?} of 12");
+        assert!(got[0] >= 11 && got[1] <= 4, "{got:?}");
     }
 
     /// Theory (CLAUDE.md 6): 16-FSK's symbol error rate on AWGN = noncoherent orthogonal

@@ -480,9 +480,6 @@ private fun Setup() {
         if (s.linkWay != LinkModel.RADIO) Switch2(tr("Say that it rings"), tr("a call here is answered by a short sound at once: the caller knows that you are being called"), s.linkRings) { v ->
             set { it.copy(linkRings = v) }
         }
-        if (s.linkWay != LinkModel.RADIO) Labelled(tr("Receipt that all has come")) {
-            Seg2(listOf(5 to "0.9 " + tr("s"), 4 to "0.72 " + tr("s"), 0 to "1.4 " + tr("s")), s.linkReceipts, { v -> set { it.copy(linkReceipts = v) } })
-        }
         if (s.linkWay == LinkModel.RADIO) {
             Sub(tr("By a cable: the sound itself switches the radio to transmit (VOX, or the interface's own). A radio beside the speaker: one-way transmissions only."))
             Labelled(tr("Pause before a reply, for the radio to switch")) {

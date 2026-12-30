@@ -543,6 +543,24 @@ class LinkTest : RxRig() {
         p.rx.close()
     }
 
+    /** "/ping": one line here with the time, how the reply was heard and the step; the partner's talk gets no message. */
+    @Test
+    fun aPing() {
+        user { LinkModel.open(Talks.with("Ivan")); LinkModel.sendText("/ping") }
+        assertEquals(tr("A ping needs a link"), LinkModel.error)
+        val p = linkedWithIvan()
+        val before = lines().size
+        user { LinkModel.sendText("/ping") }
+        assertEquals("", LinkModel.error)
+        talk(p, "the ping") { lines().size > before }
+        val said = lines().drop(before).single()
+        assertEquals("note", said.kind)
+        assertTrue(said.text.startsWith(tr("Ping: %s s · %s dB here · our data go by %s").substringBefore('%')) && tr("only a slow frame was heard") !in said.text, said.text)
+        assertEquals(tr("Ping: no answer"), LinkModel.pingedAs("", listOf("a")))
+        assertTrue(LinkModel.pingedAs("7.1 -3 0 2", listOf("a")).endsWith(tr("only a slow frame was heard")))
+        p.rx.close()
+    }
+
     /** "/test": both directions tried; a card of each here, no other line, no file, and the talk goes on. */
     @Test
     fun aTestOfTheChannel() {
