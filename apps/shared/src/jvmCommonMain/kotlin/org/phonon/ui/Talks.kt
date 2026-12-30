@@ -77,6 +77,8 @@ class Talk internal constructor(name: String, val dir: File) {
 object Talks {
     /** Lines a talk shows (the file keeps all). */
     const val SHOWN_MAX = 500
+    /** Pictures a talk holds in memory, ~2 MB each (LinkModel.PHOTO_PX): about what a screen shows; the others are read from their files. */
+    private const val PHOTOS_KEPT = 4
     private const val FILE = "talk.jsonl"
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
@@ -191,7 +193,7 @@ object Talks {
         t.lines.add(l)
         if (t.lines.size > SHOWN_MAX) t.lines.removeAt(0)
         // (a picture that is on the disk need not be in the memory too: the last few only)
-        if (l.kind == "picture") t.lines.indices.filter { t.lines[it].picture != null && t.lines[it].file.isNotEmpty() }.dropLast(12)
+        if (l.kind == "picture") t.lines.indices.filter { t.lines[it].picture != null && t.lines[it].file.isNotEmpty() }.dropLast(PHOTOS_KEPT)
             .forEach { t.lines[it] = t.lines[it].copy(picture = null) }
         write(t, kept(l))
         // (the talk just spoken in is the first)

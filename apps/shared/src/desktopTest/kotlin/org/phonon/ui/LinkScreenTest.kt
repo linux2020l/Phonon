@@ -156,10 +156,10 @@ class LinkScreenTest : RxRig() {
         assertEquals(listOf("beacon", "text", "beacon"), lines.takeLast(3).map { it.kind })
         waitForIdle()
         onAllNodesWithText(trf("Beacon: %s is there", "Ivan"), substring = true).onLast().assertExists()
-        onNodeWithText(trf("closes in %s", "14:32"), substring = true).assertExists()
+        onNodeWithText(trf("%s left", "14:32"), substring = true).assertExists()
         LinkModel.view = LinkModel.view.copy(closesS = 0, sending = true)
         waitForIdle()
-        onNodeWithText(trf("closes in %s", ""), substring = true).assertDoesNotExist()
+        onNodeWithText(trf("%s left", ""), substring = true).assertDoesNotExist()
         LinkModel.view = LinkModel.view.copy(closesS = 872, sending = false)
         waitForIdle()
     }

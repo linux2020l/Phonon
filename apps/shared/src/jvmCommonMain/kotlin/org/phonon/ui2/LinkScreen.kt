@@ -450,7 +450,7 @@ private fun liveWords(): String {
         v.sending -> tr("Sending") + " · " + LinkModel.onAir
         i != null && i.of > 0 && i.missing > 0 -> trf("Receiving: %d %%", 100 * (i.of - i.missing) / i.of) + " · " + i.modem + snr()
         i != null -> tr("Receiving") + " · " + i.modem + snr()
-        else -> tr("Listening") + if (v.closesS > 0) " · " + trf("closes in %s", "%d:%02d".format(v.closesS / 60, v.closesS % 60)) else ""
+        else -> tr("Listening") + if (v.closesS > 0) " · " + trf("%s left", "%d:%02d".format(v.closesS / 60, v.closesS % 60)) else ""
     }
 }
 
@@ -908,7 +908,7 @@ private fun Photo(l: LinkLine, here: Boolean, size: DpSize, onHow: () -> Unit) {
     // (one of an earlier link is read from its file, off the UI thread)
     val kept by produceState<ImageBitmap?>(null, l.file, l.picture == null) {
         value = if (l.picture != null || l.file.isEmpty()) null
-            else withContext(ThumbCache.dispatcher) { runCatching { ThumbCache.preview(File(l.file), 640) }.getOrNull() }
+            else withContext(ThumbCache.dispatcher) { runCatching { ThumbCache.preview(File(l.file), LinkModel.PHOTO_PX) }.getOrNull() }
     }
     val p = l.picture ?: kept
     Box(Modifier.size(size).background(tok().raised)) {
@@ -1010,7 +1010,7 @@ private fun Head(ico: Ico, text: String) = Row(verticalAlignment = Alignment.Cen
     Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
-private fun stateWords(l: LinkLine, here: Boolean): String = when (l.state) {
+private fun stateWords(l: LinkLine, here: Boolean): String = if (LinkModel.leaving(l)) (if (here && LinkModel.linked) tr("deleting…") else tr("goes away at the next link")) else when (l.state) {
     "waiting" -> if (here && LinkModel.linked) tr("next") else tr("waits for a link")
     "sending" -> if (l.of > 0) trf("arrived %d %%", 100 * (l.of - l.missing) / l.of) else tr("sending")
     // (the two ticks say it)

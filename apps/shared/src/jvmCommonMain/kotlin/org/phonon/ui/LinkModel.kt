@@ -300,7 +300,7 @@ object LinkModel {
     fun justWrite() { open?.let { if (it.edits != null) it.typed = ""; it.answers = null; it.edits = null } }
 
     /** Ours that did not go yet, or that the partner has and knows by its number: a text of ours half-way is neither. */
-    fun canChange(l: LinkLine): Boolean = l.mine && l.kind == "text" && Place.of(l.text) == null && (notBegun(l) || atPartner(l))
+    fun canChange(l: LinkLine): Boolean = l.mine && l.kind == "text" && Place.of(l.text) == null && !leaving(l) && (notBegun(l) || atPartner(l))
 
     private fun notBegun(l: LinkLine) = l.mine && l.id < 0 && (l.state == "waiting" || l.state == "failed") && handing != l.n
     private fun atPartner(l: LinkLine) = l.mine && l.state == "delivered" && open?.named(l.key, true)?.n == l.n
@@ -328,8 +328,24 @@ object LinkModel {
     /** Can the partner take it away too: it has it, and knows it by its number. */
     fun canDeleteThere(l: LinkLine) = !l.note && !l.hidden && l.kind != "signal" && l.key >= 0 && l.state == (if (l.mine) "delivered" else "") && open?.named(l.key, l.mine)?.n == l.n
 
+    /** [l] is to go at the partner's too, and the partner has not answered for that yet (the author, 2026-12-30: it stays till then, and says so). */
+    fun leaving(l: LinkLine) = !l.hidden && l.key >= 0 && open?.lines?.any {
+        it.kind == "delete" && it.mark == l.key && it.own == l.mine || it.kind == "clear" && it.n > l.n } == true
+
+    /** The partner has done what our hidden line [h] asked for: now here too. */
+    private fun doneThere(t: Talk, h: LinkLine) {
+        val gone = when (h.kind) {
+            "delete" -> listOfNotNull(t.named(h.mark, h.own))
+            "clear" -> t.lines.filter { it.n < h.n && !(it.mine && it.state in OPEN) }
+            else -> return
+        }
+        if (gone.any { it.n == t.answers?.n }) t.answers = null
+        if (gone.any { it.n == t.edits?.n }) { t.edits = null; t.typed = "" }
+        Talks.erase(t, gone, all = h.kind == "clear")
+    }
+
     /** Lines [ns] away, ours and the partner's; [both]: there too, when a link lets us tell it (the author, 2026-12-30: as in Telegram, either of the
-     *  two may). What is on its way is stopped. */
+     *  two may): there first, [leaving] here till then. What is on its way is stopped. */
     fun delete(ns: Set<Long>, both: Boolean) {
         val t = open ?: return
         val all = t.lines.filter { it.n in ns }
@@ -338,13 +354,13 @@ object LinkModel {
         val (goes, stays) = all.partition { it.mine && it.state in OPEN }
         val there = if (both) stays.filter(::canDeleteThere) else emptyList()
         goes.forEach(::drop)
-        Talks.erase(t, stays)
+        Talks.erase(t, stays - there.toSet())
         t.chosen = emptySet()
         there.forEach { tell(t, "delete", it, "") }
         if (there.isNotEmpty()) next()
     }
 
-    /** The whole chat empty, with its pictures and files; [both]: at the partner's too. The talk itself stays. */
+    /** The whole chat empty, with its pictures and files; [both]: at the partner's too, there first. The talk itself stays. */
     fun clear(t: Talk, both: Boolean) {
         clearing = null
         t.answers = null
@@ -352,8 +368,12 @@ object LinkModel {
         val open = t.lines.filter { it.mine && it.state in OPEN }
         // (the station has them: it is told one by one; the rest at once)
         open.filter { !it.hidden }.forEach { drop(it, t) }
-        Talks.erase(t, t.lines.filter { it.id < 0 || it.state !in OPEN || !it.mine }, all = true)
-        if (both) { add(t, "clear", ""); next() }
+        // (what we wanted to say of single ones needs no saying)
+        if (both) {
+            t.lines.filter { it.hidden && it.id < 0 && handing != it.n }.forEach { Talks.remove(t, it) }
+            add(t, "clear", "")
+            next()
+        } else Talks.erase(t, t.lines.filter { it.id < 0 || it.state !in OPEN || !it.mine }, all = true)
     }
 
     /** The partner did not answer for it: once more, under the same number: what it has of it goes no second time. */
@@ -757,11 +777,12 @@ object LinkModel {
                     if (t == null) said = words else add(t, "note", words, LinkLine(0, "", false, "", 0))
                 }
                 "tested" -> talk?.let { t -> testedAs(e.text, view.steps)?.let { add(t, "signal", trf("%s to you:", t.name) + "\n" + it, LinkLine(0, "", false, "", 0)) } }
-                "unsent" -> talk?.let { t -> changeOurs(t, e.id) { it.copy(id = -1, state = "failed", why = tr("no answer"), cells = "", first = 0, packets = 0) } }
+                // (what our user does not see, nobody can send again: it goes by itself at the next link)
+                "unsent" -> talk?.let { t -> changeOurs(t, e.id) { if (it.hidden) it.copy(id = -1, state = "waiting") else it.copy(id = -1, state = "failed", why = tr("no answer"), cells = "", first = 0, packets = 0) } }
                 "cancelled" -> talk?.let { t -> theirs(t, e.id).let { i -> if (i >= 0) Talks.remove(t, t.lines[i]) } }
                 "delivered" -> talk?.let { t ->
                     // (that our message was changed or taken away: said, and needed no more)
-                    t.lines.firstOrNull { it.hidden && it.id == e.id }?.let { return@post Talks.remove(t, it) }
+                    t.lines.firstOrNull { it.hidden && it.id == e.id }?.let { doneThere(t, it); return@post Talks.remove(t, it) }
                     var spare = ""
                     changeOurs(t, e.id) {
                         if (it.source != it.file) spare = it.source
@@ -1077,6 +1098,8 @@ object LinkModel {
     // ---- the lines (UI thread)
 
     private val OPEN = setOf("waiting", "sending")
+    /** A chat's picture in memory, its longer side: ~1.9 MB, a talk's last few (480 was coarse on the phone's screen; run 75) */
+    const val PHOTO_PX = 800
     private val last = java.util.concurrent.atomic.AtomicLong()
 
     /** A new line, numbered by the time; [like] says the rest of it. Never twice the same number, whatever thread asks: of
@@ -1111,9 +1134,9 @@ object LinkModel {
         if (i >= 0) Talks.set(t, i, f(t.lines[i]))
     }
 
-    /** At most 480 px: a line's picture. */
+    /** At most [PHOTO_PX]: a line's picture. */
     private fun thumbnail(p: org.phonon.app.Pixels): ImageBitmap {
-        val k = 480.0 / maxOf(p.width, p.height)
+        val k = PHOTO_PX.toDouble() / maxOf(p.width, p.height)
         return PlatformImages.imageBitmap(if (k >= 1) p else Pictures.scale(p, maxOf(1, (p.width * k).toInt()), maxOf(1, (p.height * k).toInt())))
     }
 }

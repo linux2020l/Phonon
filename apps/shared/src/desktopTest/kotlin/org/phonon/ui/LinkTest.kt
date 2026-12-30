@@ -435,6 +435,9 @@ class LinkTest : RxRig() {
         talk(p, "gone here") { mine().none { it.n == one.n } }
         // ours and the partner's together, here and there; one of ours only here
         user { LinkModel.delete(setOf(two.n, other.n), true); LinkModel.delete(setOf(three.n), false) }
+        // (there first: till the partner has answered they stay, and say that they go)
+        assertEquals(setOf(two.n, other.n), lines().filter { !it.hidden && !it.note }.map { it.n }.toSet())
+        assertTrue(lines().filter { !it.hidden && !it.note }.all { LinkModel.leaving(it) && !LinkModel.canChange(it) })
         talk(p, "told") { lines().none { it.mine } }
         assertEquals(setOf(LinkWords("delete", two.air, true, ""), LinkWords("delete", other.id, false, "")), p.texts.map(CoreLink::unmark).filter { it.mark == "delete" }.toSet())
         Talks.written()
@@ -444,6 +447,7 @@ class LinkTest : RxRig() {
         p.rx.linkText("Знову")
         talk(p, "one more") { theirs().size == 1 }
         user { LinkModel.clear(LinkModel.open!!, true) }
+        assertTrue(LinkModel.leaving(theirs().single()))
         talk(p, "cleared there") { p.texts.any { CoreLink.unmark(it).mark == "clear" } && lines().isEmpty() }
         p.rx.linkText("І знову")
         talk(p, "one more") { theirs().size == 1 }
