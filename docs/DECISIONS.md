@@ -2753,6 +2753,21 @@ brings lost packets late, and a second receipt with nothing heard in between is 
 **Checked**: `stress 60000`: answered twice 313 -> 0, both at once 91,546 -> 77,848, delivered 99,403 -> 99,621, links lost 18,530 -> 18,586; `late`, `texts`, `room`: the same or a little less; `link_audio session`, 4 channels of 8:
 the same to the second; run 75's recording through the new ear: one receipt, "whole"; `one_reply_for_one_transmission`, `an_answer_to_an_earlier_question_gives_no_turn`. Tool: `python/tools/link_logs.py`.
 
+### J27. The call: "it rings", then silence (2026-12-30, the author)
+
+**Why**: the caller knew nothing until somebody tapped: up to 8 calls, each with 9 s of silence after it for the tap, one to two minutes of sound in a room; a tap just as the next call began waited for its end. Whether the partner's
+device had heard the call at all, nobody saw.
+**Decision** (LINK-2.0): (1) the device called says "it rings" by itself (frame 7, with its name), and the caller is silent from then on: the answer may come at any moment, in 120 s. (2) Not heard: 2 calls more by itself, each in
+the next kind of frame, then silence and the button "Call again" (the author's idea). (3) By radio one call for one tap, and never a word without a hand. (4) A setting, on by default (the author's condition): "Say that it rings".
+The last call says that it is the last, so with the setting off an answer still goes at once after it; the caller reads "No answer yet", not "not heard". (5) To "anybody" the word goes up to 3 s later, by chance.
+(6) An unconfirmed answer is said 5 times, not 3: no call of the caller's brings another chance now (with 3: 3 % fewer messages delivered).
+`kind` and "last" share a base-5 digit of the call's byte: no byte more on air.
+**The number**: LINK_VERSION grows with published releases only (the author): 2 is the next release's, and holds what the builds since v0.7.0 had counted as 2-5.
+**Cost**: with the setting off, or by radio, a call nobody heard is not repeated without a tap; two who call each other at the same time meet a little more often; a call given up is told up to 2 s later (it lets "it rings" end).
+**Rejected**: the word also by radio (a transmitter keyed with nobody at it); the wait for the tap kept beside it.
+**Checked**: `link_sim stress 3000`, the app's pause, before -> after: delivered 4876 -> 4951, linked 2477 -> 2550, 90 % linked through the air in 102 -> 73 s, both at once before the link 1633 -> 1849 (mostly two who call each
+other); 0 faults. `a_call_that_rings_is_said_once`, `an_answer_waits_for_the_next_call`, with sound `a_call_given_up`, `a_call_cut_in_the_middle` (phonon-api), the vectors `link_frame_call`, `_answer`, `_rings`. Simulated only: not live yet.
+
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
 **Decision** (LINK-5.0): narrow-1024qam after 256QAM by radio, air-1024qam (step 10) by air, told only after a burst of 256QAM came. Their thresholds: narrow-1024qam measured, 22.5 dB; air-1024qam's 28.0 dB is

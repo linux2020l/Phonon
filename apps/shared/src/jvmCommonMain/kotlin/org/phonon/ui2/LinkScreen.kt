@@ -182,6 +182,7 @@ private fun ColumnScope.OpenTalk(t: Talk, wide: Boolean) {
     // (a talk of its own: the scroll, the typed words)
     key(t) {
         if (t.chosen.isEmpty()) TalkHead(t, wide) else ChosenBar(t)
+        if (!wide && LinkModel.view.again && Talks.same(LinkModel.view.partner, t.name)) CallAgain()
         ClearQuestion()
         if (!wide) SignalLine()
         if (LinkModel.error.isNotEmpty() && !wide) Notice(LinkModel.error, bad = true)
@@ -194,6 +195,13 @@ private fun ColumnScope.OpenTalk(t: Talk, wide: Boolean) {
 private fun Back(onClick: () -> Unit) = Icon2(Ico.Chev, Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = tr("Back") }
     .clickable(onClick = onClick).padding(10.dp).rotate(180f))
 
+/** Our call is said and we are silent: once more, or no more. */
+@Composable
+private fun CallAgain() = Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Btn2(tr("Call again"), { LinkModel.callAgain() }, Modifier.weight(1f), BtnKind.Primary)
+    Btn2(tr("Stop calling"), { LinkModel.end() }, Modifier.weight(1f), BtnKind.Stop)
+}
+
 /** With whom, what goes on, the call: no name to type. */
 @Composable
 private fun TalkHead(t: Talk, wide: Boolean) {
@@ -204,12 +212,13 @@ private fun TalkHead(t: Talk, wide: Boolean) {
         if (!wide) Back { LinkModel.open(null) }
         Column(Modifier.weight(1f)) {
             Text(t.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (with && v.state == "linked") liveWords() else if (with && v.state == "calling") tr("calling") else if (with && v.state == "answering") tr("Connecting…") else if (with) tr("Saying goodbye…")
+            Text(if (with && v.state == "linked") liveWords() else if (with && v.state == "calling") tr(if (v.rung) "ringing there" else if (v.again) "no answer yet" else "calling") else if (with && v.state == "answering") tr("Connecting…") else if (with) tr("Saying goodbye…")
                 else wayWords(t.way),
                 style = monoStyle(12, color = if (!with) tok().muted else if (v.sending) tok().air else tok().ok), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
-            with && v.state == "ending" || with && wide -> {}
+            // (silent after a call: both buttons are under the name)
+            with && (v.state == "ending" || wide || v.again) -> {}
             with -> Btn2(when (v.state) { "calling" -> tr("Stop calling"); "answering" -> tr("Cancel"); else -> tr("End the link") }, { LinkModel.end() }, small = true)
             v.state == "idle" -> Btn2(tr("Call"), { LinkModel.call(t.name, t.way ?: LinkModel.AIR) }, kind = BtnKind.Primary, small = true,
                 enabled = SettingsStore.current.linkName.isNotBlank() && !RxModel.stopping)
@@ -397,12 +406,14 @@ private fun NowCard() {
     Card2 {
         when (v.state) {
             "calling" -> {
-                Text(if (v.partner.isEmpty()) tr("Calling anybody…") else trf("Calling %s…", v.partner), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Btn2(tr("Stop calling"), { LinkModel.end() }, Modifier.fillMaxWidth(), BtnKind.Stop)
+                Text(if (v.rung) trf("Ringing at %s…", v.partner.ifEmpty { LinkModel.rang.ifEmpty { "?" } }) else if (v.again) tr("No answer yet")
+                    else if (v.partner.isEmpty()) tr("Calling anybody…") else trf("Calling %s…", v.partner), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                if (v.again) CallAgain() else Btn2(tr("Stop calling"), { LinkModel.end() }, Modifier.fillMaxWidth(), BtnKind.Stop)
             }
             // (our answer is not a link yet: the caller may have given up, run 64)
             "answering" -> {
                 Text(trf("Connecting to %s…", v.partner.ifEmpty { "?" }), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                if (v.answerWaits) Sub(tr("The answer goes after the next call: now it would sound over it."))
                 Btn2(tr("Cancel"), { LinkModel.end() }, Modifier.fillMaxWidth(), BtnKind.Stop)
             }
             "linked" -> Row(Modifier.clickable { LinkModel.talk?.let { LinkModel.open(it) } }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -474,6 +485,10 @@ private fun Setup() {
                 if (radio) minOf(s.linkCloses, LinkModel.CLOSES.size - 2) else s.linkCloses, { v -> set { it.copy(linkCloses = v) } })
         }
         Sub(tr("The shorter time of the two stations holds."))
+        // (by radio nothing goes out without the user's hand)
+        if (s.linkWay != LinkModel.RADIO) Switch2(tr("Say that it rings"), tr("a call here is answered by a short sound at once: the caller knows that you are being called"), s.linkRings) { v ->
+            set { it.copy(linkRings = v) }
+        }
         if (s.linkWay == LinkModel.RADIO) {
             Labelled(tr("How the radio is switched to transmit")) {
                 Seg2(listOf(true to tr("PTT by hand"), false to "VOX"), s.linkHand, { v -> set { it.copy(linkHand = v) } })

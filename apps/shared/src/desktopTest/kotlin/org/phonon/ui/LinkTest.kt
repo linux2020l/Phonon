@@ -722,7 +722,8 @@ class LinkTest : RxRig() {
         talk(p, "the call") { p.view.state == "ringing" }
         user { LinkModel.end() }
         val s = talk(p, "the card goes out", 8.0) { p.view.state == "idle" }
-        assertTrue(s < 5.0, "$s s")
+        // (the goodbye lets "it rings" end first)
+        assertTrue(s < 7.0, "$s s")
         assertEquals("missed", p.news.last())
         assertTrue(LinkModel.view.state == "idle" && "ending" !in log().joinToString("\n"), log().joinToString("\n"))
         // amid the sound of a call: that is cut

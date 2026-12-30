@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.click
@@ -410,7 +411,11 @@ class LinkScreenTest : RxRig() {
         shot("3_ringing", screen = Screen.Receive) { onNodeWithText(tr("Answer")).assertIsEnabled() }
         LinkModel.view = LinkView("calling", "Ivan", LinkModel.RADIO, "fsk16", sending = true, ptt = true)
         shot("4_calling") { onNodeWithText(tr("Stop calling")).assertIsEnabled() }
-        LinkModel.view = LinkView("answering", "Ivan", LinkModel.AIR)
+        LinkModel.view = LinkView("calling", "Ivan", LinkModel.AIR, rung = true, again = true)
+        shot("4_rings_there") { onNodeWithText(trf("Ringing at %s…", "Ivan")).assertExists(); onNodeWithText(tr("Call again")).assertIsEnabled(); onNodeWithText(tr("Stop calling")).assertIsEnabled() }
+        LinkModel.view = LinkView("calling", "Ivan", LinkModel.AIR, again = true)
+        shot("4_no_answer_yet") { onNodeWithText(tr("No answer yet")).assertExists(); onNodeWithText(tr("Call again")).assertIsEnabled() }
+        LinkModel.view = LinkView("answering", "Ivan", LinkModel.AIR, answerWaits = true)
         shot("4_answering") { onNodeWithText(trf("Connecting to %s…", "Ivan")).assertExists(); onNodeWithText(tr("Cancel")).assertIsEnabled() }
         talk()
         Talks.with("Olena").lines += LinkLine(31, "picture", false, "Дача", at(9, 41) - 3 * 86_400_000L, picture = lines.first { it.picture != null }.picture, size = listOf(640, 480))
@@ -426,6 +431,20 @@ class LinkScreenTest : RxRig() {
         }
         LinkModel.open(Talks.with("Ivan"))
         shot("16_talk_without_link") { onNodeWithText(tr("Call")).assertIsEnabled(); onNodeWithText(tr("Message")).assertExists() }
+        // our call is silent: both buttons under the name; and the setting that says it at the other side (not by radio)
+        LinkModel.view = LinkView("calling", "Ivan", LinkModel.AIR, rung = true, again = true)
+        shot("4_rings_in_a_talk") { onNodeWithText(tr("ringing there")).assertExists(); onNodeWithText(tr("Call again")).assertIsEnabled(); onNodeWithText(tr("Stop calling")).assertIsEnabled() }
+        LinkModel.view = LinkView()
+        LinkModel.open(null)
+        SettingsStore.update { it.copy(linkWay = LinkModel.AIR) }
+        shot("4_settings") {
+            onNodeWithText(tr("Link settings")).performClick()
+            onNodeWithText(tr("Say that it rings")).performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(false, SettingsStore.current.linkRings)
+        }
+        SettingsStore.update { it.copy(linkWay = LinkModel.RADIO, linkRings = true) }
+        LinkModel.open(Talks.with("Ivan"))
         LinkModel.view = linked(true)
         shot("5_linked_ptt") { onNodeWithText(tr("PRESS THE PTT")).assertExists() }
         LinkModel.view = linked(false)

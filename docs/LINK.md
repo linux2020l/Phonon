@@ -21,7 +21,7 @@ By ultrasound, a picture of 40 kB, nothing lost (seconds of `link_audio session 
 | time | who | what | in |
 |---|---|---|---|
 | 0 | A | **call**: "A calls B, by ultrasound, session 22581" | frame, 2 s |
-| 3 | B | shows the card "A is calling"; the user taps Answer | |
+| 3 | B | shows the card "A is calling"; its device says at once **"it rings"** (a frame, 2 s; not by radio), and A calls no more; the user taps Answer | |
 | 7 | B | **answer**: "B is here; send at step 5" (how well B hears A) | frame, 2 s |
 | 11 | A | **burst** 1: 52 packets at step 5. Short: that step has not been tried yet | ultra-room-64qam, 13 s |
 | 26 | B | **receipt**: "282 packets missing, go on at step 5" | frame |
@@ -35,13 +35,12 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-5.1** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.0** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
-  are told so. One more with every change of those sections that a station of the
-  version before would not understand. The count began with v0.7.0, the first release that has the link; the experimental builds before it had 1-7. 2: the contents' packets are of version 5 (P 9: repair packets with byte
-  coefficients), which 0.7.0 does not read, so it is told so instead of a link in which no picture ever comes. 3: room-qpsk-x7 has symbols half as long (P 20); the version before is still
-  heard in the short room block, and told. 4: a receipt says how the channel moves (4), and the air's ladder has two
-  steps for a phone that moves (5). 5: the call and the answer say when a silent link closes (3), four new marks (4), a step of 1024QAM by radio and air (5).
+  are told so. It grows with a **published release** whose sections 3-8 a station of the release before would not understand, not with every build (the author, 2026-12-30). 1: v0.7.0, the first
+  release that has the link. 2, the next one: contents in packets of version 5 (P 9); room-qpsk-x7 with symbols half as long (P 20), the short room block of SF 4; a receipt says how the channel moves (3),
+  steps for a phone that moves and of 1024QAM (5); how long a silent link stays (3); marks of messages (4); "it rings", and a call that says that it is the last one (3, 8).
+  The builds between the two counted 2-5 for these (VERSIONS): two of them must be of the same day.
 - **LINK_REVISION**, not on air: how our station behaves (9-11). One more when that changes, 0 again with a new LINK_VERSION. Any two
   revisions of one version understand each other.
 
@@ -60,15 +59,17 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
 
 | type | bits 2-0 | bytes 3 .. 21 |
 |---|---|---|
-| 0 call | LINK_VERSION | `kind + 4 closes + 20 pause` (1), the caller's name (9), whom it calls (9; empty: anybody) |
+| 0 call | LINK_VERSION | `kind, last + 5 closes + 25 pause` (1), the caller's name (9), whom it calls (9; empty: anybody) |
 | 1 answer | bit 2 want | `pause << 4 \| step` (1), the answerer's name (9), LINK_VERSION (1, at offset 13), closes (1, at offset 14) |
 | 2 ask | 0 | object (2), silent (1): seconds since the asker last heard the partner, at most 255 |
 | 3 receipt | bit 2 want, bit 1 last, bit 0 more | object (2), missing (2), symbol (1), `moves << 4 \| step` (1), map (13) |
 | 4 goodbye | 0 | - |
 | 5 text, 6 the last piece of a text | bit 2 more, bits 1-0 part | n (1), letters (18) |
+| 7 it rings | 0 | the name of whoever is called (9) |
 
 - **Names** and text letters: KOI8-U (P 19.5), padded with 0; a name at most 9 letters, one KOI8-U has not is "?".
-- **kind**: the ladder of the session (5). **step**: the ladder's step the partner may send at.
+- **kind, last** (call): 0 radio, 1 air, 2 ultrasound, the ladder of the session (5); 3 air, 4 ultrasound, and the caller says no other call by itself (8). By radio a call is always the last.
+- **step**: the ladder's step the partner may send at.
 - **moves** (receipt, 2 bits; the two over them are 0, a receiver does not heed them): how the channel moves by what the receiver heard last: 0 not known, 1 it is still, 2 it moves, 3 it moves fast. For the partner's log
   and screen; the step that fits is named already.
 - **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
@@ -165,27 +166,34 @@ step's default depth, or one block of a smaller depth of `DEPTHS` with at least 
 1. Nobody transmits unless its user acted (call, answer, send, end), or in reply to the partner. Except, not by radio, the check of a silent link (9).
 2. An exchange is one object and its receipts. Who starts it holds the only timer: it asks when no receipt came; the other side only replies.
 3. A reply begins `pause` seconds after the partner's end, by the longer pause of the two.
-4. **The pause after a call** is at least 9 s (the partner's user taps) + twice the time a receiver takes to tell of a frame (0.7 s, by ultrasound 1.85) + an
-   ordinary frame in the kind the call went in (1.4 s; the short room blocks 2.5 and 5.5) + the caller's `pause`. An answer tapped within 9 s + that `pause` begins at
-   once, in the call's kind of frame; a later one after the next call.
+4. **After a call** the device called may say "it rings" by itself, `pause` seconds after the call's end, in the call's kind of frame, if its user lets it; never by radio; to a call to "anybody" up to 3 s later, by
+   chance (several may have heard it). The caller is silent for that long at least: its `pause` + an ordinary frame in that kind (1.4 s; the short room blocks 2.5 and 5.5) + twice the time a receiver takes to tell of a
+   frame (0.7 s, by ultrasound 1.85) + those 3 s for "anybody". A device whose own pause is the longer one does not say it.
+   Having heard "it rings", or having said its last call, the caller is silent until its user calls again, and an answer may begin at any moment. Else a tap later than the call's `pause` waits for the next call.
 5. The caller confirms an answer by its data or by an answer of its own. Until then the called one does not count the link as made.
 6. After a goodbye nobody sends data. A goodbye may be answered by a goodbye (9); that one is not answered.
-7. A goodbye in the session of a call that is not a link yet ends the call, whoever says it. A call of the session of the last goodbye heard is not heeded: a long one that was cut can be told after the goodbye. (LINK-1.0 does not heed it while its card is shown; that goes out by itself.)
+7. A goodbye in the session of a call that is not a link yet ends the call, whoever says it. A call of the session of the last goodbye heard is not heeded: a long one that was cut can be told after the goodbye.
 
 ## 9. States and times
 
 ```
             our user calls               the answer is heard
    Idle ---------------------> Calling -----------------------> Linked <------------+
-    |                             | 8 calls: "does not answer"    |                 |
+    |                             | silent for 135 s:             |                 |
+    |                             | "does not answer"             |                 |
     |  a call is heard            v                               | an object       | whole at the partner's
     +---------> Ringing         Idle                              v                 |
                    |  our user answers: Linked (*)             Sending -------------+
-                   |  40 s without a call: Idle                   | 6 asks, or 6 receipts with nothing new: unsent, lost
+                   |  120 s without a call: Idle                  | 6 asks, or 6 receipts with nothing new: unsent, lost
                    v                                              v
 ```
 
-(*) No link yet: the user sees "Connecting" until the caller is heard, and "does not answer" when 3 answers were not confirmed.
+(*) No link yet: the user sees "Connecting" until the caller is heard, and "does not answer" when 5 answers were not confirmed.
+
+**The call** (DECISIONS J27). Through the air and by ultrasound the station calls up to 3 times by itself, each in the next kind of frame, and stops as soon as the partner's device says that it rings. Then it is silent, and
+its user sees "Ringing at NAME" or "No answer yet" with the button **Call again** (`Station::may_call_again`): one tap calls on, in the kind the partner was heard in, or from the first kind when it was not.
+By radio a tap is one call, and nothing is said by a device itself. "No answer yet" does not say that the call was not heard: the partner may have the setting "Say that it rings" off (on by default), and then its card
+rings all the same. An answer tapped before "it rings" has gone takes its place; one that has to wait for the caller's next call says so (`answer_waits`). A call given up lets "it rings" end before the goodbye goes.
 
 **A call given up** (while calling, or after our answer and before the caller has confirmed it): idle at once, the sound on air is cut, and one goodbye goes out (in the kind of the frame that was cut: when that frame would have ended, 1.4 s at most, for whoever has read half of it hears no other before); nobody waits for a reply to it. A
 partner that goes on with that session (its answer, its call, a question) is told again, 3 times at the most. The card there goes out and leaves "Missed call"; whoever had answered it reads
@@ -213,11 +221,12 @@ receipt) or a longer one, an object: the picture waits until that is whole and g
 
 | time or count | value | in `link.rs` |
 |---|---|---|
-| calls before "does not answer" | 8 | `CALL_TRIES` |
-| for the tap after a call | 9 s | `TAP_S` |
-| the pause between calls grows by | 1.5 s a call, up to 6 s | `CALL_LONGER_S`, `CALL_TURN_S` |
-| the card of a call stays | 40 s after the last one heard | `RING_S` |
-| answers that nobody confirmed, then given up | 3 | `ANSWER_TRIES` |
+| calls by itself, unless "it rings" is heard; by radio 1 | 3 | `CALL_TRIES` |
+| "it rings" to a call to anybody comes later by up to | 3 s | `RING_SPREAD_S` |
+| between two calls, besides the wait for "it rings", by chance | up to 3 frames | `CALL_RANDOM` |
+| the card of a call stays | 120 s after the last one heard | `RING_S` |
+| the silent caller waits longer than the card by | 15 s | `CALL_LONGER_S` |
+| answers that nobody confirmed, then given up | 5 | `ANSWER_TRIES` |
 | a burst, at the most | 45 s | `BURST_S` (phonon-api) |
 | a burst that tries a step for the first time | two turns: 13-18 s | `short_s` |
 | asks without a reply before "not sent" and "lost" | 6 | `TRIES` |
@@ -248,9 +257,10 @@ When both start at once, both hear nothing and both ask: the caller sooner, the 
 
 | what is lost | what happens |
 |---|---|
-| a call | the next one: in the second kind of frame, then the third, then by turns in these two (through the air, by ultrasound) |
+| a call | the next one: in the second kind of frame, then the third (through the air, by ultrasound); after that, and by radio at once, the user calls again |
+| "it rings" | the caller calls on, up to its third; the device called says it again after each |
 | the partner is heard only in a slower kind of frame | our exchanges begin in it too, every third in the kind before it; a receipt in that one after which its data simply go on was heard: that kind from then on (run 62), and so down to the first |
-| an answer | the called one says it again, 3 times; or the next call comes |
+| an answer | the called one says it again, 5 times in all |
 | a piece of a short text | the receipt says which pieces came; the others go again |
 | a part of a burst | the receipt says how many packets are missing; that many and a tenth more go |
 | the first packets of a picture | the next burst begins with them (`first_again`): without its caption and preview nothing shows, and new packets would bring them only with the last one of all |
@@ -313,6 +323,6 @@ another: a walk often ends soon. The thresholds are white noise's, measured (`li
 | `examples/link_audio.rs` | two stations with real sound through a simulated channel |
 | `python/tools/link_logs.py` | two devices' logs of a live link over each other: where both spoke at once |
 
-Vectors: `link_frame_call`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes), `link_texts_object` (the words of three messages in an object),
+Vectors: `link_frame_call`, `link_frame_rings`, `link_frame_answer`, `link_frame_ask`, `link_frame_receipt`, `link_frame_text` (the 24 bytes), `link_texts_object` (the words of three messages in an object),
 `link_frame_room_symbols` (the receipt's short room block, its tones), `header_coded_link` (P 5.1), `mfsk_message_link` (P 19.3), rebuilt from this text by
 `python/tests/test_spec.py`. A change of 3-8: this file, LINK_VERSION, the vectors (`make_vectors`), DECISIONS J and VERSIONS in one commit.

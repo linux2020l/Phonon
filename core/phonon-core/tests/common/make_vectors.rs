@@ -276,7 +276,8 @@ pub fn vectors() -> Value {
     // the two-way link (LINK.md): a frame of each type in session 0x1234, the receipt in both blocks of the air
     let s = 0x1234;
     let mut map = |f: Frame, name: &str| { let r = f.to_bytes(); put(&format!("link_frame_{name}"), bytes(&r)); r };
-    map(Frame::Call { session: s, kind: link::KIND_AIR, pause: 1, closes: 2, from: "Оля".into(), to: "Петро".into() }, "call");
+    map(Frame::Call { session: s, kind: link::KIND_AIR, pause: 1, closes: 2, last: true, from: "Оля".into(), to: "Петро".into() }, "call");
+    map(Frame::Rings { session: s, from: "Петро".into() }, "rings");
     map(Frame::Answer { session: s, step: 5, pause: 0, closes: 1, want: true, from: "Петро".into() }, "answer");
     map(Frame::Ask { session: s, id: 0xBEEF, silent: 12 }, "ask");
     let here = link::packet_map(200, |i| !(120..150).contains(&i));

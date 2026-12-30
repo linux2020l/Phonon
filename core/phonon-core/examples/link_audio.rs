@@ -254,7 +254,7 @@ struct Talk { seconds: Option<f64>, bursts: usize, frames: usize, wrong: bool }
 /// One object of `bytes` from A to B; seconds: from the link to "delivered".
 fn talk(kind: u8, snr: f64, fade_db: f64, bytes: usize, seed: u64, trace: bool, rt60: f64, echo: &[f64]) -> Talk {
     let l = ladders()[kind as usize].clone();
-    let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![[Way::Fsk; 3]; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, margin_db: 2.0 };
+    let cfg = Config { ladders: ladders(), ways: if std::env::args().any(|v| v == "fsk") { vec![[Way::Fsk; 3]; 2] } else { link::ways() }, turn_s: PAUSE_S, lead_s: 0.0, frame_s: frame_sound(&Frame::Bye { session: 1 }).len() as f64 / SR as f64, decode_s: 0.5, burst_s: 45.0, extra: 0.1, rings: true, margin_db: 2.0 };
     let side = |name: &str, s: u64| Side { st: Station::new(name, cfg.clone(), seed * 2 + s), rx: StreamReceiver::new(true, kind == link::KIND_ULTRA, None), ear: Ear::default(), out: None,
                                            objects: BTreeMap::new(), next: BTreeMap::new(), bursts: 0, got: vec![], done: vec![] };
     let mut s = [side("A", 0), side("B", 1)];

@@ -424,9 +424,9 @@
   "sha256": "2a46841620884e56211a8985bd82a9a0dd5d5938c1699c5fee2e932fa706748e"
  },
  "link_frame_answer": {
-  "head": "4c123405f0c5d4d2cf00000000050100",
+  "head": "4c123405f0c5d4d2cf00000000020100",
   "len": 24,
-  "sha256": "bc71a37549d5237a4dd2c967f7a53de28d712df67e5c4990cf69a73b7ba3e1c6"
+  "sha256": "c9588102f35a484bc43a698c59d358e47f0d8c3f7639b1b3039f1e3bcd090e96"
  },
  "link_frame_ask": {
   "head": "501234beef0c00000000000000000000",
@@ -434,14 +434,19 @@
   "sha256": "d5b63bb44e5daa31668bc462ba1d02dddb7e073b07af6c6f1023c6ff225c32ed"
  },
  "link_frame_call": {
-  "head": "4512341defccd1000000000000f0c5d4",
+  "head": "42123426efccd1000000000000f0c5d4",
   "len": 24,
-  "sha256": "dcb027e1301e32e998c1c33388b6271201ad88fcc33a00452adb86185e062ce2"
+  "sha256": "1fea83845a510643e581d1703fc28ea1a24bed714228757e7c4de9f3a4a096d9"
  },
  "link_frame_receipt": {
   "head": "5d1234beef00257825ffffffffffffff",
   "len": 24,
   "sha256": "ade5a92c1e18632488c4ddb1d1b91d6238ce7fa9488332a42fb32d439f92dc63"
+ },
+ "link_frame_rings": {
+  "head": "781234f0c5d4d2cf0000000000000000",
+  "len": 24,
+  "sha256": "3131f8c648078bfa2a1a434b4f290e120af95d035a02c4e05047b45d60e8b1e9"
  },
  "link_frame_room16_symbols": {
   "head": "00050003000e000a000c00010008000f",

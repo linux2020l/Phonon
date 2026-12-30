@@ -68,7 +68,7 @@ fn way_s(way: Way) -> f64 {
 }
 
 fn config(ladder: Vec<Step>, turn_s: f64, burst_s: f64) -> Config {
-    Config { ladders: vec![ladder], ways: vec![[Way::Fsk; 3]], turn_s, lead_s: 0.0, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, margin_db: 2.0 }
+    Config { ladders: vec![ladder], ways: vec![[Way::Fsk; 3]], turn_s, lead_s: 0.0, frame_s: frame_s(), decode_s: FRAME_TOLD_S, burst_s, extra: 0.1, rings: true, margin_db: 2.0 }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -222,6 +222,10 @@ struct Outcome {
     fault: Option<String>,
 }
 
+/// A user whose call is silent and not answered taps "call again" after 15-35 s (people are not clocks: two who tapped after the same time met
+/// for ever), so many times.
+const AGAIN_TAPS: usize = 7;
+
 struct World {
     st: [Station; 2],
     cfg: Config,
@@ -243,6 +247,8 @@ struct World {
     whole: std::collections::BTreeSet<u16>,
     /// what the end of a transmission (its number in `air`) will bring: object, packet size, packets, step
     rescued: BTreeMap<usize, (u16, usize, Vec<usize>, usize)>,
+    /// how often each user has tapped "call again"
+    again: [usize; 2],
     session: u16,
     out: Outcome,
     trace: bool,
@@ -359,8 +365,8 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
     let late = link::late_s(link_kind);
     let mut r = Rng::new(seed);
     let fade = Fade::new(&path, &mut r);
-    let mut w = World { st: [Station::new("A", cfg.clone(), seed * 2 + 1), Station::new("B", Config { turn_s: path.turn_b, ..cfg.clone() }, seed * 2 + 2)], cfg: cfg.clone(), path, fade, r,
-                        air: vec![], off: [f64::INFINITY; 2], stalls: [Stalls::new(seed ^ 0x1A6 << 32, path.stall_s), Stalls::new(seed ^ 0x1A7 << 32, path.stall_s)], bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), rescued: BTreeMap::new(), session: 0, out: Outcome::default(), trace, seed };
+    let mut w = World { st: [Station::new("A", cfg.clone(), seed * 2 + 1), Station::new("B", Config { turn_s: path.turn_b, rings: cfg.rings && seed % 5 != 0, ..cfg.clone() }, seed * 2 + 2)], cfg: cfg.clone(), path, fade, r,
+                        air: vec![], off: [f64::INFINITY; 2], again: [0; 2], stalls: [Stalls::new(seed ^ 0x1A6 << 32, path.stall_s), Stalls::new(seed ^ 0x1A7 << 32, path.stall_s)], bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), rescued: BTreeMap::new(), session: 0, out: Outcome::default(), trace, seed };
     // events that are not a station's own: 0 tap, 1 transmission ends, 2 its receiver has told, 3 its header is heard, 4 the card's answer,
     // 5 the end of a transmission brings what was told as lost
     let mut events: Vec<(f64, u8, usize)> = taps.iter().enumerate().map(|(i, t)| (w.stalls[t.1].free(t.0), 0, i)).collect();
@@ -400,7 +406,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                     let partner = w.st[1 - who].name.clone();
                     if trace { println!("{now:8.1} {} user: {tap:?}", w.st[who].name); }
                     match tap {
-                        Tap::Call => w.st[who].call(heard, &partner, link_kind),
+                        Tap::Call => { w.again[who] = 0; w.st[who].call(heard, &partner, link_kind) }
                         Tap::Send(b) => {
                             // (the link has closed by itself: the object waits for the next call, no fault)
                             w.out.after_end |= w.out.linked_at > 0.0 && w.st[who].state == State::Idle;
@@ -412,7 +418,21 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                         Tap::Off => w.off[who] = now,
                     }
                 }
-                1 => { let a = w.air[i].from; if now < w.off[a] { w.st[a].sent(w.air[i].end); } }
+                1 => {
+                    let a = w.air[i].from;
+                    if now < w.off[a] {
+                        w.st[a].sent(w.air[i].end);
+                        // (the caller is silent now: its user taps "call again" after a while)
+                        if w.st[a].may_call_again() { events.push((now + 15.0 + 20.0 * Rng::new(seed ^ (i as u64) << 24 ^ 0xA6A).uniform(), 6, a)); }
+                    }
+                }
+                6 => {
+                    if now >= w.off[i] || w.again[i] >= AGAIN_TAPS || !w.st[i].may_call_again() { continue; }
+                    w.again[i] += 1;
+                    let t = w.stalls[i].heard(now);
+                    if trace { println!("{now:8.1} {} user: again", w.st[i].name); }
+                    w.st[i].call_again(t);
+                }
                 2 => {
                     let a = w.air[i].clone();
                     let to = 1 - a.from;
@@ -572,7 +592,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
                 // (one of an earlier link can only look so)
                 Tell::Again(n) => w.out.twice += received.contains(&(who, w.session, *n)) as usize,
                 Tell::Lacks { missing, of, .. } => if missing > of { w.out.fault = Some(format!("{missing} of {of} missing")); },
-                Tell::Ended | Tell::Missed(..) | Tell::Goodbye | Tell::Parted | Tell::Beacon | Tell::OtherVersion(_) => {}
+                Tell::Rings(_) | Tell::Ended | Tell::Missed(..) | Tell::Goodbye | Tell::Parted | Tell::Beacon | Tell::OtherVersion(_) => {}
             }
         }
     }
@@ -583,7 +603,7 @@ fn session(cfg: &Config, path: Path, taps: &[(f64, usize, Tap)], answer_s: Optio
         // (a data burst, its asks, an answer; and what its user asks for after that: every call has its tries)
         let calls = taps.iter().filter(|t| t.1 == i && t.0 > w.off[1 - i] && t.2 != Tap::End).count();
         let asks = (TRIES + link::CHECK_TRIES) as usize + (cfg.burst_s / cfg.reply_s(cfg.turn_s.max(path.turn_b))) as usize;
-        if after > asks + 3 + calls * CALL_TRIES as usize { w.out.fault = Some(format!("{i} sent {after} times to a partner that is off")); }
+        if after > asks + 3 + (calls + 1) * CALL_TRIES as usize * (1 + AGAIN_TAPS) { w.out.fault = Some(format!("{i} sent {after} times to a partner that is off")); }
     }
     w.out
 }
@@ -625,7 +645,7 @@ fn random_session(seed: u64, trace: bool) -> Outcome {
     let (cfg, path) = if seed % 2 == 0 { (cfg, path) } else {
         let echo = u(0.0, 0.5);
         // (and half of those by ultrasound: its steps, all told later)
-        let (ways, ladders) = if seed % 4 == 3 { (link::ways(), link::ladders()) } else { (vec![link::ways()[1]], vec![link::ladders()[1].clone()]) };
+        let (ways, ladders) = if seed % 4 == 3 { (link::ways(), link::ladders()) } else { (link::ways()[..2].to_vec(), link::ladders()[..2].to_vec()) };
         (Config { ways, ladders, ..cfg }, Path { echo, motion: u(0.0, 1.0 - echo).max(0.0) * 0.5, spell_s: u(5.0, 120.0), alike: u(0.0, 1.0), hand: seed % 8 < 4, ..path })
     };
     let mut taps = vec![(0.0, 0, Tap::Call)];
@@ -832,7 +852,7 @@ fn one_way(s: &Step, path: Path, bytes: usize, repair: f64, n: usize) -> (f64, f
     let ok = on_all_cores(n, |i| {
         let mut r = Rng::new(90_000 + i as u64);
         let mut w = World { st: [Station::new("A", config(vec![s.clone()], 1.0, 30.0), 1), Station::new("B", config(vec![s.clone()], 1.0, 30.0), 2)],
-                            cfg: config(vec![s.clone()], 1.0, 30.0), path, fade: Fade::new(&path, &mut r), r, air: vec![], off: [f64::INFINITY; 2], stalls: Default::default(),
+                            cfg: config(vec![s.clone()], 1.0, 30.0), path, fade: Fade::new(&path, &mut r), r, air: vec![], off: [f64::INFINITY; 2], again: [0; 2], stalls: Default::default(),
                             bytes: BTreeMap::new(), have: BTreeMap::new(), front: BTreeMap::new(), next: BTreeMap::new(), whole: Default::default(), rescued: BTreeMap::new(), session: 0, out: Outcome::default(), trace: false, seed: i as u64 };
         let (mut head, mut d) = (false, Decoder::new(k, 1, i as u16).expect("k"));
         for b in 0..blocks {

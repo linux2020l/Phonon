@@ -58,6 +58,8 @@ pub struct LinkSettings {
     pub fm_comp: bool,
     /// when a silent link closes: by link::CLOSES_S
     pub closes: u8,
+    /// a call here is answered with "it rings" by the device itself (never by radio)
+    pub rings: bool,
 }
 
 /// An object on its way, ours or the partner's.
@@ -109,6 +111,12 @@ pub struct LinkView {
     pub steps: Vec<String>,
     /// "ringing": whole seconds until the call is over here; else 0
     pub left_s: u32,
+    /// "calling": the partner's device has said that it rings
+    pub rung: bool,
+    /// "calling" and silent: our user may call again
+    pub again: bool,
+    /// "answering": our answer goes after the caller's next call, not over it
+    pub answer_waits: bool,
     /// "linked" and silent: whole seconds until the link ends if the partner is not heard (link::Station::closes_at); else 0
     pub closes_s: u32,
 }
@@ -116,7 +124,7 @@ pub struct LinkView {
 /// What a station's user is told once.
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct LinkNews {
-    /// "ringing", "linked", "no_answer", "missed" (a call here ended without a link; `id` 1: our user had answered), "other_version", "delivered", "received", "cancelled" (`id` of the partner's will not come), "unsent" (`id` of ours: the partner did not answer for it, [`Receiver::link_again`]; then "lost"), "lost", "ended" (nothing was said for long),
+    /// "ringing", "rings" (our call, at the partner's), "linked", "no_answer", "missed" (a call here ended without a link; `id` 1: our user had answered), "other_version", "delivered", "received", "cancelled" (`id` of the partner's will not come), "unsent" (`id` of ours: the partner did not answer for it, [`Receiver::link_again`]; then "lost"), "lost", "ended" (nothing was said for long),
     /// "goodbye" (the partner's user has ended it), "parted" (ours has, and the partner's goodbye was heard after ours),
     /// "beacon" (the partner is there: a silent link was checked)
     pub what: &'static str,
@@ -258,7 +266,7 @@ impl LinkApp {
         if link::name_on_air(&settings.name).is_empty() { return Err(invalid("a name is needed: the partner sees who calls")); }
         let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() }, false, 0)?;
         Ok(Config { ladders: link::ladders(), ways: link::ways(), turn_s: settings.pause_s.max(settings.lead_in_s), lead_s: settings.lead_in_s, frame_s: bye.total_samples() as f64 / FS, decode_s: DECODE_S,
-                           burst_s: BURST_S, extra: 0.1, margin_db: 2.0 })
+                           burst_s: BURST_S, extra: 0.1, rings: settings.rings, margin_db: 2.0 })
     }
 
     pub(crate) fn new(settings: LinkSettings, seed: u64) -> Result<LinkApp> {
@@ -475,6 +483,7 @@ impl LinkApp {
     fn news(&mut self, now: f64, t: Tell) -> Vec<RxEvent> {
         let (what, name, id) = match t {
             Tell::Ringing(n) => ("ringing", n, 0),
+            Tell::Rings(n) => ("rings", n, 0),
             // (1: the call was ours)
             Tell::Linked(n) => ("linked", n, self.st.caller() as u16),
             Tell::NoAnswer => ("no_answer", self.st.partner().to_string(), 0),
@@ -619,6 +628,7 @@ impl LinkApp {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
                        LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0, with: id }
                    }),
+                   rung: self.st.rings_there(), again: self.st.may_call_again(), answer_waits: self.st.answer_waits(),
                    left_s: self.st.rings_until().map_or(0, |t| (t - now).max(0.0).ceil() as u32),
                    closes_s: self.st.closes_at().filter(|t| t.is_finite()).map_or(0, |t| (t - now).max(0.0).ceil() as u32) }
     }
@@ -753,6 +763,15 @@ impl Receiver {
         }).map(|v| v.1)
     }
 
+    /// The call once more (LinkView::again).
+    pub fn link_call_again(&self) -> Result<LinkView> {
+        self.link(|l, now| {
+            l.log.push((now, "our user calls again".into()));
+            l.st.call_again(l.start(now));
+            Ok(())
+        }).map(|v| v.1)
+    }
+
     pub fn link_answer(&self) -> Result<LinkView> {
         self.link(|l, now| {
             l.log.push((now, "our user answers".into()));
@@ -880,7 +899,7 @@ mod tests {
     /// `hand`: the PTT by hand; else a VOX with its tone.
     fn app(name: &str, hand: bool) -> App {
         let rx = Home::new().receiver();
-        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false, closes: 1 }).unwrap();
+        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false, closes: 1, rings: true }).unwrap();
         App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, gain: 0.3, log: vec![] }
     }
 
@@ -1017,7 +1036,8 @@ mod tests {
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
         assert_eq!(two[0].rx.link_end().unwrap().state, "idle", "at once");
         let s = talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"missed"));
-        assert!(s < 5.0, "{s} s");
+        // (the goodbye lets "it rings" end first: over that it was lost)
+        assert!(s < 7.0, "{s} s");
         assert_eq!((two[1].rx.link_view().unwrap().state, two[1].news.last().map(|n| (n.name.as_str(), n.id))), ("idle", Some(("Olha", 0))));
         talk(&mut two, &mut r, 3.0, |_| false);
         two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
@@ -1031,12 +1051,13 @@ mod tests {
 
     /// The sound of a call cut at any moment, in each kind of frame. The partner may read the whole call from its beginning: it hears
     /// no other frame of that kind before the call would have ended, and a long one it tells after the goodbye. The card goes out.
+    /// (The second and the third call are said where the device does not say that it rings.)
     #[test]
     fn a_call_cut_in_the_middle() {
         std::thread::scope(|s| for (call, cuts) in [(1, vec![7, 9, 11, 13]), (2, vec![14, 18, 23]), (3, vec![30, 36, 42, 50])] { for cut in cuts { s.spawn(move || {
             let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(100 * call + cut));
             // (the shortest pause: a long one alone puts the goodbye behind a short frame)
-            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1 }).unwrap(); }
+            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: call == 1 }).unwrap(); }
             two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
             let sends = |a: &App| a.log.iter().filter(|l| l.contains("say call")).count();
             talk(&mut two, &mut r, 60.0, |a| sends(&a[0]) == call as usize && a[0].playing);
@@ -1046,11 +1067,12 @@ mod tests {
             two[0].rx.link_end().unwrap();
             two[0].playing = false;
             two[0].rx.link_sent(0.0).unwrap();
-            let s = talk(&mut two, &mut r, 12.0, |a| a[1].rx.link_view().unwrap().state == "idle" && a[0].log.iter().any(|l| l.contains("say goodbye")) && !a[0].playing);
+            let s = talk(&mut two, &mut r, 20.0, |a| a[1].rx.link_view().unwrap().state == "idle" && a[0].log.iter().any(|l| l.contains("say goodbye")) && !a[0].playing);
             // (and what is told late does not bring it back)
             talk(&mut two, &mut r, 3.0, |_| false);
             assert_eq!(two[1].rx.link_view().unwrap().state, "idle", "call {call} cut at {cut} tenths: {:?}", two[1].log);
-            assert!(s < 5.0, "call {call} cut at {cut} tenths: {s} s");
+            // (the rest of the call, "it rings" in the same kind of frame, whether said or not, then the goodbye)
+            assert!(s < [8.0, 10.0, 16.0][call as usize - 1], "call {call} cut at {cut} tenths: {s} s");
             assert!(told(&two[1]).iter().filter(|w| **w == "ringing").count() <= 1, "call {call} cut at {cut} tenths: {:?}", two[1].log);
         }); } });
     }
@@ -1278,7 +1300,7 @@ mod tests {
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"goodbye"));
         assert!(told(&two[1]).contains(&"goodbye"));
         // every frame and every modem of the ladder, as it is played
-        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1 };
+        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true };
         for way in link::ways()[link::KIND_ULTRA as usize] {
             let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, true, 0).unwrap().collect().unwrap().0;
             assert!(audible_db(&x) < -30.0, "{}: {:.1} dB", way.modem(true), audible_db(&x));
@@ -1302,14 +1324,14 @@ mod tests {
         let a = app("a", false);
         assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x", "", false).is_err());
         assert!(Home::new().receiver().link_view().is_err(), "not open");
-        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false, closes: 1 }).is_err());
+        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false, closes: 1, rings: true }).is_err());
         a.tx.encode_file(&(0..1_200_000u32).map(|i| (i * 2654435761u32.wrapping_mul(i) >> 13) as u8).collect::<Vec<_>>(), "big.bin", false, "room-qpsk", false).unwrap();
         assert!(a.rx.link_content(&a.tx, "big", "words", false).is_err());
         assert!(a.rx.link_content(&a.tx, "big", "", false).unwrap_err().message().contains("at most"));
         // (one not begun can be dropped)
         let id = a.rx.link_text("no").unwrap().items[0].id;
         // (other settings between two links: what waits stays; not during one)
-        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1 });
+        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true });
         assert_eq!(other(2.0).unwrap().items.len(), 1);
         a.rx.link_call("", 0).unwrap();
         assert!(other(3.0).is_err());

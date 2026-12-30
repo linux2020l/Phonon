@@ -470,7 +470,7 @@ sealed interface RxEvent {
     data class LinkState(val view: LinkView) : OfLink
     /** a line for the link's log; [t]: seconds of sound */
     @Serializable data class LinkLog(val t: Double = 0.0, val line: String = "") : OfLink
-    /** told once: "ringing", "linked", "no_answer", "missed" (a call here ended without a link; [id] 1: our user had answered), "other_version", "delivered", "received", "again" (sent once more, whole here already), "lost", "ended" (nothing said for long), "goodbye" (they ended it); [name]: the partner;
+    /** told once: "ringing", "rings" (our call, at the device of [name]), "linked", "no_answer", "missed" (a call here ended without a link; [id] 1: our user had answered), "other_version", "delivered", "received", "again" (sent once more, whole here already), "lost", "ended" (nothing said for long), "goodbye" (they ended it); [name]: the partner;
      *  [text]: received, a short text's words; [modem]: delivered or received with it */
     @Serializable data class LinkNews(val what: String = "", val name: String = "", val id: Int = 0, val label: String = "", val text: String = "", val modem: String = "") : OfLink
 
@@ -561,6 +561,12 @@ data class LinkView(
     val steps: List<String> = emptyList(),
     /** "ringing": seconds until the call is over here */
     @SerialName("left_s") val leftS: Int = 0,
+    /** "calling": the partner's device has said that it rings */
+    val rung: Boolean = false,
+    /** "calling" and silent: our user may call again */
+    val again: Boolean = false,
+    /** "answering": our answer goes after the caller's next call, not over it */
+    @SerialName("answer_waits") val answerWaits: Boolean = false,
     /** "linked" and silent: seconds until the link ends if the partner is not heard; else 0 */
     @SerialName("closes_s") val closesS: Int = 0,
     /** ours, not delivered yet, the one on its way first */

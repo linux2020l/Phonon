@@ -396,14 +396,16 @@ class CoreReceiver(private val listener: RxListener) {
 
     /** This receiver is a station called [name] (up to 9 letters) from now on; already one: other settings, refused
      *  during a link. [pauseS]: from the partner's end to our first block; [leadInS]: a tone within it, for a VOX;
-     *  [hand]: the PTT is pressed by hand. */
-    fun linkOpen(name: String, pauseS: Double, leadInS: Double, hand: Boolean, fmComp: Boolean, closes: Int = 1): LinkView =
-        link("link_open", name, pauseS, leadInS, hand, fmComp, closes)
+     *  [hand]: the PTT is pressed by hand; [rings]: a call is answered with "it rings" by the device itself (never by radio). */
+    fun linkOpen(name: String, pauseS: Double, leadInS: Double, hand: Boolean, fmComp: Boolean, closes: Int = 1, rings: Boolean = true): LinkView =
+        link("link_open", name, pauseS, leadInS, hand, fmComp, closes, rings)
 
     fun linkClose() { Core.rxCallStr(handle, "link_close", "[]") }
 
     /** Call [to] ("": anybody) with the ladder [kind] (LinkModel.RADIO, AIR, ULTRA). */
     fun linkCall(to: String, kind: Int): LinkView = link("link_call", to, kind)
+    /** The call once more ([LinkView.again]). */
+    fun linkCallAgain(): LinkView = link("link_call_again")
     fun linkAnswer(): LinkView = link("link_answer")
     fun linkIgnore(): LinkView = link("link_ignore")
     fun linkEnd(): LinkView = link("link_end")

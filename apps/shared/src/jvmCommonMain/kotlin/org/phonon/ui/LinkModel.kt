@@ -185,6 +185,9 @@ object LinkModel {
         private set
     /** From the call or the answer until goodbye is said: the speaker is the link's. */
     val active: Boolean get() = view.state in setOf("calling", "answering", "linked", "ending")
+    /** Whose device has said that our call rings there: of a call to anybody the view has no name. */
+    var rang by mutableStateOf("")
+        private set
     val linked: Boolean get() = view.state == "linked"
     /** What our sound now on air goes with. */
     var onAir by mutableStateOf("")
@@ -206,6 +209,9 @@ object LinkModel {
         ask(f)
         if (!RxModel.listening) RxModel.listen { ok -> if (!ok) { asked.clear(); error = RxModel.noMicrophone() } }
     }
+
+    /** The station has called and is silent: once more ([LinkView.again]). */
+    fun callAgain() = ask { show(it.linkCallAgain()) }
 
     fun answer() {
         error = TxModel.soundWarning() ?: ""
@@ -662,7 +668,7 @@ object LinkModel {
         val radio = s.linkWay == RADIO
         val vox = radio && !s.linkHand
         show(r.linkOpen(s.linkName, if (radio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
-            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp, s.linkCloses))
+            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp, s.linkCloses, s.linkRings))
     }
     @Volatile private var busy = false                   // the station is not idle, or speaks yet
     @Volatile private var state = "idle"                 // the core's last word (LinkView.state)
@@ -752,6 +758,7 @@ object LinkModel {
         RxModel.post {
             when (e.what) {
                 "ringing" -> Notices.received(Notices.Got("Call", e.name, true, null, talk = e.name))
+                "rings" -> rang = e.name
                 "linked" -> {
                     val t = Talks.with(e.name.ifEmpty { "?" })
                     talk = t
