@@ -95,7 +95,8 @@ profile; the preamble and the segment header are shared by all of them.
 | lead 0.3 s | [lead-in tone] | segment | segment | ... | segment | [postamble] | tail 0.3 s |
 ```
 
-- Lead and tail: silence (`LEAD_SILENCE_S = TAIL_SILENCE_S = 0.3`; an extreme modem 0.1 and 0.05). Transmitter policy,
+- Lead and tail: silence (`LEAD_SILENCE_S = TAIL_SILENCE_S = 0.3`; an extreme modem 0.1 and 0.05; in a
+  link through the air the lead is 0.1, before a modem with a pilot 0.2). Transmitter policy,
   but the Doppler pilot (14) runs through them, and the receiver relies on ~0.2 s of
   pilot before the first preamble (14).
 - Lead-in tone (transmitter policy, off by default; `TxParams.lead_in_s`): a steady

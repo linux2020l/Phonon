@@ -1481,10 +1481,13 @@ robust per bit).
   - The author's Cobra FRS-100 (HARDWARE_TESTS 4), and Icom handhelds: Digirig Mobile $54.95 + its Icom HT cable $20.95, about $76 for one radio; the seller names the FRS100, from an "unverified" list. Before that is
     bought: an Icom two-pin headset with PTT (TE-S103-I, 185 UAH in Ukraine) shows whether the plug fits and keys the radio.
   - NOT Kenwood's plug in the Cobra: the two jacks have the opposite functions.
-  - To write (offered, waits for the author's yes; a design first): **PTT by the interface's COM port**: AIOC DTR = 1 and RTS = 0, Digirig RTS; a choice in Settings -> Radio, on the PC first, then Android (a USB serial library).
+    Postponed, no date (the author, 2026-12-30): a passive adapter from the AIOC to Icom-like jacks (the Cobra): the two sounds crossed, a common ground, a resistor from PTT to the microphone's contact; how the Cobra is keyed
+    is to be measured first. Firmware cannot do it: each contact of the AIOC has its own circuit.
+  - The author, 2026-12-30: two AIOC (firmware 1.4.1) come that day, Quansheng K1 radios the next. The AIOC keys PTT by the sound itself (PTT1 source VPTT, VPTT_TIMCTRL 800 = 50 ms: its usual 20 ms are as long as our own gaps). The link by radio is by cable alone, keyed by VOX or the interface (DECISIONS J31).
+  - To write (a design first, when the radios are here): **PTT by the interface's COM port**: AIOC DTR = 1 and RTS = 0, Digirig RTS; a choice in Settings -> Radio, on the PC first, then Android (a USB serial library).
     Released at the end, on an error and by a time limit whatever happens (P1).
 - **PTT control** (the author: a cable that keys PTT makes reception and use much better;
-  today VOX or by hand): a design first. PTT kinds (U1), lead / tail and the deaf window
+  today VOX, a one-way transmission by hand too): a design first. PTT kinds (U1), lead / tail and the deaf window
   after sending (U2), always released + a transmit time limit (P1), a lead tone for VOX (P2).
   **PTT tone on the other channel** (design agreed with the author 2026-12-09; code when the
   cable exists, to check it live): Settings -> Radio -> "PTT tone (cable)": off / right /

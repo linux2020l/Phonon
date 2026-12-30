@@ -26,6 +26,11 @@ use crate::{invalid, state, Receiver, Result, Transmitter, FS};
 
 /// Our own sound still comes from the room and out of the sound card's buffers this long after its end.
 const DEAF_S: f64 = 0.4;
+/// ... in a link through the air, where the reply comes sooner: ours is 20 dB down before the speaker is told quiet (DESIGN E111).
+const DEAF_AIR_S: f64 = 0.2;
+/// The silence before our sound in a link through the air; a modem with a pilot needs more of it (0.1 s cost air-qpsk 0.8 dB in movement, DESIGN E111).
+const LEAD_AIR_S: f64 = 0.1;
+const LEAD_AIR_PILOT_S: f64 = 0.2;
 /// The longest burst before a receipt.
 const BURST_S: f64 = 45.0;
 /// How late a reply can be told: the receiver's own 0.1 s for a frame, and the sound cards' buffers on both sides. (Near the
@@ -49,12 +54,10 @@ const UNSENT_MAX: usize = 8;
 pub struct LinkSettings {
     /// link::NAME_MAX letters
     pub name: String,
-    /// from the partner's end to our first block: PTT, the lead-in tone, a VOX tail (at least the tone)
+    /// from the partner's end to our first block: the lead-in tone, a VOX tail (at least the tone)
     pub pause_s: f64,
     /// a tone before every transmission, for a radio's VOX
     pub lead_in_s: f64,
-    /// the PTT is pressed by hand: a transmission of our own accord waits the pause too
-    pub hand: bool,
     pub fm_comp: bool,
     /// when a silent link closes: by link::CLOSES_S
     pub closes: u8,
@@ -110,8 +113,6 @@ pub struct LinkView {
     pub speed: f64,
     /// something of ours is on air
     pub sending: bool,
-    /// the PTT must be down: something of ours is on air, or is about to be
-    pub ptt: bool,
     /// ours, not delivered yet, the one on its way first
     pub items: Vec<LinkItem>,
     /// the partner's, while it comes
@@ -253,11 +254,12 @@ fn head(c: &Content) -> usize {
     ic::picture::joined_at(&c.bytes, &vec![true; c.bytes.len()]).map_or(0, |(_, stream)| (stream + 1).min(c.bytes.len()))
 }
 
-/// `ultra`: the band of the frames (data have it in their modem).
-fn sound(o: &Order, s: &LinkSettings, ultra: bool, session: u16) -> Result<TxStream> {
-    let frames = if ultra { "ultra-room-fsk16" } else { "fsk16" };
+/// `kind`: of the link; the band of the frames is by it (data have it in their modem).
+fn sound(o: &Order, s: &LinkSettings, kind: u8, session: u16) -> Result<TxStream> {
+    let frames = if kind == link::KIND_ULTRA { "ultra-room-fsk16" } else { "fsk16" };
     let set = |mut p: TxParams| {
         (p.lead_in_s, p.fm_emphasis_comp, p.end_sound, p.link) = (s.lead_in_s, s.fm_comp, false, Some(session));
+        if kind == link::KIND_AIR { p.lead_silence_s = Some(if ic::rx_status::has_pilot(&p.modem) { LEAD_AIR_PILOT_S } else { LEAD_AIR_S }); }
         p
     };
     let modem = |m: &str, fec: Option<&str>| TxParams::new(m, fec, ic::tx::link_depth(m), None).map(set).ok_or_else(|| invalid(format!("unknown modem {m}")));
@@ -274,7 +276,7 @@ fn sound(o: &Order, s: &LinkSettings, ultra: bool, session: u16) -> Result<TxStr
 impl LinkApp {
     fn config(settings: &LinkSettings) -> Result<Config> {
         if link::name_on_air(&settings.name).is_empty() { return Err(invalid("a name is needed: the partner sees who calls")); }
-        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() }, false, 0)?;
+        let bye = sound(&Order::Frame(Frame::Bye { session: 0 }, Way::Fsk), &LinkSettings { lead_in_s: 0.0, fm_comp: false, ..settings.clone() }, link::KIND_RADIO, 0)?;
         Ok(Config { ladders: link::ladders(), ways: link::ways(), turn_s: settings.pause_s.max(settings.lead_in_s), lead_s: settings.lead_in_s, frame_s: bye.total_samples() as f64 / FS, decode_s: DECODE_S,
                            burst_s: BURST_S, extra: 0.1, rings: settings.rings, margin_db: 2.0 })
     }
@@ -636,9 +638,8 @@ impl LinkApp {
             State::Linked if self.st.answering() => "answering",
             State::Linked | State::Sending => "linked",
         };
-        let soon = self.st.sends_next().is_some_and(|t| t - now <= self.settings.pause_s + 0.05);
         LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), steps: self.st.ladder().iter().map(|s| s.modem.clone()).collect(), sending: self.sending,
-                   ptt: self.sending || soon, items: self.st.waiting().flat_map(items).collect(),
+                   items: self.st.waiting().flat_map(items).collect(),
                    incoming: self.incoming.filter(|_| !self.coming.short).map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
                        LinkItem { id, label: String::new(), missing, of, to: String::new(), modem: self.coming.modem.clone(), kind: self.coming.kind, size: self.coming.size, cells: String::new(), first: 0, packets: 0, with: id }
@@ -667,7 +668,7 @@ impl LinkApp {
 
     /// The most frames messages go in now.
     fn most_frames(&self) -> usize {
-        let radio = if self.st.state == State::Idle { self.settings.hand || self.settings.lead_in_s > 0.0 } else { self.st.kind() == link::KIND_RADIO };
+        let radio = if self.st.state == State::Idle { self.settings.lead_in_s > 0.0 } else { self.st.kind() == link::KIND_RADIO };
         // (while the partner's object is on its way only frames go between its bursts: there a text of any number of them)
         if self.st.partner_open() { link::TEXT_PARTS } else if radio { TEXT_FRAMES_RADIO } else { TEXT_FRAMES_AIR }
     }
@@ -709,10 +710,6 @@ impl LinkApp {
         Ok(())
     }
 
-    /// Our own first word waits for a hand on the PTT.
-    fn start(&self, now: f64) -> f64 {
-        if self.settings.hand { now + self.settings.pause_s } else { now }
-    }
 }
 
 /// The time as a text's name: the same words said twice are two contents (their id is the bytes' checksum).
@@ -773,7 +770,7 @@ impl Receiver {
     pub fn link_call(&self, to: &str, kind: u8) -> Result<LinkView> {
         self.link(|l, now| {
             l.log.push((now, "our user calls".into()));
-            l.st.call(l.start(now), to, kind);
+            l.st.call(now, to, kind);
             Ok(())
         }).map(|v| v.1)
     }
@@ -782,7 +779,7 @@ impl Receiver {
     pub fn link_call_again(&self) -> Result<LinkView> {
         self.link(|l, now| {
             l.log.push((now, "our user calls again".into()));
-            l.st.call_again(l.start(now));
+            l.st.call_again(now);
             Ok(())
         }).map(|v| v.1)
     }
@@ -790,7 +787,7 @@ impl Receiver {
     pub fn link_answer(&self) -> Result<LinkView> {
         self.link(|l, now| {
             l.log.push((now, "our user answers".into()));
-            l.st.answer(l.start(now));
+            l.st.answer(now);
             Ok(())
         }).map(|v| v.1)
     }
@@ -807,7 +804,7 @@ impl Receiver {
     pub fn link_end(&self) -> Result<LinkView> {
         self.link(|l, now| {
             l.log.push((now, "our user ends it".into()));
-            l.st.end(l.start(now));
+            l.st.end(now);
             Ok(())
         }).map(|v| v.1)
     }
@@ -857,13 +854,13 @@ impl Receiver {
 
     /// The sound asked for by [`RxEvent::LinkSend`], into `tx` to be read (Transmitter::read_signal).
     pub fn link_take(&self, tx: &Transmitter, speaker: &str, level: f64) -> Result<SignalInfo> {
-        let (order, mut settings, ultra, session) = self.link(|l, _| {
-            Ok((l.order.take().ok_or_else(|| state("the link has nothing to send"))?, l.settings.clone(), l.ultra(), l.st.session()))
+        let (order, mut settings, kind, session) = self.link(|l, _| {
+            Ok((l.order.take().ok_or_else(|| state("the link has nothing to send"))?, l.settings.clone(), l.st.kind(), l.st.session()))
         })?.0;
         // (what a radio needs: a call by radio answered by a station set up so, and one through the air by the same)
-        if ultra { (settings.lead_in_s, settings.fm_comp) = (0.0, false); }
+        if kind == link::KIND_ULTRA { (settings.lead_in_s, settings.fm_comp) = (0.0, false); }
         // (planned without the receiver's lock)
-        Ok(tx.play(sound(&order, &settings, ultra, session)?, speaker, level))
+        Ok(tx.play(sound(&order, &settings, kind, session)?, speaker, level))
     }
 
     /// So much sound is recorded and not fed yet (told before every piece): meanwhile the station says nothing.
@@ -877,7 +874,7 @@ impl Receiver {
             let now = now + behind_s.max(0.0);
             l.log.push((now, format!("our sound is over ({behind_s:.2} s of it not heard yet)")));
             if l.sending { l.st.sent(now); }
-            (l.order, l.sending, l.deaf_until) = (None, false, now + DEAF_S);
+            (l.order, l.sending, l.deaf_until) = (None, false, now + if l.st.kind() == link::KIND_AIR { DEAF_AIR_S } else { DEAF_S });
             for c in l.contents.values_mut() { (c.first, c.packets) = (0, 0); }
             Ok(())
         }).map(|v| v.1)
@@ -899,7 +896,6 @@ mod tests {
         playing: bool,
         news: Vec<LinkNews>,
         texts: Vec<String>,
-        ptt: Vec<bool>,
         seen: Vec<LinkItem>,
         /// a coming picture each time a part of it came: does it show at all, and its first row not exact yet
         drawn: Vec<(bool, Option<usize>)>,
@@ -911,11 +907,11 @@ mod tests {
         log: Vec<String>,
     }
 
-    /// `hand`: the PTT by hand; else a VOX with its tone.
-    fn app(name: &str, hand: bool) -> App {
+    /// `tone`: a radio's VOX is opened by one.
+    fn app(name: &str, tone: bool) -> App {
         let rx = Home::new().receiver();
-        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if hand { 0.0 } else { 0.6 }, hand, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 }).unwrap();
-        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], ptt: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, gain: 0.3, log: vec![] }
+        rx.link_open(LinkSettings { name: name.into(), pause_s: 1.0, lead_in_s: if tone { 0.6 } else { 0.0 }, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 }).unwrap();
+        App { rx, tx: Transmitter::new(), playing: false, news: vec![], texts: vec![], seen: vec![], drawn: vec![], spoilt: 0..0, played: 0, gain: 0.3, log: vec![] }
     }
 
     /// What the two hear of each other, 0.1 s at a time, until `done` or `most` seconds.
@@ -959,7 +955,7 @@ mod tests {
                             if !n.text.is_empty() { a.texts.push(n.text.clone()); }
                             a.news.push(n);
                         }
-                        RxEvent::LinkState(v) => { a.ptt.push(v.ptt); a.seen.extend(v.incoming); }
+                        RxEvent::LinkState(v) => { a.seen.extend(v.incoming); }
                         RxEvent::Partial { .. } => { let some = a.rx.av1_picture().is_some(); a.drawn.push((some, a.rx.av1_front())); }
                         RxEvent::LinkLog { line, .. } => a.log.push(line),
                         _ => {}
@@ -979,7 +975,7 @@ mod tests {
     /// Two apps on one channel: a call, an answer, a text there, the same words back, a picture, goodbye.
     #[test]
     fn two_apps_talk() {
-        let mut two = [app("Оля", false), app("Ivan", true)];
+        let mut two = [app("Оля", true), app("Ivan", false)];
         let mut r = Rng::new(5);
         two[0].rx.link_call("ivan", link::KIND_AIR).unwrap();
         two[0].rx.link_text("Привіт!").unwrap();
@@ -1039,14 +1035,13 @@ mod tests {
         let s = talk(&mut two, &mut r, 20.0, |a| told(&a[0]).contains(&"goodbye") && a.iter().all(|a| a.rx.link_view().unwrap().state == "idle"));
         assert!(s < 9.0, "{s} s");
         assert_eq!(told(&two[1]).iter().filter(|w| **w == "goodbye").count(), 0);
-        assert!(two.iter().all(|a| a.ptt.contains(&true) && a.ptt.contains(&false)));
         assert!(!told(&two[0]).contains(&"received") || two[0].texts.len() == 2, "nobody hears itself: {:?}", two[0].texts);
     }
 
     /// Run 64: a call given up is told: the card goes out there; and to one who has answered it already there was no link.
     #[test]
     fn a_call_given_up() {
-        let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(13));
+        let (mut two, mut r) = ([app("Olha", false), app("Ivan", false)], Rng::new(13));
         two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
         assert_eq!(two[0].rx.link_end().unwrap().state, "idle", "at once");
@@ -1070,9 +1065,9 @@ mod tests {
     #[test]
     fn a_call_cut_in_the_middle() {
         std::thread::scope(|s| for (call, cuts) in [(1, vec![7, 9, 11, 13]), (2, vec![14, 18, 23]), (3, vec![30, 36, 42, 50])] { for cut in cuts { s.spawn(move || {
-            let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(100 * call + cut));
+            let (mut two, mut r) = ([app("Olha", false), app("Ivan", false)], Rng::new(100 * call + cut));
             // (the shortest pause: a long one alone puts the goodbye behind a short frame)
-            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: call == 1, receipts: 5, waits: 0 }).unwrap(); }
+            for (a, name) in two.iter().zip(["Olha", "Ivan"]) { a.rx.link_open(LinkSettings { name: name.into(), pause_s: 0.0, lead_in_s: 0.0, fm_comp: false, closes: 1, rings: call == 1, receipts: 5, waits: 0 }).unwrap(); }
             two[0].rx.link_call("Ivan", link::KIND_AIR).unwrap();
             let sends = |a: &App| a.log.iter().filter(|l| l.contains("say call")).count();
             talk(&mut two, &mut r, 60.0, |a| sends(&a[0]) == call as usize && a[0].playing);
@@ -1097,7 +1092,7 @@ mod tests {
     #[test]
     fn nothing_is_said_while_sound_waits() {
         for most in [8.0, BEHIND_MOST_S + 5.0] {
-            let a = app("Olha", true);
+            let a = app("Olha", false);
             a.rx.link_behind(3.0);
             a.rx.link_call("Ivan", link::KIND_AIR).unwrap();
             let mut said = None;
@@ -1118,7 +1113,7 @@ mod tests {
     /// does not go; each keeps a number of its own.
     #[test]
     fn messages_that_wait_go_together() {
-        let (mut two, mut r) = ([app("Olha", false), app("Ivan", false)], Rng::new(8));
+        let (mut two, mut r) = ([app("Olha", true), app("Ivan", true)], Rng::new(8));
         let v = two[0].rx.link_text("раз").and_then(|_| two[0].rx.link_text("два")).and_then(|_| two[0].rx.link_text("ні")).unwrap();
         assert_eq!(v.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["раз", "два", "ні"]);
         two[0].rx.link_drop(v.items[2].id).unwrap();
@@ -1145,7 +1140,7 @@ mod tests {
     /// text after it comes (run 72: the text stood before it in the talk).
     #[test]
     fn a_text_after_a_slow_beginning() {
-        let mut two = [app("a", true), app("b", true)];
+        let mut two = [app("a", false), app("b", false)];
         let mut r = Rng::new(10);
         for a in &mut two { a.gain = 0.008; }
         two[0].rx.link_call("b", link::KIND_AIR).unwrap();
@@ -1166,7 +1161,7 @@ mod tests {
     /// parts have arrived, then stops it, and the receiver is told.
     #[test]
     fn a_text_and_a_stop_amid_a_picture() {
-        let mut two = [app("a", true), app("b", true)];
+        let mut two = [app("a", false), app("b", false)];
         let mut r = Rng::new(9);
         two[0].rx.link_call("b", link::KIND_AIR).unwrap();
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
@@ -1200,7 +1195,7 @@ mod tests {
     /// last packet of all; and a long text written meanwhile goes between the two bursts, with a second picture after both.
     #[test]
     fn a_lost_beginning_and_a_long_text() {
-        let mut two = [app("a", true), app("b", true)];
+        let mut two = [app("a", false), app("b", false)];
         let mut r = Rng::new(21);
         two[0].rx.link_call("b", link::KIND_AIR).unwrap();
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
@@ -1208,7 +1203,7 @@ mod tests {
         talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"linked") && told(&a[1]).contains(&"linked"));
         let rgb: Vec<u8> = (0..640 * 480 * 3).map(|i| ((i / 1920 + i % 1920 / 3) as f64 * 0.2 + 60.0 + 12.0 * r.normal()) as u8).collect();
         two[0].tx.set_picture_av1(&rgb, 640, 480, 60.0, 8, true).unwrap();
-        two[0].spoilt = 14..26;
+        two[0].spoilt = 12..24;
         let id = two[0].rx.link_content(&two[0].tx, "photo", "Підпис", false).unwrap().items[0].id;
         talk(&mut two, &mut r, 30.0, |a| a[0].playing && a[0].played > 30 && a[0].spoilt.is_empty());
         let small: Vec<u8> = rgb[..160 * 120 * 3].to_vec();
@@ -1232,7 +1227,7 @@ mod tests {
     /// link goes on.
     #[test]
     fn a_test_of_the_channel() {
-        let mut two = [app("a", true), app("b", true)];
+        let mut two = [app("a", false), app("b", false)];
         let mut r = Rng::new(21);
         two[0].rx.link_call("b", link::KIND_AIR).unwrap();
         assert!(two[0].rx.link_test().is_err(), "no link yet");
@@ -1268,7 +1263,7 @@ mod tests {
     /// during the second burst, not with its last packet; and no more packets go out for that.
     #[test]
     fn a_picture_grows_on_after_a_loss() {
-        let mut two = [app("a", true), app("b", true)];
+        let mut two = [app("a", false), app("b", false)];
         let mut r = Rng::new(21);
         two[0].rx.link_call("b", link::KIND_AIR).unwrap();
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"ringing"));
@@ -1276,7 +1271,7 @@ mod tests {
         talk(&mut two, &mut r, 60.0, |a| told(&a[0]).contains(&"linked") && told(&a[1]).contains(&"linked"));
         let rgb: Vec<u8> = (0..480 * 360 * 3).map(|i| ((i / 1440 + i % 1440 / 3) as f64 * 0.2 + 60.0 + 14.0 * r.normal()) as u8).collect();
         two[0].tx.set_picture_av1(&rgb, 480, 360, 62.0, 8, true).unwrap();
-        two[0].spoilt = 34..54;
+        two[0].spoilt = 32..52;
         two[0].rx.link_content(&two[0].tx, "photo", "", false).unwrap();
         let bursts = |a: &App| a.log.iter().filter(|l| l.contains(" packets of ")).count();
         talk(&mut two, &mut r, 120.0, |a| bursts(&a[0]) == 2);
@@ -1295,7 +1290,7 @@ mod tests {
     #[test]
     fn a_link_that_people_do_not_hear() {
         // (one is set up for a radio's VOX: its tone has no place here)
-        let mut two = [app("a", false), app("b", true)];
+        let mut two = [app("a", true), app("b", false)];
         let mut r = Rng::new(11);
         two[0].rx.link_call("b", link::KIND_ULTRA).unwrap();
         talk(&mut two, &mut r, 30.0, |a| told(&a[1]).contains(&"ringing"));
@@ -1315,12 +1310,36 @@ mod tests {
         talk(&mut two, &mut r, 20.0, |a| told(&a[1]).contains(&"goodbye"));
         assert!(told(&two[1]).contains(&"goodbye"));
         // every frame and every modem of the ladder, as it is played
-        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 };
+        let settings = LinkSettings { name: "a".into(), pause_s: 1.0, lead_in_s: 0.0, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 };
         for way in link::ways()[link::KIND_ULTRA as usize] {
-            let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, true, 0).unwrap().collect().unwrap().0;
+            let x = sound(&Order::Frame(Frame::Bye { session: 1 }, way), &settings, link::KIND_ULTRA, 0).unwrap().collect().unwrap().0;
             assert!(audible_db(&x) < -30.0, "{}: {:.1} dB", way.modem(true), audible_db(&x));
         }
         assert!(link::ladders()[link::KIND_ULTRA as usize].iter().all(|s| s.modem.starts_with("ultra-")));
+    }
+
+    /// The silence before our sound is short in a link through the air alone; and the soonest reply to it (the pause, the silence: the
+    /// speakers' own delays left out) comes after we hear again.
+    #[test]
+    fn a_reply_is_not_lost_in_our_own_deafness() {
+        let s = LinkSettings { name: "a".into(), pause_s: 0.2, lead_in_s: 0.0, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 };
+        let silent = |kind| {
+            let x = sound(&Order::Frame(Frame::Bye { session: 1 }, Way::Qpsk), &s, kind, 0).unwrap().collect().unwrap().0;
+            let most = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            x.iter().position(|v| v.abs() > 0.2 * most).unwrap() as f64 / FS
+        };
+        for (kind, lead) in [(link::KIND_AIR, LEAD_AIR_S), (link::KIND_RADIO, 0.3), (link::KIND_ULTRA, 0.3)] {
+            assert!((silent(kind) - lead).abs() < 0.03, "kind {kind}: {} s", silent(kind));
+        }
+        let data = |modem: &str| {
+            let step = link::ladders()[link::KIND_AIR as usize].iter().find(|s| s.modem == modem).unwrap().clone();
+            let o = Order::Burst { layout: crate::transmitter::file_layout(1), codec: ic::packet::CODEC_FILE, bytes: Arc::new(vec![7; 100]), step, again: vec![], first: 0, packets: 8, round: 0 };
+            // (against the usual 0.3 s, as by radio)
+            let long = |kind| sound(&o, &s, kind, 0).unwrap().total_samples() as f64 / FS;
+            (100.0 * (0.3 - long(link::KIND_RADIO) + long(link::KIND_AIR))).round() / 100.0
+        };
+        assert_eq!((data("air-qpsk"), data("room-qpsk")), (LEAD_AIR_PILOT_S, LEAD_AIR_S));
+        assert!(DEAF_AIR_S < link::PAUSES_S[0] + LEAD_AIR_S && DEAF_S < link::PAUSES_S[0] + 0.3);
     }
 
     /// The power below 16 kHz against all of it: a high-pass by a moving difference is not enough, so by the DFT at some tones.
@@ -1336,17 +1355,17 @@ mod tests {
 
     #[test]
     fn what_the_link_refuses() {
-        let a = app("a", false);
+        let a = app("a", true);
         assert!(a.rx.link_text(" ").is_err() && a.rx.link_take(&a.tx, "both", 1.0).is_err() && a.rx.link_content(&a.tx, "x", "", false).is_err());
         assert!(Home::new().receiver().link_view().is_err(), "not open");
-        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, hand: false, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 }).is_err());
+        assert!(Home::new().receiver().link_open(LinkSettings { name: " ".into(), pause_s: 1.0, lead_in_s: 0.0, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 }).is_err());
         a.tx.encode_file(&(0..1_200_000u32).map(|i| (i * 2654435761u32.wrapping_mul(i) >> 13) as u8).collect::<Vec<_>>(), "big.bin", false, "room-qpsk", false).unwrap();
         assert!(a.rx.link_content(&a.tx, "big", "words", false).is_err());
         assert!(a.rx.link_content(&a.tx, "big", "", false).unwrap_err().message().contains("at most"));
         // (one not begun can be dropped)
         let id = a.rx.link_text("no").unwrap().items[0].id;
         // (other settings between two links: what waits stays; not during one)
-        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, hand: true, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 });
+        let other = |pause_s| a.rx.link_open(LinkSettings { name: "b".into(), pause_s, lead_in_s: 0.0, fm_comp: false, closes: 1, rings: true, receipts: 5, waits: 0 });
         assert_eq!(other(2.0).unwrap().items.len(), 1);
         a.rx.link_call("", 0).unwrap();
         assert!(other(3.0).is_err());

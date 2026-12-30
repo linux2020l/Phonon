@@ -555,8 +555,6 @@ data class LinkView(
     val speed: Double = 0.0,
     /** something of ours is on air */
     val sending: Boolean = false,
-    /** the PTT must be down: on air, or about to be */
-    val ptt: Boolean = false,
     /** the modems of the ladder, by their steps */
     val steps: List<String> = emptyList(),
     /** "ringing": seconds until the call is over here */

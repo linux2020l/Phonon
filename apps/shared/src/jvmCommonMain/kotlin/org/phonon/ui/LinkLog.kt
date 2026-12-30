@@ -57,7 +57,7 @@ object LinkLog {
         val s = SettingsStore.current
         val w = File(d, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(now) + ".txt").bufferedWriter()
         w.write("${runCatching { org.phonon.app.CoreModems.about() }.getOrDefault("")}, ${org.phonon.app.platformInfo()}\n")
-        w.write("by ${listOf("radio", "air", "ultrasound")[s.linkWay]}, PTT by ${if (s.linkHand) "hand" else "VOX"}, pause ${s.linkPauseS} s, pictures ${s.linkForm.words()}, level ${s.level}\n")
+        w.write("by ${listOf("radio", "air", "ultrasound")[s.linkWay]}${if (s.linkWay == LinkModel.RADIO) ", pause ${s.linkPauseS} s" else ""}, pictures ${s.linkForm.words()}, level ${s.level}\n")
         return w
     }
 }

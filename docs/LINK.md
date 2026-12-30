@@ -72,7 +72,7 @@ A frame is a 24-byte record of P 19.5 with format 1, in one block of its own. Al
 - **step**: the ladder's step the partner may send at.
 - **moves** (receipt, 2 bits; the two over them are 0, a receiver does not heed them): how the channel moves by what the receiver heard last: 0 not known, 1 it is still, 2 it moves, 3 it moves fast. For the partner's log
   and screen; the step that fits is named already.
-- **pause**: how long the sender takes before it transmits (a hand on the PTT, a VOX tone), by its place in 0.5, 1, 1.5, 2, 3, 4, 5,
+- **pause**: how long the sender takes before it transmits (a VOX tone), by its place in 0.2, 0.5, 1, 1.5, 2, 3, 4, 5,
   7, 10 s. Both sides keep the longer of the two.
 - **closes**: after how long a silence the sender's user wants the link closed: 0-4 = 5, 15, 30, 60 minutes, never. The shorter of the two holds; by radio "never" is an hour.
 - **part**: 0-3, the piece's place in its text. **more** (text): another piece follows in this transmission.

@@ -162,7 +162,7 @@ object LinkModel {
     private const val BURST_S = 45.0
     private const val REPLY_S = 4.0
     /** The pause before a reply without a radio: nothing has to be switched. */
-    private const val PAUSE_AIR_S = 0.5
+    private const val PAUSE_AIR_S = 0.2
     /** Bytes of UTF-8 a caption can have (the core's picture::CAPTION_MAX, less link::MARK_LETTERS). */
     const val CAPTION_MAX = 251
     /** The sizes a picture can go in, at most, as Transmit offers them (2K, 4K and 8K when Settings ask for them): name, label. */
@@ -667,9 +667,8 @@ object LinkModel {
         old = busy
         if (old) return
         val radio = s.linkWay == RADIO
-        val vox = radio && !s.linkHand
         show(r.linkOpen(s.linkName, if (radio) s.linkPauseS.toDouble() else PAUSE_AIR_S,
-            if (vox) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.linkHand, radio && s.fmEmphasisComp, s.linkCloses, s.linkRings, s.linkReceipts, if (RxModel.forCalls) s.linkWaits + 2 else 0))
+            if (radio) maxOf(s.leadInMs, 500) / 1000.0 else 0.0, radio && s.fmEmphasisComp, s.linkCloses, s.linkRings, s.linkReceipts, if (RxModel.forCalls) s.linkWaits + 2 else 0))
     }
     @Volatile private var busy = false                   // the station is not idle, or speaks yet
     @Volatile private var state = "idle"                 // the core's last word (LinkView.state)

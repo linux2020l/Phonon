@@ -940,7 +940,7 @@ def test_link_from_spec():
         assert len(r) == 24 and _sha(r) == stored[f"link_frame_{name}"]["sha256"], name
         return r
     text = lambda s, n: s.encode("koi8_u").ljust(n, bytes(1))
-    # (kind 1 and the caller's last, a pause of 1 s, a silent link closes after 30 minutes; the answer: 15 minutes)
+    # (kind 1 and the caller's last, a pause of 0.5 s, a silent link closes after 30 minutes; the answer: 15 minutes)
     frame("call", 0, 2, bytes([1 + 2 + 5 * 2 + 25 * 1]) + text("Оля", 9) + text("Петро", 9))
     frame("answer", 1, 4, bytes([0 << 4 | 5]) + text("Петро", 9) + bytes([2, 1]))
     frame("rings", 7, 0, text("Петро", 9))

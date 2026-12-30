@@ -134,6 +134,8 @@ pub struct TxParams {
     pub rv: u8,
     /// the session of the two-way link this belongs to: only its two receivers read it (header::link_mask)
     pub link: Option<u16>,
+    /// the silence before it, when not the usual one ([`LEAD_SILENCE_S`])
+    pub lead_silence_s: Option<f64>,
     /// a piece of live video (live.rs): its own start, nothing after its blocks
     pub live: bool,
 }
@@ -158,7 +160,7 @@ impl TxParams {
             modem: modem.to_string(), fec, depth: 4, auto_depth: !matches!(depth, Some(d) if d > 0), repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             auto_repair: repair.is_none(),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
-            end_sound: true, papr_db: None, rv: 0, link: None, live: false,
+            end_sound: true, papr_db: None, rv: 0, link: None, lead_silence_s: None, live: false,
         };
         p.depth = match depth {
             _ if mfsk => 1,
@@ -311,7 +313,7 @@ impl TxParams {
     pub fn silence_samples(&self) -> (usize, usize) {
         if self.live { return (0, 0); }
         let (a, b) = if modems::is_extreme(&self.modem) { (EXTREME_LEAD_S, EXTREME_TAIL_S) } else { (LEAD_SILENCE_S, TAIL_SILENCE_S) };
-        ((a * SR) as usize, (b * SR) as usize)
+        ((self.lead_silence_s.unwrap_or(a) * SR) as usize, (b * SR) as usize)
     }
 
     /// ProtocolParams.airtime_for_blocks: seconds on air for a transmission (last = false:
@@ -320,7 +322,8 @@ impl TxParams {
         let lead = self.lead_in_samples() + if self.lead_in_s != 0.0 { (GAP_S * SR) as usize } else { 0 };
         if self.mfsk_sf().is_some() {
             // no preambles, headers or postamble: the blocks back to back (E60)
-            return LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR
+            let (before, after) = self.silence_samples();
+            return (before + after + lead) as f64 / SR
                 + (n_blocks * self.block_samples() + self.end_sound_samples()) as f64 / SR;
         }
         let n_segments = n_blocks.div_ceil(self.blocks_per_segment());

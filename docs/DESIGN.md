@@ -168,6 +168,7 @@ How to read:
 | E108 | 12-30 | Run 73 of the live camera: lost starts, the mark and the pilot, delays, the phone's time | a start on a loud echo is missed in 1 of 4; the mark threw the pilot by 0.29 samples, now 0.0017; 2.5 s of reserve holds every stream |
 | E109 | 12-30 | False short blocks of M-FSK that made the detector deaf | 77 words of the code without their CRC in 2.5 h of live recordings; the CRC inside the detector: 0 |
 | E110 | 12-30 | Short receipts through the real detectors | half the time without a loss; QPSK in 0.72 s loses 0.5-1 dB, in 0.90 s nothing |
+| E111 | 12-30 | The silence between two turns of a link | 1.1-1.3 s through the air, 0.4-0.5 s of it not needed; the silence before a modem with a pilot not under 0.2 s |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6754,3 +6755,28 @@ Half heard / 90 % heard, dB in 3 kHz (average power), white noise, 100 frames a 
 
 Four measured rooms, 15 dB, a device moving at 0-50 cm/s: the short ones are heard as often as the long; air QPSK at 50 cm/s, of 32: long 8, 0.90 s 19. By ultrasound QPSK fails in movement at any length (long 79 of 128, 0.90 s 75, 0.72 s 71).
 QPSK is taken from a score of 7, not 10 (10 costs 2 dB). 2.5 h of live recordings: no false receipt.
+
+### E111 The silence between two turns of a link
+50 logs of live links (runs 60-75) and 30 recordings beside them, phone and PC. Through the air, seconds (median):
+
+| from the partner's end | |
+|---|---|
+| its frame is told | 0.13-0.15 |
+| the pause, 0.5 and a piece of sound | 0.60 |
+| the speaker starts | 0.06 phone, 0.20 PC |
+| silence before the sound | 0.30 |
+
+The partner's sound begins 0.96 s or more after our speaker is told quiet (runs 71-75), and we are deaf for 0.4 of them. Our own sound is 20 dB down 0.14 s (PC), 0.04 s (phone) before that moment through the air, 0.07 and 0.21 s after it by ultrasound.
+By ultrasound a frame is told 1.25 s after its end (the movement is followed first): the largest part there, not touched.
+From the data's last block to our reply: PC 0.96 s (55 cases), phone 1.24 (6), 0.6 of it the pause: the phone is no slower than it must be.
+
+`link_sim room`, still, 25 dB, the pause 0.5 / 0.3 / 0.2 / 0.2 with 0.2 s less silence: 200 B 13.2 / 12.7 / 12.5 / 12.0 s; 2 kB 11.4 / 10.9 / 10.7 / 10.2; 21 kB 27.8 / 27.3 / 22.8 / 21.9 (a burst less). A phone held a third of the time, 16 dB,
+21 kB: 35.6 / 32.9 / 42.8 / 41.2. All delivered, no link lost. `stress 5000`: delivered 8469 / 8480 / 8450 / 8467, both at once 9895 / 9856 / 9955 / 11025, 0 faults.
+
+**The silence before the start** carries the pilot (`margin db`, 10 % of the codewords lost, dB in 3 kHz):
+
+| silence | 0.3 s | 0.2 s | 0.1 s |
+|---|---|---|---|
+| air-qpsk still / moving / hand | 10.03 / 10.66 / 11.88 | 10.06 / 10.57 / 11.94 | 10.05 / **11.47** / 11.95 |
+| air-16qam still / moving / hand | 17.69 / 17.81 / 24.19 | 17.70 / 17.82 / 24.22 | 17.73 / 17.82 / 24.41 |
+| air-256qam still / moving | 27.91 / 28.17 | 27.90 / 28.17 | 27.92 / 28.14 |

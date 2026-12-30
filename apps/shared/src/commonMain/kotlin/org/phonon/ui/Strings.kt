@@ -710,8 +710,6 @@ val UK: Map<String, String> = mapOf(
     "through the air" to "повітрям",
     "Answer" to "Відповісти",
     "Ignore" to "Ігнорувати",
-    "PRESS THE PTT" to "НАТИСНИ PTT",
-    "Release the PTT: listening" to "Відпусти PTT: слухаю",
     "Calling anybody…" to "Кличу будь-кого…",
     "Calling %s…" to "Кличу: %s…",
     "Stop calling" to "Припинити виклик",
@@ -751,10 +749,9 @@ val UK: Map<String, String> = mapOf(
     "Your name, up to %d letters" to "Ваше ім'я, до %d літер",
     "Link settings" to "Налаштування зв'язку",
     "s" to "с",
-    "How the radio is switched to transmit" to "Чим рація вмикається на передачу",
-    "PTT by hand" to "PTT рукою",
-    "Pause before a reply, for the hand and the radio" to "Пауза перед відповіддю, для руки й рації",
-    "The two stations agree on the longer pause of theirs. With VOX a tone goes first and opens the radio." to
+    "Pause before a reply, for the radio to switch" to "Пауза перед відповіддю, щоб радіостанція перемкнулась",
+    "By a cable: the sound itself switches the radio to transmit (VOX, or the interface's own). A radio beside the speaker: one-way transmissions only." to "По кабелю: радіостанцію на передачу вмикає сам звук (VOX або інтерфейс кабелю). Рація біля динаміка: лише односторонні передачі.",
+    "The two stations agree on the longer pause of theirs. A tone goes first and opens the radio." to
         "Діє довша з пауз двох станцій. З VOX спершу йде тон, що відкриває рацію.",
     "Attach" to "Прикріпити",
     "Caption" to "Підпис",

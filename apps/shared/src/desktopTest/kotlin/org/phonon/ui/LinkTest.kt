@@ -88,7 +88,7 @@ class LinkTest : RxRig() {
                     else -> {}
                 }
             }
-        }).also { it.linkOpen(name, 1.0, 0.0, false, false) }
+        }).also { it.linkOpen(name, 1.0, 0.0, false) }
 
         fun plays(): ShortArray {
             val out = ShortArray(TICK)
@@ -814,12 +814,11 @@ class LinkTest : RxRig() {
     /** What did not arrive waits for its partner; a listening that ends says so of it. */
     @Test
     fun aPartnerGone() {
-        SettingsStore.update { it.copy(linkWay = LinkModel.RADIO, linkHand = true, linkPauseS = 2) }
+        SettingsStore.update { it.copy(linkWay = LinkModel.RADIO, linkPauseS = 2) }
         val p = Partner("Ivan")
         user { LinkModel.call("ivan") }
         until("listening") { RxModel.listening }
         until("calling") { mic.give(ByteArray(2 * TICK)); LinkModel.view.state == "calling" }
-        assertTrue(LinkModel.view.ptt && !LinkModel.sending, "first the hand, then the sound: ${LinkModel.view}")
         talk(p, "the call") { p.view.state == "ringing" }
         p.rx.linkAnswer()
         talk(p, "the link") { LinkModel.linked && p.view.state == "linked" && LinkModel.open != null }

@@ -102,7 +102,7 @@ const CHECKS_AT_ONCE: u32 = 3;
 const CHECK_GAP_S: f64 = 60.0;
 /// ... for the object of this number. Nobody needs to have it: "nothing" is a reply too, so every LINK-1 understands it.
 pub const CHECK_ID: u16 = 0;
-/// By radio nothing goes out without a hand on the PTT, or unattended: there the link closes by itself after this long, silently.
+/// By radio nothing goes out unattended: there the link closes by itself after this long, silently.
 pub const CLOSE_S: f64 = 900.0;
 /// ... and what its users can choose instead, by the code on air (the call, the answer): the shorter of the two stations' holds. Infinite: never; by
 /// radio, where nothing asks whether the partner is there, an hour then.
@@ -165,7 +165,7 @@ const WORDS_STEP: usize = 4;
 /// An SNR so near the most that a modem lets be told says "at least this" of the channel.
 const CEILING_DB: f64 = 3.0;
 /// The pauses a station can tell of (seconds, [`Config::turn_s`]): 4 bits on air, the last for all that is longer.
-pub const PAUSES_S: [f64; 9] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0];
+pub const PAUSES_S: [f64; 10] = [0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0];
 /// Receipt: nothing of this object was heard.
 pub const NOTHING: u16 = u16::MAX;
 
@@ -173,7 +173,7 @@ pub const NOTHING: u16 = u16::MAX;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
     /// `to` empty: anybody; `kind`: the ladder ([`Config::ladders`]) of the whole session, 0-15; `pause`: how long the
-    /// sender takes before it transmits (PAUSES_S): a hand on the PTT, a VOX tone. Both then keep the longer of the two
+    /// sender takes before it transmits (PAUSES_S): a VOX tone. Both then keep the longer of the two
     /// `closes`: by [`CLOSES_S`]
     /// `last`: the caller says no other by itself, so an answer can come at any moment (by radio always)
     Call { session: u16, kind: u8, pause: u8, closes: u8, last: bool, from: String, to: String },
@@ -1233,8 +1233,9 @@ impl Station {
         self.queue.retain(|w| w.id != id);
     }
 
-    /// When our next transmission begins, if one is about to (for a hand on the PTT). None: we listen.
-    pub fn sends_next(&self) -> Option<f64> {
+    /// When our next transmission begins, if one is about to. None: we listen.
+    #[cfg(test)]
+    fn sends_next(&self) -> Option<f64> {
         let goes = self.reply.is_some() || match self.state {
             State::Calling => !self.rung && self.tries < self.calls(),
             State::Linked if !self.sure => self.tries < ANSWER_TRIES,
@@ -3554,7 +3555,7 @@ mod tests {
         assert_eq!(b.sends_next(), None, "it is sending");
         a.frame(4.0, &answer, Way::Fsk, 5.0, &nothing);
         assert_eq!((a.turn_s(), a.sends_next()), (4.0, Some(8.0)));
-        assert_eq!((pause_s(pause_code(0.1)), pause_s(pause_code(2.0)), pause_s(pause_code(60.0)), pause_s(15)), (0.5, 2.0, 10.0, 10.0));
+        assert_eq!((pause_s(pause_code(0.1)), pause_s(pause_code(2.0)), pause_s(pause_code(60.0)), pause_s(15)), (0.2, 2.0, 10.0, 10.0));
     }
 
     /// An object broken off with its session goes on in the next one: its sender asks first, and sends only the rest.

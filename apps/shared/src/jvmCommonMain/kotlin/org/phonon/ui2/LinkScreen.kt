@@ -151,8 +151,7 @@ object LinkNav {
 
 /**
  * The two-way link (EXPERIMENT exp/two-way), like a messenger: the talks and whom to call; a tapped talk opens. A
- * phone: one of the two; the PC: the talks on the left, the open one on the right. With a PTT pressed by hand a
- * banner says when to press it, large enough to be seen from a distance.
+ * phone: one of the two; the PC: the talks on the left, the open one on the right.
  */
 @Composable
 fun LinkScreen(wide: Boolean) {
@@ -167,13 +166,13 @@ fun LinkScreen(wide: Boolean) {
     val open = LinkModel.open
     if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.width(400.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Ptt(); NowCard(); SignalCard(); TalkList(); Setup(); ChannelRow()
+            NowCard(); SignalCard(); TalkList(); Setup(); ChannelRow()
         }
         if (open != null) Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) { OpenTalk(open, true) }
         else Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) { Sub(tr("Choose a talk on the left, or call somebody.")) }
-    } else if (open != null) Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Ptt(); OpenTalk(open, false) }
+    } else if (open != null) Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { OpenTalk(open, false) }
     else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Ptt(); NowCard(); TalkList(); Setup(); ChannelRow()
+        NowCard(); TalkList(); Setup(); ChannelRow()
     }
 }
 
@@ -380,22 +379,6 @@ fun RingingCard(modifier: Modifier = Modifier) {
     }
 }
 
-/** The hand on the PTT: when to press it and when to let it go. */
-@Composable
-private fun Ptt() {
-    val s = SettingsStore.current
-    val v = LinkModel.view
-    // (a call given up: no link any more, and one goodbye to say)
-    if (s.linkWay != LinkModel.RADIO || !s.linkHand || !LinkModel.active && !v.ptt) return
-    val t = tok()
-    val shape = RoundedCornerShape(14.dp)
-    Box(Modifier.fillMaxWidth().height(76.dp).clip(shape).background(if (v.ptt) t.air else t.surface)
-        .border(1.dp, if (v.ptt) t.air else t.ok, shape), contentAlignment = Alignment.Center) {
-        Text(if (v.ptt) tr("PRESS THE PTT") else tr("Release the PTT: listening"), fontSize = if (v.ptt) 26.sp else 18.sp,
-            fontWeight = FontWeight.Bold, color = if (v.ptt) Color(0xFF1A0B00) else t.ok, maxLines = 1)
-    }
-}
-
 /** Nothing: whom to call; calling; linked: with whom, how fast, what goes on. */
 @Composable
 private fun NowCard() {
@@ -480,7 +463,7 @@ private fun NameField(focus: (Boolean) -> Unit = {}) = OutlinedTextField(Setting
 private fun Setup() {
     val s = SettingsStore.current
     fun set(f: (Settings) -> Settings) { SettingsStore.update(f); LinkModel.settingsChanged() }
-    Acc2(tr("Link settings"), listOf(s.linkName, if (s.linkWay == LinkModel.RADIO) (if (s.linkHand) "PTT" else "VOX") + " ${s.linkPauseS} " + tr("s") else "")
+    Acc2(tr("Link settings"), listOf(s.linkName, if (s.linkWay == LinkModel.RADIO) "VOX ${s.linkPauseS} " + tr("s") else "")
         .filter { it.isNotBlank() }.joinToString(" · ")) {
         NameField()
         Labelled(tr("Close a silent link after")) {
@@ -501,13 +484,11 @@ private fun Setup() {
             Seg2(listOf(5 to "0.9 " + tr("s"), 4 to "0.72 " + tr("s"), 0 to "1.4 " + tr("s")), s.linkReceipts, { v -> set { it.copy(linkReceipts = v) } })
         }
         if (s.linkWay == LinkModel.RADIO) {
-            Labelled(tr("How the radio is switched to transmit")) {
-                Seg2(listOf(true to tr("PTT by hand"), false to "VOX"), s.linkHand, { v -> set { it.copy(linkHand = v) } })
-            }
-            Labelled(tr("Pause before a reply, for the hand and the radio")) {
+            Sub(tr("By a cable: the sound itself switches the radio to transmit (VOX, or the interface's own). A radio beside the speaker: one-way transmissions only."))
+            Labelled(tr("Pause before a reply, for the radio to switch")) {
                 Seg2(listOf(1, 2, 3, 5).map { it to "$it " + tr("s") }, s.linkPauseS, { v -> set { it.copy(linkPauseS = v) } })
             }
-            Sub(tr("The two stations agree on the longer pause of theirs. With VOX a tone goes first and opens the radio."))
+            Sub(tr("The two stations agree on the longer pause of theirs. A tone goes first and opens the radio."))
         }
     }
 }

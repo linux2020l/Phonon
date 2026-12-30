@@ -2790,6 +2790,21 @@ sent beside the partner's picture was missed.
 **Evidence** (DESIGN E110): no loss with M-FSK and with 5 symbols; 4 cost 0.5-1 dB.
 **Rejected for now**: shorter headers in a link (ROADMAP 6), 1-3 % of a long burst.
 
+### J30. Shorter silence between two turns (2026-12-30, the author)
+
+**Why**: through the air 1.1-1.3 s of silence at every change of the turn (DESIGN E111).
+**Decision** (LINK-2.0): the pause 0.2 s, not 0.5, through the air and by ultrasound; a new shortest place in the table of pauses. Through the air alone: 0.1 s of silence before our sound, not 0.3 (0.2 before a modem with a pilot), and 0.2 s of our own deafness after it, not 0.4: our sound
+is 20 dB down before the speaker is told quiet. By ultrasound it is so 0.2 s after: nothing more is cut there. By radio nothing: the radios switch slowly.
+**Rejected**: 0.1 s before a modem with a pilot: air-qpsk lost 0.8 dB in movement.
+**Not known**: whether a phone's speaker swallows the start after so short a silence; a live test.
+**Checked**: `a_reply_is_not_lost_in_our_own_deafness`; `link_sim`, E111.
+
+### J31. By radio the link is keyed by the sound, not by a hand (2026-12-30, the author)
+
+**Why**: a button for every frame is no way to talk.
+**Decision**: "PTT by hand" is gone from the link, with its banner and its waits. By a cable the radio is keyed by VOX (a tone first) or by the interface's own detector of sound (AIOC); by the interface's COM port later (ROADMAP). A radio beside the
+speaker: one-way transmissions only, there the hand presses once.
+
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
 **Decision** (LINK-5.0): narrow-1024qam after 256QAM by radio, air-1024qam (step 10) by air, told only after a burst of 256QAM came. Their thresholds: narrow-1024qam measured, 22.5 dB; air-1024qam's 28.0 dB is

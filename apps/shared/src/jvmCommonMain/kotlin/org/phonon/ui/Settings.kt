@@ -104,8 +104,7 @@ data class Settings(
     // the two-way link (EXPERIMENT exp/two-way; LinkModel)
     val linkName: String = "",                 // what the partner sees, up to 9 letters; "": nobody can call
     val linkWay: Int = LinkModel.AIR,          // LinkModel.RADIO, AIR, ULTRA: between radios, through the air, through the air unheard
-    val linkHand: Boolean = true,              // the radio's PTT is pressed by hand, else by its VOX (a tone first)
-    val linkPauseS: Int = 2,                   // a radio: from the partner's end to our first block
+    val linkPauseS: Int = 2,                   // a radio (keyed by its VOX, a tone first): from the partner's end to our first block
     val linkCloses: Int = 1,                   // a silent link closes after LinkModel.CLOSES[it] minutes; 0 there: never
     val linkRings: Boolean = true,             // a call here is answered with "it rings" by the device itself (never by radio)
     val linkWaits: Int = -1,                   // "Wait for a call" hears calls in every way (-1), or in this one (LinkModel.AIR, RADIO, ULTRA)

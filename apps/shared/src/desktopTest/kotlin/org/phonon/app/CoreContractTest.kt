@@ -244,7 +244,7 @@ class CoreContractTest {
     fun theLinksAnswersMatchTheKotlinClasses() {
         fun station(name: String, events: MutableList<Pair<String, String>>) =
             CoreReceiver(object : RxListener { override fun onEvent(kind: String, json: String) { events += kind to json } })
-                .also { it.linkOpen(name, 1.0, 0.0, false, false) }
+                .also { it.linkOpen(name, 1.0, 0.0, false) }
         val (ea, eb) = mutableListOf<Pair<String, String>>() to mutableListOf<Pair<String, String>>()
         val (a, b) = station("Оля", ea) to station("Ivan", eb)
         val (viewKeys, itemKeys) = mutableSetOf<String>() to mutableSetOf<String>()

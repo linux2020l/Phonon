@@ -95,9 +95,9 @@ class LinkScreenTest : RxRig() {
             LinkLine(6, "text", true, "Не дійшло", at(13, 10), 8, "failed", why = tr("not sent")))
     }
 
-    private fun linked(ptt: Boolean) = LinkView("linked", "Ivan", LinkModel.RADIO, "narrow-16qam", sending = ptt, ptt = ptt,
+    private fun linked(sending: Boolean) = LinkView("linked", "Ivan", LinkModel.RADIO, "narrow-16qam", sending = sending,
         items = listOf(LinkItem(6, "antenna.jpg", 30, 120, "Ivan"), LinkItem(7, "file.pdf", 0, 0, "Ivan")),
-        incoming = if (ptt) null else LinkItem(9, "", 12, 40))
+        incoming = if (sending) null else LinkItem(9, "", 12, 40))
 
     /** The talk is at its very end for who is there, also when a line below grows; who reads higher up is left there until they write. */
     @Test
@@ -436,7 +436,7 @@ class LinkScreenTest : RxRig() {
         shot("2_idle") { onNodeWithText(tr("Call")).assertIsEnabled() }
         LinkModel.view = LinkView("ringing", "Ivan", LinkModel.RADIO, leftS = 24)
         shot("3_ringing", screen = Screen.Receive) { onNodeWithText(tr("Answer")).assertIsEnabled() }
-        LinkModel.view = LinkView("calling", "Ivan", LinkModel.RADIO, "fsk16", sending = true, ptt = true)
+        LinkModel.view = LinkView("calling", "Ivan", LinkModel.RADIO, "fsk16", sending = true)
         shot("4_calling") { onNodeWithText(tr("Stop calling")).assertIsEnabled() }
         LinkModel.view = LinkView("calling", "Ivan", LinkModel.AIR, rung = true, again = true)
         shot("4_rings_there") { onNodeWithText(trf("Ringing at %s…", "Ivan")).assertExists(); onNodeWithText(tr("Call again")).assertIsEnabled(); onNodeWithText(tr("Stop calling")).assertIsEnabled() }
@@ -473,9 +473,9 @@ class LinkScreenTest : RxRig() {
         SettingsStore.update { it.copy(linkWay = LinkModel.RADIO, linkRings = true) }
         LinkModel.open(Talks.with("Ivan"))
         LinkModel.view = linked(true)
-        shot("5_linked_ptt") { onNodeWithText(tr("PRESS THE PTT")).assertExists() }
+        shot("5_linked_sends")
         LinkModel.view = linked(false)
-        shot("6_linked_listens") { onNodeWithText(tr("Release the PTT: listening")).assertExists() }
+        shot("6_linked_listens")
         // a picture comes: its place, then the preview with the rows that are here, the packets under it
         val l = LinkLine(7, "picture", false, "", at(14, 5), 9, "coming", modem = "air-qpsk", size = listOf(640, 480))
         LinkModel.view = linked(false).copy(incoming = LinkItem(9, "", 0, 0, "", "air-qpsk", "picture", listOf(640, 480)))
