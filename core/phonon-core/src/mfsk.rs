@@ -1379,6 +1379,14 @@ pub fn decode_echo(frame: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>, u
 /// of white noise never above 2.1; the true frame at the data's threshold >= 3.6; on the
 /// live corpus 3-111 false starts an hour (one LDPC decode each).
 pub const THRESHOLD: f64 = 3.5;
+/// ... of room-fsk16's short block: its strong code decodes 2 dB below the level at which its arrays reach 3.5, so the search was its limit
+/// (half heard at -7.9 dB, now -9.2: DESIGN E109). White noise never reached 2.5 in 3 h; on live recordings 4 times as many tries, each held to its CRC.
+const THRESHOLD_ROOM16: f64 = 2.7;
+
+fn threshold(sf: u32, b: Block) -> f64 {
+    if (sf, b) == (4, Block::RoomShort) { THRESHOLD_ROOM16 } else { THRESHOLD }
+}
+
 /// Candidates tried per block, best first (E60: the data can mimic the arrays on a fading
 /// channel; the true frame was always among 8).
 pub const N_CANDIDATES: usize = 8;
@@ -1993,7 +2001,7 @@ impl Detector {
         }).collect();
         let best = (from..to).filter(|&t| !self.told_ahead(t)).filter_map(|t| {
             let (score, energy, o) = self.score_in(|f| &pn[f - base], t, &self.cells[b as usize], -(self.nu as i64), self.nu as i64);
-            (score >= THRESHOLD).then_some(Candidate { t, score, energy, o })
+            (score >= threshold(self.sf, b)).then_some(Candidate { t, score, energy, o })
         }).max_by(|x, y| x.rank(y))?;
         // (the same start again, a little better or worse with other references: one try is enough, the ordinary way goes on)
         if self.failed[which].as_ref().is_some_and(|f| f.t.abs_diff(best.t) < 4 && best.rank(f) != std::cmp::Ordering::Greater) { return None; }
@@ -2025,7 +2033,7 @@ impl Detector {
                 self.next_score[b as usize] += 1;
                 if t >= self.quiet_until && !self.told_ahead(t) {
                     let (score, energy, o) = self.score_cells(t, &self.cells[b as usize]);
-                    if score >= THRESHOLD {
+                    if score >= threshold(self.sf, b) {
                         self.pending[b as usize].push(Candidate { t, score, energy, o });
                     }
                 }

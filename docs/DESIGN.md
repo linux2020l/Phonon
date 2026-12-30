@@ -6730,3 +6730,12 @@ Its CRC was read after the detector, which had by then taken the word for a bloc
 | the CRC inside the detector (RX-82) | 0 | 63 | 9 |
 
 The price: 6 % more tries (the detector is no longer deaf), 38 ms of work for a second of sound instead of 37 with 14 threads busy.
+
+**The score from which a frame is a candidate** (RX-83). The search, not the code, was the limit of room fsk16. Half heard, dB in 3 kHz:
+
+| score | 3.5 | 3.0 | 2.7 | 2.5 |
+|---|---|---|---|---|
+| room fsk16, the link's frame | -7.9 | -8.7 | -9.2 | -9.5 |
+| fsk16 | -7.9 | -8.2 | no more | |
+
+2.7 for room fsk16 alone: no candidate in 14 h of white noise, and on the live recordings 4 times as many, each held to its CRC (without RX-82 it would have been 148 false words instead of 77).

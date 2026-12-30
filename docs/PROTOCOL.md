@@ -1351,7 +1351,7 @@ received from any one of its blocks.
   at T / 4 hops and half-bin steps over +-300 Hz, each cell divided by a noise reference
   (the frame's median, the bin's median over ~2 s, a floor 30 dB under the typical frame),
   score = the mean of the 28 Costas cells capped at 20 each, times ln 2; frames above 3.5
-  are candidates. Half a block after the best candidate within half a block of the
+  (2.7 for the short block of room-fsk16) are candidates. Half a block after the best candidate within half a block of the
   earliest one, up to 8 of its neighbours (a symbol apart, best first; equal scores ranked
   by the cells' uncapped sum) are refined (each array alone, time T / 32, frequency 1/32
   bin; time and frequency as lines over the block) and decoded until one decodes.
