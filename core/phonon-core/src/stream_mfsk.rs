@@ -52,6 +52,9 @@ use crate::stream::{Done, PostStats, StreamEvent};
 /// detector reports a block about half a block after its end, E60: 2 lengths leave room.)
 pub const END_BLOCKS: i64 = 2;
 
+/// A frame told early comes the usual way within ~1.3 s, or not at all.
+const EARLY_KEPT: i64 = 10 * 48_000;
+
 /// The slow OFDM waits longer (EXPERIMENT). Its blocks are reported 1.1-1.8 s after their end, so 2 lengths
 /// alone ended a transmission after ONE lost block, and ultra-qpsk-x3's 4 s after a few steps with the phone (live
 /// 2026-12-24). The price: the "done" comes that much later when the last block (it says it is the last) is lost.
@@ -148,7 +151,11 @@ pub(crate) struct MfskListener {
     link: Option<u16>,
     /// the link the last block belonged to
     by: Option<u16>,
+    /// samples of the audio so far: for the M-FSK modems, and for the slow OFDM (the ultra band's comes ~1.2 s later)
     fed: i64,
+    fed_slow: i64,
+    /// frames told before their time ([`Self::early`]): (start, message), until they come the usual way
+    early: Vec<(i64, Vec<u8>)>,
     session: Option<Session>,
     /// the last picture (or short text: its block) received complete: a repeat of it is
     /// skipped (stream.rs done_image)
@@ -223,7 +230,7 @@ impl MfskListener {
     }
 
     pub fn new(ultra: bool) -> MfskListener {
-        MfskListener { own: false, live: mfsk::Live::of(ultra), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, session: None, done_image: None, tail: None,
+        MfskListener { own: false, live: mfsk::Live::of(ultra), slow: crate::slow::Detector::new(ultra), ultra, link: None, by: None, fed: 0, fed_slow: 0, early: vec![], session: None, done_image: None, tail: None,
                        done_record: Vec::new(), hint_until: 0, repair: None }
     }
 
@@ -232,11 +239,51 @@ impl MfskListener {
         self.session.is_some()
     }
 
-    pub fn feed(&mut self, x: &[f64], out: &mut Out) {
+    /// The link's frames are waited for: a slow OFDM one is told as soon as it has ended ([`Self::early`]).
+    pub fn awaits_frames(&self) -> bool {
+        self.own || self.link.is_some()
+    }
+
+    /// The signal has ended, and `rest` is the band's sound that [`Self::feed`] gets only later: a copy of the detector reads
+    /// it now, and the link's frames in it are told at once. The detector itself goes on as if nothing was, and what the
+    /// copy did not find it tells as ever.
+    pub fn early(&mut self, rest: &[f64], out: &mut Out) {
+        let mut copy = self.slow.clone();
+        for f in copy.feed(rest) {
+            let frame = match f.block {
+                Block::Receipt => true,
+                Block::Short => crate::link::Frame::parse(&f.message).is_some(),
+                _ => false,
+            };
+            // (a break in its middle: half of it is enough to read it, but its sender is still speaking)
+            let over = f.start + mfsk::block_samples(f.sf, f.block) as i64 <= self.fed;
+            if !frame || !over || self.told_early(&f).is_some() { continue; }
+            self.early.push((f.start, f.message.clone()));
+            self.block(f, out);
+        }
+    }
+
+    /// Where this frame is among those told early.
+    fn told_early(&self, f: &mfsk::Found) -> Option<usize> {
+        let near = mfsk::block_samples(f.sf, f.block) as i64 / 2;
+        self.early.iter().position(|e| (e.0 - f.start).abs() < near && e.1 == f.message)
+    }
+
+    /// This frame, come the usual way, was told already.
+    fn was_early(&mut self, f: &mfsk::Found) -> bool {
+        // (what never came the usual way: not kept for ever)
+        self.early.retain(|e| e.0 > f.start - EARLY_KEPT);
+        self.told_early(f).map(|i| self.early.remove(i)).is_some()
+    }
+
+    /// `x`: the band for the M-FSK modems, `slow`: for the slow OFDM (the same sound; the ultra band's with the movement
+    /// taken out, and later).
+    pub fn feed(&mut self, x: &[f64], slow: &[f64], out: &mut Out) {
         let mut found = self.live.feed(x);
-        found.extend(self.slow.feed(x));
+        found.extend(self.slow.feed(slow).into_iter().filter(|f| self.early.is_empty() || !self.was_early(f)).collect::<Vec<_>>());
         found.sort_by_key(|f| f.start); // (the three modes' detectors one after another)
         self.fed += x.len() as i64;
+        self.fed_slow += slow.len() as i64;
         for f in found {
             self.block(f, out);
         }
@@ -263,7 +310,7 @@ impl MfskListener {
             }
         }
         let ended = self.session.as_ref()
-            .is_some_and(|s| self.fed > s.end + end_wait(s.sf, s.block));
+            .is_some_and(|s| (if crate::slow::mode(s.sf).is_some() { self.fed_slow } else { self.fed }) > s.end + end_wait(s.sf, s.block));
         if ended {
             self.finish(out);
         }
@@ -272,6 +319,7 @@ impl MfskListener {
     /// The end of the audio: the last blocks, then the open transmission's "done".
     pub fn flush(&mut self, out: &mut Out) {
         for f in self.live.flush().into_iter().chain(self.slow.flush()) {
+            if self.was_early(&f) { continue; }
             self.block(f, out);
         }
         if self.session.is_some() {
@@ -611,6 +659,42 @@ mod tests {
     fn signal_with(objects: &[&[u8]], l: &Layout, codec: u8, modem: &str, repair: Option<f64>) -> Vec<f64> {
         let p = TxParams::new(modem, None, None, repair).unwrap();
         TxStream::new(objects, l, codec, &p, 0, MORE_FRACTION).unwrap().collect().unwrap().0
+    }
+
+    /// The link's frames in `x` by ultrasound, with a little noise: when each is told, seconds.
+    fn frames_told(x: &[f64]) -> Vec<f64> {
+        let mut r = crate::channel::Rng::new(3);
+        let mut rx = StreamReceiver::new(true, true, None);
+        rx.set_link(Some(77));
+        let mut told = vec![];
+        for (i, c) in x.chunks(4800).enumerate() {
+            rx.feed(&c.iter().map(|v| v + 0.003 * r.normal()).collect::<Vec<_>>());
+            told.extend(rx.take_events().iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Link { .. }))).map(|_| (i + 1) as f64 * 0.1));
+        }
+        told
+    }
+
+    /// The ultrasonic band comes 1.2 s late (the tone is followed first); the link's frames do not wait for it.
+    #[test]
+    fn a_frame_by_ultrasound_is_told_as_soon_as_it_ends() {
+        use crate::link::{Frame, Way};
+        let p = TxParams::new("ultra-room-fsk16", None, None, None).unwrap();
+        let quiet = |s: f64| vec![0.0; (s * 48_000.0) as usize];
+        for way in [Way::Qpsk, Way::Hop16] {
+            let f = TxStream::frame(Frame::Ask { session: 77, id: 5, silent: 9 }.to_bytes(), way, &p).unwrap().collect().unwrap().0;
+            let end = |n: f64| 2.0 * n + n * f.len() as f64 / 48_000.0;
+            let told = frames_told(&[quiet(2.0), f.clone(), quiet(3.0)].concat());
+            assert!(told.len() == 1 && told[0] < end(1.0) + 0.4, "{way:?}: once, at once: {told:?}, its end {}", end(1.0));
+            // the same frame again is another one, though the first is still on its way through the usual path
+            let told = frames_told(&[quiet(2.0), f.clone(), quiet(2.0), f.clone(), quiet(3.0)].concat());
+            assert!(told.len() == 2 && told[1] < end(2.0) + 0.4, "{way:?}: {told:?}");
+            // the sound breaks off within it and comes back: told once, for the receiver itself did not take that for an end
+            let mut broken = f.clone();
+            let mid = f.len() / 2;
+            broken[mid..mid + 14_400].fill(0.0);
+            let told = frames_told(&[quiet(2.0), broken, quiet(3.0)].concat());
+            assert!(told.len() == 1 && told[0] > end(1.0) - 0.4, "{way:?}: {told:?}, its end {}", end(1.0));
+        }
     }
 
     fn receive(x: &[f64]) -> (Vec<StreamEvent>, Vec<Done>) {

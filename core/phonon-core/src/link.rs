@@ -683,7 +683,8 @@ pub const KIND_RADIO: u8 = 0;
 pub const KIND_AIR: u8 = 1;
 /// As through the air, and not heard by people (17-19.5 kHz): the same frames and steps in the ultrasonic band.
 pub const KIND_ULTRA: u8 = 2;
-/// The receiver tells of the ultrasonic band so much later (tone_track.rs: it follows the movement first; link_audio frame).
+/// The receiver tells of the ultrasonic band up to so much later (tone_track.rs: it follows the movement first). Most frames come
+/// at once (stream_mfsk.rs `early`; DECISIONS J32), but not a weak one, so the waits count on this.
 const ULTRA_LATE_S: f64 = 1.15;
 /// The short room block (room-fsk64, ultra-room-fsk64) is told up to so much later than the other frames (run 64: 0.1 .. 2.0 s
 /// after its end, DECODE_S counts 0.7 of them).

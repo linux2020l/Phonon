@@ -448,7 +448,7 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
     0.4 s kills it. A walk of 1 m/s and an echo of 0.8 s together kill all three.
   - Data: ultra-room-fsk64, ultra-qpsk-x3, ultra-room-bpsk / qpsk / 16qam, ultra-64qam, ultra-256qam: 6 to 714 bytes/s, 10 % lost at -12.6, -3.1, -1.2, 2.0, 7.3,
     11.8, 15.8 dB of their own signal (ldpc12, white noise).
-  - The receiver tells of this band 1.15 s later (it follows the movement first): the waits are longer by that. A text takes 8 s against 6 through the
+  - The receiver tells of this band 1.15 s later (it follows the movement first): the waits are longer by that. (Since RX-85 most frames come at once, DECISIONS J32; the end of a data burst is still ~1 s late: next.) A text takes 8 s against 6 through the
     air, 6000 bytes 28 s against 12 (15 dB, fades of 3 dB, link_audio session).
   - Fault found on the way: the receiver took the frame of ultra-qpsk-x7 for the start of an M-FSK block, and each reply waited 5 s for nothing.
   - room-fsk64's need was an estimate (-11 dB): measured, 1 of 4 codewords at -13 and 4 of 4 at -12; the ladder has -12 now.

@@ -748,6 +748,7 @@ const CUTOFF_HZ: f64 = 2000.0;
 /// 48 kHz real audio -> complex 4 kHz around FC, as it comes. Output sample j is the
 /// filter's output at input sample 12 j + (TAPS - 1) / 2: i.e. sample j stands for input
 /// time 12 j (the filter's delay taken out).
+#[derive(Clone)]
 pub struct Baseband {
     taps: Vec<f64>,
     hist: Vec<Complex64>,

@@ -214,6 +214,7 @@ struct Candidate {
 }
 
 /// Finds and decodes the blocks of one band, the audio (audible, or the ultra band's baseband) in pieces.
+#[derive(Clone)]
 pub struct Detector {
     ultra: bool,
     /// the modes looked for, by their sf; None: all of the band

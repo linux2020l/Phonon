@@ -7,7 +7,8 @@
 //! LAG steps late; (3) the tone turned back by that curve stands nearly still: +-100 ms of it are averaged and the
 //! angle left over is added; (4) where the curve is no stronger than noise makes it, the delay stands still.
 //!
-//! The delay comes ~1.1 s late: the receiver shows the ultrasonic band that much later, nothing else.
+//! The delay comes ~1.1 s late: the receiver shows the ultrasonic band that much later. A tone that ends is seen at once
+//! ([`ToneTracker::gone`]), and what needs no tone does not wait for it (ultra.rs).
 
 use std::collections::VecDeque;
 use std::f64::consts::PI;
@@ -43,7 +44,15 @@ const SMOOTH: usize = 20;
 /// ... and of +-WIDE (300 ms) while the two agree within their noise: a phone that stands still is not shaken by
 /// the tone's noise (0.25-0.35 dB of ultra-room-qpsk)
 const WIDE: usize = 60;
+/// The tone is gone: the likeliest frequency's strength over the last GONE spectra (150 ms) against the BEFORE ones before
+/// them (0.6 s): it was a tone (over WAS times the noise; noise alone is 1 to 3), and is under STILL of that and near the noise.
+const GONE: usize = 6;
+const BEFORE: usize = 24;
+const WAS: f64 = 5.0;
+const STILL: f64 = 0.3;
+const NOISE: f64 = 3.5;
 
+#[derive(Clone)]
 struct Fir {
     h: &'static [f64],
     /// the last len(h) - 1 inputs, then the new ones
@@ -76,6 +85,7 @@ impl Fir {
     }
 }
 
+#[derive(Clone)]
 pub struct ToneTracker {
     hz: f64,
     mix: Vec<Complex64>,
@@ -91,6 +101,8 @@ pub struct ToneTracker {
     /// the last spectra's own noise
     lately: VecDeque<f64>,
     score: Vec<f64>,
+    /// the likeliest frequency's strength over the noise in the last spectra
+    seen: VecDeque<f64>,
     /// per step not decided yet: where each bin came from, and its strength over the noise
     back: VecDeque<(Vec<u8>, Vec<f64>)>,
     /// decided: (Hz, strength) of steps from `path0` on
@@ -119,7 +131,7 @@ impl ToneTracker {
             hz,
             mix: (0..period).map(|i| Complex64::from_polar(1.0, -2.0 * PI * hz * i as f64 / FS)).collect(),
             n: 0, f1: Fir::new(&PILOT_H1, D1), f2: Fir::new(&PILOT_H2_ULTRA, D2),
-            u: VecDeque::new(), u0: 0, steps: 0, noise: 0.0, lately: VecDeque::new(), score: vec![0.0; NF], back: VecDeque::new(),
+            u: VecDeque::new(), u0: 0, steps: 0, noise: 0.0, lately: VecDeque::new(), score: vec![0.0; NF], seen: VecDeque::new(), back: VecDeque::new(),
             path: VecDeque::new(), path0: 0, turn: VecDeque::new(), turn0: 0, turned: 0.0, left: 0.0, apart: 9.0, before: None, delay: 0.0,
             active: false, on: false, dt: vec![-1e9], dd: vec![0.0],
         }
@@ -128,6 +140,15 @@ impl ToneTracker {
     /// The tone is believed now.
     pub fn locked(&self) -> bool {
         self.on
+    }
+
+    /// The tone was there until now and is not any more. (Seen for signals from about -4 dB; a weaker one's end is not told
+    /// from the noise.)
+    pub fn gone(&self) -> bool {
+        if self.seen.len() < GONE + BEFORE { return false; }
+        let mean = |r: std::ops::Range<usize>| { let n = r.len() as f64; self.seen.range(r).sum::<f64>() / n };
+        let (before, now) = (mean(0..BEFORE), mean(BEFORE..BEFORE + GONE));
+        before > WAS && now < STILL * before && now < NOISE
     }
 
     /// Input samples from an input sample to the delay at it.
@@ -191,6 +212,9 @@ impl ToneTracker {
         }
         let top = score.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         self.score = score.iter().map(|s| s - top).collect();
+        let i = (0..NF).max_by(|&a, &b| self.score[a].total_cmp(&self.score[b])).unwrap();
+        self.seen.push_back(z[i]);
+        if self.seen.len() > GONE + BEFORE { self.seen.pop_front(); }
         self.back.push_back((from, z));
         self.steps += 1;
         if self.back.len() > LAG {

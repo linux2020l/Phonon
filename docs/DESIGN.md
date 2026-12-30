@@ -169,6 +169,7 @@ How to read:
 | E109 | 12-30 | False short blocks of M-FSK that made the detector deaf | 77 words of the code without their CRC in 2.5 h of live recordings; the CRC inside the detector: 0 |
 | E110 | 12-30 | Short receipts through the real detectors | half the time without a loss; QPSK in 0.72 s loses 0.5-1 dB, in 0.90 s nothing |
 | E111 | 12-30 | The silence between two turns of a link | 1.1-1.3 s through the air, 0.4-0.5 s of it not needed; the silence before a modem with a pilot not under 0.2 s |
+| E112 | 12-30 | Ultrasonic frames without the wait for the tone's follower | told 0.1-0.2 s after the end, not 1.25; none lost: M-FSK needs no follower, QPSK is read by a copy at the tone's end |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -6780,3 +6781,22 @@ From the data's last block to our reply: PC 0.96 s (55 cases), phone 1.24 (6), 0
 | air-qpsk still / moving / hand | 10.03 / 10.66 / 11.88 | 10.06 / 10.57 / 11.94 | 10.05 / **11.47** / 11.95 |
 | air-16qam still / moving / hand | 17.69 / 17.81 / 24.19 | 17.70 / 17.82 / 24.22 | 17.73 / 17.82 / 24.41 |
 | air-256qam still / moving | 27.91 / 28.17 | 27.90 / 28.17 | 27.92 / 28.14 |
+
+### E112 Ultrasonic frames without the wait for the tone's follower
+
+Local lab, not in git (`out/lab/ultra_latency/`): the real detectors, 56 frames a point (M-FSK 42), 30 ppm, noise in 3 kHz; still, in a hand in a room
+(`hand_in_a_room`), a swing of +-5 cm at 1 Hz, a walk of 0.5 and 1 m/s (M-FSK). Seconds from the sound's end until the frame is told, median:
+
+| frame | before | now |
+|---|---|---|
+| ultra-qpsk-x7 and its receipt, -3 .. +10 dB | 1.25 | 0.17-0.24 |
+| the same, -5 dB | 1.25 | mostly the same |
+| ultra-room-fsk16 and its receipt, -9 and -7.5 dB | 1.23 | 0.11 |
+| ultra-room-fsk64 | 1.97 | 0.87 |
+| its receipt | 2.73 | 1.63 |
+
+**Lost**: QPSK none of those heard before; fsk16 1 lost and 7 won of 840, fsk64 none lost of 840. **Without the follower** the QPSK frame is lost amid a movement
+(5 cm at 1 Hz, +5 dB: 0 of 42; 42 with it), a shorter follower (0.5 s) costs a sixth to a half of the frames near the threshold.
+**False ends**: noise that jumps by 20 dB, 5600 s: 2 copies, no message. **Whole sessions** (`link_audio session`, 14 each, seconds, median), all delivered:
+300 bytes at 15 dB 9.7 -> 8.9, at 3 dB 12.3 -> 11.4; 3 kB at 8 dB in an echo with fades 46.1 -> 42.6.
+

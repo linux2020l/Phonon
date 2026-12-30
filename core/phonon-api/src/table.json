@@ -641,6 +641,6 @@
   "ultra-4096qam",
   "ultra-move-bpsk"
  ],
- "rx_version": "RX-84",
+ "rx_version": "RX-85",
  "tx_version": "TX-47"
 }

@@ -2805,6 +2805,25 @@ is 20 dB down before the speaker is told quiet. By ultrasound it is so 0.2 s aft
 **Decision**: "PTT by hand" is gone from the link, with its banner and its waits. By a cable the radio is keyed by VOX (a tone first) or by the interface's own detector of sound (AIOC); by the interface's COM port later (ROADMAP). A radio beside the
 speaker: one-way transmissions only, there the hand presses once.
 
+### J32. By ultrasound a frame is told as soon as it ends (2026-12-30, the author)
+
+**Problem**: the receiver holds the ultrasonic band back by ~1.2 s, for the follower of the 17.2 kHz tone reads the movement from what comes after as
+well as before. A frame was told 1.25 s after its end, through the air 0.1 s, and the link was silent meanwhile.
+
+**Decision** (RX-85; nothing on air changes):
+1. The M-FSK blocks, frames and data, are read from the band as it comes, without the follower (`Downconverter::plain`): they read energies, not
+   phases, and their own search finds a walk's shift.
+2. The repeated QPSK does need the follower. When the tone is gone, a **copy** of the front end and of the detector is given silence and reads the frame
+   now; the receiver itself goes on as if nothing was. Only the link's frames, only while a link is waited for or on, only when the frame would be over
+   by now, and each once.
+
+**Why a copy**: ending the receiver itself at the tone's end lost 1 frame in 42 here and there amid a movement (the tone fades for a moment).
+
+**Price**: ~50 ms of a PC's core at each end of a tone; on the phone not measured. Weaker than about -4 dB the tone's end is not told from the noise: such a
+frame comes as before, so the link's waits stay as they were. The end of a data burst (OFDM) is still told ~1 s late.
+
+**Evidence**: DESIGN E112, `stream_mfsk::tests::a_frame_by_ultrasound_is_told_as_soon_as_it_ends`. Simulated only.
+
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
 **Decision** (LINK-5.0): narrow-1024qam after 256QAM by radio, air-1024qam (step 10) by air, told only after a burst of 256QAM came. Their thresholds: narrow-1024qam measured, 22.5 dB; air-1024qam's 28.0 dB is

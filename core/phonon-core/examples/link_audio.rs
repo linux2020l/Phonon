@@ -176,6 +176,7 @@ fn frames_told() {
             x.resize(x.len() + 6 * SR, 0.0);
             let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: block_power(&ladders()[0][0]), clock_ppm: 30.0, seed: i as u64, ..Default::default() }, &x);
             let mut rx = StreamReceiver::new(true, ultra, None);
+            rx.set_link(Some(77)); // (as in a link: a frame of repeated QPSK is told as soon as the tone ends)
             let (mut hint, mut told) = (f64::NAN, f64::NAN);
             for (j, piece) in y.chunks(STEP / 2).enumerate() {
                 let t = ((j + 1) * STEP / 2) as f64 / SR as f64;

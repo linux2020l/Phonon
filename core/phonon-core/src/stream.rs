@@ -111,6 +111,14 @@ impl FrontEnd {
         }
     }
 
+    /// The ultra band's tone has just ended: what it still holds back (ultra.rs `ended`).
+    fn ended(&mut self) -> Option<Vec<f64>> {
+        match self {
+            FrontEnd::Dewarp(_) => None,
+            FrontEnd::Down(d) => d.ended(),
+        }
+    }
+
     /// The audible band's (every ultra OFDM modem has a pilot: there no tone is foreign by the modem).
     fn dewarper(&mut self) -> Option<&mut Dewarper> {
         match self {
@@ -1698,6 +1706,8 @@ pub struct StreamReceiver {
     /// the ultrasonic M-FSK modems (PROTOCOL 19.6): on the ultra band's baseband (Doppler
     /// removed by its front end); None when the ultra band is off
     mfsk_ultra: Option<crate::stream_mfsk::MfskListener>,
+    /// the ultrasonic band for its M-FSK modems, which need no tone followed
+    plain: Downconverter,
 }
 
 impl StreamReceiver {
@@ -1711,6 +1721,7 @@ impl StreamReceiver {
         let store = AudioStore::in_memory(SampleFormat::F32);
         StreamReceiver { seek: None, seek_next: None, memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
                          journal, wait: false, mfsk: Default::default(),
+                         plain: Downconverter::plain(),
                          mfsk_ultra: ultra.then(|| crate::stream_mfsk::MfskListener::new(true)) }
     }
 
@@ -1789,7 +1800,7 @@ impl StreamReceiver {
         self.take_seek();
         self.store.append(x);
         let mem = self.memory.clone();
-        let mut baseband = Vec::new();
+        let (mut baseband, mut ended) = (Vec::new(), None);
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             {
                 let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
@@ -1798,6 +1809,7 @@ impl StreamReceiver {
                 let y = b.feed(x, &mut sh, &mut self.results);
                 if b.ultra {
                     baseband = y;
+                    if self.mfsk_ultra.as_ref().is_some_and(|u| u.awaits_frames()) { ended = b.front.ended(); }
                 }
             }
             j.push((self.store.end(), b.buf.end()));
@@ -1806,9 +1818,10 @@ impl StreamReceiver {
                                                 results: &mut self.results };
         {
             let _p = crate::profile::span(crate::profile::Stage::FeedMfsk);
-            self.mfsk.feed(x, &mut out);
+            self.mfsk.feed(x, x, &mut out);
             if let Some(u) = self.mfsk_ultra.as_mut() {
-                u.feed(&baseband, &mut out);
+                u.feed(&self.plain.process(x), &baseband, &mut out);
+                if let Some(rest) = ended { u.early(&rest, &mut out); }
             }
         }
         self.forget_old_audio();
@@ -1835,7 +1848,7 @@ impl StreamReceiver {
             self.mfsk.flush(&mut out);
             if let Some(u) = self.mfsk_ultra.as_mut() {
                 // the front end's delayed tail first, then the listener's end
-                u.feed(&baseband, &mut out);
+                u.feed(&self.plain.flush(), &baseband, &mut out);
                 u.flush(&mut out);
             }
         }

@@ -30,11 +30,17 @@ use crate::tables::{ULTRA_HP, ULTRA_LP};
 use crate::tone_track::ToneTracker;
 
 const PERIOD: usize = 48; // samples per mixer cycle
+/// The FFT plans per length, and the high-pass's spectrum.
+type Plans = HashMap<usize, (Arc<dyn Fft<f64>>, Arc<dyn Fft<f64>>, Vec<Complex64>)>;
 /// Delay of the complex baseband behind the input (both linear-phase filters).
 const DZ: i64 = ((ULTRA_HP.len() - 1) / 2 + (ULTRA_LP.len() - 1) / 2) as i64;
 
 pub struct Downconverter {
     pub tracker: ToneTracker,
+    /// without the tracker: no Doppler removed, nothing waited for ([`Downconverter::plain`])
+    plain: bool,
+    /// this end of the tone was asked about ([`Downconverter::ended`])
+    told: bool,
     /// last HP_TAPS - 1 input samples (the high-pass's memory)
     hp_tail: Vec<f64>,
     /// last LP_TAPS - 1 mixed samples (the low-pass's memory)
@@ -48,7 +54,7 @@ pub struct Downconverter {
     s: i64,
     planner: FftPlanner<f64>,
     /// per FFT length: the plans and the high-pass's spectrum
-    hp_fft: HashMap<usize, (Arc<dyn Fft<f64>>, Arc<dyn Fft<f64>>, Vec<Complex64>)>,
+    hp_fft: Plans,
 }
 
 /// Smallest n >= `min` with no prime factor above 5 (fast FFT sizes).
@@ -83,6 +89,8 @@ impl Downconverter {
         }
         Downconverter {
             tracker: ToneTracker::new(ULTRA_PILOT_HZ),
+            plain: false,
+            told: false,
             hp_tail: vec![0.0; ULTRA_HP.len() - 1],
             lp_tail: vec![Complex64::new(0.0, 0.0); ULTRA_LP.len() - 1],
             cmix,
@@ -95,13 +103,35 @@ impl Downconverter {
         }
     }
 
+    /// The band as it comes, 3 ms late instead of 1.2 s: for what reads energies, not phases (the M-FSK modems: a walk of 1 m/s
+    /// moves their tones by 50 Hz at most, and their own search finds it).
+    pub fn plain() -> Downconverter {
+        let mut d = Downconverter::new();
+        d.plain = true;
+        // (no delay at any time)
+        (d.tracker.dt, d.tracker.dd) = (vec![-1e9, 1e15], vec![0.0, 0.0]);
+        d
+    }
+
+    /// The tone has just ended, so nothing of its signal comes any more: the baseband still held back for the tracker, worked out
+    /// now by a copy that is given silence. This one goes on as if nothing was: the tone may come back. Once for each end.
+    pub fn ended(&mut self) -> Option<Vec<f64>> {
+        let gone = self.tracker.gone();
+        let new = gone && !self.told;
+        self.told = gone;
+        if !new { return None; }
+        let mut copy = Downconverter { tracker: self.tracker.clone(), hp_tail: self.hp_tail.clone(), lp_tail: self.lp_tail.clone(), z: self.z.clone(),
+                                       planner: FftPlanner::new(), hp_fft: HashMap::new(), ..*self };
+        Some(copy.flush())
+    }
+
     pub fn process(&mut self, x: &[f64]) -> Vec<f64> {
         if x.is_empty() {
             return vec![];
         }
         let n0 = self.n;
         self.n += x.len() as i64;
-        self.tracker.process(x);
+        if !self.plain { self.tracker.process(x); }
 
         // high-pass, "valid" over tail ++ x: out[j] = sum_k h[k] z[j + L - 1 - k]
         let mut zr = std::mem::take(&mut self.hp_tail);
@@ -175,7 +205,7 @@ impl Downconverter {
             out.push(2.0 * (self.read(s as f64 + d) * rot).re);
         }
         self.s = s_end + 1;
-        self.tracker.forget_before((self.s - 1) as f64);
+        if !self.plain { self.tracker.forget_before((self.s - 1) as f64); }
         let keep_from = (self.s as f64 + d_min - 8.0).floor() as i64 + DZ - self.zbase;
         if keep_from > 0 {
             self.z.drain(..keep_from as usize);
