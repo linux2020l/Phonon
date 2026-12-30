@@ -20,7 +20,8 @@ Updated 2026-12-04 (agreed with the author in the architecture discussion of tha
 │ UI          shared/ui        Compose screens, one set for both platforms │
 │             shared/ui2       UI v2: the shell, Receive, the kit (Kit2)    │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ models      RxModel, TxModel, ChannelModel: screen state, threads, the   │
+│ models      RxModel, TxModel (ModemList: the list of modems, Airtimes),  │
+│             ChannelModel: screen state, threads, the                    │
 │ (Kotlin)    core's handles; Audio, ChunkPump, RxQueue, LatestWorker,     │
 │             Playback, Pictures; Core.kt = the one door to the core       │
 ├═══════════════════════════════ JNI ══════════════════════════════════════┤

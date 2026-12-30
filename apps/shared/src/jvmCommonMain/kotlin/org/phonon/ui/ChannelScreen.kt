@@ -117,7 +117,7 @@ private fun ChannelVerdict() {
     val r = ChannelModel.report ?: return
     val sig = LocalSignal.current
     val t = TxModel
-    val order = t.modems.map { it.id }
+    val order = ModemList.modems.map { it.id }
     val modems = r.modems.filter { it.id !in CoreModems.notOffered }.map { Triple(it.id, it.margin, it.eff) }
     // fastest = the highest net data rate (overhead aside: a small picture's airtime is all
     // preamble and header); the rates come with the report, so the list is never re-sorted
@@ -128,7 +128,7 @@ private fun ChannelVerdict() {
         if (best != null) {
             Text(trf("This path carries %s", best.first), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = sig.ok)
             Text(String.format(Locale.US, "margin %+.1f dB · %d modem(s) with a safe margin (≥ 3 dB)", best.second, safe.size), fontSize = 13.sp)
-            AppButton(onClick = { TxModel.pick(best.first); TxModel.family = "digital" }) { Text(trf("Use %s on Transmit", best.first)) }
+            AppButton(onClick = { ModemList.pick(best.first); TxModel.family = "digital" }) { Text(trf("Use %s on Transmit", best.first)) }
         } else {
             Text(tr("No modem has a safe margin on this path"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = sig.bad)
             Hint(tr("Move the devices closer, turn the volume up (below clipping), use a cable or another band."))

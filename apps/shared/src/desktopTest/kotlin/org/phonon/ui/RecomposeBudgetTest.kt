@@ -77,7 +77,7 @@ class RecomposeBudgetTest {
     private val txSteps = listOf(
         Step("position +0.1 s", 45, listOf("TxModemTable", "TxModems", "TxContentSettings", "TxContent", "TxMainArea", "TxToolbar")) { TxModel.position += 0.1 },
         Step("position into the next block", 45, listOf("TxModemTable", "TxModems", "TxContentSettings", "TxMainArea")) { TxModel.position = 7.5 },
-        Step("one airtime arrives", 25, listOf("DeskModemRow", "PhoneModemRow").map { "$it@2" }) { TxModel.airtimes["air-qpsk"] = (TxModel.airtimes["air-qpsk"] ?: 30.0) + 1 },
+        Step("one airtime arrives", 25, listOf("DeskModemRow", "PhoneModemRow").map { "$it@2" }) { Airtimes.seconds["air-qpsk"] = (Airtimes.seconds["air-qpsk"] ?: 30.0) + 1 },
         Step("play note", 10) { TxModel.playNote = "note ${System.nanoTime()}" },
         Step("quality 50 -> 51", 150, listOf("TxModemTable", "TxModems", "TxContent", "Dropdown")) { TxModel.quality = 51f },
     )
@@ -122,7 +122,7 @@ class RecomposeBudgetTest {
                 // first composition; their end (airtimesPending -> false) redraws the table.
                 // Measured inside a step it would be charged to that step (a race: the first
                 // step failed now and then), so the steps start once they are in.
-                waitUntil(timeoutMillis = 20_000) { !TxModel.airtimesPending }
+                waitUntil(timeoutMillis = 20_000) { !Airtimes.pending }
                 waitForIdle()
                 for (s in steps) {
                     Composer.setTracer(tracer)

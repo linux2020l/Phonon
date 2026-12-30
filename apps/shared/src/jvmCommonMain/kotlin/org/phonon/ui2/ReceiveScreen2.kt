@@ -276,7 +276,7 @@ private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f
 
 /** "Live 16QAM · 192×108 · 12 blocks, 1 lost"; after its end "LIVE, ended" in the name's place. */
 private fun liveLine(v: org.phonon.app.LiveView): String =
-    (if (LiveModel.over) tr("LIVE, ended") else org.phonon.ui.TxModel.liveName(v.modem)) + " · ${v.width}×${v.height} · " +
+    (if (LiveModel.over) tr("LIVE, ended") else org.phonon.ui.ModemList.liveName(v.modem)) + " · ${v.width}×${v.height} · " +
         (if (v.lost == 0) trf("%d blocks", v.blocks) else trf("%d blocks, %d lost", v.blocks, v.lost))
 
 /** "0:05 / 0:20 · received to 0:12"; while it waits for more: "… · waiting". */

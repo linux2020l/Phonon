@@ -66,7 +66,7 @@ private fun KeepListeningWhenOpened() {
 private fun Screens(about: String) {
     // the core's key folder, before any screen asks for the key (signing, Keys)
     remember { runCatching { org.phonon.app.CoreStation.setHome(org.phonon.app.keysDir().path) } }
-    LaunchedEffect(Unit) { SettingsStore.load(); TxModel.restoreModem(); TxModel.restorePicture(); RxModel.loadSaved(); Talks.load()
+    LaunchedEffect(Unit) { SettingsStore.load(); ModemList.restoreModem(); TxModel.restorePicture(); RxModel.loadSaved(); Talks.load()
         org.phonon.app.SignalPlayback.sweepOnce(TxModel.signalDir()) }
     val s = SettingsStore.current
     Lang.code = s.language                     // every tr() follows (Compose state)
@@ -315,7 +315,7 @@ private fun ModesSection() {
     val families = listOf("digital" to tr("Phonon"), "neural" to tr("ML modems"), "sstv" to tr("Classic SSTV"))
     Section(tr("Modes in the transmit list")) {
         families.forEach { (fam, title) ->
-            val ids = TxModel.modems.filter { it.family == fam }
+            val ids = ModemList.modems.filter { it.family == fam }
             val shown = ids.count { it.id !in s.hidden }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { open = if (open == fam) null else fam }) {

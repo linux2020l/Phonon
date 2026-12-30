@@ -164,7 +164,7 @@ class LayoutStabilityTest {
         val t = TxModel
         t.content = kind; t.text = ""; t.file = null; t.fileName = ""; t.voice = null; t.voiceName = ""
         t.voiceSeconds = 0.0; t.recordingVoice = false; t.voiceNote = ""; t.incomingNote = ""; t.keptNote = ""
-        t.airtimes.clear(); TxQueue.entries.clear(); TxQueue.note = ""; TxQueue.running = false
+        Airtimes.seconds.clear(); TxQueue.entries.clear(); TxQueue.note = ""; TxQueue.running = false
     }
 
     /** From the content chosen to sent: the same for a text, a file and a voice message. */
@@ -173,7 +173,7 @@ class LayoutStabilityTest {
         return listOf(
             Step("encoding") { t.encoding = true },
             Step("encoded") { t.encoding = false; t.info = info },
-            Step("a long airtime is known") { t.airtimes["air-16qam"] = 1500.0 },
+            Step("a long airtime is known") { Airtimes.seconds["air-16qam"] = 1500.0 },
             Step("building") { t.building = true },
             Step("built") {
                 t.building = false
@@ -274,7 +274,7 @@ class LayoutStabilityTest {
                 set { it.copy(callsignOnPicture = true, callsign = "TEST1") }
             },
             Step("a mode family opened", under = "ML modems", act = { press("ML modems") }),
-            Step("its modes hidden") { set { s -> s.copy(hidden = TxModel.modems.filter { it.family == "neural" }.map { it.id }.toSet()) } },
+            Step("its modes hidden") { set { s -> s.copy(hidden = ModemList.modems.filter { it.family == "neural" }.map { it.id }.toSet()) } },
             Step("a folder chosen", under = "Received pictures and files") { set { it.copy(receivedFolder = "C:/received") } },
             Step("light theme") { set { it.copy(theme = "Light") } },
         )
@@ -535,7 +535,7 @@ class LayoutStabilityTest {
         m.mapRows.clear(); m.mapRows.putAll(v[p.size + 2] as Map<Int, MapRowRx>)
         m.mapCells.clear(); m.mapCells.addAll(v[p.size + 3] as Set<Long>)
         m.mapVersion++
-        TxModel.airtimes.clear(); TxQueue.entries.clear(); ChannelModel.rates = emptyMap()
+        Airtimes.seconds.clear(); TxQueue.entries.clear(); ChannelModel.rates = emptyMap()
         SettingsStore.update { Settings() }
     }
 }

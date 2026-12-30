@@ -44,14 +44,14 @@ class ModeSwitchTest {
 
     private fun check(name: String, w: Int, h: Int, opened: String = "ch:close", usual: String = "air-qpsk", move: String = "room-move-qpsk", mode: String = "Рух", screen: @Composable () -> Unit) = runDesktopComposeUiTest(w, h) {
         val t = TxModel
-        val (modem, family, folder) = Triple(t.modem, t.family, t.openedFolder)
+        val (modem, family, folder) = Triple(t.modem, t.family, ModemList.openedFolder)
         val lang = Lang.code
         try {
             Lang.code = "uk"
             t.content = "text"
             t.family = "digital"
             t.modem = usual
-            t.openedFolder = opened
+            ModemList.openedFolder = opened
             setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 Box(Modifier.size(w.dp, h.dp)) { PhononTheme(true) { screen() } } } }
             waitForIdle()
@@ -67,7 +67,7 @@ class ModeSwitchTest {
             waitForIdle()
             assertEquals(usual, t.modem)
         } finally {
-            t.modem = modem; t.family = family; t.openedFolder = folder; t.content = "picture"
+            t.modem = modem; t.family = family; ModemList.openedFolder = folder; t.content = "picture"
             Lang.code = lang
         }
     }

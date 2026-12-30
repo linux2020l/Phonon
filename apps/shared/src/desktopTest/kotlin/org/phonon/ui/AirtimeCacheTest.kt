@@ -15,27 +15,27 @@ class AirtimeCacheTest {
     private val t = TxModel
 
     @AfterTest
-    fun restore() { t.airtimes.clear() }
+    fun restore() { Airtimes.seconds.clear() }
 
     private fun set(bytes: Long) = ContentSet(sent = listOf(640, 480), bytes = bytes,
         parts = listOf(listOf(JsonPrimitive("picture"), JsonPrimitive(bytes))), sizeText = "AV1")
 
     @Test
     fun sameShapeKeepsTheAirtimes() {
-        t.keepOrClearAirtimes(set(1000))
-        t.airtimes["air-16qam"] = 12.0
-        t.keepOrClearAirtimes(set(1000))                    // re-encoded for another modem, same shape
-        assertEquals(12.0, t.airtimes["air-16qam"])
-        t.keepOrClearAirtimes(set(1200))                    // another shape: they go
-        assertTrue(t.airtimes.isEmpty())
+        Airtimes.keepOrClear(set(1000))
+        Airtimes.seconds["air-16qam"] = 12.0
+        Airtimes.keepOrClear(set(1000))                    // re-encoded for another modem, same shape
+        assertEquals(12.0, Airtimes.seconds["air-16qam"])
+        Airtimes.keepOrClear(set(1200))                    // another shape: they go
+        assertTrue(Airtimes.seconds.isEmpty())
     }
 
     @Test
     fun onlyTheUnknownAreComputed() {
-        val list = t.modems.take(3)
-        list.forEach { t.airtimes[it.id] = 1.0 }
-        t.computeAirtimes(list)                             // all known: nothing to do
-        assertFalse(t.airtimesPending)
-        assertEquals(list.map { 1.0 }, list.map { t.airtimes[it.id] })
+        val list = ModemList.modems.take(3)
+        list.forEach { Airtimes.seconds[it.id] = 1.0 }
+        Airtimes.compute(list)                             // all known: nothing to do
+        assertFalse(Airtimes.pending)
+        assertEquals(list.map { 1.0 }, list.map { Airtimes.seconds[it.id] })
     }
 }

@@ -57,7 +57,7 @@ object CameraModel {
     fun show() {
         wanted = true
         if (fits == null) org.phonon.app.Jobs.submit("camera-modems") {
-            val f = TxModel.modems.filter { it.family == "digital" && plan(it.id) != null }.map { it.id }.toSet()
+            val f = ModemList.modems.filter { it.family == "digital" && plan(it.id) != null }.map { it.id }.toSet()
             TxModel.post { fits = f; TxModel.modemForCamera() }
         }
         val open = UiHooks.camera ?: return

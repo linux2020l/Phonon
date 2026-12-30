@@ -55,17 +55,17 @@ data class Settings(
     val level: Float = 1.0f,
     val favourites: Set<String> = emptySet(),  // starred modems (the ★ tab)
     val hidden: Set<String> = emptySet(),      // modems hidden from the transmit list
-    val recentModems: List<String> = emptyList(), // the recent row's places, in order (TxModel.pick, RECENT_SLOTS)
+    val recentModems: List<String> = emptyList(), // the recent row's places, in order (ModemList.pick, RECENT_SLOTS)
     val recentUse: List<String> = emptyList(), // the modems the user chose, newest first: which place a new one takes
     val recentRow: Boolean = false,            // the recent modems as a row above the content (phone, tablet; off by default since 2026-12-15, the author)
     val pictureRight: Boolean = false,         // PC receive: the picture on the right (default left, as in ham programs)
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
     // the transmit list's folders (ROADMAP 1 C+D): each folder's last chosen modem, by
-    // TxModel.folderKeys ("ch:radio", "mod:16QAM", "sstv:PD"), and Phonon grouped by
+    // ModemList.folderKeys ("ch:radio", "mod:16QAM", "sstv:PD"), and Phonon grouped by
     // modulation instead of by channel
     val folderModems: Map<String, String> = emptyMap(),
     val groupByModulation: Boolean = false,
-    val lastModem: String = "",                // the modem chosen last (TxModel.pick), taken again at the start
+    val lastModem: String = "",                // the modem chosen last (ModemList.pick), taken again at the start
     // the picture settings used last, taken again at the start (the author, 2026-12-15;
     // TxModel.rememberPicture / restorePicture): the mode string, quality, size limit box
     val lastPictureMode: String = "",

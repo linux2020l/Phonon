@@ -209,15 +209,15 @@ private fun TxModemTable(modifier: Modifier) {
     val t = TxModel
     val s = SettingsStore.current
     val fams = listOf("digital" to tr("Phonon"), "neural" to tr("ML"), "sstv" to tr("SSTV"), "fav" to tr("★"))
-    val folders = t.folders(t.family, s)
-    val list = if (folders != null) folders.flatMap { it.modems } else t.modems.filter { m ->
+    val folders = ModemList.folders(t.family, s)
+    val list = if (folders != null) folders.flatMap { it.modems } else ModemList.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
-    val open = folders?.let(t::openFolder)
-    LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
+    val open = folders?.let(ModemList::openFolder)
+    LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { Airtimes.compute(ModemList.airtimeList(t.family, s)) }
     // the chosen modem's entry follows its error correction, block length and repair
-    LaunchedEffect(t.modem, t.fec, t.depth, t.repair.toInt(), t.encodeVersion) { t.refreshChosenAirtime() }
-    val pulse = airtimePulse(t.encoding || t.airtimesPending)
+    LaunchedEffect(t.modem, t.fec, t.depth, t.repair.toInt(), t.encodeVersion) { Airtimes.refreshChosen() }
+    val pulse = airtimePulse(t.encoding || Airtimes.pending)
     // the title beside the tabs and no column titles (the author, 2026-12-10: the columns
     // explain themselves, the lines took room from the list)
     Panel(null, modifier) {
@@ -235,8 +235,8 @@ private fun TxModemTable(modifier: Modifier) {
             else folders.forEach { f ->
                 androidx.compose.runtime.key(f.key) { DeskFolderRow(f, f.key == open, pulse) }
                 if (f.key == open) {
-                    val titles = t.blockTitles(f)
-                    t.rows(f).forEach { r -> val m = r.modem
+                    val titles = ModemList.blockTitles(f)
+                    ModemList.rows(f).forEach { r -> val m = r.modem
                         androidx.compose.runtime.key(r.modes.firstOrNull()?.first ?: m.id) {
                             titles[m.id]?.let { BlockLine(it, 24.dp) }; DeskModemRow(m, pulse, 16.dp)
                         } }
@@ -251,17 +251,17 @@ private fun TxModemTable(modifier: Modifier) {
 
 /** A folder's row in the PC's table: ▶ / ▼, its title, and when closed its last chosen
  *  modem (bold, only what the title does not say: "4096QAM  Room") with its raw rate and
- *  time on air; filled when it holds the modem. A tap: TxModel.clickFolder. Greyed when
+ *  time on air; filled when it holds the modem. A tap: ModemList.clickFolder. Greyed when
  *  nothing in it can carry the content. */
 @Composable
-private fun DeskFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Float) {
+private fun DeskFolderRow(f: ModemList.ModemFolder, open: Boolean, pulse: () -> Float) {
     val t = TxModel
     val ok = f.modems.any { t.canCarry(it.id) }
-    val air by androidx.compose.runtime.remember(f.chosen.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[f.chosen.id] } }
+    val air by androidx.compose.runtime.remember(f.chosen.id) { androidx.compose.runtime.derivedStateOf { Airtimes.seconds[f.chosen.id] } }
     val holds = !open && f.modems.any { it.id == t.modem }
     Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
         .background(if (holds) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-        .clickable(enabled = ok) { t.clickFolder(f, open) }.padding(horizontal = 8.dp).alpha(if (ok) 1f else 0.38f),
+        .clickable(enabled = ok) { ModemList.clickFolder(f, open) }.padding(horizontal = 8.dp).alpha(if (ok) 1f else 0.38f),
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (open) "▼" else "▶", Modifier.width(16.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(tr(f.title), Modifier.width(100.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -269,12 +269,12 @@ private fun DeskFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Fl
         if (open) { Spacer(Modifier.weight(1f)); Spacer(Modifier.width(30.dp)); return@Row }
         // the mode's name as wide as it needs ("1024QAM lo64" was cut to "1024..."), the raw
         // rate takes what is left
-        Text(t.nameInFolder(f, f.chosen), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+        Text(ModemList.nameInFolder(f, f.chosen), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
             color = if (holds) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
         Text(f.chosen.rawText, Modifier.weight(1f), fontSize = 12.sp, textAlign = TextAlign.End, maxLines = 1,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         val can = t.canCarry(f.chosen.id)
-        AirtimeCell(if (can) air else null, can && (t.encoding || t.airtimesPending), pulse, Modifier.width(64.dp), 12.sp)
+        AirtimeCell(if (can) air else null, can && (t.encoding || Airtimes.pending), pulse, Modifier.width(64.dp), 12.sp)
         Spacer(Modifier.width(30.dp))
     }
 }
@@ -288,10 +288,10 @@ private fun DeskModemRow(m: ModemChoice, pulse: () -> Float, indent: androidx.co
     // a file, text or voice: the picture-only modems greyed out, not selectable
     val ok = t.canCarry(m.id)
     // its own value only: reading the map itself would wake every row for each value
-    val air by androidx.compose.runtime.remember(m.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[m.id] } }
+    val air by androidx.compose.runtime.remember(m.id) { androidx.compose.runtime.derivedStateOf { Airtimes.seconds[m.id] } }
     Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
         .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-        .clickable(enabled = ok) { t.pick(m.id) }.padding(start = 8.dp + indent, end = 8.dp),
+        .clickable(enabled = ok) { ModemList.pick(m.id) }.padding(start = 8.dp + indent, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
             Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
@@ -299,7 +299,7 @@ private fun DeskModemRow(m: ModemChoice, pulse: () -> Float, indent: androidx.co
                 color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
             Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,
+            AirtimeCell(if (ok) air else null, ok && (t.encoding || Airtimes.pending), pulse,
                 Modifier.width(64.dp), 12.sp)
         }
         val fav = m.id in s.favourites
@@ -390,7 +390,7 @@ private fun TxAdvancedPanel() {
             Text(if (open) "▲" else "▼", fontSize = 11.sp)
         }
         if (!open) return@Panel
-        if (t.modesOf(t.modem).isNotEmpty()) FormRow(tr("Kind of this modem")) { ModeSwitch(Modifier.weight(1f), 24.dp) }
+        if (ModemList.modesOf(t.modem).isNotEmpty()) FormRow(tr("Kind of this modem")) { ModeSwitch(Modifier.weight(1f), 24.dp) }
         DeskCheck(tr("Beacon"), t.beacon, { t.beacon = it }, tr("repeat until Stop"))
         FormRow(tr("Speaker")) {
             DeskTabs(listOf("both" to tr("Both"), "left" to tr("Left"), "right" to tr("Right")), t.speaker, { t.speaker = it })
