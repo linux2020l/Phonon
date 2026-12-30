@@ -74,7 +74,8 @@ the core may need to tell it what is coming.
     shift-up FIR, PAPR reduction, AMPLITUDE, the analog colour conversion and resizes;
   - *equivalent* (other numbers allowed, results judged): every receiver algorithm.
 - **No `round()` on an on-air value** (Python rounds half to even, Rust does not; RULES).
-- **A new modem** is a table row where it can be (an OFDM profile, a rate), gets a fixed id
+- **A new modem** is a table row where it can be (an OFDM profile, a rate), has a row in `modems.rs` (what it
+  can do: DECISIONS H6, never read out of its name), gets a fixed id
   appended to `header.MODEM_IDS` (PROTOCOL 16, DECISIONS C6), a vector, and a
   `stream_regress` run against the previous modem.
 - **One front end, a back end per modem.** One preamble search and header reader for
@@ -213,7 +214,7 @@ before a picture's state. No `unsafe` holds any of this together.
   `stream.rs`, batch receiver `receiver.rs`; below them `segment.rs` (segment decoder),
   `echo.rs` (late-echo canceller, E26), `rx.rs` (FEC -> fountain objects), `whole.rs` (which packets
   belong together, when a picture is complete: DECISIONS D7), `rx_status.rs`
-  (lamps, SNR bar, E21); `sync`, `header`, `ofdm`, `ofdm_rx`, `demap`, `signals` (fsk4,
+  (lamps, SNR bar, E21); `modems` (what each modem can do, H6); `sync`, `header`, `ofdm`, `ofdm_rx`, `demap`, `signals` (fsk4,
   preamble, pilot), `mfsk` + `stream_mfsk` (the experimental M-FSK modems, PROTOCOL 19), `doppler`, `ultra`, `resample`, `ldpc`, `rs`, `interleave`, `fountain`,
   `packet`, `crc`, `hash`, `filedata`, `crypto`, `signing`, `ogg`, `picture`, `image`,
   `jbig2` + `bilevel_picture` (black-and-white documents, DECISIONS E12),

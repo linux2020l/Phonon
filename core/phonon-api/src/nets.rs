@@ -74,7 +74,7 @@ pub fn run(name: &str, shape: [usize; 4], input: Vec<f32>) -> Result<(Vec<usize>
 
 /// The network family of a neural modem: "air-jscc-h16-ml" -> "h16".
 pub fn net_of(modem: &str) -> String {
-    modem.trim_start_matches("air-jscc-").trim_end_matches("-ml").to_string()
+    phonon_core::modems::of(modem).map_or(modem, |m| m.modulation).to_string()
 }
 
 /// The core's decoder hook (jscc::set_decoder): None while the decoder is not loaded.

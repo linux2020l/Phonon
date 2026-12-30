@@ -149,6 +149,22 @@ HINTS = {
     'ultra-4096qam': 'EXPERIMENTAL: near ultrasound, needs ~33 dB at 19 kHz (not tested live)',
 }
 
+# Not in the lists, though the core sends and receives them (the author, 2026-12-28; DECISIONS I13): the ultra-room ones
+# are faster and pass a room's echo where these lose everything; ultra-move-bpsk is slower than ultra-bpsk and bears less.
+NOT_OFFERED = ["ultra-64qam", "ultra-256qam", "ultra-1024qam", "ultra-4096qam", "ultra-move-bpsk"]
+# One modem in several settings (the author, 2026-12-28; DECISIONS I12): one row of the list and a switch in Advanced. The row's
+# name in a folder by channel and by modulation, then the modems with the setting's title (a key of Strings.kt). The first is the
+# usual one, the fastest, which bears a small movement; the others are slower and bear more.
+GROUPS = [
+    ["QPSK", "Air", [["air-qpsk", "Usual"], ["room-move-qpsk", "Movement"], ["room-qpsk", "Echo"], ["room-firm-qpsk", "Sturdy"]]],
+    ["4096QAM", "Air", [["air-4096qam", "Usual"], ["extreme-4096qam", "eXtreme"]]],
+    ["16QAM", "Air", [["air-16qam", "Usual"], ["room-move-16qam", "Movement"]]],
+    ["BPSK", "Air", [["air-bpsk", "Usual"], ["room-bpsk", "Echo"]]],
+    ["16QAM", "Ultra", [["ultra-room-16qam", "Usual"], ["ultra-16qam", "Movement"]]],
+    ["QPSK", "Ultra", [["ultra-room-qpsk", "Usual"], ["ultra-qpsk", "Movement"]]],
+    ["BPSK", "Ultra", [["ultra-room-bpsk", "Usual"], ["ultra-bpsk", "Movement"]]],
+]
+
 # the neural modems' labels (DECISIONS F3): what tells them apart (DESIGN E27, equal airtime)
 # V2 = the newer model, V1 = the older (the author, 2026-12-02: h16 / c16 were easy to mix up);
 # the modem names stay (they are on air). Both: pictures only, at most 480p (jscc.rs, C2a).
@@ -182,7 +198,7 @@ def table() -> dict:
                   "analog": f["analog"]} for m, f in facts.items()}
     return {"app_version": versions.APP_VERSION, "tx_version": versions.TX_VERSION,
             "rx_version": versions.RX_VERSION,
-            "choices": choices, "modems": modems}
+            "choices": choices, "modems": modems, "not_offered": NOT_OFFERED, "groups": GROUPS}
 
 
 if __name__ == "__main__":

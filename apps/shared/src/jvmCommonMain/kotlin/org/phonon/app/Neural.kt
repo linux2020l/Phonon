@@ -11,7 +11,7 @@ import org.phonon.ui.UiHooks
 object Neural {
     val NETS = listOf("h16", "c16")
 
-    fun isNeural(modem: String) = modem.startsWith("air-jscc-") && modem.endsWith("-ml")
+    fun isNeural(modem: String) = CoreModems.kind(modem) == ModemKind.NEURAL
 
     fun netOf(modem: String) = modem.removePrefix("air-jscc-").removeSuffix("-ml")
 

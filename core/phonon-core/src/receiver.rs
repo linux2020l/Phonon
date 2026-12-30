@@ -10,7 +10,7 @@ use crate::header::{self, Header, Kind, Layout, Newer};
 use crate::ldpc;
 use crate::rx::{SharedState, BlockParams, Event, Locked, MemoryNote, RxMemory, RxState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
-use crate::{analog, doppler, image, ofdm, signals, sync, ultra};
+use crate::{analog, doppler, image, modems, ofdm, signals, sync, ultra};
 
 /// A preamble at least this strong is trusted on its own, also without a header (the
 /// segment then keeps the last header's settings, RX-33).
@@ -57,18 +57,10 @@ pub fn n_objects(l: &Layout) -> usize {
     }
 }
 
-/// modem.base_modulation: "air-16qam" -> "16qam", "air-1024qam-lo64" -> "1024qam".
-fn base_modulation(base: &str) -> &str {
-    if let Some((_, m, _)) = ofdm::uneven(base) {
-        return m;
-    }
-    ofdm::split_name(base).map_or(base, |(_, m)| m)
-}
-
 /// Does this modem's segment begin with a start mark and the short header (0.12 s for 1.23)? The extreme modems (DECISIONS B46)
 /// and air from QPSK up: their data needs 5 dB or more over it. air-bpsk's and room's data passes where it is lost (B50, B51).
 pub fn starts_short(modem: &str) -> bool {
-    ofdm::is_extreme(modem) || (modem.starts_with("air-") && modem != "air-bpsk" && !analog::is_analog(modem))
+    modems::of(modem).is_some_and(|m| m.start == Kind::Short)
 }
 
 /// The kind of a segment whose start was heard, `short` or not. The project's recordings from before TX-44 have air's modems
@@ -84,22 +76,12 @@ pub fn is_live(l: &Layout) -> bool { l.mode == crate::picture::LAYOUT_LIVE }
 
 /// The header kind a modem's segments carry (PROTOCOL 5.2, 6.5).
 pub fn header_kind(modem: &str) -> Kind {
-    let base = modem;
-    // the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
-    // header in 73 of 100 rooms and the robust one in 24, the air header in none)
-    if starts_short(base) {
-        return Kind::Short;
-    }
-    if ["air-", "room-"].iter().any(|p| base.starts_with(p)) && !crate::slow::is_slow(base) {
-        return Kind::Air;
-    }
-    if is_ultra(base) && !crate::mfsk::is_mfsk(base) && !crate::slow::is_slow(base) {
-        return Kind::Ultra;
-    }
-    if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") && !too_narrow_for_fast(base) {
-        Kind::Fast
-    } else {
-        Kind::Robust
+    // (the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
+    // header in 73 of 100 rooms and the robust one in 24, the air header in none))
+    match modems::of(modem) {
+        Some(m) if m.start == Kind::Fast && too_narrow_for_fast(modem) => Kind::Robust,
+        Some(m) => m.start,
+        None => Kind::Robust,
     }
 }
 
@@ -108,9 +90,7 @@ pub fn too_narrow_for_fast(modem: &str) -> bool {
     ofdm::split_width(modem).is_some_and(|(_, w)| ofdm::WIDTHS[w].2 < 88)
 }
 
-pub fn is_ultra(modem: &str) -> bool {
-    modem.starts_with("ultra-")
-}
+pub use crate::modems::is_ultra;
 
 /// The band a modem occupies in the received audio, Hz (lo, hi): what the apps' waterfall
 /// zooms to (ROADMAP "Waterfall band zoom"). Not on air and not used for decoding.
@@ -127,7 +107,7 @@ pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
     }
     let (lo, hi) = match ofdm::OfdmModem::by_name(modem) {
         Some(m) => m.profile.band_hz,
-        None => ofdm::profile(modem.split('-').next()?)?.band_hz, // (analog and the neural pictures)
+        None => ofdm::profile(modems::profile(modem))?.band_hz, // (analog and the neural pictures)
     };
     let shift = if is_ultra(modem) { signals::ULTRA_SHIFT_HZ } else { 0.0 };
     Some((lo + shift, hi + shift))

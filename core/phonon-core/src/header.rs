@@ -23,7 +23,7 @@ pub const EXTREME_DEPTHS: [u8; 16] = [1, 2, 4, 8, 16, 24, 32, 40, 48, 64, 80, 96
 
 /// The depths a header with this modem can say.
 pub fn depths(modem: &str) -> &'static [u8; 16] {
-    if crate::ofdm::is_extreme(modem) { &EXTREME_DEPTHS } else { &DEPTHS }
+    if crate::modems::is_extreme(modem) { &EXTREME_DEPTHS } else { &DEPTHS }
 }
 /// (layout, codec) by the header's kind (append only).
 pub const KINDS: [(u8, u8); 10] = [(0, CODEC_WEBP), (1, CODEC_WEBP), (2, CODEC_WEBP), (3, CODEC_FILE), (4, CODEC_AV1), (4, CODEC_BILEVEL),
@@ -457,7 +457,7 @@ pub struct Lead {
 impl Lead {
     /// Only a [`Kind::Short`] header is right before its blocks and one symbol as wide as they.
     pub fn of(h: &Header, kind: Kind) -> Option<Lead> {
-        (kind == Kind::Short && crate::ofdm::is_extreme(&h.modem)).then(|| Some(Lead { sound: modulate(h, kind).ok()?, fft: repeated(kind).0.profile.fft_size })).flatten()
+        (kind == Kind::Short && crate::modems::is_extreme(&h.modem)).then(|| Some(Lead { sound: modulate(h, kind).ok()?, fft: repeated(kind).0.profile.fft_size })).flatten()
     }
 }
 

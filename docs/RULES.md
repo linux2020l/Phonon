@@ -125,7 +125,7 @@ the author asks (the phone must be at hand).
 
 ## 4. Adding things without extra work
 
-- **A modem**: DECISIONS C6 (id appended to `header.MODEM_IDS`, never reordered; PROTOCOL.md
+- **A modem**: its row in `modems.rs` (H6: what it can do; no `starts_with` on a name anywhere), DECISIONS C6 (id appended to `header.MODEM_IDS`, never reordered; PROTOCOL.md
   and a vector; `sweep.py` against the previous one; `table.json` regenerated; its
   distance to theory at the threshold, RULES 6).
 - **A content kind**: the codec registry (DECISIONS E6, PROTOCOL 8.1), not a new layout.

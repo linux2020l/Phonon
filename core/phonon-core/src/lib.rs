@@ -39,6 +39,7 @@ pub mod link;
 pub mod live;
 pub mod link_ear;
 pub mod mfsk;
+pub mod modems;
 pub mod ogg;
 pub mod ofdm;
 pub mod ofdm_rx;

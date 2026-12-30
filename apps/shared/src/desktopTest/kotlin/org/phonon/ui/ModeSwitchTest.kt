@@ -23,7 +23,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The settings of one modem (TxModel.modeGroups): a switch in Advanced, on the PC and on the phone, not in the list.
+/** The settings of one modem (CoreModems.groups): a switch in Advanced, on the PC and on the phone, not in the list.
  *  PHONON_SHOTS=FOLDER keeps a picture of each, to look at. */
 @OptIn(ExperimentalTestApi::class)
 class ModeSwitchTest {

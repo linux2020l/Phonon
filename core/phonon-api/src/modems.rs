@@ -25,6 +25,27 @@ pub fn is_analog(modem: &str) -> bool {
     ic::analog::is_analog(modem)
 }
 
+/// A classic SSTV mode ("sstv-pd-120"): no modem of ours, so not in the core's table.
+pub fn is_sstv(modem: &str) -> bool {
+    modem.starts_with("sstv-")
+}
+
+/// What the apps ask of a modem, one JSON object (the core's table, ic::modems, and the lists' own words from table.json):
+/// "modems": name -> [kind, place, profile], the link's frames too; "not_offered": left out of the lists; "groups": the modems
+/// that are one row with a switch.
+pub fn properties() -> Value {
+    use ic::modems::{Kind, Place};
+    let modems: serde_json::Map<String, Value> = ic::modems::MODEMS.iter().chain(&ic::modems::FRAMES).map(|m| {
+        let kind = match m.kind {
+            Kind::Fsk4 => "fsk4", Kind::Ofdm => "ofdm", Kind::Mfsk => "mfsk", Kind::Repeated => "repeated",
+            Kind::Analog => "analog", Kind::Neural => "neural",
+        };
+        let place = match m.place { Place::Radio => "radio", Place::Close => "close", Place::Ultra => "ultra" };
+        (m.name.to_string(), serde_json::json!([kind, place, m.profile]))
+    }).collect();
+    serde_json::json!({ "modems": modems, "not_offered": table()["not_offered"], "groups": table()["groups"] })
+}
+
 /// The modems to offer, fastest first: (id, label).
 pub fn choices() -> Vec<(String, String)> {
     serde_json::from_value(table()["choices"].clone()).unwrap_or_default()
@@ -32,7 +53,7 @@ pub fn choices() -> Vec<(String, String)> {
 
 /// One line about the modem (SSTV modes included).
 pub fn info(modem: &str) -> Result<String> {
-    if modem.starts_with("sstv-") {
+    if is_sstv(modem) {
         let m = sstv_mode(modem)?;
         return Ok(format!("Classic SSTV {} ({}): {}x{}, {:.0} s + 0.9 s VIS; {}",
                           m.name, m.family, m.width, m.height, m.seconds(),
@@ -122,4 +143,26 @@ pub fn self_test() -> String {
     format!("Rust core\nloopback {}: {}, {:.1} s of audio in {:.1} s\nencryption (Rust): {}, seal + open {:.2} s (2 key derivations)",
             p.modem, if ok { "OK" } else { "FAILED" }, sig.len() as f64 / FS, (t1 - t0).as_secs_f64(),
             if cok { "OK" } else { "FAILED" }, t1.elapsed().as_secs_f64())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lists' words are about modems the core has, and every modem has its words.
+    #[test]
+    fn the_lists_name_the_cores_modems() {
+        let known = |n: &str| ic::modems::MODEMS.iter().any(|m| m.name == n);
+        for m in &ic::modems::MODEMS {
+            assert!(row(m.name).is_some(), "{}: not in make_modem_table.py", m.name);
+        }
+        let p = properties();
+        let not_offered: Vec<&str> = p["not_offered"].as_array().unwrap().iter().map(|m| m.as_str().unwrap()).collect();
+        assert!(!not_offered.is_empty() && not_offered.iter().all(|m| known(m)), "{not_offered:?}");
+        let grouped: Vec<&str> = p["groups"].as_array().unwrap().iter().flat_map(|g| g[2].as_array().unwrap())
+            .map(|m| m[0].as_str().unwrap()).collect();
+        assert!(!grouped.is_empty() && grouped.iter().all(|m| known(m) && !not_offered.contains(m)), "{grouped:?}");
+        assert!(grouped.iter().enumerate().all(|(i, m)| !grouped[..i].contains(m)), "a modem in two groups");
+        assert_eq!(p["modems"]["room-qpsk-x7"], serde_json::json!(["repeated", "close", "room"]));
+    }
 }

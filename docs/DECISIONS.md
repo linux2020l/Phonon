@@ -132,6 +132,7 @@ replaced (text kept at the end).
 | H3 | Transmitters stream; Build only where preparation is slow | active | 2026-12-03 |
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
+| H6 | What a modem can do is one table, never its name | active | 2026-12-30 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
 | I2 | A typed core API, the bindings thin wrappers over it | done | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
@@ -2168,6 +2169,25 @@ thread.
 **Evidence**: desktopTest (RecorderTest, latest-wins tests). The live checks (a call while
 listening, unplugging the adapter, 8K) wait for the next APK.
 
+### H6. What a modem can do is one table, never its name (2026-12-30, the author agreed)
+**Decision**: `phonon-core/src/modems.rs` has a row for each modem: how it is made (fsk4, OFDM, M-FSK, QPSK xN, analog, neural), what
+it is for (radio, close, ultra: the apps' folder), its profile and modulation, the header its segments begin with, whether a Doppler
+tone goes with it. The core asks `modems::of` and the short questions beside it; the apps get the same rows by `modem_properties`
+(`CoreModems.facts` in Kotlin). The lists' own words (what is not offered, which modems are one row with a switch) are in
+`make_modem_table.py`, no longer in Kotlin. The name of a modem is only shown and looked up.
+
+**Why**: properties were read out of the name (`starts_with("air-")`, `endsWith("-analog")`) in ~50 places of the core and the apps.
+A new modem needed all of them, and one forgotten was no error. Now a modem without its row, or a row without its modem, fails
+`modems::tests::the_tables_agree` or `the_lists_name_the_cores_modems`.
+
+**Not in it**: the ids on air (`header::MODEM_IDS`), the shapes (`ofdm::profile`, `mfsk::MODEMS`, `slow::MODES`) and the
+transmitter's defaults by name (`tx.rs`): each is a table already. `ofdm::split_name` still reads a name, to make shapes that are no
+modem (the headers' `air80-bpsk`).
+
+**Evidence**: nothing on air and nothing on the screen changed. Every answer of the old code for the 58 modems, narrow's other widths
+and the link's frames was written down before and compared after: the same, but `mfsk::is_room`, which said yes of OFDM modems too
+(asked of M-FSK only). The lists, names and folders of the apps: the same, line by line.
+
 ## I. Architecture (2026-12-04, the author)
 
 From the architecture discussion of 2026-12-04: the layers as they are, what is wrong with
@@ -2445,7 +2465,7 @@ hole, and a pause makes none shorter. Ordinary focus (`GAIN`): notifications sti
 **Evidence**: DESIGN E94; `python/tools/app_memory.py` asks the built program (`.claude/rules/memory.md`).
 
 ### I12. One modem in several settings is one row with a switch (2026-12-28, the author)
-**Decision**: in the transmit list air-qpsk, room-move-qpsk, room-qpsk and room-firm-qpsk are one row, QPSK, with a switch under it: Usual, Movement, Echo, Sturdy; ultra-room-bpsk and ultra-move-bpsk the same (`TxModel.modeGroups`).
+**Decision**: in the transmit list air-qpsk, room-move-qpsk, room-qpsk and room-firm-qpsk are one row, QPSK, with a switch under it: Usual, Movement, Echo, Sturdy; ultra-room-bpsk and ultra-move-bpsk the same (`make_modem_table.py`, GROUPS).
 The usual one is the fastest that bears somebody walking between the devices; the others are slower and bear more. air-qpsk moves for it from Close range to Room, and is the app's modem before the first choice (air-16qam was).
 **Why** (the author): the settings are a choice within a modem, not modems of their own. Run 66, somebody walking: air-qpsk 94 of 96 codewords, room-qpsk 48 of 48, air-16qam 0 of 144.
 **What does not change**: the names and ids on air, in the settings, the favourites and the recent row. 16QAM and denser have no such settings: none is made yet.
@@ -2459,7 +2479,7 @@ The usual one is the fastest that bears somebody walking between the devices; th
 ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam left the same day, for ultra-room-4096qam (B42).
 **Why** (DESIGN E96, simulated): in a room's echoes plain 256 and 1024QAM lose everything even at rest, the room ones 0 and 5 %; at 16QAM and below a hand's movement takes more from the long symbol. ultra-move-bpsk lost more in movement than ultra-bpsk, and is a third slower.
 **Cost**: without an echo the room ones need 0.4 dB more at 64QAM, 1.4 at 256, 1.3 at 1024; 9 % faster.
-**What does not change**: ids, the core, the link (it had the room ones already): a transmission of any of them is received. Only `TxModel.NOT_OFFERED` hides them.
+**What does not change**: ids, the core, the link (it had the room ones already): a transmission of any of them is received. Only `NOT_OFFERED` in `make_modem_table.py` hides them.
 **Evidence**: `ModemFoldersTest`, `ModeSwitchTest.ultrasound`. Not tried live.
 
 ### I14. The camera is a content of its own; a modem's kind is one of its settings (2026-12-29, the author)

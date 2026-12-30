@@ -1837,7 +1837,7 @@ impl Station {
             if let Some(wider) = wider.filter(|&w| self.came.is_none_or(|c| c < w)) { step = step.min(wider); }
             // (1024QAM asks for more than an SNR says: a flat, still channel. The step before it comes first)
             let last = ladder.len() - 1;
-            if ladder[last].modem.ends_with("-1024qam") && self.came.is_none_or(|c| c + 1 < last) { step = step.min(last - 1); }
+            if crate::modems::modulation(&ladder[last].modem) == "1024qam" && self.came.is_none_or(|c| c + 1 < last) { step = step.min(last - 1); }
             // a step that has just come without a loss is not too fast, whatever its SNR; and after enough of it the next one
             self.clean = if !whole { (0, 0) } else if self.clean.1 == at { (self.clean.0 + b.snrs.len(), at) } else { (b.snrs.len(), at) };
             if whole {

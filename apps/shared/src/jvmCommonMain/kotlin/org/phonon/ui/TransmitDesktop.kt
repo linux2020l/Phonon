@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.phonon.app.AudioDevices
+import org.phonon.app.ModemKind
 import java.util.Locale
 
 /*
@@ -316,8 +317,8 @@ private fun TxContentSettings() {
     val t = TxModel
     if (t.content != "picture") return
     Panel(tr("Picture")) {
-        if (t.modem.startsWith("sstv-")) { Hint(tr("SSTV: the mode fixes size and quality. The picture is sent whole, the rest of the frame is black. To fill the frame: Crop, then SSTV.")); return@Panel }
-        if (t.modem.endsWith("-ml")) {
+        if (t.kind == ModemKind.SSTV) { Hint(tr("SSTV: the mode fixes size and quality. The picture is sent whole, the rest of the frame is black. To fill the frame: Crop, then SSTV.")); return@Panel }
+        if (t.kind == ModemKind.NEURAL) {
             FormRow(tr("Size limit")) {
                 DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f), disabled = t.sizeDisabled())
             }
@@ -354,7 +355,7 @@ private fun TxContentSettings() {
             DeskFec()
             return@Panel
         }
-        val analog = t.modem.endsWith("-analog")
+        val analog = t.kind == ModemKind.ANALOG
         FormRow(if (analog) tr("Detail sent") else tr("Quality")) {
             DeskTabs(QUALITY.map { it.first to tr(it.second) }, QUALITY.firstOrNull { it.first == t.quality.toInt().toFloat() }?.first ?: -1f,
                 { t.quality = it })

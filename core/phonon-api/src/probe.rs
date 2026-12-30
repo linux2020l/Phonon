@@ -74,7 +74,8 @@ pub fn analyze(x: &[f64]) -> Result<ProbeView> {
             if row["analog"].as_bool() == Some(true) {
                 continue;
             }
-            let profile = id.split('-').next().unwrap_or("");
+            // (the probe measures by band: "ultra-room" is ultra's, "room-move" room's)
+            let profile = ic::modems::profile(id).split('-').next().unwrap_or("");
             let Some(b) = r.bands.iter().find(|b| b.name == profile) else { continue };
             let Some(need) = ic::rx_status::need_db(id, ic::tx::default_fec(id)) else { continue };
             modems.push(ModemMargin { id: id.clone(), profile: profile.to_string(), need, eff: b.effective_db,

@@ -4,6 +4,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 /**
@@ -217,6 +220,23 @@ object CoreNets {
     fun load(name: String, onnx: ByteArray) { Core.strWith("jscc_load", arrayOf(onnx), name) }
 }
 
+/** How a modem is made (the core's modems::Kind; SSTV is none of the core's modems, but in the same lists). */
+enum class ModemKind {
+    FSK4, OFDM, /** one codeword a block: fsk16 and on */ MFSK, /** QPSK with every bit sent N times: room-qpsk-x3 */ REPEATED,
+    /** the line scan */ ANALOG, /** a neural network's picture */ NEURAL, SSTV;
+
+    /** A picture and nothing else: no packets, no error correction, no encryption. */
+    val pictureOnly: Boolean get() = this == ANALOG || this == NEURAL || this == SSTV
+}
+
+/** What a modem can do (the core's table, DECISIONS H6): never read it out of the name. [place]: "radio", "close" or "ultra";
+ *  [profile]: the first part of the name ("ultra-room"), "" for one without. */
+class ModemFacts(val kind: ModemKind, val place: String, val profile: String)
+
+/** Modems that are one row of the list with a switch: the row's name in a folder by channel and by modulation, and the modems with
+ *  the setting's title, the usual one first (make_modem_table.py GROUPS). */
+class ModeGroup(val byChannel: String, val byModulation: String, val modes: List<Pair<String, String>>)
+
 /** The modems, typed (DECISIONS I2 step 3d): what the lists offer and what a modem can do. */
 object CoreModems {
     /** "Phonon vX ... Rust core": the app's and the core's version line. */
@@ -224,6 +244,30 @@ object CoreModems {
 
     /** Our modems: (id, label) in the core's table order. */
     fun choices(): List<Pair<String, String>> = pairs(Core.str("modem_choices"))
+
+    private class Table(val modems: Map<String, ModemFacts>, val notOffered: Set<String>, val groups: List<ModeGroup>)
+    private val table: Table by lazy {
+        val o = CoreJson.parseToJsonElement(Core.str("modem_properties")).jsonObject
+        fun JsonElement.text() = jsonPrimitive.content
+        Table(o.getValue("modems").jsonObject.mapValues { (_, r) ->
+                val (kind, place, profile) = r.jsonArray.map { it.text() }
+                ModemFacts(ModemKind.valueOf(kind.uppercase()), place, profile)
+            },
+            o.getValue("not_offered").jsonArray.map { it.text() }.toSet(),
+            o.getValue("groups").jsonArray.map { it.jsonArray }.map { g ->
+                ModeGroup(g[0].text(), g[1].text(), g[2].jsonArray.map { it.jsonArray }.map { it[0].text() to it[1].text() })
+            })
+    }
+    private val sstv = ModemFacts(ModemKind.SSTV, "", "")
+
+    /** What modem [id] can do; narrow at another width ("narrow-16qam@4.2") as narrow; null: no modem. */
+    fun facts(id: String): ModemFacts? = if (id.startsWith("sstv-")) sstv else table.modems[id.substringBefore('@')]
+
+    fun kind(id: String): ModemKind? = facts(id)?.kind
+
+    /** The core sends and receives them, the lists leave them out. */
+    val notOffered: Set<String> get() = table.notOffered
+    val groups: List<ModeGroup> get() = table.groups
 
     private val defaultFecs = java.util.concurrent.ConcurrentHashMap<String, String>()
 

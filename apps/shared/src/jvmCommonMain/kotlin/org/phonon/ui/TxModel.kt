@@ -18,6 +18,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.phonon.app.AudioDevices
 import org.phonon.app.Core
+import org.phonon.app.CoreModems
+import org.phonon.app.ModeGroup
+import org.phonon.app.ModemKind
 import org.phonon.app.Pictures
 import org.phonon.app.PlatformImages
 import org.phonon.app.Player
@@ -46,7 +49,7 @@ data class ModemChoice(val id: String, val label: String, val family: String, va
         val id = label.substringBefore("  (")
         if (family == "sstv") return id.removePrefix("SSTV ")
         if (TxModel.isFsk(id)) return TxModel.fskName(id, prefix = "ultra-")
-        if ("-jscc-" !in id) return id
+        if (CoreModems.kind(id) != ModemKind.NEURAL) return id
         val inner = label.substringAfter("  (", "").substringBefore(", ").trim()
         // "ML", not "Neural" or "AI" (the author, 2026-12-05: AI reads as the large models)
         return if (inner.startsWith("NEURAL ")) "ML " + inner.removePrefix("NEURAL ") else id
@@ -222,7 +225,7 @@ object TxModel {
     /** After an encoding (on the UI thread): which suggestion the picture gets. */
     internal fun suggestCodec(o: org.phonon.app.ContentSet) {
         val what = listOf(image, edit, stamp(), sizeIdx)
-        val usable = content == "picture" && !analogLike && !modem.startsWith("sstv-")
+        val usable = content == "picture" && !analogLike
         bwHint = if (usable && av1) o.bilevelBytes?.takeIf { it > 0 }?.let { o.bytes.toDouble() / it } else null
         cropHint = usable && bw && av1Size?.let { (k, n) -> k == what && o.bytes >= n } == true
         if (usable && av1) av1Size = what to o.bytes
@@ -238,6 +241,8 @@ object TxModel {
             modemState = v
             if (!picturesOnly(v)) lastDataModem = v
         }
+    /** How the chosen modem is made: what its screens ask (digital, a line scan, SSTV, ...). */
+    val kind: ModemKind? get() = CoreModems.kind(modem)
     // the last chosen modem that carries any content (see content)
     private var lastDataModem = "air-qpsk"
     var family by mutableStateOf("digital")         // digital | analog | sstv | fav
@@ -319,7 +324,7 @@ object TxModel {
     fun sizeChoices(): List<Pair<Int, String>> = sizes.indices
         .filter { if (mlModem()) fitsMl(it) else SettingsStore.current.bigSizes || it == sizeIdx || sizes[it].second.let { (w, _) -> w !in 2560..7680 } }
         .map { it to sizes[it].first }
-    private fun mlModem() = org.phonon.app.Neural.isNeural(modem)
+    private fun mlModem() = kind == ModemKind.NEURAL
     private fun fitsMl(i: Int) = sizes[i].second.let { (w, h) -> minOf(w, h) } <= 480
     /** The limit the size list shows: the chosen one, but with an ML modem at most 480p (the
      *  choice itself is kept for the other modems). */
@@ -340,10 +345,10 @@ object TxModel {
      * (edited) size and the box. An ML modem's list is cut to 480p instead; SSTV has its own size.
      */
     fun sizeDisabled(): Map<Int, String> {
-        if (content != "picture" || modem.startsWith("sstv-") || mlModem()) return emptyMap()
+        if (content != "picture" || kind == ModemKind.SSTV || mlModem()) return emptyMap()
         val (ow, oh) = editedDims() ?: return emptyMap()
         val budget = org.phonon.app.Pictures.pixelBudget()
-        val analog = modem.endsWith("-analog")
+        val analog = kind == ModemKind.ANALOG
         return sizes.indices.mapNotNull { i ->
             val (bw, bh) = sizes[i].second
             val n = org.phonon.app.Pictures.sentPixels(ow, oh, bw, bh)
@@ -368,19 +373,15 @@ object TxModel {
     private var dimsCache: Triple<ByteArray, org.phonon.app.PicEdit, Pair<Int, Int>?>? = null
     val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
 
-    /** Not in the lists, though the core sends and receives them (the author, 2026-12-28; DECISIONS I13): the ultra-room ones
-     *  are faster and pass a room's echo where these lose everything; ultra-move-bpsk is slower than ultra-bpsk and bears less. */
-    internal val NOT_OFFERED = setOf("ultra-64qam", "ultra-256qam", "ultra-1024qam", "ultra-4096qam", "ultra-move-bpsk")
-
     /** Our modems (by raw bit rate, fastest first) and the 40 SSTV modes, by family. */
     val modems: List<ModemChoice> by lazy {
         // by raw bit rate, fastest first (the author: the core's order is by the time for a
         // small file, which put 4096QAM third)
-        // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = "-ml"
-        org.phonon.app.CoreModems.choices().filter { it.first !in NOT_OFFERED }.map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
+        // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = the networks
+        CoreModems.choices().filter { it.first !in CoreModems.notOffered }.map { (id, l) -> ModemChoice(id, l, if (CoreModems.kind(id) == ModemKind.NEURAL) "neural" else "digital") }
             // (QPSK ×N and FSK: each a block of its own after the other modems, see blockTitles)
             .sortedWith(compareBy<ModemChoice> { if (isFsk(it.id)) 2 else if (isRepeated(it.id)) 1 else 0 }.thenByDescending { it.rawKbps ?: -1.0 }) +
-            org.phonon.app.CoreModems.sstvChoices().map { (id, l, fam) -> ModemChoice(id, l, "sstv", fam) }
+            CoreModems.sstvChoices().map { (id, l, fam) -> ModemChoice(id, l, "sstv", fam) }
     }
 
     /** A folder of the transmit list (ROADMAP 1 C+D): [key] as remembered in Settings
@@ -399,47 +400,39 @@ object TxModel {
     /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs), its
      *  ultrasonic variant ultra-room-fsk16 / ultra-fsk64 / -fsk256 and its room variant room-fsk64 /
      *  -fsk256 (PROTOCOL 19.7). */
-    internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
-    private val FSK_ID = Regex("(ultra-)?(room-)?fsk\\d+")
+    internal fun isFsk(id: String): Boolean = CoreModems.kind(id).let { it == ModemKind.FSK4 || it == ModemKind.MFSK }
 
     /** The two for a phone at the speaker or a cable (DECISIONS B45). */
-    internal fun isExtreme(id: String): Boolean = id.startsWith("extreme-")
+    internal fun isExtreme(id: String): Boolean = CoreModems.facts(id)?.profile == "extreme"
 
     /** QPSK with every bit sent N times (EXPERIMENT: the slow OFDM, slow.rs): room-qpsk-x3 .. -x23,
      *  ultra-qpsk-x3 .. -x21. Between QPSK and FSK: slower, heard at a weaker signal. */
-    internal fun isRepeated(id: String): Boolean = REPEATED_ID.matches(id)
-    private val REPEATED_ID = Regex("(room|ultra)-qpsk-x\\d+")
+    internal fun isRepeated(id: String): Boolean = CoreModems.kind(id) == ModemKind.REPEATED
     /** Their block's title and their folder by modulation. */
     private const val REPEATED = "QPSK ×N"
 
     /** An FSK modem's name in capitals: "fsk16" -> "FSK16"; an ultrasonic one with [prefix]
      *  before it ("ultra-FSK16" in the lists, "Ultra FSK16" in the FSK folder, nothing in the
      *  Ultrasound folder, whose title says it). */
-    internal fun fskName(id: String, prefix: String): String = when {
-        // both: "ultra-room-FSK64" in the lists, "Ultra room FSK64" in the FSK folder, "Room
-        // FSK64" in the Ultrasound folder
-        id.startsWith("ultra-room-") -> (when (prefix) { "" -> "Room "; "ultra-" -> "ultra-room-"; else -> prefix + "room " }) +
-            id.removePrefix("ultra-room-").uppercase()
-        id.startsWith("ultra-") -> prefix + id.removePrefix("ultra-").uppercase()
-        // the room variant the same way: "room-FSK64" in the lists, "Room FSK64" in the FSK
-        // folder, nothing in Close range ([prefix] names the ultra one: said for room)
-        id.startsWith("room-") -> prefix.replace("ultra", "room").replace("Ultra", "Room") + id.removePrefix("room-").uppercase()
-        else -> id.uppercase()
+    internal fun fskName(id: String, prefix: String): String {
+        val profile = CoreModems.facts(id)?.profile.orEmpty()
+        val tones = id.removePrefix("$profile-").uppercase()
+        return when (profile) {
+            // both: "ultra-room-FSK64" in the lists, "Ultra room FSK64" in the FSK folder, "Room
+            // FSK64" in the Ultrasound folder
+            "ultra-room" -> (when (prefix) { "" -> "Room "; "ultra-" -> "ultra-room-"; else -> prefix + "room " }) + tones
+            "ultra" -> prefix + tones
+            // the room variant the same way: "room-FSK64" in the lists, "Room FSK64" in the FSK
+            // folder, nothing in Close range ([prefix] names the ultra one: said for room)
+            "room" -> prefix.replace("ultra", "room").replace("Ultra", "Room") + tones
+            else -> tones
+        }
     }
 
     /** One modem in several settings (the author, 2026-12-28): one row of the list, a switch in Advanced ([modesOf]). The first is the
      *  usual one, the fastest, which bears a small movement; the others are slower and bear more. [name]: the row's
      *  name in a folder by channel and by modulation. On air and in the settings each stays the modem it is. */
-    class ModeGroup(val byChannel: String, val byModulation: String, val modes: List<Pair<String, String>>)
-    internal val modeGroups = listOf(
-        ModeGroup("QPSK", "Air", listOf("air-qpsk" to "Usual", "room-move-qpsk" to "Movement", "room-qpsk" to "Echo", "room-firm-qpsk" to "Sturdy")),
-        ModeGroup("4096QAM", "Air", listOf("air-4096qam" to "Usual", "extreme-4096qam" to "eXtreme")),
-        ModeGroup("16QAM", "Air", listOf("air-16qam" to "Usual", "room-move-16qam" to "Movement")),
-        ModeGroup("BPSK", "Air", listOf("air-bpsk" to "Usual", "room-bpsk" to "Echo")),
-        ModeGroup("16QAM", "Ultra", listOf("ultra-room-16qam" to "Usual", "ultra-16qam" to "Movement")),
-        ModeGroup("QPSK", "Ultra", listOf("ultra-room-qpsk" to "Usual", "ultra-qpsk" to "Movement")),
-        ModeGroup("BPSK", "Ultra", listOf("ultra-room-bpsk" to "Usual", "ultra-bpsk" to "Movement")))
-    private fun groupOf(id: String): ModeGroup? = modeGroups.firstOrNull { g -> g.modes.any { it.first == id } }
+    private fun groupOf(id: String): ModeGroup? = CoreModems.groups.firstOrNull { g -> g.modes.any { it.first == id } }
 
     /** The settings of modem [id] to switch between (id -> title), without those hidden in Settings; empty: it has one. */
     fun modesOf(id: String): List<Pair<String, String>> =
@@ -464,18 +457,13 @@ object TxModel {
     /** The channel folder of a Phonon modem: every audible FSK and narrow = Radio, every
      *  ultra (its FSK too) = Ultrasound, all that goes through the air (air, extreme, room with its FSK) = Close range: the
      *  Room folder is gone (the author, 2026-12-30). */
-    private fun channelOf(id: String): String = when {
-        id.startsWith("ultra-") -> "ultra"
-        id.startsWith("room-") -> "close"
-        isFsk(id) || id.startsWith("narrow-") -> "radio"
-        else -> "close"
-    }
+    private fun channelOf(id: String): String = CoreModems.facts(id)?.place ?: "close"
 
     /** The modulation folder of a Phonon modem ("air-1024qam-lo64" -> 1024QAM, by its main one). */
     private fun modulationFolderOf(id: String): String = when {
         isFsk(id) -> "FSK"
         isRepeated(id) -> REPEATED
-        id.endsWith("-analog") -> "Analog"
+        CoreModems.kind(id) == ModemKind.ANALOG -> "Analog"
         else -> modulationOf(id)
     }
 
@@ -547,13 +535,13 @@ object TxModel {
         return when {
             f.key.startsWith("ch:") -> when {
                 isFsk(id) -> fskName(id, prefix = "")
-                id.endsWith("-analog") -> tr("Analog")
+                CoreModems.kind(id) == ModemKind.ANALOG -> tr("Analog")
                 isRepeated(id) -> "QPSK ×" + id.substringAfter("-x")
                 // (beside air's of the same density: the name says which one it is)
                 else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + listOf("eXtreme").filter { isExtreme(id) } + p.drop(2)).joinToString(" ") }
             }
             f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ")
-                else if (isRepeated(id)) (if (id.startsWith("ultra-")) "Ultra ×" else "Room ×") + id.substringAfter("-x") else modemParts(id).let { p ->
+                else if (isRepeated(id)) (if (channelOf(id) == "ultra") "Ultra ×" else "Room ×") + id.substringAfter("-x") else modemParts(id).let { p ->
                 // (one ultrasonic modem of each density is in the lists: "ultra room" says no more than "ultra")
                 (listOf(if (isExtreme(id)) "eXtreme" else p[0].removeSuffix(" room").replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
             }
@@ -657,18 +645,18 @@ object TxModel {
 
     /** The analog line scan, SSTV and the neural modems carry a picture, nothing else (the
      *  core refuses a file or text for them at Build). */
-    fun picturesOnly(id: String): Boolean = id.endsWith("-analog") || id.startsWith("sstv-") || id.endsWith("-ml")
+    fun picturesOnly(id: String): Boolean = CoreModems.kind(id)?.pictureOnly == true
 
     /** An M-FSK modem (the core's mfsk::MODEMS): PROTOCOL 19 fixes its error correction (LDPC
      *  1/2) and block length, and the core refuses any other (it said "unknown modem or FEC"
      *  when the author chose one: 2026-12-20). The screens grey both choices out; the build
      *  sends "auto" whatever was chosen for another modem. */
-    fun fecFixed(id: String = modem): Boolean = isRepeated(id) || id != "fsk4" && isFsk(id)
+    fun fecFixed(id: String = modem): Boolean = CoreModems.kind(id).let { it == ModemKind.MFSK || it == ModemKind.REPEATED }
 
     /** The error correction list: "auto" names what it picks for the chosen modem (the
      *  author, 2026-12-20: "auto" alone did not say). */
     fun fecChoices(): List<Pair<String, String>> {
-        val auto = fecName(org.phonon.app.CoreModems.defaultFec(modem))
+        val auto = fecName(CoreModems.defaultFec(modem))
         return listOf("auto" to (if (auto.isEmpty()) tr("auto (by modem)") else trf("auto: %s", auto)),
             "ldpc12" to tr("LDPC 1/2 (robust)"), "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)"))
     }
@@ -933,8 +921,8 @@ object TxModel {
      *  symbol size (the part limit that grows the tile grid; the file's cut), read as
      *  [org.phonon.app.CorePictures.objectLimit]. Same shape: no new encoding. */
     internal fun encodeShape(id: String): Any = when {
-        id.startsWith("sstv-") || org.phonon.app.Neural.isNeural(id) -> id
-        id.endsWith("-analog") -> "analog"
+        CoreModems.kind(id).let { it == ModemKind.SSTV || it == ModemKind.NEURAL } -> id
+        CoreModems.kind(id) == ModemKind.ANALOG -> "analog"
         content == "picture" && org.phonon.app.Pictures.inStrips(mode) -> "digital"
         else -> objectLimits.getOrPut(id) { runCatching { org.phonon.app.CorePictures.objectLimit(id) }.getOrDefault(-1L) }
             .let { if (it < 0) id else it }
@@ -966,8 +954,7 @@ object TxModel {
         // while they are read)
         // (neural, analog and SSTV pictures are never encrypted: the switch does not apply
         // to them; the core refuses an encrypted analog build with a message)
-        val plain = modem.endsWith("-ml") || modem.endsWith("-analog") || modem.startsWith("sstv-")
-        return encrypt && buildEncrypted && !plain
+        return encrypt && buildEncrypted && !picturesOnly(modem)
     }
 
     /** There is something to send. */

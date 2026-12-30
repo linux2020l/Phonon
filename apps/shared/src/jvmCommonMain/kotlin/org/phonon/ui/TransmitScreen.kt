@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.phonon.app.ModemKind
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -332,10 +333,10 @@ private fun TxContent(wide: Boolean = false) {
                     AppOutlinedButton(onClick = { fromStorage = true }) { Text(tr("From Storage")) }
                     AppOutlinedButton(onClick = { t.keepForLater() }, enabled = img != null) { Text(tr("Keep for later")) }
                 }
-                if (t.modem.endsWith("-ml")) {
+                if (t.kind == ModemKind.NEURAL) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, disabled = t.sizeDisabled())
                     Hint(tr("ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
-                } else if (!t.modem.startsWith("sstv-")) {
+                } else if (t.kind != ModemKind.SSTV) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, disabled = t.sizeDisabled())
                     if (!t.analogLike) PictureForm()
                     if (t.bw && !t.analogLike) {
@@ -524,7 +525,7 @@ private fun FamilyList(fam: String, s: Settings, pulse: () -> Float, picked: () 
     }
 }
 
-/** The chosen modem's settings (TxModel.modeGroups), first among its other ones in Advanced (the author, 2026-12-29: not in the list).
+/** The chosen modem's settings (CoreModems.groups), first among its other ones in Advanced (the author, 2026-12-29: not in the list).
  *  A tap picks that one. Phone and PC. */
 @Composable
 internal fun ModeSwitch(modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 32.dp) {
@@ -550,7 +551,7 @@ internal fun BlockLine(title: String, start: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun QualitySlider() {
     val t = TxModel
-    LabeledSlider(if (t.modem.endsWith("-analog")) tr("Detail sent") else tr("Quality"), t.quality, 5f..100f,
+    LabeledSlider(if (t.kind == ModemKind.ANALOG) tr("Detail sent") else tr("Quality"), t.quality, 5f..100f,
         shown = { "${it.toInt()}" }) { t.quality = it }
 }
 

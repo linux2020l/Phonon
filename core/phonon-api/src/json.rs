@@ -265,6 +265,7 @@ impl Session {
             "about" => modems::about().into(),
             "self_test" => modems::self_test().into(),
             "modem_choices" => js(&modems::choices()),
+            "modem_properties" => js(&modems::properties()),
             // the FEC "auto" picks for a modem ("" for one without: SSTV, analog, neural)
             "default_fec" => {
                 let m = a.str(0)?;

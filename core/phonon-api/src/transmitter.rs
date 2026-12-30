@@ -16,7 +16,7 @@ use phonon_core as ic;
 use ic::header::Layout;
 use serde::Serialize;
 
-use crate::modems::{is_analog, params, sstv_mode, text};
+use crate::modems::{is_analog, is_sstv, params, sstv_mode, text};
 use crate::serde_bytes::b64;
 use crate::{invalid, io, state, Result, Station, FS, MORE_FRACTION};
 
@@ -631,7 +631,7 @@ impl Transmitter {
     /// transmit list shows the chosen modem's time with them (the author, 2026-12-20: a
     /// changed FEC did not change the list).
     pub fn airtime_with(&self, modem: &str, fec: &str, depth: usize, repair_pct: f64) -> Result<f64> {
-        if modem.starts_with("sstv-") {
+        if is_sstv(modem) {
             return Ok(sstv_mode(modem)?.seconds() + 0.91);
         }
         let t = self.tx();
@@ -702,7 +702,7 @@ impl Transmitter {
             Ok(())
         };
         let empty = |airtime: f64, text: String| BuildReport { airtime, text, rows: vec![], blocks: vec![], depth: 0 };
-        if modem.starts_with("sstv-") {
+        if is_sstv(modem) {
             let m = sstv_mode(modem)?;
             let (key, rgb) = sstv.filter(|(k, _)| k == m.key).ok_or_else(|| state("choose the picture again for this SSTV mode"))?;
             let m = ic::sstv::get_mode(&key).ok_or_else(|| invalid("unknown SSTV mode"))?;
@@ -754,7 +754,7 @@ impl Transmitter {
                                           Some(o.depth), if o.repair_pct < 0.0 { None } else { Some(o.repair_pct / 100.0) })
             .ok_or_else(|| invalid(format!("unknown modem or FEC: {modem}, {fec}")))?;
         p.fm_emphasis_comp = o.fm_comp;
-        p.lead_in_s = if modem.starts_with("ultra-") { 0.0 } else { lead_in };
+        p.lead_in_s = if ic::modems::is_ultra(modem) { 0.0 } else { lead_in };
         p.end_sound = o.end_sound;
         p.set_rv(o.rv).map_err(invalid)?;
         let s = if o.sign { Some(station.signer()?) } else { None };

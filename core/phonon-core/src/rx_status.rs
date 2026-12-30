@@ -37,21 +37,9 @@ pub const INPUT_SILENT_DB: f64 = -55.0;
 pub const INPUT_CLIP_DB: f64 = -1.0;
 pub const INPUT_HOT_DB: f64 = -3.0;
 
-/// modem.base_modulation: "air-16qam" -> "16qam", an uneven modem -> its main one.
-pub fn base_modulation(modem: &str) -> &str {
-    let base = modem;
-    if let Some((_, m, _)) = crate::ofdm::uneven(base) {
-        return m;
-    }
-    match crate::ofdm::split_name(base) {
-        Some((_, rest)) if !rest.is_empty() => rest,
-        _ => base,
-    }
-}
-
 /// What the modem + FEC needs to decode; None = no estimate (FSK, analog).
 pub fn need_db(modem: &str, fec: &str) -> Option<f64> {
-    let m = base_modulation(modem);
+    let m = crate::modems::modulation(modem);
     let n = need_default(m)?;
     let default = if m == "bpsk" || m == "qpsk" { "ldpc12" } else { "ldpc23" };
     Some(n + rate_db(fec) - rate_db(default))
@@ -61,7 +49,7 @@ pub fn need_db(modem: &str, fec: &str) -> Option<f64> {
 /// 67: at 0.55, 0.705 and 0.905 of information per bit for the rates 1/2, 2/3 and 7/8). [`need_db`] stays with the block's
 /// own snr_db, which the link's steps and the probe were measured with.
 pub fn shown_need_db(modem: &str, fec: &str) -> Option<f64> {
-    let (half, two_thirds, seven_eighths) = match base_modulation(modem) {
+    let (half, two_thirds, seven_eighths) = match crate::modems::modulation(modem) {
         "bpsk" => (-2.2, -0.2, 2.9),
         "qpsk" => (0.8, 2.8, 5.9),
         "16qam" => (6.1, 8.6, 12.3),
@@ -107,14 +95,10 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
 
 /// The transmission carries a Doppler pilot: the air and extreme modems have it in their carrier
 /// notch (room has the notch, left empty: ofdm.rs), the ultra OFDM modems always, no M-FSK modem
-/// (tx_stream; PROTOCOL 19.6). Without one the display joins the pilot lamp to the input lamp while
+/// (tx_stream; PROTOCOL 19.6); the modems for movement none (among echoes it leads the receiver astray, DECISIONS B36). Without one the display joins the pilot lamp to the input lamp while
 /// such a transmission is received (the author, 2026-12-02).
 pub fn has_pilot(modem: &str) -> bool {
-    let b = modem;
-    if crate::slow::is_slow(b) { return b.starts_with("ultra-"); }
-    // (among a room's echoes it leads the receiver astray, DECISIONS B36: the modems for movement have none)
-    if b.starts_with("ultra-move-") { return false; }
-    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("ultra-") || crate::ofdm::is_extreme(b))
+    crate::modems::of(modem).is_some_and(|m| m.tone)
 }
 
 /// ok / warn / bad by the share of decoded codewords.

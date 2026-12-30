@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.phonon.app.CorePictures
+import org.phonon.app.ModemKind
 import org.phonon.app.PicEdit
 import org.phonon.app.Pictures
 import org.phonon.app.PlatformImages
@@ -59,7 +60,7 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
     // an SSTV mode's frame (width / height), offered as a ratio: a picture of it fills the frame,
     // any other is sent whole on black (Pictures.encodePictureOnce); null: not SSTV
     val sstv = remember(t.modem) {
-        if (t.modem.startsWith("sstv-")) CorePictures.sstvSize(t.modem).let { (w, h) -> w.toFloat() / h } else null
+        if (t.kind == ModemKind.SSTV) CorePictures.sstvSize(t.modem).let { (w, h) -> w.toFloat() / h } else null
     }
     // the draft, from the edit in force when the editor opened
     var draft by remember(bytes) { mutableStateOf(t.edit) }

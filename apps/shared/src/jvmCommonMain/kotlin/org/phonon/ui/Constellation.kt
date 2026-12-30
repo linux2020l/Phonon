@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.phonon.app.ConstellationView
+import org.phonon.app.CoreModems
 import java.util.Locale
 
 /** [c] put before the blocks shown; another modem's points, or none, start anew. */
@@ -47,10 +48,11 @@ internal fun onPlot(v: Float, levels: Int): Float = (v / 1000f * (levels - 1) / 
 internal fun modulationOf(modem: String): String = modemParts(modem).getOrElse(1) { modem }.uppercase()
 
 /** A modem's name in its parts, the profile first: "air-1024qam-lo64" -> air, 1024qam, lo64.
- *  Some profiles have a "-" of their own: "ultra-room-qpsk" -> "ultra room", qpsk; air, room-move, room-firm and
- *  ultra-move the same. */
-internal fun modemParts(modem: String): List<String> =
-    modem.replaceFirst(Regex("^(ultra|wide|room)-(room|move|firm)-"), "$1 $2-").split('-')
+ *  Some profiles have a "-" of their own: "ultra-room-qpsk" -> "ultra room", qpsk (the core's table knows them). */
+internal fun modemParts(modem: String): List<String> {
+    val profile = CoreModems.facts(modem)?.profile.orEmpty()
+    return if (profile.isEmpty()) modem.split('-') else listOf(profile.replace('-', ' ')) + modem.removePrefix("$profile-").split('-')
+}
 
 /**
  * The receive screen's panel: the waterfall or the constellation (Settings; a tap switches).

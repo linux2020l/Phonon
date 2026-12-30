@@ -56,6 +56,7 @@ use rustfft::num_complex::Complex64;
 use rustfft::{Fft, FftPlanner};
 
 use crate::ldpc;
+use crate::modems;
 use crate::profile;
 
 pub const FC: f64 = 1500.0;
@@ -366,7 +367,7 @@ pub fn sf_of(modem: &str) -> Option<u32> {
 
 /// The modem name of an SF, in the audible band or the ultrasonic one.
 pub fn name_of(sf: u32, ultra: bool) -> &'static str {
-    MODEMS.iter().find(|m| m.1 == sf && m.0.starts_with("ultra-") == ultra && !is_room(m.0)).expect("an SF of SFS").0
+    MODEMS.iter().find(|m| m.1 == sf && modems::is_ultra(m.0) == ultra && !is_room(m.0)).expect("an SF of SFS").0
 }
 
 /// The modem name of a block received: the room block's room-fsk*, the others' as name_of.
@@ -374,14 +375,14 @@ pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
     match b {
         // (no modem of its own: a frame of the link alone)
         Block::RoomShort if sf == 4 && !ultra => "room-fsk16",
-        Block::Room | Block::RoomShort => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && m.0.starts_with("ultra-") == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
+        Block::Room | Block::RoomShort => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && modems::is_ultra(m.0) == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
         _ => name_of(sf, ultra),
     }
 }
 
 /// A room-fsk* or ultra-room-fsk* modem (PROTOCOL 19.7; the slow OFDM's room-qpsk-x* is none): its transmitter sends room blocks only.
 pub fn is_room(modem: &str) -> bool {
-    modem.strip_prefix("ultra-").unwrap_or(modem).starts_with("room-") && !crate::slow::is_slow(modem)
+    modems::of(modem).is_some_and(|m| m.kind == modems::Kind::Mfsk && matches!(m.profile, "room" | "ultra-room"))
 }
 
 /// The block a modem sends its content in (a text that fits a record: the short block, if this is Long).

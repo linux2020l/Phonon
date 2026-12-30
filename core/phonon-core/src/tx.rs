@@ -11,7 +11,7 @@ use crate::packet::{self, MAX_ESI, MAX_K};
 use crate::receiver::{n_objects, sync_samples};
 use crate::segment::RxModem;
 use crate::signals::fsk_modulate_blocks;
-use crate::{fountain, ldpc, mfsk, ofdm};
+use crate::{fountain, ldpc, mfsk, modems, ofdm};
 
 pub const LEAD_SILENCE_S: f64 = 0.3;
 pub const TAIL_SILENCE_S: f64 = 0.3;
@@ -37,7 +37,7 @@ const LAYOUT_FILE: u8 = 3;
 pub fn more_robust(modem: &str) -> String {
     let base = modem.split('@').next().unwrap_or(modem);
     let next = more_robust_base(base);
-    if next.starts_with("narrow-") { format!("{next}{}", &modem[base.len()..]) } else { next.to_string() }
+    if modems::is_narrow(next) { format!("{next}{}", &modem[base.len()..]) } else { next.to_string() }
 }
 
 fn more_robust_base(base: &str) -> &str {
@@ -62,25 +62,14 @@ fn more_robust_base(base: &str) -> &str {
     }
 }
 
-fn base_modulation(base: &str) -> &str {
-    if let Some((_, m, _)) = ofdm::uneven(base) {
-        return m;
-    }
-    ofdm::split_name(base).map_or(base, |(_, m)| m)
-}
-
-fn dense(base: &str) -> bool {
-    matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam" | "16384qam")
-}
-
 /// TX-19 (DESIGN E56): fsk4 with LDPC 1/2 like the other BPSK / QPSK-class modems (until
 /// then 7/8: on fading and HF it was no better than narrow-bpsk, 1.6x slower; with 1/2 it
 /// needs 5-9 dB less than narrow-bpsk, 2.7x slower).
 pub fn default_fec(modem: &str) -> &'static str {
     let base = modem;
-    if ofdm::is_extreme(base) {
+    if modems::is_extreme(base) {
         "ldpc" // (the least protection: at the speaker the densest points pass, a slower code only costs speed)
-    } else if dense(base) {
+    } else if modems::is_dense(base) {
         "ldpc23"
     } else {
         "ldpc12"
@@ -103,11 +92,11 @@ pub fn default_repair(modem: &str) -> f64 {
     let base = modem;
     if mfsk::is_mfsk(base) {
         0.1
-    } else if base.starts_with("room-move-") {
+    } else if modems::profile(base) == "room-move" {
         0.3 // (a hand at 10 cm/s takes the codewords of the high part of the band, about 1 in 5)
-    } else if ofdm::is_extreme(base) {
+    } else if modems::is_extreme(base) {
         0.0 // (the author: no spare packets, the file or nothing; DECISIONS B46)
-    } else if matches!(base, "air-1024qam-lo64" | "air-4096qam") || base.starts_with("ultra") { 0.2 } else { 0.1 }
+    } else if matches!(base, "air-1024qam-lo64" | "air-4096qam") || modems::is_ultra(base) { 0.2 } else { 0.1 }
 }
 
 /// The transmission settings.
@@ -250,19 +239,19 @@ impl TxParams {
     /// Is a block of this depth no shorter than the modem's own (the pilots of a few symbols alone tell the channel badly, and a
     /// knock takes all of it)? An extreme modem's: 4 symbols are enough (DECISIONS B47).
     pub fn deep_enough(&self) -> bool {
-        self.depth >= if ofdm::is_extreme(&self.modem) { 64 } else { self.default_depth() }
+        self.depth >= if modems::is_extreme(&self.modem) { 64 } else { self.default_depth() }
     }
 
     /// The depths under this one that a few packets may take ([`fit_depth`]): narrow only.
     pub fn shallow_depths(&self) -> Vec<usize> {
-        if !self.modem.starts_with("narrow-") { return vec![]; }
+        if !modems::is_narrow(&self.modem) { return vec![]; }
         header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
     }
 
     /// ... and in a burst of the two-way link: room and air too (a lost block costs its own time only).
     pub fn link_depths(&self) -> Vec<usize> {
         if self.modem == "air-qpsk" { return LINK_WORDS.to_vec(); }
-        if !["narrow-", "room-", "air-"].iter().any(|f| self.modem.starts_with(f)) || mfsk::is_mfsk(&self.modem) { return vec![]; }
+        if !modems::of(&self.modem).is_some_and(|m| m.kind == modems::Kind::Ofdm && m.place != modems::Place::Ultra && m.profile != "extreme") { return vec![]; }
         header::DEPTHS.iter().map(|&d| d as usize).filter(|&d| d < self.depth && self.long_enough(d)).collect()
     }
 
@@ -305,7 +294,7 @@ impl TxParams {
     /// ProtocolParams.postamble_kind: the postamble's header kind, or None.
     pub fn postamble_kind(&self) -> Option<Kind> {
         // (the extreme modems have none: DECISIONS B46)
-        if self.postamble == Some(false) || self.live || ofdm::is_extreme(&self.modem) {
+        if self.postamble == Some(false) || self.live || modems::is_extreme(&self.modem) {
             return None;
         }
         // (a one-segment transmission had its own header kind here until TX-18: the robust
@@ -321,7 +310,7 @@ impl TxParams {
     /// The silence before and after the transmission, samples.
     pub fn silence_samples(&self) -> (usize, usize) {
         if self.live { return (0, 0); }
-        let (a, b) = if ofdm::is_extreme(&self.modem) { (EXTREME_LEAD_S, EXTREME_TAIL_S) } else { (LEAD_SILENCE_S, TAIL_SILENCE_S) };
+        let (a, b) = if modems::is_extreme(&self.modem) { (EXTREME_LEAD_S, EXTREME_TAIL_S) } else { (LEAD_SILENCE_S, TAIL_SILENCE_S) };
         ((a * SR) as usize, (b * SR) as usize)
     }
 
@@ -546,7 +535,7 @@ pub fn object_repairs(l: &Layout, sizes: &[usize], p: &TxParams) -> Vec<f64> {
         return vec![0.0; sizes.len()];
     }
     let mut fraction = p.repair_fraction;
-    if p.auto_repair && ofdm::is_extreme(&p.modem) && sizes.iter().map(|&n| packet::n_source(n, p.symbol_size())).sum::<usize>() > p.depth {
+    if p.auto_repair && modems::is_extreme(&p.modem) && sizes.iter().map(|&n| packet::n_source(n, p.symbol_size())).sum::<usize>() > p.depth {
         // (one codeword of thousands lost made a file of 5 minutes useless: run 70)
         fraction = EXTREME_LONG_REPAIR;
     }
@@ -583,8 +572,8 @@ const MIN_FIT_SYMBOLS: usize = 8;
 /// and the length of air's is what its pilots need. A depth the user chose stays.
 fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&[usize]>) -> TxParams {
     let mut p = p.clone();
-    let extreme = ofdm::is_extreme(&p.modem);
-    if !p.auto_depth || !(p.modem == "fsk4" || p.modem.starts_with("narrow-") || extreme) {
+    let extreme = modems::is_extreme(&p.modem);
+    if !p.auto_depth || !(p.modem == "fsk4" || modems::is_narrow(&p.modem) || extreme) {
         return p;
     }
     let need: usize = match n_packets {

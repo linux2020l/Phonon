@@ -350,7 +350,7 @@ object Pictures {
 
     /** The WebP parts forms: not SSTV, analog or neural (no parts), not a core-made stream. */
     private fun isWebpParts(mode: String, modem: String) =
-        !modem.startsWith("sstv-") && !modem.endsWith("-analog") && !Neural.isNeural(modem) && !inStrips(mode)
+        CoreModems.kind(modem)?.pictureOnly != true && !inStrips(mode)
 
     /** What the picture's edit makes of the file: orientation, the upright size, the edited size. */
     private class Geometry(val o: Int, val uw: Int, val uh: Int, val ow: Int, val oh: Int)
@@ -432,7 +432,7 @@ object Pictures {
         val g = geometry(bytes, edit)
         val (o, uw, uh, ow, oh) = listOf(g.o, g.uw, g.uh, g.ow, g.oh)
         val orig = listOf(ow, oh)
-        if (modem.startsWith("sstv-")) {
+        if (CoreModems.kind(modem) == ModemKind.SSTV) {
             // classic SSTV: the mode's fixed size, the picture whole in its middle, the rest black (the
             // author, 2026-12-24: it used to be cut to fill the frame without a word). To fill it, the
             // crop editor has the mode's own ratio.
@@ -442,7 +442,7 @@ object Pictures {
             return tx.setSstv(rgbBytes(fitted), modem).copy(orig = orig)
         }
         val neural = Neural.isNeural(modem)
-        val analog = modem.endsWith("-analog") || neural
+        val analog = CoreModems.kind(modem) == ModemKind.ANALOG || neural
         // neural: at most 480p whatever size is chosen (the networks' memory grows with the
         // area: the core refuses more; stability plan C2a). Analog: at most the receiver's
         // picture cap (core analog::MAX_PIXELS), whatever the size list says

@@ -266,13 +266,9 @@ impl Modulation {
     }
 }
 
-/// The modems for a channel without an echo (PROTOCOL 3.2, 5.1, DECISIONS B45): one segment, deeper blocks.
-pub fn is_extreme(modem: &str) -> bool {
-    modem.starts_with("extreme-")
-}
-
 /// "air-16qam" -> ("air", "16qam"); some profiles have a "-" in their own name:
-/// "ultra-room-qpsk" -> ("ultra-room", "qpsk"). None: no "-" (fsk4).
+/// "ultra-room-qpsk" -> ("ultra-room", "qpsk"). None: no "-" (fsk4). For [`OfdmModem::by_name`], which makes shapes that are
+/// no modem too (the headers' "air80-bpsk"); what a modem can do is asked of crate::modems.
 pub fn split_name(modem: &str) -> Option<(&str, &str)> {
     for profile in ["ultra-room", "room-move", "room-firm", "ultra-move"] {
         if let Some(m) = modem.strip_prefix(profile).and_then(|m| m.strip_prefix('-')) {

@@ -1148,7 +1148,7 @@ impl BandReceiver {
         if let (true, Some(d)) = (has_pilot, self.front.dewarper()) {
             let spans: Vec<(i64, i64)> = job.lost().iter().map(|s| (s.0 + base, s.1 + base)).collect();
             // the tracker's tremble is under a tenth of a sample, and costs the densest points codewords (DESIGN E99)
-            let extreme = sess.part.as_ref().is_some_and(|p| crate::ofdm::is_extreme(&p.params.modem));
+            let extreme = sess.part.as_ref().is_some_and(|p| crate::modems::is_extreme(&p.params.modem));
             let straight = if extreme { 0.0 } else { crate::doppler::STRAIGHT };
             if let Some(mut again) = d.again(&spans, straight, |a, n| Self::raw_from(sh, a, n)) {
                 again.count_from(base);
@@ -1451,7 +1451,7 @@ impl BandReceiver {
                 .map(|o| o.k().saturating_sub(o.decoder.rank())).sum();
         }
         // (a window is two segments: of an extreme modem's, minutes of audio in memory, and its lost blocks were read again; a live piece would come too late)
-        let long = sess.part.as_ref().is_some_and(|p| crate::ofdm::is_extreme(&p.params.modem) || p.params.live);
+        let long = sess.part.as_ref().is_some_and(|p| crate::modems::is_extreme(&p.params.modem) || p.params.live);
         post.declined = !complete && !sess.late && (long || !post.worth_it());
         self.searched_to = match resume_at {
             Some(r) => r,

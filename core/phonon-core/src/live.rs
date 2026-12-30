@@ -117,10 +117,10 @@ impl Plan {
 }
 
 fn params(modem: &str, depth: Option<usize>) -> Option<TxParams> {
-    if !modem.starts_with("air-") && !crate::ofdm::is_extreme(modem) || crate::analog::is_analog(modem) { return None; }
+    if !crate::receiver::starts_short(modem) { return None; }
     let mut p = TxParams::new(modem, None, depth, Some(0.0))?;
     (p.live, p.auto_depth) = (true, false);
-    (p.header_kind() == Kind::Short).then_some(p)
+    Some(p)
 }
 
 /// A frame in the row of bytes (PROTOCOL 10.5); None: longer than its length can say.
