@@ -352,6 +352,17 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 81 (2026-12-31 01:31-01:46): two links driven by script, by air and by ultrasound (TX-47 / RX-87 / LINK-2.2)
+
+The phone (volume 7 of 15) and the laptop (35 %) at opposite ends of a room, both at rest; `out/hwtest/run81/`.
+
+1. By air: linked, `/ping` 4.2 s both ways, a picture of 11 kB by air-qpsk in 13 s, one of 15 kB back; after `/test` both sides sent by air-16qam (11 kB in 9.3 s). Every message and picture arrived, every burst of data at the first try.
+2. By ultrasound: linked in 10 s, `/ping` 5.4 s, 5 kB by ultra-room-16qam in 22 s, 15 kB back in 43 s (a short burst by 16QAM, the rest by 64QAM: 100 of 100 codewords).
+3. The same picture sent twice. The phone asked what the PC has of it, the PC said "nothing", and took the picture that then came for a sign that its receipt had not been heard (`Station::data`: whole before, and told of last): the next frames went by room-fsk16. Cured in LINK-2.3 (J36).
+4. The phone's goodbye by room-fsk16 was not read, though strong: found by its start mark (8.7), the echo of the far wall fills the next tones. The second, by room-fsk64, was; 13 s more. The recording gives the same offline.
+5. Small, both changed after it: a picture that came again kept the modem of the first time in the chat; on the PC's Transmit screen "4096QAM · eXtreme" ran into its speed.
+6. Memory: the PC 410 MB at the start, 840-898 during both links; the phone 130 MB at the start, 264-304 during them, 382-415 on Transmit after them.
+
 ### Run 80 (2026-12-30 23:18-23:39): a talk by ultrasound, then from another room (TX-47 / RX-86 / LINK-2.1)
 
 The phone and the laptop, the author; `out/hwtest/run80/`. The laptop hears the phone at 5-8 dB from the far room, the phone hears the laptop at -6 .. -8.

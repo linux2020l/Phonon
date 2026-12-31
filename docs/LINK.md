@@ -35,7 +35,7 @@ The data are ordinary one-way transmissions. The link adds the frames, and the r
 
 ## 2. Version
 
-**LINK-2.2** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
+**LINK-2.3** = `LINK_VERSION`.`LINK_REVISION` (`link.rs`).
 - **LINK_VERSION**, on air in the call and the answer (3 bits, 1-7): sections 3-8 as they stand. Stations with different ones do not link, and both users
   are told so. It grows with a **published release** whose sections 3-8 a station of the release before would not understand, not with every build (the author, 2026-12-30). 1: v0.7.0, the first
   release that has the link. 2, the next one: contents in packets of version 5 (P 9); room-qpsk-x7 with symbols half as long (P 20), the short room block of SF 4; a receipt says how the channel moves (3),

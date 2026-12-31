@@ -2887,6 +2887,15 @@ Run 80: the laptop hears the phone at 5-8 dB, the phone hears the laptop at -6 .
 **Left as it is**: the step told lives for up to 120 s though the phone may be in another room by then (a message lost, ~13 s; asking first would cost every message 3-4 s); who only sends does not say how it hears (`/ping` brings that); by ultrasound there are no steps for a phone that moves.
 **Evidence**: DESIGN E114; tests `a_kind_that_was_not_heard_is_left_alone`, `a_lone_block_lost_twice_is_a_failure`, `a_channel_that_got_better_is_believed`, `a_short_tail_goes_with_its_burst`.
 
+### J36. A picture sent once more; the waterfall in a link (2026-12-31, the author)
+
+Run 81: two links, the phone and the laptop at opposite ends of a room. Nothing on air changes (LINK-2.3).
+1. **Slow frames after a picture sent twice**: only the last 4 whole objects are remembered (16-bit ids), so the PC answered the partner's question with "nothing", the picture came, and the PC took that for a receipt not heard: room-fsk16 next. In that room its tones are drowned by the
+   far wall's echo; the partner, answering in the same kind, lost its goodbye (13 s). Decision: a receipt counts as not heard only if it said "all of it is here". **Rejected**: to remember more ids (a new object with an old one's id would never come).
+2. **The waterfall of a link by radio or by ultrasound shows the link's band alone** (400-2625 Hz; 17.4-20.4 kHz; with a margin) from the call to the end, with the setting Auto (the author: the band is known and does not change). By air as before: its frames take 2 kHz, its data 20. The band
+   is the union of the ladder's modems and the frames, from the core (`LinkView::band`).
+**Evidence**: tests `what_we_said_we_lack_comes_and_our_frames_stay_short`, `aLinksBandStaysToItsEnd`.
+
 ### J24. 1024QAM in the link by radio and air (2026-12-30, the author)
 
 **Decision** (LINK-5.0): narrow-1024qam after 256QAM by radio, air-1024qam (step 10) by air, told only after a burst of 256QAM came. Their thresholds: narrow-1024qam measured, 22.5 dB; air-1024qam's 28.0 dB is

@@ -184,7 +184,8 @@ object LinkModel {
     var said by mutableStateOf("")
         private set
     /** From the call or the answer until goodbye is said: the speaker is the link's. */
-    val active: Boolean get() = view.state in setOf("calling", "answering", "linked", "ending")
+    val active: Boolean get() = view.state in ACTIVE
+    private val ACTIVE = setOf("calling", "answering", "linked", "ending")
     /** Whose device has said that our call rings there: of a call to anybody the view has no name. */
     var rang by mutableStateOf("")
         private set
@@ -640,6 +641,7 @@ object LinkModel {
     /** The listening is over, and the link with it. */
     internal fun over() {
         rx = null
+        RxModel.waterfall.linkBand = null
         asked.clear()
         // (the next listening's station is a new one: not in that link, nothing put off for it)
         busy = false
@@ -705,6 +707,7 @@ object LinkModel {
 
     private fun show(v: LinkView) {
         state = v.state
+        RxModel.waterfall.linkBand = v.band?.takeIf { it.size == 2 && v.state in ACTIVE }?.toDoubleArray()
         // (a call given up: idle, and its goodbye sounds for 2 s; new settings wait for its end)
         busy = v.state != "idle" || v.sending
         if (busy) stopAt = Double.POSITIVE_INFINITY else if (ending) stopAt = fed
@@ -954,10 +957,11 @@ object LinkModel {
         val l = t.lines.lastOrNull { !it.mine && it.id == e.id && it.state == "" && it.kind in setOf("picture", "file") }
             // (it came without the link, or is out of the list)
             ?: return note(trf("%s sent once more what is here already", t.name))
+        val modem = e.modem.ifEmpty { l.modem }
         // (its place was kept)
         val kept = theirs(t, e.id).takeIf { it >= 0 }?.let { t.lines[it] }
-        val n = if (kept == null) add(t, l.kind, l.text, l.copy(file = "", re = 0, edited = false))
-            else kept.n.also { n -> change(t, n) { l.copy(n = n, at = kept.at, file = "", re = 0, edited = false) } }
+        val n = if (kept == null) add(t, l.kind, l.text, l.copy(file = "", re = 0, edited = false, modem = modem))
+            else kept.n.also { n -> change(t, n) { l.copy(n = n, at = kept.at, file = "", re = 0, edited = false, modem = modem) } }
         val f = File(l.file)
         if (l.file.isNotEmpty()) keep(t, n) { f.copyTo(StorageModel.freeFile(f.parentFile, f.name)) to null }
     }

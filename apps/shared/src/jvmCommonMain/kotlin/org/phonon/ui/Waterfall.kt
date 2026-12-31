@@ -67,6 +67,7 @@ fun postambleZooms(header: String?): Boolean =
  * from the core's preamble event or an SSTV start, cleared at its end; a transmission that
  * ended without being received whole keeps it [FAILED_HOLD_NS] more, since a weak signal
  * that lost two M-FSK blocks in a row "ends" while it still goes on) plus a margin;
+ * in a two-way link by radio or by ultrasound the link's band ([linkBand]) from its start to its end;
  * Manual = the user's from-to. A narrower band takes a longer FFT ([View.of]), so each
  * column still gets at least one bin of its own. Only the picture zooms: the receiver
  * always decodes the whole band (no settings on RX).
@@ -122,8 +123,12 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         if (ok) autoBand = null else autoBandUntil = now + holdNs
     }
 
+    /** The band of the two-way link we are in, Hz [lo, hi]: known from its start and the same until its end, so the picture stays
+     *  still while frames and data come and go (the author, 2026-12-31). null: no link, or by air. Written by LinkModel. */
+    @Volatile var linkBand: DoubleArray? = null
+
     /** The band shown at [now] (null: full). */
-    fun autoBandAt(now: Long): DoubleArray? = autoBand?.takeIf { now < autoBandUntil }
+    fun autoBandAt(now: Long): DoubleArray? = linkBand ?: autoBand?.takeIf { now < autoBandUntil }
 
     /** The view of the rows shown; read by the axis (a change redraws it). */
     var view by androidx.compose.runtime.mutableStateOf(View(0.0, 24000.0, 2048))

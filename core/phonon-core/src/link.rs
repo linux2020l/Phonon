@@ -51,7 +51,7 @@ pub const FRAME_FORMAT: u8 = 1;
 pub const LINK_VERSION: u8 = 2;
 /// How our station behaves (docs/LINK.md 9-11): not on air, any two of one LINK_VERSION understand each other. One more with
 /// every change of that, 0 again with a new LINK_VERSION; a line in docs/VERSIONS.md for each.
-pub const LINK_REVISION: u8 = 2;
+pub const LINK_REVISION: u8 = 3;
 
 /// "LINK-2.0", beside TX and RX.
 pub fn version() -> String {
@@ -1003,6 +1003,8 @@ pub struct Station {
     told: Option<(u16, f64)>,
     /// ... and that receipt was our last transmission: a partner that has heard us since has heard it
     told_last: bool,
+    /// ... and it said "all of it is here"
+    told_whole: bool,
     /// a text comes right after the partner's receipt: it goes beside its object, which may be open still
     beside_comes: bool,
     /// The turn is the partner's until then (DECISIONS J26): we have asked something, or said what it lacks, and it is about to speak.
@@ -1130,7 +1132,7 @@ pub struct Station {
 
 impl Station {
     pub fn new(name: &str, cfg: Config, seed: u64) -> Station {
-        Station { name: name.into(), waits: Waits::Everything, call_again: false, rung: false, ring_on_air: false, unasked: false, theirs: f64::NEG_INFINITY, asks: false, said_lacks: false, sounded: None, falls: 0, state: State::Idle, cfg, close: CLOSES_USUAL, closes: CLOSES_USUAL, kind: 0, way: Way::default(), said: false, passes: 0, from_it: 0, lacks: None, hops: 0, told: None, told_last: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
+        Station { name: name.into(), waits: Waits::Everything, call_again: false, rung: false, ring_on_air: false, unasked: false, theirs: f64::NEG_INFINITY, asks: false, said_lacks: false, sounded: None, falls: 0, state: State::Idle, cfg, close: CLOSES_USUAL, closes: CLOSES_USUAL, kind: 0, way: Way::default(), said: false, passes: 0, from_it: 0, lacks: None, hops: 0, told: None, told_last: false, told_whole: false, beside_comes: false, heard_end: f64::NEG_INFINITY, turn: 0.0, call_turn: 0.0, rng: Rng::new(seed), session: 0, to: String::new(), other: None, caller: false, sure: false, call_at: 0.0, used: 0.0, tries: 0, stalls: 0, heard_at: 0.0,
                   timer: f64::INFINITY, on_air: false, aired_at: f64::NEG_INFINITY, gone: None, checking: false, beside: None, beside_on_air: false, said_whole: false, busy: f64::NEG_INFINITY, reply: None, partner_first: false, goodbyes: 0, left: false, quit: false, farewell: None, queue: VecDeque::new(), out: None,
                   heard: BTreeMap::new(), settled: Default::default(), last: None, snrs: VecDeque::new(), frames: VecDeque::new(), levels: VecDeque::new(), before_fall: None, deaf: None, lone: None, last_low: None, ping: None, send_step: 0, tell_step: 0, failed: None, came: None, clean: (0, 0), trial: None, lost: None, frame_db: 0.0, fell: None, proved: None,
                   turns: VecDeque::new(), moving: false, tell_moves: false, send_moves: false, stalls_before: 0 }
@@ -2077,9 +2079,10 @@ impl Station {
             }
             return if missing == 0 && before != Some(0) { vec![Do::Tell(Tell::Received(id))] } else { vec![] };
         }
-        // (sent again though we said that it is whole: that was not heard. Else as at the start of any exchange)
+        // (sent again though we said that it is whole: that was not heard. Else as at the start of any exchange. Run 81: a picture sent once
+        // more, long whole and forgotten here; asked for it we had said "nothing", the partner sent it as it should, and room-fsk16 followed)
         let told = self.told.take();
-        if told.is_some_and(|t| t.0 == id) && self.heard.get(&id) == Some(&0) {
+        if told.is_some_and(|t| t.0 == id) && self.told_whole && self.heard.get(&id) == Some(&0) {
             self.not_heard();
             self.other_way();
         } else {
@@ -2445,6 +2448,7 @@ impl Station {
         // (its end: Station::sent)
         if let Frame::Receipt { id, .. } = f { self.told = Some((id, f64::INFINITY)); }
         self.said_whole = matches!(f, Frame::Receipt { missing: 0, .. });
+        if let Frame::Receipt { missing, .. } = f { self.told_whole = missing == 0; }
         self.asks = matches!(f, Frame::Ask { .. });
         self.ring_on_air = matches!(f, Frame::Rings { .. });
         // (whoever hears it calls no more by itself)
@@ -3603,6 +3607,31 @@ mod tests {
         t += 6.0;
         assert_eq!(b.frame(t, &ask(5), Way::Fsk, 20.0, &here), [Do::Tell(Tell::Again(7))]);
         a.end(t);
+    }
+
+    /// Run 81: the partner's user sends a picture once more that is no longer remembered here. We say "nothing", it comes: our receipt was heard,
+    /// and the next goes in the same short kind. Sent again after "all of it is here", it was not heard.
+    #[test]
+    fn what_we_said_we_lack_comes_and_our_frames_stay_short() {
+        for (remembered, way) in [(false, Way::Qpsk), (true, Way::Hop16)] {
+            let both = Config { ways: vec![AIR_WAYS; 2], ladders: vec![cfg().ladders[0].clone(); 2], ..cfg() };
+            let mut b = Station { state: State::Linked, sure: true, session: 5, kind: KIND_AIR, way: Way::Qpsk, ..Station::new("B", both, 2) };
+            let whole = Lack::of(0, 120);
+            let have = |_: u16| remembered.then_some(whole);
+            let says = |b: &mut Station| {
+                let t = b.due();
+                let Do::Send(Frame::Receipt { missing, .. }, way) = b.tick(t)[0].clone() else { panic!("a receipt") };
+                b.sent(t + 1.4);
+                (missing, way, t + 1.4)
+            };
+            b.data(100.0, 7, Some(whole), &heard(Some(1), &[20.0], 1.0));
+            let (_, _, t) = says(&mut b);
+            b.frame(t + 30.0, &Frame::Ask { session: 5, id: 7, silent: 30 }, Way::Qpsk, 20.0, &have);
+            let (missing, _, t) = says(&mut b);
+            assert_eq!(missing, if remembered { 0 } else { NOTHING });
+            b.data(t + 10.0, 7, Some(whole), &heard(Some(1), &[20.0], 1.0));
+            assert_eq!(says(&mut b).1, way, "remembered {remembered}");
+        }
     }
 
     /// Run 76, as the computer heard it: messages side by side at 25 dB, then the phone went away. Its words came by room-bpsk, near the most that

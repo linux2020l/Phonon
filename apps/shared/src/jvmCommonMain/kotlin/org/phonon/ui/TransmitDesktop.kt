@@ -268,10 +268,10 @@ private fun DeskFolderRow(f: ModemList.ModemFolder, open: Boolean, pulse: () -> 
             overflow = TextOverflow.Ellipsis)
         if (open) { Spacer(Modifier.weight(1f)); Spacer(Modifier.width(30.dp)); return@Row }
         // the mode's name as wide as it needs ("1024QAM lo64" was cut to "1024..."), the raw
-        // rate takes what is left
-        Text(ModemList.nameInFolder(f, f.chosen), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+        // rate takes what is left ("4096QAM · eXtreme" left it no room for its unit: without "QAM" it has)
+        Text(ModemList.nameInFolder(f, f.chosen).replace("QAM · eXtreme", " eXtreme"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
             color = if (holds) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-        Text(f.chosen.rawText, Modifier.weight(1f), fontSize = 12.sp, textAlign = TextAlign.End, maxLines = 1,
+        Text(f.chosen.rawText, Modifier.weight(1f), fontSize = 12.sp, textAlign = TextAlign.End, maxLines = 1, softWrap = false,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         val can = t.canCarry(f.chosen.id)
         AirtimeCell(if (can) air else null, can && (t.encoding || Airtimes.pending), pulse, Modifier.width(64.dp), 12.sp)

@@ -571,6 +571,8 @@ data class LinkView(
     val items: List<LinkItem> = emptyList(),
     /** the partner's, while it comes */
     val incoming: LinkItem? = null,
+    /** the Hz all of a link of this kind occupies [lo, hi]; null by air (its data take almost all there is) */
+    val band: List<Double>? = null,
 )
 
 /** A classic SSTV picture being received (phonon-api receiver.rs SstvInfo). */

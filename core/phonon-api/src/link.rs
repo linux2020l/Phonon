@@ -105,6 +105,9 @@ pub struct LinkView {
     pub partner: String,
     /// the ladder of modems (link::KIND_RADIO, KIND_AIR, KIND_ULTRA)
     pub kind: u8,
+    /// the Hz all of a link of this kind occupies, frames and data [lo, hi]: by radio and by ultrasound it is one narrow band, known from
+    /// the start; by air None (the frames take 2 kHz, the data 20)
+    pub band: Option<[f64; 2]>,
     /// the modem our data go with now
     pub modem: String,
     /// ... and their bytes a second while they sound
@@ -143,7 +146,7 @@ pub struct LinkNews {
     pub label: String,
     /// received: a message's words (a mark before them: link::unmark)
     pub text: String,
-    /// received, delivered: the modem it came or went with last
+    /// received, again, delivered: the modem it came or went with last (again: "" when nothing says)
     pub modem: String,
 }
 
@@ -187,6 +190,8 @@ enum Order {
 /// What the headers said of the partner's object heard last.
 #[derive(Default)]
 struct Coming {
+    /// the object
+    id: u16,
     modem: String,
     kind: &'static str,
     size: [u16; 2],
@@ -320,8 +325,8 @@ impl LinkApp {
                 StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) => {
                     let picture = h.layout.mode != ic::picture::LAYOUT_FILE;
                     // (an M-FSK block's header says the content only after a few of them: its size is 0 until then)
-                    if ic::mfsk::is_mfsk(&h.modem) && h.total_blocks == 0 { self.coming = Coming { modem: h.modem.clone(), ..Default::default() } }
-                    else { self.coming = Coming { modem: h.modem.clone(), kind: if picture { "picture" } else { "file" }, size: if picture { [h.layout.width, h.layout.height] } else { [0; 2] }, short: !picture && h.total_blocks == 1 } }
+                    if ic::mfsk::is_mfsk(&h.modem) && h.total_blocks == 0 { self.coming = Coming { id: h.image_id, modem: h.modem.clone(), ..Default::default() } }
+                    else { self.coming = Coming { id: h.image_id, modem: h.modem.clone(), kind: if picture { "picture" } else { "file" }, size: if picture { [h.layout.width, h.layout.height] } else { [0; 2] }, short: !picture && h.total_blocks == 1 } }
                     self.log.push((now, format!("heard a header {:04x} {} block {} of {}{}", h.image_id, h.modem, h.first_block, h.total_blocks, if h.postamble { ", the last" } else { "" })));
                 }
                 // (the only block of a slow modem says what it is after its end: not a picture is enough, the words show the rest)
@@ -536,6 +541,8 @@ impl LinkApp {
             if c.texts.is_empty() { return vec![one(what, id, c.label, String::new(), &c.modem)]; }
             return c.texts.into_iter().filter(|t| !c.gone.contains(&t.0)).map(|(n, words)| one(what, link::text_id(n), words, String::new(), &c.modem)).collect();
         }
+        // (it may have come once more by another modem)
+        if what == "again" && self.coming.id == id { return vec![one(what, id, String::new(), String::new(), &self.coming.modem)]; }
         if what != "received" { return vec![one(what, id, String::new(), String::new(), "")]; }
         if self.incoming == Some(id) { self.incoming = None; }
         let (texts, modem, mut out) = match (self.ear.text(id), self.words.take_if(|w| w.0 == id)) {
@@ -642,7 +649,7 @@ impl LinkApp {
             State::Linked if self.st.answering() => "answering",
             State::Linked | State::Sending => "linked",
         };
-        LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), steps: self.st.ladder().iter().map(|s| s.modem.clone()).collect(), sending: self.sending,
+        LinkView { state, partner: self.st.partner().to_string(), kind: self.st.kind(), band: self.band(), modem: self.st.sends_at().modem.clone(), speed: self.st.sends_at().speed(), steps: self.st.ladder().iter().map(|s| s.modem.clone()).collect(), sending: self.sending,
                    items: self.st.waiting().flat_map(items).collect(),
                    incoming: self.incoming.filter(|_| !self.coming.short).map(|id| {
                        let (missing, of) = memory.lock().progress(id).unwrap_or((0, 0));
@@ -652,6 +659,9 @@ impl LinkApp {
                    left_s: self.st.rings_until().map_or(0, |t| (t - now).max(0.0).ceil() as u32),
                    closes_s: self.st.closes_at().filter(|t| t.is_finite()).map_or(0, |t| (t - now).max(0.0).ceil() as u32) }
     }
+
+    /// [`LinkView::band`]
+    fn band(&self) -> Option<[f64; 2]> { band_of(self.st.kind(), self.st.ladder()) }
 
     /// `bytes`: one object. Contents sent before are asked for first.
     /// `texts`: messages, before pictures and files; else empty.
@@ -890,6 +900,14 @@ impl Receiver {
     }
 }
 
+/// All that a link of this kind sends lies in it: its frames and every step of its ladder. None: by air.
+fn band_of(kind: u8, ladder: &[link::Step]) -> Option<[f64; 2]> {
+    if kind == link::KIND_AIR { return None; }
+    let frames = ic::mfsk::band_hz(kind == link::KIND_ULTRA);
+    let (lo, hi) = ladder.iter().filter_map(|s| ic::receiver::on_air_band_hz(&s.modem)).fold(frames, |b, m| (b.0.min(m.0), b.1.max(m.1)));
+    Some([lo, hi])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -897,6 +915,17 @@ mod tests {
     use ic::channel::Rng;
 
     const STEP: usize = 4800;
+
+    /// What the app's waterfall shows in a link: every one of its modems, and as little beside them as there is.
+    #[test]
+    fn the_band_of_a_link() {
+        let l = link::ladders();
+        let band = |kind: u8| band_of(kind, &l[kind as usize]);
+        // (narrow's 64QAM and denser have one carrier more, ofdm.rs)
+        assert_eq!(band(link::KIND_RADIO), Some([400.0, 2625.0]));
+        assert_eq!(band(link::KIND_ULTRA), Some([17400.0, 20400.0]));
+        assert_eq!(band(link::KIND_AIR), None);
+    }
 
     /// One app: its receiver, its transmitter, the sound it plays, what it was told.
     struct App {

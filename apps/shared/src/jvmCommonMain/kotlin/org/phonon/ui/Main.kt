@@ -218,7 +218,7 @@ fun SettingsScreen(wide: Boolean, about: String) {
                     set { it.copy(waterfallRowsPerS = v.toInt()) } }
                 Segmented(tr("Band"), listOf("full" to tr("Full"), "auto" to tr("Auto"), "manual" to tr("Manual")),
                     s.waterfallBand) { v -> set { it.copy(waterfallBand = v) } }
-                Hint(tr("Auto: zooms to the band of the transmission being received, full 0–24 kHz between transmissions."))
+                Hint(tr("Auto: zooms to the band of the transmission being received or of the link, else full 0–24 kHz."))
                 if (s.waterfallBand == "manual") {
                     LabeledSlider(tr("From"), s.zoomFromHz.toFloat(), 0f..23800f, 237, { "${it.toInt()} Hz" }) { v ->
                         set { it.copy(zoomFromHz = v.toInt(), zoomToHz = maxOf(it.zoomToHz, v.toInt() + 200)) } }

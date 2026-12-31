@@ -113,6 +113,22 @@ class WaterfallTest {
         assertEquals(1000.0, man.lo); assertEquals(2000.0, man.hi); assertEquals(8192, man.n)
     }
 
+    /** In a link by radio or by ultrasound the band is the link's, whatever comes and ends in it; after it Auto goes on as before. */
+    @Test
+    fun aLinksBandStaysToItsEnd() {
+        val m = WaterfallModel()
+        val link = doubleArrayOf(17400.0, 19600.0)
+        m.linkBand = link
+        assertTrue(m.autoBandAt(0L) === link, "before anything is heard")
+        m.zoomAuto(doubleArrayOf(17500.0, 19500.0))
+        assertTrue(m.autoBandAt(0L) === link, "a frame's narrower band")
+        m.zoomEnd(ok = true)
+        assertTrue(m.autoBandAt(0L) === link, "between transmissions")
+        assertTrue(WaterfallModel.View.of(Settings(waterfallBand = "full"), m.autoBandAt(0L), 480).full, "Full is the user's word")
+        m.linkBand = null
+        assertEquals(null, m.autoBandAt(0L))
+    }
+
     /** A transmission that ended without being received whole keeps its band 20 s more
      *  (a weak M-FSK signal "ends" after two lost blocks while it still goes on); a whole
      *  one frees it at once; a new band replaces a held one and is not held itself. */

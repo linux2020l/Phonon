@@ -618,8 +618,8 @@ val UK: Map<String, String> = mapOf(
     "Full" to "Повна",
     "Auto" to "Авто",
     "Manual" to "Вручну",
-    "Auto: zooms to the band of the transmission being received, full 0–24 kHz between transmissions." to
-        "Авто: показує смугу передачі, яка зараз приймається; між передачами — повна 0–24 кГц.",
+    "Auto: zooms to the band of the transmission being received or of the link, else full 0–24 kHz." to
+        "Авто: показує смугу передачі, яка зараз приймається, або смугу зв'язку; інакше — повна 0–24 кГц.",
     "From" to "Від",
     "To" to "До",
     "Contrast" to "Контраст",
