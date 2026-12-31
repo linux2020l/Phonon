@@ -161,11 +161,14 @@ fun main() {
     // Windows draws the title bar: in the app's colours (the surface of the dark or light
     // theme) through the core's window_caption (DWM); the window may not exist yet on the
     // first call, so it tries for a few seconds
-    UiHooks.darkWindow = { dark ->
+    // (the look of the settings comes a moment after the first one: the last asked for wins, not the thread that is last)
+    val asked = java.util.concurrent.atomic.AtomicInteger()
+    UiHooks.darkWindow = { dark, look ->
+        val mine = asked.incrementAndGet()
         kotlin.concurrent.thread(isDaemon = true, name = "title-bar") {
-            val (caption, text) = if (dark) 0x0D1712 to 0xDCEFE3 else 0xFFFFFF to 0x0B1D13
+            val (caption, text) = look.caption(dark)
             for (i in 0 until 30) {
-                if (runCatching { CorePc.windowCaption(dark, caption, text) }.getOrDefault(false)) break
+                if (asked.get() != mine || runCatching { CorePc.windowCaption(dark, caption, text) }.getOrDefault(false)) break
                 Thread.sleep(200)
             }
         }
@@ -213,7 +216,14 @@ fun main() {
                 if (talk.isNotEmpty()) Notices.open(talk)
             }
         }
-        Tray(icon = painterResource("phonon.png"), state = tray, tooltip = "Phonon", onAction = ::trayAction,
+        // the look of Settings; before they are read, the first one
+        var icon by remember { mutableStateOf(org.phonon.ui.Look.Phosphor to false) }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            UiHooks.icon = { look, simple -> icon = look to simple }
+            onDispose { UiHooks.icon = { _, _ -> } }
+        }
+        val iconPainter = painterResource("icons/${icon.first.id}/${if (icon.second) "small" else "full"}_256.png")
+        Tray(icon = iconPainter, state = tray, tooltip = "Phonon", onAction = ::trayAction,
             menu = {
                 Item(tr("Open Phonon"), onClick = ::toFront)
                 Item(tr("Stop sending"), enabled = TxModel.playing || TxQueue.running, onClick = { Notices.stopSending() })
@@ -245,7 +255,7 @@ fun main() {
             RxModel.listening -> "● " + tr("Listening") + " · " + name
             else -> name
         }
-        Window(onCloseRequest = ::exitApplication, title = title, icon = painterResource("phonon.png"),
+        Window(onCloseRequest = ::exitApplication, title = title, icon = painterResource("phonon.png"),      // (its look: the set below)
             state = windowState,
             // Ctrl+V on Transmit: content from the clipboard. onKeyEvent (not the preview) comes
             // after the focused element, so a text field keeps its own paste
@@ -257,9 +267,9 @@ fun main() {
             // every size of the icon (docs/design/icon/make_icons.py): Windows takes the nearest,
             // so the title bar shows the small style (4 dots + pulse) sharp, not the full icon
             // shrunk to a blur (the author)
-            androidx.compose.runtime.LaunchedEffect(Unit) {
+            androidx.compose.runtime.LaunchedEffect(icon) {
                 val set = listOf(16, 20, 24, 32, 40, 48, 64, 128, 256).mapNotNull { s ->
-                    UiHooks::class.java.getResourceAsStream("/icons/phonon_$s.png")?.use { javax.imageio.ImageIO.read(it) }
+                    UiHooks::class.java.getResourceAsStream("/icons/${icon.first.id}/${if (icon.second || s <= 40) "small" else "full"}_$s.png")?.use { javax.imageio.ImageIO.read(it) }
                 }
                 if (set.isNotEmpty()) window.iconImages = set
             }

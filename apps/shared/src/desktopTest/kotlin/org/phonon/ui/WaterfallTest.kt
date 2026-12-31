@@ -57,7 +57,7 @@ class WaterfallTest {
      *  the rows of the last 3 s (60 at 20 rows a second), in the column it belongs to. */
     @Test
     fun zoomRedrawsTheHistory() {
-        val s = Settings(fftSize = 2048, waterfallBand = "auto", waterfallRowsPerS = 20)
+        val s = Settings(fftSize = 2048, waterfallBand = "auto", waterfallRowsPerS = 20, waterfallColours = "theme")
         val m = WaterfallModel()
         val r = java.util.Random(3)
         fun audio(n: Int, from: Int): ByteArray {
@@ -76,9 +76,9 @@ class WaterfallTest {
         m.push(ByteArray(0), s)                 // the next piece of audio sees the band
         assertEquals(70.0, m.view.lo, 1e-9)
         val px = m.pixels().argb
-        val blank = 0xFF020805.toInt()
+        val blank = WaterfallModel.BLANK
         val col = ((1500 - 70) / (2930.0 - 70) * m.cols).toInt()
-        val bright = { p: Int -> (p shr 8 and 0xFF) > 150 }      // the phosphor palette's green
+        val bright = { p: Int -> (p shr 8 and 0xFF) > 150 }      // the first look's green
         val drawn = (0 until m.rows).count { row -> (0 until m.cols).any { px[row * m.cols + it] != blank } }
         assertEquals(m.rows, drawn, "rows drawn after the zoom")
         val toneRows = (0 until m.rows).filter { row -> bright(px[row * m.cols + col]) }

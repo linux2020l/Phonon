@@ -65,12 +65,12 @@ import org.phonon.ui.trf
  * accent-tinted pill).
  */
 @Composable
-fun PhononApp2(about: String, theme: ThemeMode, onDark: (Boolean) -> Unit,
+fun PhononApp2(about: String, theme: ThemeMode, look: org.phonon.ui.Look, onDark: (Boolean) -> Unit,
                content: @Composable (screen: Screen, wide: Boolean) -> Unit) {
     var screen by AppNav::screen
     val dark = when (theme) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
-    LaunchedEffect(dark) { onDark(dark) }
-    PhononTheme(dark) {
+    LaunchedEffect(dark, look) { onDark(dark) }
+    PhononTheme(dark, look) {
         V2Theme {
             val t = tok()
             Surface(Modifier.fillMaxSize(), color = t.bg) {
@@ -142,8 +142,8 @@ private fun TopBar2(left: @Composable () -> Unit) {
     val t = tok()
     Row(Modifier.fillMaxWidth().background(t.surface).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        left()
-        Spacer(Modifier.weight(1f))
+        // (all the room but the pill's: with a spacer beside it, a version's text that may shrink left the pill amid the bar)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { left() }
         StatusPill()
     }
 }

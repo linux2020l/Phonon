@@ -61,10 +61,16 @@ object AppNav {
 
 @Composable
 fun PhononMark(modifier: Modifier = Modifier) {
-    val green = LocalSignal.current.phosphor
+    val sig = LocalSignal.current
+    MarkOf(sig.phosphor, sig.tile, modifier)
+}
+
+/** The mark in given colours (a look offered in Settings shows its own). */
+@Composable
+internal fun MarkOf(green: Color, tile: Color, modifier: Modifier) {
     Canvas(modifier) {
         val k = size.minDimension / 1024f
-        drawRoundRect(Color(0xFF0B1510), cornerRadius = CornerRadius(230 * k))
+        drawRoundRect(tile, cornerRadius = CornerRadius(230 * k))
         for (j in listOf(-1, 1)) for (i in listOf(-1, 1))
             drawCircle(green, 72 * k, Offset((512 + 190 * i) * k, (512 + 190 * j) * k))
         val p = Path()

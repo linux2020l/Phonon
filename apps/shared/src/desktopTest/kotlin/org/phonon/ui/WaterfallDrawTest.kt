@@ -24,7 +24,7 @@ class WaterfallDrawTest {
     @Test
     fun aRowRedrawsWithoutRecomposing() = runComposeUiTest {
         val m = WaterfallModel()
-        val s = Settings(fftSize = 2048, waterfallRowsPerS = 25)
+        val s = Settings(fftSize = 2048, waterfallRowsPerS = 25, waterfallColours = "theme")   // (a loud tone is bright green in it)
         setContent {
             PhononTheme(true) {
                 Box(Modifier.size(600.dp, 300.dp)) {

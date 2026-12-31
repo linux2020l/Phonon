@@ -2528,6 +2528,22 @@ ultra-room-bpsk is the folder's default (was ultra-bpsk). ultra-4096qam left the
 **What does not change**: ids, names on air, favourites, the recent row.
 **Evidence**: `SentPictureTest`, `ModemFoldersTest`, `LiveCameraTest`. The phone's camera app and the PC's camera are opened by no test.
 
+### I16. Looks: the app in five colours, its icon too; a tab for them in Settings (2026-12-31, the author)
+
+The author asked for themes, above all a blue one like X-ray pictures, for an icon that follows them and can be simple, for a tab
+"Personalisation", and for the coloured waterfall by default ("it does its work better").
+1. **Five looks** (`Look` in Theme.kt): Phosphor (as before, the default), X-ray (blue), Amber, Plasma (violet), Graphite (no colour); each dark and light.
+   A look changes the ground, the lines and the accent; ok / warning / bad / on air keep their meaning and nearly their colour. `LookTest`: the contrast of words and signs in all ten.
+2. **The waterfall** is "Classic" (blue - cyan - yellow - red) by default, or of the look's own colour, or grey. The setting got a new name
+   (`waterfallColours`): files hold every setting, so the old default would have stayed with everybody. Who had chosen green chooses "Theme" again.
+3. **The icon**: detailed, or simple (four points and the pulse, no texture), in the look's colours; all drawn by docs/design/icon/make_icons.py. On the PC the window and the
+   tray; the shortcut and the installer keep the first one. On Android each icon is an entry of the launcher (activity-alias), one of them on. Android closes the windows of an entry
+   that is turned off, so it is done when the app has left the screen, nothing is sent, heard or linked, and no file picker of ours is open. The first
+   entry keeps the old activity's name, so shortcuts of older versions stay; the activity is `MainActivity` now.
+4. **Settings** have two tabs, General and Personalisation (look, light or dark, icon, language, waterfall).
+**Considered, not done**: a colour picker (words unreadable in many colours, and no icon for them); Android's own colours from the wallpaper (12 and up only, and the scope's meaning is lost).
+**Cost**: ~0.5 MB in the APK, 0.8 MB in the PC app.
+
 ## J. The two-way link (2026-12-25, experimental)
 
 ### J1. A layer above the one-way modems (2026-12-25, the author)

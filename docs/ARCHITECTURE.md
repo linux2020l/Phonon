@@ -236,7 +236,7 @@ before a picture's state. No `unsafe` holds any of this together.
 - `shared`: `commonMain` (strings, theme, the app frame), `jvmCommonMain` (`Core.kt`, the
   models, the screens, both platforms), `desktopMain` / `androidMain` (audio, pictures,
   files per platform), `desktopTest` (unit, layout, recomposition budget, monkey tests).
-- `app`: the Android shell (`NewUiActivity`: permissions, pickers, the listening service,
+- `app`: the Android shell (`MainActivity`: permissions, pickers, the listening service,
   voice; the screens are all in `shared`).
 - `desktop`: the PC shell (`phonon_jni.dll` in its resources, no Python).
 - `models/*.onnx` + `models.sha256`: the neural modems' networks, checked by both builds.

@@ -19,7 +19,7 @@ import org.phonon.app.Pixels
  * hot radio line both show their signals.
  */
 class OldWaterfallModel(val cols: Int = 480, val rows: Int = 160) {
-    private val img = IntArray(cols * rows) { 0xFF020805.toInt() }
+    private val img = IntArray(cols * rows) { WaterfallModel.BLANK }
     private var top = 0                         // ring: the row index of the newest row
     private var buf = DoubleArray(0)
     private var have = 0
@@ -63,7 +63,7 @@ class OldWaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         val sorted = db.sorted()
         floor += 0.05 * (sorted[cols / 5] - floor)   // the noise floor, slowly
         top = (top - 1 + rows) % rows
-        val pal = WaterfallModel.palette(s.colours)
+        val pal = WaterfallModel.palette(s.waterfallColours, Look.of(s.look))
         for (c in 0 until cols) {
             // Settings: brightness lifts the noise floor's colour, contrast = the dB range
             // from dark to full (narrower = weak signals stand out more)

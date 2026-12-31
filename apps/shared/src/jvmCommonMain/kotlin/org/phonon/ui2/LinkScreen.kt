@@ -445,7 +445,7 @@ private fun liveWords(): String {
     val v = LinkModel.view
     val i = v.incoming
     return when {
-        v.sending -> tr("Sending") + " · " + LinkModel.onAir
+        v.sending -> listOf(tr("Sending"), LinkModel.onAir).filter { it.isNotEmpty() }.joinToString(" · ")
         i != null && i.of > 0 && i.missing > 0 -> trf("Receiving: %d %%", 100 * (i.of - i.missing) / i.of) + " · " + i.modem + snr()
         i != null -> tr("Receiving") + " · " + i.modem + snr()
         else -> tr("Listening") + if (v.closesS > 0) " · " + trf("%s left", "%d:%02d".format(v.closesS / 60, v.closesS % 60)) else ""

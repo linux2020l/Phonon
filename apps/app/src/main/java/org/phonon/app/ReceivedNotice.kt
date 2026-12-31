@@ -20,7 +20,7 @@ import org.phonon.ui.Notices
 object ReceivedNotice {
     private const val CHANNEL = "received"
     private const val NOTIFICATION_ID = 4
-    /** NewUiActivity opens this screen when started with it (the notification's tap). */
+    /** MainActivity opens this screen when started with it (the notification's tap). */
     const val EXTRA_SCREEN = "org.phonon.app.SCREEN"
 
     /** One worker thread for the app's life (not the Activity's: listening outlives it), so
@@ -37,7 +37,7 @@ object ReceivedNotice {
         val s = Notices.summary(items) ?: return nm.cancel(NOTIFICATION_ID)
         val from = Notices.partner(items)
         val open = PendingIntent.getActivity(context, 1,
-            Intent(context, NewUiActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_SCREEN, if (from == null) "receive" else "talk:$from"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = builder(context).setContentTitle(from ?: ("Phonon · " + s.title)).setContentText(if (from == null) s.kinds else Notices.inChat(items.first()))

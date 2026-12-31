@@ -72,7 +72,7 @@ internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boo
         SettingsStore.update { it.copy(constellation = !points) }
     }) {
         Waterfall(RxModel.waterfall, s, Modifier.drawWithContent { if (!points) drawContent() }, compact, height)
-        if (points) Constellation(RxModel.constellation, Modifier.matchParentSize(), s.colours)
+        if (points) Constellation(RxModel.constellation, Modifier.matchParentSize())
         // the last M-FSK block's errors, in the waterfall's top corner (the bottom has the kHz axis)
         else RxModel.mfskErrors?.let { e ->
             Text(modulationOf(e.modem) + " · " + trf("%d/%d wrong (%.1f %%)", e.wrong, e.symbols, e.percent),
@@ -85,9 +85,9 @@ internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boo
 
 /** The points alone, beside a waterfall (the link's screen): asked for while they are seen. */
 @Composable
-internal fun PointsPanel(modifier: Modifier, colours: String) {
+internal fun PointsPanel(modifier: Modifier) {
     androidx.compose.runtime.DisposableEffect(Unit) { RxModel.pointsSeen++; RxModel.refreshConstellation(); onDispose { RxModel.pointsSeen-- } }
-    Constellation(RxModel.constellation, modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, LocalSignal.current.scopeLine, RoundedCornerShape(10.dp)), colours)
+    Constellation(RxModel.constellation, modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, LocalSignal.current.scopeLine, RoundedCornerShape(10.dp)))
 }
 
 /** Point numbers by how bright they are drawn, faintest first (a few draw calls a block, not one a point). */
@@ -106,7 +106,7 @@ internal fun shades(n: Int, trust: ByteArray): List<List<Int>> {
 
 /** The ideal grid, the block before (pale) and the newest one (bright). */
 @Composable
-private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, colours: String) {
+private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier) {
     val sig = LocalSignal.current
     blocks.firstOrNull()?.symbols?.let { ToneErrorsChart(blocks[0].modem, it, modifier); return }
     Box(modifier.background(sig.scope).padding(6.dp)) {

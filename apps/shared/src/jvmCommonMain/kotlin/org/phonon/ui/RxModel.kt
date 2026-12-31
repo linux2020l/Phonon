@@ -76,7 +76,9 @@ object UiHooks {
     /** Play an audio file (a voice message): Android MediaPlayer, the PC the system player. */
     var playAudio: (path: String) -> Unit = {}
     /** The theme turned dark / light: the PC paints its window's title bar to match. */
-    var darkWindow: (Boolean) -> Unit = {}
+    var darkWindow: (Boolean, Look) -> Unit = { _, _ -> }
+    /** The app's icon in this look's colours, the simple one or the detailed. */
+    var icon: (Look, simple: Boolean) -> Unit = { _, _ -> }
     /** Let the user choose a folder (the PC: a folder dialog); null = cancelled, or this
      *  platform cannot (Android keeps its app folder). */
     var pickFolder: ((current: String, onPicked: (String?) -> Unit) -> Unit)? = null

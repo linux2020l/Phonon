@@ -16,6 +16,8 @@ import java.io.File
 @Serializable
 data class Settings(
     val theme: String = "System",              // System | Dark | Light
+    val look: String = "phosphor",             // the colours, of the icon too: Look.id
+    val simpleIcon: Boolean = false,           // the icon with four points and no texture, at every size
     val language: String = "en",               // en | uk
     // (no "ui" any more: UI v1 removed 2026-12-20; an old file's "ui" is ignored)
     // receiving
@@ -49,7 +51,9 @@ data class Settings(
     val waterfallBand: String = "auto",
     val zoomFromHz: Int = 300,
     val zoomToHz: Int = 3000,
-    val colours: String = "phosphor",          // phosphor | classic | grey
+    // classic | theme (the look's own colour) | grey. (Renamed from "colours": settings files hold every field, so the
+    // old default "phosphor" would have stayed; classic since 2026-12-31, the author: weak signals are seen better)
+    val waterfallColours: String = "classic",
     // sending
     val outputDevice: String = "System default",
     val level: Float = 1.0f,

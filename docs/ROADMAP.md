@@ -116,7 +116,7 @@ bytes" is the bigger alternative.
 
 **Small features, any time**: the scan line over the preview
 while sending (all modes); the compact packet map; "Send without a pause" measured on the
-phone; `NewUiActivity` -> `MainActivity` (all in section 4).
+phone (all in section 4).
 
 **M-FSK symbol map** (the author 2026-12-20; as DESIGN E75's marked spectrograms).
 Step 1 DONE 2026-12-20: a decoded block's map in the constellation's place (the core's
@@ -187,6 +187,8 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   time from the most used (Transmit, Settings, Keys, Channel), built from those parts.
   Design first per screen. To check on the way: run 38's stale "RECEIVED · AUTO-SAVED" banner after blocks that
   never decoded (UI v1; HARDWARE_TESTS runs 38-39 note 3).
+- **A waterfall palette of our own** (the author, 2026-12-31): as readable as the classic one, but at home in the app's
+  looks (DECISIONS I16). Until then the classic one is the default.
 - **Final UI polish**: at its very end details and icons to redraw, which look better in
   the mockup artifact (the author lists them).
 - **APK + live checks + checkpoint tag TX-8 / RX-18** (with the phone): HARDWARE_TESTS 4,
@@ -1404,8 +1406,6 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Send without a pause: sound should start within ~0.5 s of Send on the device; where the
   preparation is slower (the neural encoder on a phone, Argon2id, very big files) Build
   stays as its own step so Send can start at an exact moment (a radio). Measure on the phone.
-- Rename `NewUiActivity` to `MainActivity` (optional; a pinned launcher shortcut on the
-  phone would need pinning again).
 - Simulation: measured room impulse response sets; a port of the radio model to
   `channel.rs` only with the author's yes.
 

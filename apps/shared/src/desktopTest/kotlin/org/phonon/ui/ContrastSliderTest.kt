@@ -14,6 +14,7 @@ import kotlin.test.assertEquals
 class ContrastSliderTest {
     @Test
     fun theRightEndIsTheMostContrast() = runDesktopComposeUiTest(1400, 1600) {
+        SettingsNav.personal = true
         setContent { PhononTheme(true) { SettingsScreen(true, "test") } }
         val slider = onNode(SemanticsMatcher("the contrast slider") {
             it.config.getOrElseNullable(SemanticsProperties.ProgressBarRangeInfo) { null }?.range == 10f..80f })

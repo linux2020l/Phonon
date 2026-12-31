@@ -14,7 +14,7 @@ import org.phonon.ui.SettingsStore
 import org.phonon.ui.tr
 
 /**
- * The phone's sound while something is on air (NewUiActivity, UiHooks.sendingChanged), both on the UI thread.
+ * The phone's sound while something is on air (MainActivity, UiHooks.sendingChanged), both on the UI thread.
  *
  * - Audio focus, "exclusive": Android then plays no notification sounds, and a music player pauses until the
  *   end. A message tone used to be mixed into the transmission.

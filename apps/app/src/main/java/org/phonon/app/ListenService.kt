@@ -23,7 +23,7 @@ import org.phonon.ui.tr
  * and holds a partial wake lock so the CPU keeps decoding with the screen off.
  * Without it, Android (Doze, app standby; Android 14+ strictly) may stop the
  * microphone or freeze the process minutes after the screen goes off.
- * Started when listening starts, stopped when it ends (UiHooks.listeningChanged, set by NewUiActivity).
+ * Started when listening starts, stopped when it ends (UiHooks.listeningChanged, set by MainActivity).
  * Its notification says how long it listens and what came last, and has a Stop button.
  */
 class ListenService : Service() {
@@ -133,7 +133,7 @@ class ListenService : Service() {
 
         private fun builder(context: Context): Notification.Builder {
             val open = PendingIntent.getActivity(context, 0,
-                Intent(context, NewUiActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE)
             val b = if (Build.VERSION.SDK_INT >= 26) {
                 context.getSystemService(NotificationManager::class.java).createNotificationChannel(

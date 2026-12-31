@@ -64,7 +64,7 @@ internal fun SignalCard() {
             Meters(RxModel.status, RxModel.levelDb)
             if (s.waterfall) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Waterfall(RxModel.waterfall, s, Modifier.weight(1f).border(1.dp, t.scopeLine, RoundedCornerShape(10.dp)), compact = true, height = 126.dp)
-                PointsPanel(Modifier.width(130.dp).height(if (s.spectrumPlot) 198.dp else 162.dp), s.colours)
+                PointsPanel(Modifier.width(130.dp).height(if (s.spectrumPlot) 198.dp else 162.dp))
             }
         }
     }
@@ -97,7 +97,7 @@ private fun SignalSheet(onClose: () -> Unit) {
             Meters(RxModel.status, RxModel.levelDb)
             if (s.waterfall) {
                 Waterfall(RxModel.waterfall, s, Modifier.border(1.dp, t.scopeLine, RoundedCornerShape(10.dp)), compact = true)
-                PointsPanel(Modifier.fillMaxWidth().height(200.dp), s.colours)
+                PointsPanel(Modifier.fillMaxWidth().height(200.dp))
             }
         }
     }

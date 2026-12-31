@@ -278,7 +278,7 @@ object TxModel {
      *  the author, 2026-12-05: the list offered more). */
     fun sizeChoices(): List<Pair<Int, String>> = sizes.indices
         .filter { if (mlModem()) fitsMl(it) else SettingsStore.current.bigSizes || it == sizeIdx || sizes[it].second.let { (w, _) -> w !in 2560..7680 } }
-        .map { it to sizes[it].first }
+        .map { it to sizes[it].first.replace("(default)", tr("(default)")) }
     private fun mlModem() = kind == ModemKind.NEURAL
     private fun fitsMl(i: Int) = sizes[i].second.let { (w, h) -> minOf(w, h) } <= 480
     /** The limit the size list shows: the chosen one, but with an ML modem at most 480p (the

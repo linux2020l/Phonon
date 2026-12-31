@@ -98,6 +98,8 @@ class LayoutStabilityTest {
     @Test fun channelPhone() = check("Channel phone", 412, 900, channelSteps()) { CompactPhone { ChannelScreen(false) } }
     @Test fun settingsPc() = check("Settings PC", 1400, 900, settingsSteps()) { SettingsScreen(true, "test") }
     @Test fun settingsPhone() = check("Settings phone", 412, 900, settingsSteps()) { CompactPhone { SettingsScreen(false, "test") } }
+    @Test fun personalPc() = check("Personalisation PC", 1400, 900, personalSteps()) { SettingsScreen(true, "test") }
+    @Test fun personalPhone() = check("Personalisation phone", 412, 900, personalSteps()) { CompactPhone { SettingsScreen(false, "test") } }
     @Test fun keysPc() = withKeys { check("Keys PC", 1400, 900, keysSteps()) { KeysScreen(true) } }
     @Test fun keysPhone() = withKeys { check("Keys phone", 412, 900, keysSteps()) { CompactPhone { KeysScreen(false) } } }
 
@@ -264,12 +266,10 @@ class LayoutStabilityTest {
     private fun settingsSteps(): List<Step> {
         fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
         return listOf(
-            Step("defaults") { set { Settings() }; UiHooks.pickFolder = { _, cb -> cb(null) } },
+            Step("defaults") { SettingsNav.personal = false; set { Settings() }; UiHooks.pickFolder = { _, cb -> cb(null) } },
             // work elsewhere in the app changes nothing here
             Step("listening and sending") { RxModel.listening = true; TxModel.playing = true; TxModel.encoding = true },
             Step("stopped") { RxModel.listening = false; TxModel.playing = false; TxModel.encoding = false },
-            Step("waterfall off", under = "the spectrum over time") { set { it.copy(waterfall = false) } },
-            Step("waterfall on", under = "the spectrum over time") { set { it.copy(waterfall = true) } },
             Step("callsign on the picture", under = "Callsign on the picture") {
                 set { it.copy(callsignOnPicture = true, callsign = "TEST1") }
             },
@@ -277,6 +277,17 @@ class LayoutStabilityTest {
             Step("its modes hidden") { set { s -> s.copy(hidden = ModemList.modems.filter { it.family == "neural" }.map { it.id }.toSet()) } },
             Step("a folder chosen", under = "Received pictures and files") { set { it.copy(receivedFolder = "C:/received") } },
             Step("light theme") { set { it.copy(theme = "Light") } },
+        )
+    }
+
+    private fun personalSteps(): List<Step> {
+        fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
+        return listOf(
+            Step("defaults") { SettingsNav.personal = true; set { Settings() } },
+            Step("waterfall off", under = "the spectrum over time") { set { it.copy(waterfall = false) } },
+            Step("waterfall on", under = "the spectrum over time") { set { it.copy(waterfall = true) } },
+            Step("another look") { set { it.copy(look = "xray", simpleIcon = true) } },
+            Step("light") { set { it.copy(theme = "Light") } },
         )
     }
 

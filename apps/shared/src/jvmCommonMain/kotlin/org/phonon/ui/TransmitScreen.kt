@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -320,18 +321,20 @@ private fun TxContent(wide: Boolean = false) {
                 // the buttons wrap onto a second row on a narrow phone, and Crop is always
                 // there (greyed out without a picture): layout check L3, four buttons in one
                 // row squeezed Paste into a column of letters and pushed the screen down
+                // (narrow ones: in Ukrainian these six took three rows)
+                val pad = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 if (!t.editing) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppButton(onClick = { IncomingContent.pick("image/*") }) {
+                    AppButton(onClick = { IncomingContent.pick("image/*") }, contentPadding = pad) {
                         Text(tr("Pick picture"))
                     }
-                    if (PhotoTaker.can) AppOutlinedButton(onClick = { PhotoTaker.take() }) { Text(tr("Take photo")) }
-                    AppOutlinedButton(onClick = { t.editing = true }, enabled = img != null) {
+                    if (PhotoTaker.can) AppOutlinedButton(onClick = { PhotoTaker.take() }, contentPadding = pad) { Text(tr("Take photo")) }
+                    AppOutlinedButton(onClick = { t.editing = true }, enabled = img != null, contentPadding = pad) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
-                    AppOutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
+                    AppOutlinedButton(onClick = { IncomingContent.paste() }, contentPadding = pad) { Text(tr("Paste")) }
                     // (a second row at most on a 420 px phone: Crop greyed, then these two)
-                    AppOutlinedButton(onClick = { fromStorage = true }) { Text(tr("From Storage")) }
-                    AppOutlinedButton(onClick = { t.keepForLater() }, enabled = img != null) { Text(tr("Keep for later")) }
+                    AppOutlinedButton(onClick = { fromStorage = true }, contentPadding = pad) { Text(tr("From Storage")) }
+                    AppOutlinedButton(onClick = { t.keepForLater() }, enabled = img != null, contentPadding = pad) { Text(tr("Keep for later")) }
                 }
                 if (t.kind == ModemKind.NEURAL) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, disabled = t.sizeDisabled())

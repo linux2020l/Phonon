@@ -135,7 +135,7 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         private set
     private var newView = false                 // the next row sets the noise floor at once (a new band)
 
-    private val img = IntArray(cols * rows) { 0xFF020805.toInt() }
+    private val img = IntArray(cols * rows) { BLANK }
     private var top = 0                         // ring of rows: the index of the newest row
     private var ring = DoubleArray(0)           // ring of samples: the last n heard
     private var pos = 0                         // where the next sample goes = the oldest one
@@ -212,7 +212,7 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
      *  every [hop]); the ring refilled with the newest samples, so the next row follows on.
      *  Once per band change: at most [rows] FFTs. */
     private fun redraw(s: Settings, hop: Int) {
-        img.fill(0xFF020805.toInt())
+        img.fill(BLANK)
         newView = true                          // the first row drawn sets the noise floor
         val n = ring.size
         val end = histHave - sinceRow           // samples up to the last row, counted in hist
@@ -252,7 +252,7 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         floor = if (newView) sorted[cols / 5] else floor + 0.05 * (sorted[cols / 5] - floor)
         newView = false
         top = (top - 1 + rows) % rows
-        val pal = palette(s.colours)
+        val pal = palette(s.waterfallColours, Look.of(s.look))
         for (c in 0 until cols) {
             // Settings: brightness lifts the noise floor's colour, contrast = the dB range
             // from dark to full (narrower = weak signals stand out more)
@@ -295,28 +295,32 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         /** Samples kept for [redraw] (0.8 MB as 16-bit): 160 rows at 20 rows a second (the
          *  default speed, 8 s) plus the oldest row's own window (the largest FFT). */
         const val HISTORY = 160 * 2400 + View.MAX_N
-        private val cache = HashMap<String, IntArray>()
+        /** Where no sound has come yet: black, as no signal is in every palette. */
+        const val BLANK = 0xFF000000.toInt()
+        private val cache = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
 
-        fun palette(name: String): IntArray = cache.getOrPut(name) {
+        /** 256 colours from no signal to a strong one ([Settings.waterfallColours]). */
+        fun palette(name: String, look: Look = Look.Phosphor): IntArray = cache.getOrPut(if (name == "theme") "theme ${look.id}" else name) {
+            val scope = parts(look.scope); val glow = parts(look.glow); val bright = parts(look.bright)
+            fun mix(a: List<Double>, b: List<Double>, k: Double) = Triple(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k)
             IntArray(256) { i ->
                 val v = i / 255.0
                 val (r, g, b) = when (name) {
                     "grey" -> Triple(v, v, v)
-                    "classic" -> when {       // black -> blue -> cyan -> yellow -> red
+                    // the scope's black -> the look's own colour -> nearly white
+                    "theme" -> if (v < 0.5) mix(scope, glow, v / 0.5) else mix(glow, bright, (v - 0.5) / 0.5)
+                    else -> when {            // black -> blue -> cyan -> yellow -> red
                         v < 0.25 -> Triple(0.0, 0.0, v / 0.25)
                         v < 0.5 -> Triple(0.0, (v - 0.25) / 0.25, 1.0)
                         v < 0.75 -> Triple((v - 0.5) / 0.25, 1.0, 1 - (v - 0.5) / 0.25)
                         else -> Triple(1.0, 1 - (v - 0.75) / 0.25, 0.0)
                     }
-                    else -> if (v < 0.5) {    // phosphor: black -> green -> white (the mockup)
-                        val k = v / 0.5; Triple((2 + 20 * k) / 255, (8 + 100 * k) / 255, (5 + 50 * k) / 255)
-                    } else {
-                        val k = (v - 0.5) / 0.5; Triple((22 + 200 * k) / 255, (108 + 147 * k) / 255, (55 + 180 * k) / 255)
-                    }
                 }
                 (0xFF shl 24) or ((r * 255).toInt() shl 16) or ((g * 255).toInt() shl 8) or (b * 255).toInt()
             }
         }
+
+        private fun parts(rgb: Long) = listOf(16, 8, 0).map { ((rgb shr it) and 255) / 255.0 }
 
         /** In-place radix-2 FFT (n a power of two); [cosT] / [sinT] = cos / sin(2 pi j / n), j < n / 2. */
         fun fft(re: DoubleArray, im: DoubleArray, cosT: DoubleArray, sinT: DoubleArray) {

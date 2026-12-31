@@ -27,7 +27,7 @@ import org.phonon.ui.tr
  * screen goes off, in the middle of a transmission (a queue of 50 files, an 8K picture on
  * air-1024qam: ~33 min).
  * Started when something goes on air, stopped when nothing is (UiHooks.sendingChanged, set by
- * NewUiActivity). Its notification says what is sent, file n of m, how far (a bar), and has a
+ * MainActivity). Its notification says what is sent, file n of m, how far (a bar), and has a
  * Stop button; it is refreshed once a second (Android drops faster updates anyway).
  */
 class TransmitService : Service() {
@@ -104,7 +104,7 @@ class TransmitService : Service() {
 
         private fun notification(context: Context, s: Notices.Sending): Notification {
             val open = PendingIntent.getActivity(context, 0,
-                Intent(context, NewUiActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE)
             val b = if (Build.VERSION.SDK_INT >= 26) {
                 context.getSystemService(NotificationManager::class.java).createNotificationChannel(
