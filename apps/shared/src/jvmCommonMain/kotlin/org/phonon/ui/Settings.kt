@@ -116,6 +116,8 @@ data class Settings(
     val updateAsked: Boolean = false,
     val updateCheckedAt: Long = 0,             // when GitHub last answered (ms since 1970)
     val updateNotified: String = "",           // the version already notified (once per version)
+    val updateOffer: UpdateCheck.Release? = null,   // the newer version last found: the app says so by itself, also without internet
+    val updateHidden: Long = 0,                // the day (since 1970) on which that line was closed: back tomorrow
 )
 
 object SettingsStore {

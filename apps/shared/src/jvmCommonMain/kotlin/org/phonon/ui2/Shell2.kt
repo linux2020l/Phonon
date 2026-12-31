@@ -26,22 +26,35 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.phonon.ui.AppNav
+import org.phonon.ui.LinkModel
 import org.phonon.ui.NavIcon
 import org.phonon.ui.PhononMark
 import org.phonon.ui.PhononTheme
+import org.phonon.ui.RxModel
 import org.phonon.ui.Screen
+import org.phonon.ui.SettingsStore
 import org.phonon.ui.ThemeMode
+import org.phonon.ui.TxModel
+import org.phonon.ui.UpdateCheck
+import org.phonon.ui.IconBtn
 import org.phonon.ui.tr
+import org.phonon.ui.trf
+import org.phonon.ui.trf
 
 /**
  * UI v2's shell (the mockup's .app): the same screens and AppNav as the current one, in the
@@ -67,6 +80,7 @@ fun PhononApp2(about: String, theme: ThemeMode, onDark: (Boolean) -> Unit,
                         if (wide) {
                             TopBar2 { Tabs2(screen) { screen = it } }
                             HorizontalDivider(color = t.line)
+                            UpdateLine(about)
                             Box(Modifier.weight(1f).fillMaxSize()) { content(screen, true) }
                         } else {
                             if (screen != Screen.Receive) {
@@ -83,6 +97,7 @@ fun PhononApp2(about: String, theme: ThemeMode, onDark: (Boolean) -> Unit,
                                 }
                                 HorizontalDivider(color = t.line)
                             }
+                            UpdateLine(about)
                             Box(Modifier.weight(1f).fillMaxWidth()) { content(screen, false) }
                             HorizontalDivider(color = t.line)
                             BottomBar2(screen) { screen = it }
@@ -93,6 +108,33 @@ fun PhononApp2(about: String, theme: ThemeMode, onDark: (Boolean) -> Unit,
         }
     }
 }
+
+/** "Phonon X is available", with the download and an x until tomorrow (UpdateCheck.offer; DECISIONS I9). Not while anything is sent,
+ *  received or a link is there: it comes [CALM_MS] after that. */
+@Composable
+internal fun UpdateLine(about: String) {
+    val current = remember(about) { UpdateCheck.currentVersion(about) } ?: return
+    val r = (if (SettingsStore.ready) UpdateCheck.offer(SettingsStore.current, current, UpdateCheck.today()) else null) ?: return
+    // (the receiver's status changes many times a second: only its yes or no redraws)
+    val quiet by remember { derivedStateOf { TxModel.speakerFree && LinkModel.view.state == "idle" && !RxModel.receiving } }
+    var calm by remember { mutableStateOf(quiet) }
+    LaunchedEffect(quiet) { if (quiet) delay(CALM_MS); calm = quiet }
+    if (!calm || !quiet) return
+    val t = tok()
+    val uri = LocalUriHandler.current
+    Row(Modifier.fillMaxWidth().background(t.accentSoft).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon2(Ico.Save, Modifier.size(16.dp), t.accent)
+        Text(trf("Phonon %s is available", r.version), Modifier.weight(1f), color = t.fg, fontSize = 13.sp, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text(tr("Download"), Modifier.clip(RoundedCornerShape(8.dp)).clickable { runCatching { uri.openUri(r.download ?: r.url) } }
+            .padding(horizontal = 10.dp, vertical = 10.dp), color = t.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        IconBtn(Ico.Close, tr("Hide until tomorrow")) { SettingsStore.update { it.copy(updateHidden = UpdateCheck.today()) } }
+    }
+    HorizontalDivider(color = t.line)
+}
+
+private const val CALM_MS = 3000L
 
 /** The top bar: what [left] holds, then the status pill on the right. */
 @Composable

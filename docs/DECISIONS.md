@@ -2448,6 +2448,13 @@ offered as before; `UpdateCheckTest`). The browser downloads, the user installs:
 still downloads and installs nothing. Test builds ("Phonon dev", both platforms) do not
 check at the start ("Check now" still works): always newer than the release, and the
 release must find its update itself.
+**Addition (2026-12-31, the author)**: beside the one notification of a version, a thin line under the
+top bar of every tab says that it is there, every day until the update: "Download" and an x that hides
+it until tomorrow. Not while something is sent or received or a link is there; 3 s after that. The
+found version is kept in the settings (`updateOffer`), so the line needs no internet; its links are
+checked again. (`UpdateLine` in Shell2.kt, `UpdateCheck.offer`, `UpdateCheckTest`.) A beta that all
+shall hear of must be an ordinary release with a plain tag: GitHub's "latest" leaves pre-releases out
+(v0.7.0 was one, and nobody was told).
 **Why**: there is no store; a user of a 0.x beta needs to know when the on-air format
 changed (A8: both sides on one version). The author chose a system notification over an
 in-app banner (a banner is seen only when the app is open).

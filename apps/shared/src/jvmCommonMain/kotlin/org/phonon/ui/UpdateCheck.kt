@@ -46,6 +46,7 @@ object UpdateCheck {
 
     /** A release newer than this app: its version ("0.4.0", digits only), its page and this
      *  platform's installer in it (null: none attached). */
+    @kotlinx.serialization.Serializable
     data class Release(val version: String, val url: String, val download: String? = null)
 
     /** The one address an installer may have: this project's release download of exactly
@@ -126,6 +127,14 @@ object UpdateCheck {
      *  answer is a day old (a clock set back also counts as due). */
     fun due(s: Settings, now: Long): Boolean =
         s.updateAsked && s.updateCheck && (now - s.updateCheckedAt >= DAY_MS || now < s.updateCheckedAt)
+
+    /** The newer version the line under the top bar tells of ([UpdateLine]), null: none. Every day until the app is updated or the
+     *  switch is off; closed by the user, not before [today] is over. */
+    fun offer(s: Settings, current: String, today: Long): Release? = s.updateOffer?.takeIf {
+        s.updateCheck && s.updateHidden != today && newer(it.version, current) && it.url.startsWith(RELEASES) && it.download?.startsWith(RELEASES) != false }
+
+    /** Days since 1970 by the clock of this place (java.time would need Android 8). */
+    fun today(now: Long = System.currentTimeMillis()): Long = Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), DAY_MS)
 
     /** A GET with the timeouts and the cap; null for 404. Throws on anything else. */
     private fun httpGet(url: String): String? {
@@ -208,13 +217,13 @@ object UpdateCheck {
             }
             Outcome.Latest -> {
                 AppLog.event("update check: up to date")
-                SettingsStore.update { it.copy(updateCheckedAt = now) }
+                SettingsStore.update { it.copy(updateCheckedAt = now, updateOffer = null) }
                 found = null
                 if (manual) status = tr("This is the newest version.")
             }
             is Outcome.Newer -> {
                 AppLog.event("update check: ${r.release.version} available")
-                SettingsStore.update { it.copy(updateCheckedAt = now) }
+                SettingsStore.update { it.copy(updateCheckedAt = now, updateOffer = r.release) }
                 found = r.release
                 if (manual) status = trf("Phonon %s is available.", r.release.version)
                 // the automatic check notifies once per version; the platform says whether it

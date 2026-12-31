@@ -1,5 +1,14 @@
 package org.phonon.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
 import java.io.IOException
 import java.net.UnknownHostException
 import kotlin.test.AfterTest
@@ -105,6 +114,57 @@ class UpdateCheckTest {
         assertEquals(UpdateCheck.MAX_BYTES, UpdateCheck.readCapped(ok.inputStream(), UpdateCheck.MAX_BYTES).length)
         val big = ByteArray(UpdateCheck.MAX_BYTES + 1)
         assertFailsWith<IOException> { UpdateCheck.readCapped(big.inputStream(), UpdateCheck.MAX_BYTES) }
+    }
+
+    /** The line in the app: every day until the update, gone for the day it was closed on. */
+    @Test
+    fun theLineIsThereUntilTheUpdate() {
+        val r = UpdateCheck.Release("0.9.0", "${UpdateCheck.RELEASES}tag/v0.9.0", UpdateCheck.expectedDownload("v0.9.0", "0.9.0", "apk"))
+        val s = Settings(updateOffer = r)
+        assertEquals(r, UpdateCheck.offer(s, "0.8.0", 100))
+        assertNull(UpdateCheck.offer(s.copy(updateHidden = 100), "0.8.0", 100), "closed today")
+        assertEquals(r, UpdateCheck.offer(s.copy(updateHidden = 100), "0.8.0", 101), "the next day")
+        assertNull(UpdateCheck.offer(s, "0.9.0", 100), "updated")
+        assertNull(UpdateCheck.offer(s.copy(updateCheck = false), "0.8.0", 100), "switched off")
+        assertNull(UpdateCheck.offer(Settings(), "0.8.0", 100))
+        assertNull(UpdateCheck.offer(s.copy(updateOffer = r.copy(download = "https://evil.example/x.apk")), "0.8.0", 100), "a strange link")
+        val noon = 20_000 * UpdateCheck.DAY_MS + UpdateCheck.DAY_MS / 2 - java.util.TimeZone.getDefault().getOffset(20_000 * UpdateCheck.DAY_MS)
+        assertEquals(20_000, UpdateCheck.today(noon))
+    }
+
+    /** On the screen: shown, the download opens in the browser, the x closes it, and nothing of it while something is sent. */
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theLineOnTheScreen() = runComposeUiTest {
+        val was = SettingsStore.current
+        val r = UpdateCheck.Release("99.9.0", "${UpdateCheck.RELEASES}tag/v99.9.0", UpdateCheck.expectedDownload("v99.9.0", "99.9.0", "msi"))
+        val opened = mutableListOf<String>()
+        SettingsStore.load()
+        SettingsStore.update { it.copy(updateCheck = true, updateOffer = r, updateHidden = 0) }
+        try {
+            setContent {
+                CompositionLocalProvider(LocalUriHandler provides object : UriHandler { override fun openUri(uri: String) { opened += uri } }) {
+                    PhononTheme(true) { Column { org.phonon.ui2.UpdateLine("Phonon v0.8.0 · TX-47") } }
+                }
+            }
+            val line = trf("Phonon %s is available", "99.9.0")
+            onNodeWithText(line).assertExists()
+            onNodeWithText(tr("Download")).performClick()
+            assertEquals(listOf(r.download), opened.toList())
+            TxModel.playing = true
+            waitForIdle()
+            onNodeWithText(line).assertDoesNotExist()
+            TxModel.playing = false
+            mainClock.advanceTimeBy(5000)
+            onNodeWithText(line).assertExists()
+            onNodeWithContentDescription(tr("Hide until tomorrow")).performClick()
+            waitForIdle()
+            onNodeWithText(line).assertDoesNotExist()
+            assertEquals(UpdateCheck.today(), SettingsStore.current.updateHidden)
+        } finally {
+            TxModel.playing = false
+            SettingsStore.update { was }
+        }
     }
 
     @Test

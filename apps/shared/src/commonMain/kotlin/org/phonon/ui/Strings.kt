@@ -190,6 +190,8 @@ val UK: Map<String, String> = mapOf(
     "This is the newest version." to "Це найновіша версія.",
     "Phonon %s is available." to "Доступний Phonon %s.",
     "Phonon %s is available" to "Доступний Phonon %s",
+    "Download" to "Завантажити",
+    "Hide until tomorrow" to "Сховати до завтра",
     "Open the release page on GitHub" to "Відкрити сторінку випуску на GitHub",
     "Download %s from GitHub" to "Завантажити %s з GitHub",
     "Download %s" to "Завантажити %s",

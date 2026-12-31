@@ -94,7 +94,7 @@ private fun SwitchDialog() {
     val m = RxModel
     val s = m.switch ?: return
     val linked = LinkModel.active
-    val busy = m.status?.let { it.data != "off" && "data" !in it.pale } == true
+    val busy = m.receiving
     androidx.compose.material3.AlertDialog(onDismissRequest = { m.keepAsItIs() },
         title = { Text(tr(if (s.calls) "The Receive tab is listening" else if (linked) "There is a link now" else "The Link tab is waiting for a call")) },
         text = { Text(listOfNotNull(

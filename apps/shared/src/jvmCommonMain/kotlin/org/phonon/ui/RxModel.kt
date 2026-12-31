@@ -136,6 +136,8 @@ object RxModel {
     var statusLine by mutableStateOf("")
     var levelDb by mutableStateOf<Double?>(null)
     var status by mutableStateOf<org.phonon.app.RxStatusView?>(null)
+    /** A transmission is being received now (not only listened for). */
+    val receiving: Boolean get() = status?.let { it.data != "off" && "data" !in it.pale } == true
     /** The microphone's input was overloaded in the last [LOUD_NS]. Not while the link sends: that is our own speaker. */
     var tooLoud by mutableStateOf(false)
         private set
